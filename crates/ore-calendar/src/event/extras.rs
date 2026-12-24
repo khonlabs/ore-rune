@@ -27,6 +27,12 @@ impl Reminder {
     pub fn popup(minutes: u32) -> Self {
         Self { method: ReminderMethod::Popup, minutes: minutes.min(Self::LONGEST_MINUTES) }
     }
+
+    /// How long before the start each alert among `reminders` comes, in minutes: an email the
+    /// calendar sends isn't one.
+    pub fn alerts(reminders: &[Reminder]) -> impl Iterator<Item = u32> {
+        reminders.iter().filter(|reminder| reminder.method == ReminderMethod::Popup).map(|reminder| reminder.minutes)
+    }
 }
 
 /// The reminders an event has: its calendar's, or its own.

@@ -1,6 +1,6 @@
 use super::*;
 use crate::store::sync::tests::{HOME, at, header, inbox, mailbox, named, store, upserts};
-use crate::store::tests::{delete_forever, saved};
+use crate::store::tests::{delete_forever, open_from, saved};
 use crate::{Address, Header, Scope};
 
 /// A message its server calls `remote` in HOME's Inbox, answering `answers` when it does, written
@@ -147,7 +147,7 @@ fn mutes_are_saved_and_go_with_their_message() {
     let mut whole = crate::store::sync::tests::listed();
     arrive(&mut whole, vec![written("1", None, 10)]);
     mute(&mut whole, &[one], true);
-    let mut restored = MailStore::restore(saved(&whole.take_changes())).unwrap();
+    let mut restored = open_from(saved(&whole.take_changes())).unwrap();
     assert!(restored.is_muted(one));
 
     delete_forever(&mut restored, &[one], at(70));

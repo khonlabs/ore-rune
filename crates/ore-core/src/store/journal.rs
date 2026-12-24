@@ -57,7 +57,7 @@ pub struct AccountRecord {
 /// A message as it now stands, with what is kept beside it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct MessageRecord {
-    pub message: Message,
+    pub message: Arc<Message>,
     /// The draft it is filed for, when it is one written here.
     pub draft: Option<Draft>,
     /// Its copy on its server, when it is synced.
@@ -140,7 +140,7 @@ impl Changes {
 
     /// Messages added or changed, as they now are.
     pub fn messages(&self) -> impl Iterator<Item = &Message> {
-        self.messages.values().flatten().map(|record| &record.message)
+        self.messages.values().flatten().map(|record| &*record.message)
     }
 
     /// The draft `message` is filed for, when it is among them and is one written here; a message

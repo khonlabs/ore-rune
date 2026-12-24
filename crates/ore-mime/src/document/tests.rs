@@ -187,6 +187,16 @@ fn the_pages_sheets_style_it_as_its_attributes_do() {
     assert!(small.styles()[0].style.size.is_some_and(|size| size < Px::new(READING)));
 }
 
+/// A page is kept as long as the message is in the reader.
+#[test]
+fn a_page_keeps_no_room_for_what_never_comes() {
+    let page = "<div style=\"border: 1px solid\"><p>One</p><p>Two</p></div><table><tr><td>A cell</td></tr></table>";
+    let document = from_html(page);
+    let [Block::Frame(frame), Block::Table(table)] = &document.blocks[..] else { panic!("{:?}", document.blocks) };
+    assert_eq!(frame.blocks.capacity(), frame.blocks.len());
+    assert_eq!(table.rows[0].capacity(), 1);
+}
+
 /// Crafted pages that would take quadratic time in a careless reader: each must finish at once.
 #[test]
 fn hostile_pages_are_read_in_linear_time() {

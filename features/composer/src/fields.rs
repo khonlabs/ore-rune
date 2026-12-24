@@ -8,7 +8,7 @@ use ore_ui::{Scheme, space};
 use rune::{AutoComplete, ClipboardContent, El, InputCause, InputPress, KeyEvent, TextEdit, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Select, SelectOption, State, TextAreaMetrics, TextInput};
 
-use crate::asking::{Asking, ask, stop_asking};
+use crate::asking::{InMenu, has_open, stop_asking, toggle};
 use crate::dock::ComposerId;
 use crate::files::Place;
 use crate::writing::{Field, Writing};
@@ -92,7 +92,7 @@ pub(crate) fn body<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing,
         .rows(rows)
         .label(Field::Body.name())
         .reveal_caret_on_focus(!writing.comes_up)
-        .on_edit(move |host: &mut H| host.dock_mut().edit_mut(id, Field::Body))
+        .on_edit_opt(move |host: &mut H| host.dock_mut().edit_mut(id, Field::Body))
         .on_change(move |host: &mut H, tx: &mut Tx| typed(host, id, Field::Body, tx))
         .on_focus_change(move |host: &mut H, focused, tx: &mut Tx| {
             entered(host, id, Field::Body, focused, tx.clock());
@@ -128,24 +128,27 @@ pub(crate) fn ahead<H: ComposerHost>(id: ComposerId, field: Field, edit: &TextEd
         let input = TextInput::new(edit).plain().width(None).label(field.name()).spellcheck(false);
         let input = input
             .placeholder(EXAMPLE)
-            .on_edit(move |host: &mut H| host.dock_mut().ahead_mut(id))
+            .on_edit_opt(move |host: &mut H| host.dock_mut().ahead_mut(id))
             .on_focus_change(entered)
             .on_input_paste(move |host: &mut H, content: &ClipboardContent, tx: &mut Tx| {
                 if pictures::pasted(host, id, content, Place::Files, tx.clock()) {
                     return true;
                 }
-                let lines = is_across_lines(content.text());
-                if lines {
-                    recipients::paste_words(host.dock_mut().ahead_mut(id), content.text());
+                match host.dock_mut().ahead_mut(id) {
+                    Some(ahead) if is_across_lines(content.text()) => {
+                        recipients::paste_words(ahead, content.text());
+                        true
+                    }
+                    _ => false,
                 }
-                lines
             })
             .build(k)
             .key(id.key(key(field)))
             .child(takes_drops().on_drop_text(move |host: &mut H, text: &str, _: &mut Tx| {
-                let ahead = host.dock_mut().ahead_mut(id);
-                ahead.set_caret(ahead.text.len());
-                recipients::paste_words(ahead, text);
+                if let Some(ahead) = host.dock_mut().ahead_mut(id) {
+                    ahead.set_caret(ahead.text.len());
+                    recipients::paste_words(ahead, text);
+                }
             }));
         return col().w_full().px(space::MD).child(labelled(k, field.name(), input));
     }
@@ -155,7 +158,7 @@ pub(crate) fn ahead<H: ComposerHost>(id: ComposerId, field: Field, edit: &TextEd
         .wrap_anywhere()
         .rows(rows)
         .label(field.name())
-        .on_edit(move |host: &mut H| host.dock_mut().ahead_mut(id))
+        .on_edit_opt(move |host: &mut H| host.dock_mut().ahead_mut(id))
         .on_focus_change(entered)
         .on_input_paste(move |host: &mut H, content: &ClipboardContent, tx: &mut Tx| {
             pictures::pasted(host, id, content, Place::Text, tx.clock())
@@ -202,7 +205,7 @@ fn field<H: ComposerHost>(id: ComposerId, writing: &Writing, field: Field, k: &K
             });
     }
     input
-        .on_edit(move |host: &mut H| host.dock_mut().edit_mut(id, field))
+        .on_edit_opt(move |host: &mut H| host.dock_mut().edit_mut(id, field))
         .on_change(move |host: &mut H, tx: &mut Tx| {
             typed(host, id, field, tx);
             if field.takes_people() {
@@ -345,12 +348,11 @@ fn from<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Kit, l
         .iter()
         .find(|account| account.id == writing.draft.account)
         .map(|account| choice(account.id, &account.sender(&writing.draft.from).email));
-    let open = matches!(host.dock().composer(id).and_then(|c| c.questions.asked()), Some(Asking::From));
     let select = Select::options(id.key("from"), &options)
         .current(current.as_deref())
         .label("From")
-        .open(open)
-        .on_toggle(move |host: &mut H| toggle_from(host, id))
+        .open(has_open(host, id, InMenu::From))
+        .on_toggle(move |host: &mut H| toggle(host, id, InMenu::From))
         .on_close(move |host: &mut H| stop_asking(host, id))
         .on_choose(move |host: &mut H, chosen: &str, tx: &mut Tx| choose_from(host, id, chosen, tx.clock()))
         .build(k, layer);
@@ -377,11 +379,6 @@ fn choose_from<H: ComposerHost>(host: &mut H, id: ComposerId, choice: &str, now:
     if let Some(writing) = host.dock_mut().writing_mut(id) {
         writing.send_from(&account, &email, now);
     }
-}
-
-fn toggle_from<H: ComposerHost>(host: &mut H, id: ComposerId) {
-    let open = matches!(host.dock().composer(id).and_then(|c| c.questions.asked()), Some(Asking::From));
-    if open { stop_asking(host, id) } else { ask(host, id, Asking::From) }
 }
 
 fn toggle_bcc<H: ComposerHost>(host: &mut H, id: ComposerId) {

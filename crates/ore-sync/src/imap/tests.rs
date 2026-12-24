@@ -116,6 +116,30 @@ fn mail_archived_here_is_archived_on_the_server_and_kept_here_once() {
     assert!(store.claim(ACCOUNT, later + SignedDuration::from_mins(1)).is_empty(), "nothing left to ask");
 }
 
+#[test]
+fn mail_deleted_elsewhere_before_it_was_archived_here_is_gone_from_the_archive_with_the_next_pass() {
+    let server = TestServer::new();
+    server.deliver("INBOX", &note(1), &[]);
+    let (mut store, mut session) = (store(), server.session());
+    // Read until nothing is left to read of any mailbox: each is passed over from then on.
+    (0..3).for_each(|_| sync_all(&mut store, &mut session));
+
+    let now = Timestamp::from_second(1_800_000_000).unwrap();
+    let (_, first) = shown_in(&store, "INBOX").remove(0);
+    store.apply(&MailIntent::one(Action::Archive, first), now).unwrap();
+    server.expunge("INBOX", 1);
+    let later = now + SignedDuration::from_mins(1);
+    for call in &store.claim(ACCOUNT, later) {
+        let renamed = session.perform(call).renamed().unwrap();
+        assert!(renamed.is_empty(), "the server moved nothing");
+        store.answer(call, Outcome::Done { renamed }, later);
+    }
+    assert_eq!(subjects_in(&store, "Archive"), ["Note 1"], "taken for moved until the Archive is read");
+
+    sync_all(&mut store, &mut session);
+    assert!(subjects_in(&store, "Archive").is_empty(), "the Archive never had it");
+}
+
 /// A transport for an account whose IMAP server is `server`, sending through `smtp`.
 fn transport(server: &TestServer, smtp: &TestSmtp) -> ImapTransport<TestSubmission, TestDial> {
     ImapTransport::new(smtp.submission(keeping(Some(PASSWORD))), server.dial(keeping(Some(PASSWORD))))
@@ -220,6 +244,16 @@ fn a_new_account_has_its_mailboxes_made_as_mail_is_first_filed_there() {
         assert_eq!(made, 3, "{} and {} are yet to be needed", junk.as_str(), trash.as_str());
         assert_eq!(offered(&mut session, MailboxRole::Archive), archive, "the same mailbox once it is there");
     }
+}
+
+#[test]
+fn an_account_that_misses_no_mailbox_is_listed_with_one_command() {
+    let server = TestServer::new().offering("NAMESPACE");
+    let mut session = server.session();
+    session.mailboxes().unwrap();
+    server.take_commands();
+    session.mailboxes().unwrap();
+    assert_eq!(server.take_commands().len(), 1);
 }
 
 #[test]

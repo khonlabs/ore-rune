@@ -11,16 +11,11 @@ mod pieces;
 
 pub(crate) use pieces::{Pieces, plain_font};
 
-use ore_core::document::{Block, Text};
+use ore_core::document::Block;
 
 use crate::engine::Engine;
 use crate::thing::Thing;
 use crate::wide::Wide;
-
-/// The text `block` is, where it is some.
-fn text_of(block: &Block) -> Option<&Text> {
-    block.text()
-}
 
 /// How wide a word is kept whole where a page gives way to its room: a long one, but no address.
 const LONGEST_KEPT: f32 = 160.0;
@@ -29,7 +24,7 @@ impl<'d> Engine<'d, '_> {
     /// How wide the text `block` is asks to be: as its longest unbreakable run at least, and as its
     /// longest line as written at most.
     pub fn text_asks(&self, block: &'d Block) -> Wide {
-        let Some(text) = text_of(block) else { return Wide::default() };
+        let Some(text) = block.text() else { return Wide::default() };
         let set = self.pieces(block, text);
         let atoms: Vec<Option<Wide>> = text
             .atoms()

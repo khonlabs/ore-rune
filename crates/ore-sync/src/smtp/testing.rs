@@ -246,14 +246,7 @@ fn path(rest: &str, keyword: &str) -> Option<String> {
 
 impl Read for Connection {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let mut read = 0;
-        while read < buf.len()
-            && let Some(byte) = self.answers.pop_front()
-        {
-            buf[read] = byte;
-            read += 1;
-        }
-        Ok(read)
+        self.answers.read(buf)
     }
 }
 

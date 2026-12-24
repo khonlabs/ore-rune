@@ -23,6 +23,7 @@ mod stack;
 mod tables;
 
 use std::collections::{HashMap, VecDeque};
+use std::rc::Rc;
 
 use ore_core::document::{
     Block, Canvas, Clear, ColorScheme, Document, Frame, Href, ImageSource, Look, SourceId, Space, Window,
@@ -113,7 +114,7 @@ struct Open<'s> {
     /// It as selectors see it.
     element: Element<'s>,
     /// What its styles say, for what inside says `inherit`.
-    declared: Declared,
+    declared: Rc<Declared>,
     /// Inherited CSS custom properties (`--*`).
     variables: Variables,
     computed: Computed,
@@ -258,7 +259,7 @@ impl<'s> Builder<'s> {
         let mut variables = self.open.last().map_or_else(Variables::default, |open| open.variables.clone());
         let link = (name == "a").then(|| tag.attribute("href").and_then(Href::parse)).flatten();
         let nothing = Declared::default();
-        let around = (self.open.last().map_or(&nothing, |open| &open.declared), self.computed().scale(self.window));
+        let around = (self.open.last().map_or(&nothing, |open| &*open.declared), self.computed().scale(self.window));
         let cells = self.computed().cells;
         let styled = cascade::styled(tag, link.is_some(), &matched, &mut variables, around, cells);
         if styled.declared.hidden() || tag.attribute("hidden").is_some() {
@@ -310,7 +311,7 @@ impl<'s> Builder<'s> {
     /// box of their own where `declarations` draw one.
     fn write_generated(&mut self, declarations: &[&[Declaration]]) {
         let Some(open) = self.open.last() else { return };
-        let around = (&open.declared, open.computed.scale(self.window));
+        let around = (&*open.declared, open.computed.scale(self.window));
         let styled = cascade::generated(declarations, &open.variables, around);
         let Some(words) = styled.declared.content.clone().filter(|_| !styled.declared.hidden()) else { return };
         let tag = Tag { name: "::before".to_owned(), ..Tag::default() };
@@ -472,17 +473,15 @@ impl<'s> Reader<'s> for Builder<'s> {
 
 /// `tag` as selectors see it.
 fn element_of(tag: &Tag) -> Element<'_> {
+    let classes = tag.attribute("class").map(|classes| classes.split_whitespace().collect()).unwrap_or_default();
     Element {
-        name: &tag.name,
-        id: tag.attribute("id"),
-        classes: tag.attribute("class").map(|classes| classes.split_whitespace().collect()).unwrap_or_default(),
         attributes: &tag.attributes,
         link: tag.name == "a" && tag.attribute("href").is_some(),
-        root: false,
         empty: tag.meta.empty,
         child_index: tag.meta.child_index,
         child_count: tag.meta.child_count,
         type_index: tag.meta.type_index,
         type_count: tag.meta.type_count,
+        ..Element::named(&tag.name, tag.attribute("id"), classes)
     }
 }

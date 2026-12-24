@@ -17,13 +17,14 @@ use crate::CalendarHost;
 /// The foot's key.
 pub(super) const FOOT: &str = "calendar-search-services";
 
-/// What the foot shows of asking the services for `words`, centred: none when there is no service
-/// to ask, or `words` name nothing a service's search looks for.
-pub(super) fn foot<H: CalendarHost>(host: &H, words: &[String], scheme: &Scheme) -> Option<El> {
+/// What the foot shows of asking the services for the field's words, centred: none when there is no
+/// service to ask, or the words name nothing a service's search looks for.
+pub(super) fn foot<H: CalendarHost>(host: &H, scheme: &Scheme) -> Option<El> {
+    let words = host.calendar_half().search.service_words();
     if words.is_empty() {
         return None;
     }
-    let asked = host.services_searched(words);
+    let asked = host.services_searched(&words);
     if asked.is_empty() {
         return None;
     }
@@ -46,7 +47,7 @@ pub(super) fn foot<H: CalendarHost>(host: &H, words: &[String], scheme: &Scheme)
             _ => None,
         });
         content.children(failures.map(|line| note(k, line))).child(ask::<H>(
-            words,
+            &words,
             "Try Again",
             "calendar-search-again",
             k,
@@ -54,7 +55,7 @@ pub(super) fn foot<H: CalendarHost>(host: &H, words: &[String], scheme: &Scheme)
     } else if asked.iter().all(|(_, searched)| *searched == Some(Searched::Done)) {
         content.child(note(k, format!("Searched {} for older events.", list(&names(|_| true)))))
     } else {
-        content.child(ask::<H>(words, "Search Server for Older Events", "calendar-search-older", k))
+        content.child(ask::<H>(&words, "Search Server for Older Events", "calendar-search-older", k))
     };
     Some(content.key(FOOT))
 }

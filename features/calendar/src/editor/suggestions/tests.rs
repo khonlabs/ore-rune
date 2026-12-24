@@ -26,10 +26,8 @@ fn row(email: &str) -> String {
 
 /// The people suggested, by address, in order.
 fn suggested(rt: &rune::Runtime<Host>) -> Vec<String> {
-    match &rt.state.half.editor.editor().expect("the editor is open").suggesting {
-        Suggesting::Hidden => Vec::new(),
-        Suggesting::Shown { people, .. } => people.iter().map(|person| person.email.clone()).collect(),
-    }
+    let editor = rt.state.half.editor.editor().expect("the editor is open");
+    editor.suggesting.iter().flat_map(Suggestions::found).map(|person| person.email.clone()).collect()
 }
 
 /// The guests on the event, each as `Name <address>`.
@@ -38,7 +36,7 @@ fn guests(rt: &rune::Runtime<Host>) -> Vec<String> {
 }
 
 fn field(rt: &rune::Runtime<Host>) -> String {
-    rt.state.half.editor.editor().unwrap().fields.guests.text.clone()
+    rt.state.half.editor.editor().unwrap().fields.edit(Field::Guests).text.clone()
 }
 
 #[test]

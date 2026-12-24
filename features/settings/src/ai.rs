@@ -9,11 +9,11 @@
 use ore_ai::{AskId, Asking, AskingEvent, Change, Failure, Language, Provider, Setup, Unready};
 use ore_core::Secret;
 use ore_core::document::Href;
-use ore_ui::settings::{section, setting, setting_with_detail};
-use ore_ui::space;
-use rune::{El, TextEdit, Tx, col, row, text};
+use ore_ui::settings::{caption, section, setting, setting_with_detail};
+use ore_ui::{space, widgets};
+use rune::{El, TextEdit, Tx, col, row};
 use rune_kit::{
-    Button, ButtonVariant, Combobox, ComboboxOption, ComboboxState, ControlSize, Kit, Loader, Select, SelectOption,
+    Button, ButtonVariant, Combobox, ComboboxOption, ComboboxState, ControlSize, Kit, Select, SelectOption,
     State as Enabled, TextInput,
 };
 
@@ -221,12 +221,7 @@ fn endpoint_row<H: SettingsHost>(setup: &Setup, page: &AiPage, k: &Kit) -> El {
 fn key_row<H: SettingsHost>(setup: &Setup, page: &AiPage, provider: Provider, k: &Kit) -> El {
     let label = "API key";
     let control = match (&page.keeping, setup.has_key(provider)) {
-        (Asking::Waiting(_), _) => row()
-            .gap(space::SM)
-            .center_y()
-            .child(Loader::new().size(space::MD).color(k.c.icon_faint).build(k))
-            .child(text("Saving…").font(k.ty.ui).color(k.c.text_muted))
-            .key("settings-ai-key-saving"),
+        (Asking::Waiting(_), _) => widgets::working(k, "Saving…").key("settings-ai-key-saving"),
         (_, true) => Button::new("Remove Key")
             .variant(ButtonVariant::Danger)
             .on_press(move |host: &mut H| forget_key(host, provider))
@@ -277,12 +272,7 @@ fn model_row<H: SettingsHost>(host: &H, provider: Provider, k: &Kit, layer: &mut
     let chosen = setup.model(provider);
     let listed = page.models.answer().filter(|models| !models.is_empty());
     let control = match (&page.models, listed) {
-        (Asking::Waiting(_), _) => row()
-            .gap(space::SM)
-            .center_y()
-            .child(Loader::new().size(space::MD).color(k.c.icon_faint).build(k))
-            .child(text("Loading models…").font(k.ty.ui).color(k.c.text_muted))
-            .key("settings-ai-models-loading"),
+        (Asking::Waiting(_), _) => widgets::working(k, "Loading models…").key("settings-ai-models-loading"),
         (_, Some(models)) => {
             let options: Vec<ComboboxOption> = models.iter().map(|model| ComboboxOption::new(model, model)).collect();
             let shown = if chosen.is_empty() { "Choose a model" } else { chosen };
@@ -371,10 +361,6 @@ fn privacy(provider: Provider, k: &Kit) -> El {
         provider.who()
     );
     setting_with_detail(k, "What’s sent", caption(k, words, false).key("settings-ai-privacy"), None)
-}
-
-fn caption(k: &Kit, words: impl Into<String>, warns: bool) -> El {
-    text(words.into()).font(k.ty.caption()).color(if warns { k.c.warning.fg } else { k.c.text_muted }).wrap()
 }
 
 /// Asks `provider` from now on, or none: the page starts over on it, its model in the field.

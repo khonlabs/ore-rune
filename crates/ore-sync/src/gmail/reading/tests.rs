@@ -7,6 +7,7 @@ use super::*;
 use crate::gmail::testing::{self, Gmail, message};
 use crate::google::testing::tokens;
 use crate::quota::testing::Stopwatch;
+use crate::session::{known, learn};
 
 /// What the store holds of the account, as far as reading goes: what it read, and how far.
 #[derive(Default)]
@@ -22,7 +23,7 @@ impl Held {
         if changes.reset {
             self.state = SyncState::default();
         }
-        self.state.known.extend(changes.upserts.iter().map(|header| header.reference.clone()));
+        learn(&mut self.state.known, changes.upserts.iter().map(|header| header.reference.clone()));
         for gone in changes.vanished.iter().chain(&changes.left_out) {
             self.state.known.remove(gone);
         }
@@ -94,11 +95,12 @@ fn a_first_read_lists_the_newest_mail_a_batch_at_a_time() {
     let (gmail, ids) = filled(120);
     let mut held = Held::default();
     let read = held.sync(&api(&gmail));
-    assert_eq!(read.iter().map(|changes| changes.upserts.len()).collect::<Vec<_>>(), [50, 50, 20]);
+    let listed: Vec<usize> = read.iter().map(|changes| changes.upserts.len()).collect();
+    assert_eq!(listed, [20, 30, 50, 20], "the first as soon as one request can bring them");
     // Newest first.
     assert_eq!(references(&read[0])[..2], [ids[119].as_str(), ids[118].as_str()]);
     assert!(ids.iter().all(|id| held.holds(id)));
-    assert!(read[2].reached_end && held.state.progress.reached_end);
+    assert!(read[3].reached_end && held.state.progress.reached_end);
     let header = &read[0].upserts[0];
     assert_eq!(header.mailboxes, [RemoteMailboxId::new("INBOX")]);
     assert_eq!(header.flags, Flags::empty());
@@ -149,12 +151,12 @@ fn chats_are_no_mail() {
     let api = api(&gmail);
     let mut held = Held::default();
     held.sync(&api);
-    assert_eq!(held.state.known.len(), FIRST_READ, "none counts for mail");
+    assert_eq!(held.state.known.iter().count(), FIRST_READ, "none counts for mail");
     while !held.state.progress.reached_end {
         let back = older(&api, &mut labels(&api), &held.state).unwrap();
         held.take(&back);
     }
-    assert!(ids.iter().all(|id| held.holds(id)) && held.state.known.len() == ids.len());
+    assert!(ids.iter().all(|id| held.holds(id)) && held.state.known.iter().count() == ids.len());
 
     let said = chat(300);
     let read = held.sync(&api);
@@ -187,7 +189,7 @@ fn new_mail_gone_before_it_is_read_keeps_nothing_else_waiting() {
     assert_eq!(read.len(), 1, "{read:?}");
     assert_eq!((references(&read[0]), read[0].vanished.len()), (vec![kept.as_str()], 0));
     assert_eq!(read[0].came.as_deref(), Some(&[RemoteRef::new(kept.as_str())][..]));
-    assert_eq!(held.state.known.len(), ids.len() + 1);
+    assert_eq!(held.state.known.iter().count(), ids.len() + 1);
 }
 
 #[test]
@@ -198,7 +200,7 @@ fn mail_that_came_in_one_second_is_read_back_whole() {
         .collect();
     let mut held = Held::default();
     let read = held.sync(&api(&gmail));
-    assert_eq!(read.iter().map(|changes| changes.upserts.len()).collect::<Vec<_>>(), [50, 10]);
+    assert_eq!(read.iter().map(|changes| changes.upserts.len()).collect::<Vec<_>>(), [20, 30, 10]);
     assert!(ids.iter().all(|id| held.holds(id)));
     assert!(held.state.progress.reached_end);
 }
@@ -410,7 +412,7 @@ fn new_mail_is_listed_first_however_much_else_changed() {
     let api = api(&gmail);
     let mut held = Held::default();
     held.sync(&api);
-    held.state.known.retain(|message| message.as_str() == ids[0]);
+    held.state.known = known([RemoteRef::new(ids[0].as_str())]);
 
     // Everything in the Trash is put back before two messages come.
     for id in &old {
@@ -435,7 +437,7 @@ fn mail_come_by_beside_sync_is_said_to_have_come_and_not_listed_again() {
     held.sync(&api);
     let new = RemoteRef::new(gmail.put(&message("a@example.com", "x", "new@x"), &["INBOX", "UNREAD"], at(600)));
     // Its conversation was opened before sync read on, and it was starred after.
-    held.state.known.insert(new.clone());
+    learn(&mut held.state.known, [new.clone()]);
     gmail.relabel(new.as_str(), &["STARRED"], &[]);
     let read = held.sync(&api);
     let [changes] = read.as_slice() else { panic!("{}", read.len()) };
@@ -717,19 +719,35 @@ fn a_message_opened_never_waits_for_the_mail_ore_is_reading() {
 }
 
 #[test]
+fn a_batch_of_the_newest_mail_is_here_before_the_quota_has_ore_wait() {
+    let (gmail, _) = filled(FIRST_READ);
+    let stopwatch = Stopwatch::new();
+    let api = Api::new(gmail.clone(), tokens(gmail.clone()), stopwatch.clone());
+    let (mut held, mut labels) = (Held::default(), labels(&api));
+    while held.state.known.iter().count() < BATCH {
+        let changes = sync(&api, &mut labels, &held.state).unwrap();
+        held.take(&changes);
+    }
+    assert!(stopwatch.waits().is_empty());
+}
+
+#[test]
 fn headers_are_read_in_batches() {
     let (gmail, _) = filled(45);
     let mut held = Held::default();
     held.sync(&api(&gmail));
-    let urls: Vec<String> = gmail.asked().iter().map(|request| request.url.clone()).collect();
-    assert!(urls[0].ends_with("/profile?fields=historyId"));
-    // The chats among it, to pass over; then all of it.
-    assert!(urls[1].contains("/messages?includeSpamTrash=true&maxResults=500&labelIds=CHAT"));
-    assert!(urls[2].contains("/messages?includeSpamTrash=true&maxResults=500"));
-    // 45 headers, at most 20 a batch; then the labels, to file them by.
-    assert_eq!(urls[3..].iter().filter(|url| url.ends_with("/batch/gmail/v1")).count(), 3);
-    assert!(urls[6].ends_with("/labels"));
-    assert_eq!(urls.len(), 7);
+    let asked = gmail.asked();
+    let asked: Vec<&str> = asked
+        .iter()
+        .map(|request| match request.url.split('?').next().unwrap() {
+            _ if request.url.contains("labelIds=CHAT") => "chats",
+            path if path.ends_with("/batch/gmail/v1") => "batch",
+            path => path.rsplit('/').next().unwrap(),
+        })
+        .collect();
+    // The chats among the mail, to pass over, then all of it; the labels, to file it by, once.
+    assert_eq!(asked[..5], ["profile", "chats", "messages", "batch", "labels"]);
+    assert_eq!(asked[5..], ["chats", "messages", "batch", "batch"], "25 headers, at most 20 a batch");
 }
 
 #[test]

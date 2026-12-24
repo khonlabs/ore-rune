@@ -3,6 +3,7 @@ use jiff::civil::date;
 use super::*;
 use crate::draft::tests::{occurrence, random, review, store, tuesday_ten};
 use crate::event::Event;
+use crate::event::ReminderMethod;
 use crate::time::EventTime;
 
 #[test]

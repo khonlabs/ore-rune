@@ -92,6 +92,8 @@ impl Stack {
             self.blocks.push(Block::Space(trail));
             stacked.trail = Space::default();
         }
+        // Kept as long as its message is: with no room for blocks that never come.
+        self.blocks.shrink_to_fit();
         stacked.blocks = self.blocks;
         stacked
     }

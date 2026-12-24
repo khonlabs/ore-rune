@@ -88,7 +88,8 @@ impl OpenConversation {
 
     /// Whether `message` was new to the person as the conversation opened, or came into it since.
     pub fn is_new(&self, message: MessageId) -> bool {
-        self.standings().any(|(met, standing)| met == message && standing != Standing::Known)
+        let Self::Met(met) = self else { return false };
+        met.get(&message).is_some_and(|standing| *standing != Standing::Known)
     }
 
     /// The same with each message called as `now` calls it: one that gave way to another is known as

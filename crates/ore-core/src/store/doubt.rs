@@ -218,7 +218,7 @@ impl MailStore {
         let sorted = self.drafts.contains_key(&id) || there.category.is_none_or(is_in);
         sorted
             && copy.flags.intersection(SURVEYED) == there.flags.intersection(SURVEYED)
-            && names.filing(&there.mailboxes).is_ok_and(|filed| filed == copy.mailboxes)
+            && names.filing(&there.mailboxes).is_ok_and(|filed| *filed == *copy.mailboxes)
     }
 
     /// Hands out messages of `account` its server is to be asked for again at `now`, by their names

@@ -11,7 +11,7 @@
 
 use std::collections::HashSet;
 
-use crate::{Cursors, Header, RemoteMailbox, RemoteRef, normalize_message_id};
+use crate::{Cursors, Header, Known, RemoteMailbox, normalize_message_id};
 
 #[cfg(test)]
 mod tests;
@@ -30,7 +30,7 @@ pub struct ThreadSearch {
     /// [`ServerSearch::cursors`](crate::ServerSearch::cursors).
     pub cursors: Cursors,
     /// The messages Ore holds of the account: none of them is listed again.
-    pub known: HashSet<RemoteRef>,
+    pub known: Known,
 }
 
 /// Of `headers`, those linked to `message_ids` by the Message-IDs they carry (their own, the one

@@ -8,7 +8,7 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
 use super::text::{Folded, Needle, Reach, words};
-use super::{BodyIndex, Field, SearchQuery, Term, list_id};
+use super::{BodyIndex, DateBound, Field, SearchQuery, Term, list_id};
 use crate::{Address, Message};
 
 /// A query made ready to check messages against: its words folded and its dates placed, once for
@@ -29,11 +29,49 @@ pub struct Matcher {
 }
 
 /// A term as the words that must all be found in its field.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Compiled {
     field: Field,
     needles: Vec<Needle>,
     negated: bool,
+}
+
+impl Compiled {
+    /// Whether all mail this term is met by meets `other` too.
+    fn implies(&self, other: &Self) -> bool {
+        let looks_for_more = || {
+            let looked_for = |word: &Needle| self.needles.iter().any(|needle| needle.implies(word));
+            self.field == other.field && !self.negated && !other.negated && other.needles.iter().all(looked_for)
+        };
+        self == other || looks_for_more()
+    }
+}
+
+/// Whether `query` finds only mail `earlier` finds, as [`SearchQuery::narrows`] says.
+pub(super) fn narrows(query: &SearchQuery, earlier: &SearchQuery) -> bool {
+    /// Whether a filter asks what it did, or for something where nothing was asked.
+    fn keeps<T: PartialEq>(filter: &Option<T>, earlier: &Option<T>) -> bool {
+        earlier.is_none() || filter == earlier
+    }
+    let asked = groups(query);
+    let is_still_asked = |earlier: &Vec<Compiled>| {
+        let implies = |group: &Vec<Compiled>| group.iter().all(|term| earlier.iter().any(|other| term.implies(other)));
+        asked.iter().any(implies)
+    };
+    query.location == earlier.location
+        // Mail grows old enough to be before a span back from now as time goes by.
+        && !matches!(earlier.before, Some(DateBound::Ago(..)))
+        && keeps(&query.before, &earlier.before)
+        && keeps(&query.after, &earlier.after)
+        && keeps(&query.unread, &earlier.unread)
+        && keeps(&query.flagged, &earlier.flagged)
+        && keeps(&query.important, &earlier.important)
+        && keeps(&query.muted, &earlier.muted)
+        && keeps(&query.categories, &earlier.categories)
+        && keeps(&query.attachment, &earlier.attachment)
+        && keeps(&query.larger, &earlier.larger)
+        && keeps(&query.smaller, &earlier.smaller)
+        && groups(earlier).iter().all(is_still_asked)
 }
 
 impl Matcher {
@@ -195,7 +233,8 @@ impl Part {
         use Held::*;
         match field {
             Field::Any => {
-                &[Part::Held(Subject), Part::Held(Sender), Part::Held(Recipients), Part::Held(Files), Part::Body]
+                // Its index has looked in the body already: asked first, it spares folding the rest.
+                &[Part::Body, Part::Held(Subject), Part::Held(Sender), Part::Held(Recipients), Part::Held(Files)]
             }
             Field::From => &[Part::Held(Sender)],
             Field::To => &[Part::Held(Recipients)],
@@ -231,10 +270,10 @@ impl<'a> Document<'a> {
         let m = self.message;
         match part {
             Held::Subject => Folded::new(&m.subject),
-            Held::Sender => people([&m.from]),
-            Held::Recipients => people(m.to.iter().chain(&m.cc).chain(&m.bcc)),
-            Held::Copied => people(&m.cc),
-            Held::Blind => people(&m.bcc),
+            Held::Sender => people([&*m.from]),
+            Held::Recipients => people(m.to.iter().chain(m.cc.iter()).chain(m.bcc.iter())),
+            Held::Copied => people(m.cc.iter()),
+            Held::Blind => people(m.bcc.iter()),
             Held::Files => Folded::of(m.files().flat_map(|file| [file.name.as_str(), "\n"])),
             Held::List => Folded::new(m.list_id.as_deref().unwrap_or_default()),
         }

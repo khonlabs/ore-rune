@@ -5,6 +5,7 @@ use ore_core::{Header, Progress, Timestamp};
 use super::*;
 use crate::Session;
 use crate::gmail::testing::{self, Gmail, message};
+use crate::session;
 
 fn put(gmail: &Gmail, n: i64, labels: &[&str]) -> RemoteRef {
     let source = message("Ploy <ploy@example.com>", "Hi", &format!("{n}@example.com"));
@@ -46,7 +47,11 @@ fn read_to(gmail: &Arc<Gmail>, n: i64, known: &[&RemoteRef], reached_end: bool) 
     let cursor = Cursor { history: 1, back: Some(back), left: Left::Nothing, sorted: true, failing: Vec::new() };
     let progress = Progress { cursor: Some(cursor.write()), reached_end, new_since: Some(Timestamp::UNIX_EPOCH) };
     assert!(!gmail.ids().is_empty());
-    SyncState { progress, known: known.iter().map(|message| (*message).clone()).collect(), ..SyncState::default() }
+    SyncState {
+        progress,
+        known: session::known(known.iter().map(|message| (*message).clone())),
+        ..SyncState::default()
+    }
 }
 
 #[test]

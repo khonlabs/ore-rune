@@ -66,6 +66,7 @@ impl MailStore {
         if self.secrets_to_forget.remove(&account.id) {
             self.journal.secrets_to_forget.insert(account.id);
         }
+        self.servers.add_account(&account);
         self.accounts.push(account);
         self.last_mailbox = mailboxes.iter().map(|m| m.id.0).fold(self.last_mailbox, u64::max);
         self.mailboxes.extend(mailboxes);
@@ -123,8 +124,8 @@ impl MailStore {
         queued.extend(self.sent_copies.extract_if(.., |_, copy| copy.account() == id).map(|(id, _)| id));
         queued.extend(self.leftovers.extract_if(.., |_, left| left.account == id).map(|(id, _)| id));
         self.drafts.retain(|_, draft| draft.account != id);
-        self.snoozes.retain(|message, _| !messages.contains(message));
-        self.mutes.retain(|message| !messages.contains(message));
+        self.snoozes.retain(|message, _| self.messages.contains_key(message));
+        self.mutes.retain(|message| self.messages.contains_key(message));
         let forgotten = self.servers.forget_account(id, &messages);
         self.journal.deeds.extend(self.deeds.forget_account(id));
         let shelves = mailboxes.into_iter().map(Shelf::Mailbox).chain([Shelf::Kept(id), Shelf::Flagged(id)]);
@@ -132,6 +133,7 @@ impl MailStore {
         self.threads.forget(id);
         self.mailboxes.retain(|m| m.account != id);
         self.accounts.remove(position);
+        self.alike.forget_unsaid();
         self.secrets_to_forget.insert(id);
 
         // Each record goes: the account and every message, outbox message and scope it had. Each

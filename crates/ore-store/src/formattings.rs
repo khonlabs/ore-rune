@@ -41,7 +41,7 @@ pub(crate) fn column(formatting: &Formatting) -> Option<String> {
 /// The formatting [`column`] wrote.
 pub(crate) fn read(column: Option<String>) -> Result<Formatting, Error> {
     let Some(column) = column else { return Ok(Formatting::default()) };
-    let mut fields = items(&column)?.into_iter();
+    let mut fields = items::<String>(&column)?.into_iter();
     let lines = fields.next().ok_or_else(|| corrupt("formatting without its lines"))?;
     let lines = lines.split_whitespace().map(line_of).collect::<Result<_, _>>()?;
     let marks = fields.map(|mark| mark_of(&mark)).collect::<Result<_, _>>()?;
@@ -71,7 +71,7 @@ fn line_of(token: &str) -> Result<Line, Error> {
 }
 
 fn mark_of(column: &str) -> Result<Marked, Error> {
-    let fields = items(column)?;
+    let fields = items::<String>(column)?;
     let at = |field: Option<&String>| -> Result<usize, Error> {
         field.and_then(|field| field.parse().ok()).ok_or_else(|| corrupt("where a mark is"))
     };

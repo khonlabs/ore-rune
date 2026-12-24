@@ -5,6 +5,7 @@ use ore_core::{RemoteMailboxId, RemoteRef, ServerError, Survey, SyncScope, SyncS
 use crate::Session;
 use crate::imap::testing::gmail::{ALL_MAIL, SPAM, TRASH, in_all_mail, in_spam, in_trash};
 use crate::imap::testing::{Held, TestServer, note};
+use crate::session::learn;
 
 /// What `session`'s server says of all it holds, asked by an Ore that holds `state`.
 fn survey(session: &mut impl Session, state: &SyncState) -> Survey {
@@ -47,7 +48,7 @@ fn what_no_pass_was_told_of_a_message_shows_in_a_survey() {
     let mut held = Held::default();
     held.sync_through(&mut session, &SyncScope::Account);
     held.state.known.remove(&in_all_mail(1));
-    held.state.known.insert(in_trash(9));
+    learn(&mut held.state.known, [in_trash(9)]);
     let said = survey(&mut session, &held.state);
     assert_eq!(said.lacking, [in_all_mail(1)], "read, and gone astray here");
     assert!(!said.standings.contains_key(&in_trash(9)), "Gmail has no such message any more");
@@ -64,7 +65,7 @@ fn only_what_was_read_back_and_what_is_starred_is_asked_of() {
     let mut held = Held::default();
     held.sync_through(&mut session, &SyncScope::Account);
     // A search brought one older than was read back.
-    held.state.known.insert(in_all_mail(3));
+    learn(&mut held.state.known, [in_all_mail(3)]);
     let said = survey(&mut session, &held.state);
     assert_eq!(said.lacking, [in_all_mail(1)], "starred, however old");
     let mut said: Vec<RemoteRef> = said.standings.into_keys().collect();

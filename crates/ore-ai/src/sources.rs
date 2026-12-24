@@ -124,8 +124,7 @@ impl Source {
             }
             Self::Person(person) => {
                 let with = |message: &Message| {
-                    message.from.is(&person.email)
-                        || message.to.iter().chain(&message.cc).any(|address| address.is(&person.email))
+                    message.from.is(&person.email) || message.recipients().any(|address| address.is(&person.email))
                 };
                 (kept(store, |message| with(message)), MOST_OF_A_SOURCE)
             }
@@ -292,7 +291,7 @@ fn entry(store: &MailStore, number: u32, message: &Message, when: &str, said: &s
     let own = store.account(message.account).is_some_and(|account| account.owns(&message.from.email));
     let from = if own { format!("{} (the person you are helping)", message.from) } else { message.from.to_string() };
     let mut lines = vec![format!("[{number}] From: {}", single_line(&from))];
-    let to: Vec<String> = message.to.iter().chain(&message.cc).map(ToString::to_string).collect();
+    let to: Vec<String> = message.recipients().map(ToString::to_string).collect();
     if !to.is_empty() {
         lines.push(format!("To: {}", single_line(&to.join(", "))));
     }

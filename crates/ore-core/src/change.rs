@@ -15,7 +15,7 @@ pub struct Placement<M = MailboxId> {
 
 impl Placement {
     pub fn of(message: &Message) -> Self {
-        Self { mailboxes: message.mailboxes.clone(), flags: message.flags }
+        Self { mailboxes: message.mailboxes.to_vec(), flags: message.flags }
     }
 }
 

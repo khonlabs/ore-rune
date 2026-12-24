@@ -21,7 +21,7 @@ fn answered(rt: &mut Runtime<Host>, message: MessageId, flags: Flags) -> Message
         let answer = NewMessage {
             account: to.account,
             mailboxes: vec![fixture::WORK_INBOX],
-            from: Address::new("Ploy", "ploy@example.com"),
+            from: Address::new("Ploy", "ploy@example.com").into(),
             subject: format!("Re: {}", to.subject),
             received: ore_ui::format::now(),
             references: to.message_id.clone().into_iter().collect(),

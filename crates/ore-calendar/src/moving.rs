@@ -12,7 +12,7 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::layout::{MINUTES_PER_DAY, days_of};
-use crate::time::{EventTime, add_days, instant, start_of};
+use crate::time::{EventTime, add_days, instant, minutes_after, start_of};
 
 /// A quarter hour, in minutes: how far a drag or a nudge moves an event at a time, and how short
 /// one made or shortened by hand may be.
@@ -26,14 +26,8 @@ pub fn moved(time: &EventTime, days: i32, minutes: i32, zone: &TimeZone) -> Even
         EventTime::AllDay { start, end } => {
             EventTime::AllDay { start: add_days(*start, days), end: add_days(*end, days) }
         }
-        EventTime::Timed { start, end, zone: start_zone, end_zone } => {
-            let to = on_the_clock(*start, days, minutes, zone);
-            EventTime::Timed {
-                start: to,
-                end: to.saturating_add(end.duration_since(*start)).unwrap_or(to),
-                zone: start_zone.clone(),
-                end_zone: end_zone.clone(),
-            }
+        EventTime::Timed { start, end, .. } => {
+            time.retimed_from(on_the_clock(*start, days, minutes, zone), end.duration_since(*start))
         }
     }
 }
@@ -42,24 +36,24 @@ pub fn moved(time: &EventTime, days: i32, minutes: i32, zone: &TimeZone) -> Even
 /// never shorter than a quarter hour, nor past the end of the day it ends on, where the edge that
 /// was dragged stops. Whole days keep their length.
 pub fn lengthened(time: &EventTime, minutes: i32, zone: &TimeZone) -> EventTime {
-    let EventTime::Timed { start, end, zone: start_zone, end_zone } = time else { return time.clone() };
+    let EventTime::Timed { start, end, .. } = time else { return time.clone() };
     let (_, last) = days_of(time, zone);
-    let shortest = start.saturating_add(SignedDuration::from_mins(QUARTER_HOUR.into())).unwrap_or(*start);
+    let shortest = minutes_after(*start, QUARTER_HOUR);
     let latest = start_of(add_days(last, 1), zone).max(shortest);
     let to = on_the_clock(*end, 0, minutes, zone).clamp(shortest, latest);
-    EventTime::Timed { start: *start, end: to, zone: start_zone.clone(), end_zone: end_zone.clone() }
+    time.retimed(*start, to)
 }
 
 /// `time` made `minutes` later (earlier, when negative) from its start, on the clocks of `zone`,
 /// its end staying put: never shorter than a quarter hour, nor before the start of the day it
 /// starts on, where the edge that was dragged stops. Whole days keep their length.
 pub fn started(time: &EventTime, minutes: i32, zone: &TimeZone) -> EventTime {
-    let EventTime::Timed { start, end, zone: start_zone, end_zone } = time else { return time.clone() };
+    let EventTime::Timed { start, end, .. } = time else { return time.clone() };
     let (first, _) = days_of(time, zone);
-    let latest = end.saturating_sub(SignedDuration::from_mins(QUARTER_HOUR.into())).unwrap_or(*end);
+    let latest = minutes_after(*end, -QUARTER_HOUR);
     let earliest = start_of(first, zone).min(latest);
     let from = on_the_clock(*start, 0, minutes, zone).clamp(earliest, latest);
-    EventTime::Timed { start: from, end: *end, zone: start_zone.clone(), end_zone: end_zone.clone() }
+    time.retimed(from, *end)
 }
 
 /// The whole days drawn from `from` to `to`, in either order: both days and every one between.
@@ -80,8 +74,7 @@ pub fn drawn(day: Date, from: i32, to: i32, zone: &TimeZone) -> EventTime {
     };
     let start = at(first);
     // Across the hour the clocks skip, the quarter's both ends read after the gap.
-    let shortest = start.saturating_add(SignedDuration::from_mins(QUARTER_HOUR.into())).unwrap_or(start);
-    EventTime::timed(start, at(past).max(shortest), zone.iana_name())
+    EventTime::timed(start, at(past).max(minutes_after(start, QUARTER_HOUR)), zone.iana_name())
 }
 
 /// `time` dropped among the hours of `day`, from the quarter hour minute `minute` of its clock in
@@ -89,16 +82,9 @@ pub fn drawn(day: Date, from: i32, to: i32, zone: &TimeZone) -> EventTime {
 /// it was when it had a time, an hour ([`DROPPED_INTO_HOURS`]) when it had whole days.
 pub fn into_hours(time: &EventTime, day: Date, minute: i32, zone: &TimeZone) -> EventTime {
     let start = quarter_start(day, minute, zone);
-    let length = match time {
-        EventTime::AllDay { .. } => SignedDuration::from_mins(DROPPED_INTO_HOURS.into()),
-        EventTime::Timed { start, end, .. } => end.duration_since(*start),
-    };
-    let end = start.saturating_add(length).unwrap_or(start);
     match time {
-        EventTime::Timed { zone: start_zone, end_zone, .. } => {
-            EventTime::Timed { start, end, zone: start_zone.clone(), end_zone: end_zone.clone() }
-        }
-        EventTime::AllDay { .. } => EventTime::timed(start, end, zone.iana_name()),
+        EventTime::AllDay { .. } => EventTime::timed(start, minutes_after(start, DROPPED_INTO_HOURS), zone.iana_name()),
+        EventTime::Timed { start: from, end, .. } => time.retimed_from(start, end.duration_since(*from)),
     }
 }
 

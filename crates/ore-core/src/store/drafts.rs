@@ -17,8 +17,8 @@ use std::sync::Arc;
 use jiff::Timestamp;
 
 use crate::{
-    Account, Attachment, Attachments, Body, Category, Draft, DraftId, Flags, InlineImage, MailStore, MailboxId,
-    MailboxRole, MessageId, NewMessage, Organization, OutgoingAttachment, Stamp, StoreError, filename,
+    Account, Attachment, Attachments, Body, Draft, DraftId, Flags, InlineImage, MailStore, MailboxId, MailboxRole,
+    MessageId, NewMessage, Organization, OutgoingAttachment, Stamp, StoreError, filename,
 };
 
 impl MailStore {
@@ -43,27 +43,14 @@ impl MailStore {
         let own = self.draft_message(&draft.id);
         let earlier = own.or(taken_from.filter(|&message| self.is_written_elsewhere(message)));
         let kept = earlier.map_or_else(Kept::default, |earlier| self.kept_of(earlier, account));
-        let filed = draft.filed(account);
         let new = NewMessage {
             account: account.id,
             mailboxes: [vec![drafts.id], kept.labels].concat(),
-            from: filed.from,
-            to: filed.to,
-            cc: filed.cc,
-            bcc: filed.bcc,
-            reply_to: filed.reply_to,
-            subject: draft.subject.clone(),
             preview: draft.preview(),
             received: stamp.date,
             flags: Flags::SEEN.union(Flags::DRAFT).with(Flags::FLAGGED, kept.flagged),
-            message_id: None,
-            in_reply_to: draft.in_reply_to.clone(),
-            references: draft.references.clone(),
-            thread_hint: None,
-            size: None,
             attachments: attachments(&draft.files),
-            list_id: None,
-            category: Category::Primary,
+            ..NewMessage::from(draft.filed(account))
         };
         let (account_id, on_server) = (account.id, drafts.remote.is_some());
 
@@ -86,7 +73,7 @@ impl MailStore {
         self.set_snooze(id, kept.snooze);
         self.set_muted(id, kept.muted);
         if let Some(copy) = copy {
-            self.servers.keep(account_id, id, copy);
+            self.keep_copy(account_id, id, copy);
         }
         if let Some(upload) = upload {
             self.servers.uploads.insert(id, upload);
@@ -131,7 +118,7 @@ impl MailStore {
             if message.attachments.listed().len() == draft.files.len() {
                 continue;
             }
-            message.attachments = attachments(&draft.files);
+            Arc::make_mut(message).attachments = attachments(&draft.files);
             self.journal.messages.insert(id);
             for (index, file) in draft.files.iter().enumerate() {
                 self.journal.files.insert((id, part(index)), Arc::clone(&file.data));

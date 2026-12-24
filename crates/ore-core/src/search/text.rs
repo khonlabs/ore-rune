@@ -61,6 +61,15 @@ impl Needle {
         self.reach
     }
 
+    /// Whether every text that holds this holds `other` too: this goes on from it, or is all of it.
+    pub(super) fn implies(&self, other: &Self) -> bool {
+        match other.reach {
+            Reach::Inside => self.text.contains(&other.text),
+            Reach::Prefix => self.reach != Reach::Inside && self.text.starts_with(&other.text),
+            Reach::Whole => self == other,
+        }
+    }
+
     /// `None` for text that folds to nothing, which would match everywhere. Thai always reaches
     /// inside words: it has no spaces to find their edges by.
     pub(crate) fn new(word: &str, reach: Reach) -> Option<Self> {
@@ -212,10 +221,10 @@ fn fold_each(text: &str, mut after_space: bool, mut push: impl FnMut(char, Range
 
 /// Letters, digits, and all of Thai: its tone marks are neither, yet stand inside a word.
 pub(super) fn is_word_char(c: char) -> bool {
-    c.is_alphanumeric() || is_thai(c)
+    is_thai(c) || c.is_alphanumeric()
 }
 
-pub(super) fn is_thai(c: char) -> bool {
+pub(crate) fn is_thai(c: char) -> bool {
     ('\u{0E00}'..='\u{0E7F}').contains(&c)
 }
 

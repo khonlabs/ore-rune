@@ -27,3 +27,7 @@ tree ทั้งต้นเป็น slot ที่ไม่ย้าย (EG2,
   `enqueue_presented_children` (`rune-motion/src/scene/resting/present.rs`) ข้ามทั้งกิ่งของ pane ใหม่โดยถือว่าไม่มีอะไรค้างอยู่ใต้มัน.
   debug build หยุดที่ `debug_assert!` ตรงนั้น ส่วน release ทิ้งตำแหน่งที่สั่งไว้ไปเงียบ ๆ
 - `the_open_message_chosen_again_brings_its_page_back_into_sight` (`apps/desktop/src/app/choosing/tests.rs`) ล้มที่ rev ที่มี bug นี้: bump ข้าม EG2 ได้เมื่อมันผ่าน
+
+rev ใหม่กว่ายังไม่เร็วกว่าสำหรับ Ore ด้วย: `fe9b5cfd5` (171 commit หลังตัวที่ pin ไว้ ส่วนใหญ่ชื่อ `perf`) วัดด้วย [`scale`](speed.md) ติดกันบนเครื่องเดียวกันช้าลง 8 ถึง 20 %
+ในเกือบทุกอย่างที่วาดหน้าใหม่ (เมลถัดไป 15.6 → 17.2 ms, เปลี่ยนสัปดาห์ 15.4 → 21.3, เปิดบทสนทนา 60 ฉบับ 31.7 → 46.9) และไม่มีอะไรเร็วขึ้น.
+วัดแบบเดียวกันก่อน bump ทุกครั้ง

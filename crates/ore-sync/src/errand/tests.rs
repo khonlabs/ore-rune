@@ -13,7 +13,7 @@ use ore_store::Database;
 
 use super::*;
 use crate::graph::testing::{Copy, Failure, Graph, Pace, UPLOADS, account, message};
-use crate::{Syncing, run};
+use crate::{Kept, Syncing, run};
 
 const ACCOUNT: AccountId = AccountId(1);
 /// The Message-ID of the message in the Inbox, which what is sent answers.
@@ -81,7 +81,7 @@ impl Ore {
     fn reopen(&mut self) {
         let mut disk = Database::in_memory().unwrap();
         self.saved.iter().for_each(|changes| disk.save(changes).unwrap());
-        self.store = MailStore::restore(disk.load().unwrap()).unwrap();
+        self.store = disk.load().unwrap();
     }
 
     /// Answers the message in the Inbox, with `files`, not held to be taken back.

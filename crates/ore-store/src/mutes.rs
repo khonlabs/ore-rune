@@ -1,23 +1,16 @@
 //! Muted conversations on disk: one `mute` row for each message muted with its conversation. It
 //! goes with its message.
 
-use ore_core::{Changes, MessageId};
-use rusqlite::{Connection, Transaction};
+use ore_core::MessageId;
+use rusqlite::Connection;
 
-use crate::codec::{id, key};
-use crate::rows::{put, remove};
+use crate::codec::id;
+use crate::rows::Record;
 use crate::{Error, rows};
 
-pub(crate) fn save(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error> {
-    for message in changes.messages() {
-        let id = key(message.id.0)?;
-        if changes.muted(message.id) {
-            put(tx, "mute", &[("message", &id)], &[])?;
-        } else {
-            remove(tx, "mute", &[("message", &id)])?;
-        }
-    }
-    Ok(())
+/// Whether the message is muted with its conversation.
+pub(crate) fn save(record: &Record<'_>, muted: bool) -> Result<(), Error> {
+    if muted { record.put("mute", &[]) } else { record.remove("mute") }
 }
 
 /// The messages muted with their conversations.

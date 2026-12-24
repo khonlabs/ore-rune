@@ -13,6 +13,7 @@ pub mod panes;
 pub mod prose;
 pub mod settings;
 pub mod space;
+pub mod suggestions;
 pub mod surface;
 mod theme;
 pub mod widgets;

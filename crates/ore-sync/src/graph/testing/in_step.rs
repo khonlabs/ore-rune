@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use ore_core::request::HOLD;
-use ore_core::sync::Event;
+use ore_core::sync::mail::Event;
 use ore_core::{
     Account, AccountId, Action, Directory, Draft, DraftId, MailIntent, MailStore, MailboxRole, Message, MessageId,
     Prefill, Provider, RemoteMailboxId, RemoteRef, Scope, Stamp, Timestamp,
@@ -12,7 +12,7 @@ use ore_core::{
 
 use super::{Graph, account, at};
 use crate::graph::GraphSession;
-use crate::{Job, Session, Syncing, Turn, run};
+use crate::{Job, Kept, News, Session, Syncing, run};
 
 pub(crate) const ACCOUNT: AccountId = AccountId(1);
 /// When the account is first read.
@@ -40,26 +40,26 @@ impl InStep {
     }
 
     /// Runs `job` and every job after it: what came of them all.
-    pub(crate) fn work(&mut self, mut job: Option<Job>) -> Turn {
-        let mut all = Turn::default();
+    pub(crate) fn work(&mut self, mut job: Option<Job>) -> News {
+        let mut all = News::default();
         while let Some(next) = job {
             let done = run(&mut self.session as &mut dyn Session, next);
             let turn = self.syncing.finished(&mut self.store, done, self.now);
-            all.refused.extend(turn.refused);
-            all.unsaved.extend(turn.unsaved);
+            all.refused.extend(turn.news.refused);
+            all.unsaved.extend(turn.news.unsaved);
             job = turn.job;
         }
         all
     }
 
     /// Does what is due now, and all that follows.
-    pub(crate) fn wake(&mut self) -> Turn {
+    pub(crate) fn wake(&mut self) -> News {
         let job = self.syncing.wake(&mut self.store, self.now);
         self.work(job)
     }
 
     /// The person asks for mail.
-    pub(crate) fn refresh(&mut self) -> Turn {
+    pub(crate) fn refresh(&mut self) -> News {
         let job = self.syncing.handle(&mut self.store, Event::Refresh, self.now);
         self.work(job)
     }
@@ -83,7 +83,7 @@ impl InStep {
     /// Whether the message Outlook calls `name` is filed in the folder it calls `folder`.
     pub(crate) fn is_in(&self, name: &str, folder: &str) -> bool {
         let folder = self.store.mailbox_named(ACCOUNT, &RemoteMailboxId::new(folder)).unwrap();
-        self.message(name).mailboxes == [folder.id]
+        *self.message(name).mailboxes == [folder.id]
     }
 
     /// The person writes `text` in the draft of theirs, "D-1", which is saved now: the message it is.
@@ -96,7 +96,7 @@ impl InStep {
     }
 
     /// Hands over what waits, once its hold ends, before anything is read.
-    pub(crate) fn hands_over(&mut self) -> Turn {
+    pub(crate) fn hands_over(&mut self) -> News {
         self.now += HOLD;
         self.wake()
     }

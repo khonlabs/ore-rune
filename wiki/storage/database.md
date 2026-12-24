@@ -18,10 +18,12 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
   `full` และ `fullfsync`: หายไปแล้วเมลจะถูกส่งซ้ำ): `save(&Changes)` ใน
   transaction เดียว (record update ที่เดิม ไม่ลบแล้วสร้างใหม่ — body และการ file ไม่หาย; เมลที่ถูกลบออกก่อน เมลที่ใหม่เข้าทีหลัง:
   draft ที่ถูก file ใหม่ใน save เดียวกันจึงไม่ชนกับแถวเดิมของมัน; account ที่ถูกลบออกหลังสุด: draft ที่ย้ายออกจากมันแล้วไม่ไปกับมัน),
-  `load()` → `Saved` → `MailStore::restore`, `body(id)` อ่านทีละ body. ไฟล์ของ draft ที่ bytes หายไปถูกละไว้ตอน `load` (Ore
+  `load()` ให้ `MailStore` เลย: `MailStore::restore` รับทีละฉบับขณะที่อ่านจากไฟล์ (ตารางที่เป็นของเมล เช่น `filed`, `address`, อ่านคู่ไปตามลำดับ id เดียวกัน; แถวที่ไม่มีเมลเป็นเจ้าของ = ไฟล์เสีย)
+  เมลหลายปีจึงไม่เคยอยู่ใน memory สองชุด แล้วค่อยเรียงทุก list ครั้งเดียวตอนท้าย. `body(id)` อ่านทีละ body. ไฟล์ของ draft ที่ bytes หายไปถูกละไว้ตอน `load` (Ore
   เปิดได้ draft เปิดได้) แล้ว `restore` list ไฟล์ที่เหลือใหม่ตามที่มันอยู่ตอนนี้ (`list_files_left`) เพราะไฟล์ของ draft หากันด้วยลำดับ
   - save ต้องไม่ช้าลงตามขนาดของเมลที่มี (sync ครั้งแรกคือ save ยาวครั้งเดียว; วัดด้วย test `speed` ของ `ore-store`) ซึ่งขึ้นกับสามอย่าง:
-    - record หนึ่งมาทั้งก้อนไม่ว่าอะไรของมันเปลี่ยน แต่ `rows::put` / `put_list` เขียนเฉพาะแถวที่ไม่เหมือนในไฟล์: เมลที่แค่อ่านแล้วแตะแถวเดียว
+    - record หนึ่งมาทั้งก้อนไม่ว่าอะไรของมันเปลี่ยน แต่ `rows::put` / `put_list` เขียนเฉพาะแถวที่ไม่เหมือนในไฟล์: เมลที่แค่อ่านแล้วแตะแถวเดียว.
+      เมลที่ใหม่ต่อไฟล์ยังไม่มีอะไรห้อยกับมัน จึงมีแต่ใส่ลงไป ไม่หาและไม่ลบ (`rows::Record`)
     - search ถูก index ท้าย save ครั้งเดียว (`search::read_anew`): ก่อน statement ที่ย้อนตัวเองได้แต่ละอัน SQLite ให้ FTS5 เขียนสิ่งที่สะสมไว้ลงไฟล์ ถ้าสลับกัน
       จะได้ segment ละเมลแล้วต้อง merge ทีหลัง
     - statement ถูก parse ครั้งเดียว: cache ของ rusqlite ต้องใหญ่กว่าจำนวน statement ที่มี (`STATEMENTS`; default 16 น้อยกว่าที่เมลฉบับเดียวใช้) และเปิด
@@ -37,7 +39,7 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
   - **ใครอ่านได้ (`private.rs`)** — ไฟล์เมลเป็น `0600` ใน folder `0700` ที่ Ore สร้าง: home บน Linux หลายที่เปิดให้ทุกคนในเครื่องอ่าน และ SQLite สร้าง
     ไฟล์ตาม umask. สร้างไฟล์ว่างก่อน SQLite เปิด เพราะ `-wal`/`-shm` ได้สิทธิ์ตามไฟล์หลัก; ไฟล์จาก Ore ก่อนหน้านี้ถูกปรับเมื่อเปิด.
     ห้ามเปิดแล้วปิดไฟล์นี้เองใน process ที่ SQLite เปิดมันอยู่: POSIX ปล่อย lock ทั้งหมดของ process เมื่อ fd ใดของไฟล์ถูกปิด
-- **disk thread (`app/disk.rs`)** — `rune::task::serve` ทำ job ทีละอันตามลำดับที่ส่ง (Open → Tidy → Save → Body
+- **disk thread** (`app/disk.rs` คือฝั่งหน้าต่าง, `disk/keeper.rs` ฝั่ง thread) — `rune::task::serve` ทำ job ทีละอันตามลำดับที่ส่ง (Open → Tidy → Save → Body
   → WriteFile → Close): body และไฟล์ที่ขอหลัง save จึงเจอเสมอ; logo (`RecallLogo` / `KeepLogo` / `ClearLogos`) ใช้ queue
   เดียวกัน
   - `App::poll` ทุก frame: รับผลจาก disk → ส่ง `take_changes()` ของ `MailStore` และ `CalendarStore` ไป save ใน job
@@ -54,7 +56,7 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
     แล้ว save สิ่งที่ server ตอบและรอไฟล์ปิดไม่เกิน 5 s — ครั้งเดียวที่ UI thread รอ disk. ก่อนหน้านั้น
     `on_quit_request` → `App::may_quit` ถามและรอสิ่งที่ยังไม่เสร็จ (ดู [ออกจาก Ore](../app/quitting.md))
 - **เปิดเมล** — หน้าต่างเปิดด้วย `Mail::Opening` (store ว่าง, หน้าต่างว่างไว้แทนที่จะบอกว่าไม่มีเมล); disk thread เปิดไฟล์
-  `AppDirs::new("com.khonlabs.ore").data()/Mail.sqlite`, โหลดและ restore แล้วส่ง store มา → `Mail::Open`;
+  `AppDirs::new("com.khonlabs.ore").data()/Mail.sqlite`, โหลดแล้วส่ง store มา → `Mail::Open`;
   เปิดไม่ได้ → `Mail::Unopened { path, why }` แสดงเหตุผลแทนเมล โดยไม่แตะไฟล์ (เก็บเมลไม่ได้เลย เช่นไม่มี data folder
   หรือ thread หยุด → `Mail::Failed(why)` ซึ่งไม่มีอะไรให้ทำต่อ)
 - **เปิดไม่ได้แล้วทำอะไรได้** — `app/mail.rs`: `step(&mut Mail, MailEvent) -> MailEffect`; ผู้ใช้เลือกได้เฉพาะตอน

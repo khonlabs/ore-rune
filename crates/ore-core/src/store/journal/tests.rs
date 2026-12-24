@@ -20,7 +20,7 @@ fn arrive(store: &mut crate::MailStore) -> MessageId {
         .ingest(NewMessage {
             account: AccountId(1),
             mailboxes: vec![MailboxId(1)],
-            from: Address::new("Ploy", "ploy@example.com"),
+            from: Address::new("Ploy", "ploy@example.com").into(),
             received: Timestamp::UNIX_EPOCH,
             ..NewMessage::default()
         })

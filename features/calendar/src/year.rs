@@ -9,8 +9,7 @@ use std::rc::Rc;
 
 use jiff::civil::Date;
 use ore_calendar::grid::{is_weekend, six_weeks};
-use ore_ui::{Scheme, space};
-use rune::time::Instant;
+use ore_ui::{Scheme, format, space};
 use rune::{El, PointerButton, PointerEvent, PointerPress, ScrollSpec, TextStyle, Tx, col, el, row, text};
 use rune_kit::over;
 
@@ -51,22 +50,21 @@ const SMALLEST_WEEK: f32 = SMALLEST_NUMBER * NUMBER_ROOM[1];
 /// How far apart, across or down, two presses may land and still be a double press, in points.
 const DOUBLE_PRESS_SLOP: f32 = 4.0;
 
-/// The last press on a day: where in the window, and when. The day's list opening beside the year
-/// moves its months, so the second press of a double rarely lands on the day again: it is told by
-/// the press before it, not by what is under it.
+/// The last press on a day: where in the window, and when by the window's own clock ([`Tx::clock`]).
+/// The day's list opening beside the year moves its months, so the second press of a double rarely
+/// lands on the day again: it is told by the press before it, not by what is under it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DayPress {
     day: Date,
     at: PointerPress,
-    when: Instant,
+    when: f64,
 }
 
 impl DayPress {
-    /// Whether a press at `next`, now, makes a double press with this one, `interval` seconds
-    /// apart at most.
-    fn doubled_by(&self, next: PointerPress, interval: f64) -> bool {
+    /// Whether the press `tx` runs for, at `next`, makes a double press with this one.
+    fn doubled_by(&self, next: PointerPress, tx: &Tx) -> bool {
         let near = |a: f32, b: f32| (a - b).abs() <= DOUBLE_PRESS_SLOP;
-        self.when.elapsed().as_secs_f64() <= interval && near(self.at.x, next.x) && near(self.at.y, next.y)
+        tx.clock() - self.when <= tx.double_click_interval() && near(self.at.x, next.x) && near(self.at.y, next.y)
     }
 }
 
@@ -285,8 +283,7 @@ fn day_view<H: CalendarHost>(day: Date, stands: Stands, events: u32, layout: Yea
     };
     let cell = match events {
         0 => cell,
-        1 => cell.a11y_value("1 event"),
-        events => cell.a11y_value(format!("{events} events")),
+        events => cell.a11y_value(format::counted(events as usize, "event", "events")),
     };
     cell.key(format!("year-{day}"))
         .hover_group()
@@ -296,8 +293,7 @@ fn day_view<H: CalendarHost>(day: Date, stands: Stands, events: u32, layout: Yea
         .on_press(move |host: &mut H, tx: &mut Tx| {
             let half = host.calendar_half_mut();
             half.browsing_mut().list_day(day);
-            half.day_press =
-                tx.press_point().map(|point| DayPress { day, at: point.window(), when: rune::time::now() });
+            half.day_press = tx.press_point().map(|point| DayPress { day, at: point.window(), when: tx.clock() });
         })
 }
 
@@ -305,8 +301,7 @@ fn day_view<H: CalendarHost>(day: Date, stands: Stands, events: u32, layout: Yea
 /// press; what is under it is not pressed.
 fn open_doubled<H: CalendarHost>(host: &mut H, button: PointerButton, at: PointerEvent, tx: &mut Tx) {
     let first = host.calendar_half_mut().day_press.take();
-    let doubled = |first: &DayPress| first.doubled_by(at.window(), tx.double_click_interval());
-    match first.filter(|first| button == PointerButton::Primary && doubled(first)) {
+    match first.filter(|first| button == PointerButton::Primary && first.doubled_by(at.window(), tx)) {
         Some(DayPress { day, .. }) => {
             tx.cancel_pointer();
             show_on(host, Kind::Day, day);

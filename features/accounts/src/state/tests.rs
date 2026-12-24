@@ -23,7 +23,7 @@ fn form(sheet: &Sheet) -> &Form {
 
 /// The person types `text` into `field`, in place of what it held.
 fn typed(sheet: &mut Sheet, field: Field, text: &str) {
-    sheet.field_mut(field).replace_text(text);
+    sheet.field_mut(field).unwrap().replace_text(text);
     step(sheet, Event::Edited);
 }
 
@@ -311,8 +311,7 @@ fn the_password_is_never_shown_in_a_debug_print() {
 fn an_edit_that_arrives_once_the_sheet_closed_lands_nowhere() {
     let mut sheet = icloud_filled();
     step(&mut sheet, Event::Cancel);
-    sheet.field_mut(Field::Email).replace_text("late@icloud.com");
-    assert_eq!(sheet.field_mut(Field::Email).text, "", "nothing kept it");
+    assert!(sheet.field_mut(Field::Email).is_none(), "nothing keeps it");
     assert!(!sheet.is_open());
 }
 

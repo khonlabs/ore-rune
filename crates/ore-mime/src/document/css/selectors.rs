@@ -11,8 +11,36 @@
 mod parse;
 
 use std::collections::{HashSet, VecDeque};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use super::sheet::{Budget, Element};
+
+/// What elements are called, their names, ids and classes, at a glance: a set that is sure only of
+/// what it lacks. A sheet has many rules for links and cells of one place alone (`.card a`), and what
+/// is around an element rules most of them out by this, with no look up the page for each.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Called(u128);
+
+impl Called {
+    /// An element `name`, where it is said, of `id` and `classes`.
+    pub fn of<'n>(name: Option<&'n str>, id: Option<&'n str>, classes: impl IntoIterator<Item = &'n str>) -> Self {
+        let words = name.map(|name| ('<', name)).into_iter().chain(id.map(|id| ('#', id)));
+        words.chain(classes.into_iter().map(|class| ('.', class))).fold(Self::default(), |called, word| {
+            let mut hasher = DefaultHasher::new();
+            word.hash(&mut hasher);
+            Self(called.0 | 1 << (hasher.finish() % u64::from(u128::BITS)))
+        })
+    }
+
+    pub fn and(self, others: Self) -> Self {
+        Self(self.0 | others.0)
+    }
+
+    /// Whether it lacks any of `others`.
+    pub fn lacks(self, others: Self) -> bool {
+        others.0 & !self.0 != 0
+    }
+}
 
 /// How a compound relates to the compound written before it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +64,8 @@ pub(crate) struct Selector {
     pub(crate) specificity: (u16, u16, u16),
     /// What it styles of the element it matches, where that isn't the element itself.
     pub(crate) generated: Option<Generated>,
+    /// What it asks the elements around the one it matches to be called.
+    pub(crate) around: Called,
 }
 
 /// A box a sheet makes in an element, before what it holds or after it.
@@ -120,9 +150,6 @@ impl Selector {
         budget: &mut Budget,
     ) -> Option<bool> {
         let last = self.compounds.len() - 1;
-        if !budget.spend() {
-            return None;
-        }
         if !self.compounds[last].0.matches(element) {
             return Some(false);
         }
@@ -264,6 +291,11 @@ impl<'a> Target<'a> {
 }
 
 impl Compound {
+    /// What it asks an element to be called.
+    fn called(&self) -> Called {
+        Called::of(self.name.as_deref(), self.id.as_deref(), self.classes.iter().map(String::as_str))
+    }
+
     pub fn matches(&self, element: &Element<'_>) -> bool {
         self.name.as_ref().is_none_or(|name| name == element.name)
             && self.id.as_ref().is_none_or(|id| element.id == Some(id))

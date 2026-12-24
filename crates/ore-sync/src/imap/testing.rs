@@ -23,6 +23,7 @@ use ore_keychain::{Keychain, MemoryKeychain};
 
 use super::dial::sign_in;
 use super::{Dial, ImapSession, Way};
+use crate::session::known;
 use crate::{Credentials, Session};
 use connection::Connection;
 
@@ -311,6 +312,12 @@ impl TestServer {
     /// Deletes message `uid` of `mailbox` for good, as another device does.
     pub(crate) fn expunge(&self, mailbox: &str, uid: u32) {
         self.lock().expunge(mailbox, uid);
+    }
+
+    /// Deletes message `uid` of `mailbox` for good without counting the change (HIGHESTMODSEQ), as a
+    /// server that numbers changes of flags alone does.
+    pub(crate) fn expunge_uncounted(&self, mailbox: &str, uid: u32) {
+        self.lock().mailbox_mut(mailbox).expect("a mailbox the server has").messages.remove(&uid);
     }
 
     /// Has `mailbox` refuse to be chosen from now on, listed still, as one the server fails to
@@ -709,6 +716,6 @@ impl Held {
             self.state.progress.cursor = Some(cursor.clone());
         }
         self.state.progress.reached_end |= changes.reached_end;
-        self.state.known = self.messages.keys().cloned().collect();
+        self.state.known = known(self.messages.keys().cloned());
     }
 }

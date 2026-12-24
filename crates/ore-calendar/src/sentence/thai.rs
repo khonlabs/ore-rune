@@ -7,7 +7,8 @@
 use jiff::civil::Weekday;
 
 use super::clock::{Clock, Half, Hint, Part};
-use super::day::{Day, Every, in_week};
+use super::day::{Day, Every};
+use super::listed;
 use super::said::{Piece, Time};
 use super::scan::At;
 use crate::rule::Frequency;
@@ -323,25 +324,11 @@ fn every(at: At) -> Option<(At, Piece)> {
 
 /// Weekdays listed: "วันจันทร์", "วันจันทร์และวันพุธ", "จันทร์ พุธ ศุกร์", "วันจันทร์-ศุกร์".
 fn weekdays(at: At) -> Option<(At, [bool; 7])> {
-    let named = |at: At<'_>| weekday_name(at).map(|(past, weekday)| (past.i, weekday));
     // "ทุกอาทิตย์" is every week.
     if at.word("อาทิตย์").is_some() {
         return None;
     }
-    let mut on = [false; 7];
-    let (mut past, mut last) = weekday_name(at)?;
-    on[in_week(last)] = true;
-    loop {
-        let run = past.spaced().one_of(&TO).map(|(at, ())| at.spaced());
-        let next = run.unwrap_or_else(|| past.spaced().maybe(&[",", "/", "และ", "กับ"]).spaced());
-        let Some((end, weekday)) = named(next) else { return Some((past, on)) };
-        while run.is_some() && last != weekday {
-            last = last.next();
-            on[in_week(last)] = true;
-        }
-        (past, last) = (past.on_to(end), weekday);
-        on[in_week(last)] = true;
-    }
+    listed(at, weekday_name, &TO, |at| at.maybe(&[",", "/", "และ", "กับ"]))
 }
 
 /// A day at `at`: one from today, a weekday or a date.

@@ -39,30 +39,21 @@ pub(crate) fn follow<H: CalendarHost>(host: &mut H) {
 pub(crate) fn overlay<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
     let Some(open) = &host.calendar_half().event_menu else { return };
     let Some(can) = Actions::of(host.calendars(), &open.id) else { return };
-    let id = open.id.clone();
-    let open_details = item("Open", "open", &id, |host: &mut H, id| {
-        host.calendar_half_mut().browsing_mut().open(id.clone());
-    });
-    let mut menu = rune_kit::context_menu(KEY, el(), Some(open.at)).label("Event").item(open_details);
+    let id = &open.id;
+    let details =
+        item("Open", "open", id, |host: &mut H, id, _| host.calendar_half_mut().browsing_mut().open(id.clone()));
+    let mut menu = rune_kit::context_menu(KEY, el(), Some(open.at)).label("Event").item(details);
     if can.may_edit {
-        menu = menu.item(item("Edit", "edit", &id, |host: &mut H, id| {
-            actions::edit(host, id);
-        }));
+        menu = menu.item(item("Edit", "edit", id, |host: &mut H, id, _| actions::edit(host, id)));
     }
     if can.may_duplicate {
-        menu = menu.item(item("Duplicate", "duplicate", &id, |host: &mut H, id| {
-            actions::duplicate(host, id);
-        }));
+        menu = menu.item(item("Duplicate", "duplicate", id, |host: &mut H, id, _| actions::duplicate(host, id)));
     }
     if can.call.is_some() {
-        menu = menu.item(item_tx("Join Video Call", "join", &id, |host: &mut H, id, tx| {
-            actions::join(host, id, tx);
-        }));
+        menu = menu.item(item("Join Video Call", "join", id, |host: &mut H, id, tx| actions::join(host, id, tx)));
     }
     if can.email.is_some() {
-        menu = menu.item(item("Email Guests…", "email", &id, |host: &mut H, id| {
-            actions::email_guests(host, id);
-        }));
+        menu = menu.item(item("Email Guests…", "email", id, |host: &mut H, id, _| actions::email_guests(host, id)));
     }
     if let Some(answer) = can.answer {
         menu = menu.separator();
@@ -71,16 +62,12 @@ pub(crate) fn overlay<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Ve
             ("Maybe", "maybe", Response::Tentative),
             ("Decline", "decline", Response::Declined),
         ] {
-            let answers = item(title, name, &id, move |host: &mut H, id| {
-                actions::respond(host, id, response);
-            });
+            let answers = item(title, name, id, move |host: &mut H, id, _| actions::respond(host, id, response));
             menu = menu.item(answers.checked(answer == response));
         }
     }
     if can.may_delete {
-        let delete = item("Delete Event", "delete", &id, |host: &mut H, id| {
-            actions::delete(host, id);
-        });
+        let delete = item("Delete Event", "delete", id, |host: &mut H, id, _| actions::delete(host, id));
         menu = menu.separator().item(delete.danger(true));
     }
     menu.on_close(close::<H>).build_overlay(&scheme.kit, layer);
@@ -88,20 +75,11 @@ pub(crate) fn overlay<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Ve
 
 /// An item reading `title`, keyed `name` under the menu, that closes it and does `does` with event
 /// `id`.
-fn item<H: CalendarHost>(title: &str, name: &str, id: &EventId, does: impl Fn(&mut H, &EventId) + 'static) -> MenuItem {
-    let id = id.clone();
-    MenuItem::new(title).key(format!("{KEY}-{name}")).on_select(move |host: &mut H| {
-        close(host);
-        does(host, &id);
-    })
-}
-
-/// [`item`], for what needs the window's transaction.
-fn item_tx<H: CalendarHost>(
+fn item<H: CalendarHost, R>(
     title: &str,
     name: &str,
     id: &EventId,
-    does: impl Fn(&mut H, &EventId, &mut Tx) + 'static,
+    does: impl Fn(&mut H, &EventId, &mut Tx) -> R + 'static,
 ) -> MenuItem {
     let id = id.clone();
     MenuItem::new(title).key(format!("{KEY}-{name}")).on_select_tx(move |host: &mut H, tx: &mut Tx| {

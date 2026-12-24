@@ -6,6 +6,7 @@ use ore_net::FetchError;
 use super::*;
 use crate::graph::cursor::FIRST_READ;
 use crate::graph::testing::{Failure, Graph, account, at, message};
+use crate::session::learn;
 
 const INBOX: &str = "f-inbox";
 
@@ -32,20 +33,32 @@ impl Held {
     fn take(&mut self, changes: &ChangeSet) {
         for header in &changes.upserts {
             let (reference, is_here) = (&header.reference, header.mailboxes.contains(&self.folder));
-            set(&mut self.state.known, reference, is_here);
-            set(&mut self.state.drafts, reference, is_here && header.flags.contains(Flags::DRAFT));
+            self.hold(reference, is_here);
+            if is_here && header.flags.contains(Flags::DRAFT) {
+                self.state.drafts.insert(reference.clone());
+            } else {
+                self.state.drafts.remove(reference);
+            }
             self.state.stand_ins.remove(reference);
         }
         for gone in &changes.vanished {
             self.state.known.remove(gone);
         }
         for (moved, to) in &changes.placements {
-            set(&mut self.state.known, moved, to.contains(&self.folder));
+            self.hold(moved, to.contains(&self.folder));
         }
         if let Some(cursor) = &changes.cursor {
             self.state.progress.cursor = Some(cursor.clone());
         }
         self.state.progress.reached_end |= changes.reached_end;
+    }
+
+    fn hold(&mut self, reference: &RemoteRef, is_here: bool) {
+        if is_here {
+            learn(&mut self.state.known, [reference.clone()]);
+        } else {
+            self.state.known.remove(reference);
+        }
     }
 
     /// Reads one change set.
@@ -78,14 +91,6 @@ impl Held {
 
     fn holds(&self, id: &str) -> bool {
         self.state.known.contains(&RemoteRef::new(id))
-    }
-}
-
-fn set(of: &mut HashSet<RemoteRef>, reference: &RemoteRef, is_in: bool) {
-    if is_in {
-        of.insert(reference.clone());
-    } else {
-        of.remove(reference);
     }
 }
 
@@ -334,7 +339,7 @@ fn what_came_since_the_folder_was_read_is_said_to_have_come_whoever_brought_it_h
 
     let new = arrive(&graph, 2, 2);
     // A search found one of them first.
-    held.state.known.insert(RemoteRef::new(new[0].as_str()));
+    learn(&mut held.state.known, [RemoteRef::new(new[0].as_str())]);
     let read = held.sync(&graph);
 
     let mut came = came(&read);
@@ -350,7 +355,7 @@ fn a_message_ore_filed_itself_as_it_was_sent_is_read_whole() {
     held.sync(&graph);
 
     let sent = graph.put(&message("Me <me@outlook.com>", "Plans", "sent@x"), "f-sentitems", at(60));
-    held.state.known.insert(RemoteRef::new(sent.as_str()));
+    learn(&mut held.state.known, [RemoteRef::new(sent.as_str())]);
     held.state.stand_ins.insert(RemoteRef::new(sent.as_str()));
 
     assert_eq!(upserted(&held.sync(&graph)), vec![sent]);

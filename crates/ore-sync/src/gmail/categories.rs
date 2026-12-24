@@ -3,9 +3,9 @@
 //! from its labels ([`of`]) as it comes, and again once one that [`sorts`] mail changes. Mail read
 //! before Ore read these has its category asked for once, all of it together ([`sorted`]).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
-use ore_core::{Category, RemoteRef, ServerError};
+use ore_core::{Category, Known, RemoteRef, ServerError};
 
 use super::api::Api;
 use super::messages;
@@ -35,7 +35,7 @@ pub(super) fn sorts(label: &str) -> bool {
 
 /// The category Gmail has each of `known` in now. Asked for a category at a time, as Gmail lists
 /// every message in one for a fraction of what reading each message's labels takes of the quota.
-pub(super) fn sorted(api: &Api, known: &HashSet<RemoteRef>) -> Result<Vec<(RemoteRef, Category)>, ServerError> {
+pub(super) fn sorted(api: &Api, known: &Known) -> Result<Vec<(RemoteRef, Category)>, ServerError> {
     if known.is_empty() {
         return Ok(Vec::new());
     }

@@ -96,7 +96,11 @@ fn held<H: ComposerHost>(id: ComposerId, key: String, place: El) -> El {
         .focusable(true)
         .on_mount(move |_: &mut H, tx: &mut Tx| tx.focus(key.as_str(), false))
         .on_key(|_: &mut H, ev: &KeyEvent, _: &mut Tx| !(ev.mods.cmd || ev.mods.ctrl || ev.key == Key::Tab))
-        .on_focus_change(move |host: &mut H, focused, _: &mut Tx| host.dock_mut().ahead_mut(id).focused = focused)
+        .on_focus_change(move |host: &mut H, focused, _: &mut Tx| {
+            if let Some(ahead) = host.dock_mut().ahead_mut(id) {
+                ahead.focused = focused;
+            }
+        })
 }
 
 #[cfg(test)]

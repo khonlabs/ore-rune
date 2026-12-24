@@ -23,7 +23,12 @@ pub struct CalendarEdit {
 impl CalendarEdit {
     /// `calendar`'s settings as they are.
     pub fn of(calendar: &Calendar) -> Self {
-        Self { calendar: calendar.id, name: calendar.title().to_owned(), color: None, alerts: alerts_of(calendar) }
+        Self {
+            calendar: calendar.id,
+            name: calendar.title().to_owned(),
+            color: None,
+            alerts: Reminder::alerts(&calendar.default_reminders).collect(),
+        }
     }
 
     pub fn calendar(&self) -> CalendarId {
@@ -109,19 +114,13 @@ impl CalendarEdit {
                 alerts.push(minutes);
             }
         }
-        if Self::sets_alerts(calendar) && alerts != alerts_of(calendar) {
+        if Self::sets_alerts(calendar) && !alerts.iter().copied().eq(Reminder::alerts(&calendar.default_reminders)) {
             let emails = calendar.default_reminders.iter().filter(|reminder| reminder.method == ReminderMethod::Email);
             let reminders = alerts.into_iter().map(Reminder::popup).chain(emails.copied()).collect();
             changes.push(CalendarListChange::DefaultReminders(reminders));
         }
         changes
     }
-}
-
-/// How long before an event each of `calendar`'s notifications comes, in minutes.
-fn alerts_of(calendar: &Calendar) -> Vec<u32> {
-    let popups = calendar.default_reminders.iter().filter(|reminder| reminder.method == ReminderMethod::Popup);
-    popups.map(|reminder| reminder.minutes).collect()
 }
 
 /// The person's own name for `calendar` that `typed` makes: none when blank, or its own name.

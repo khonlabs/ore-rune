@@ -2,7 +2,8 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
-use ore_core::sync::{Event, Last, Order, State, step};
+use ore_core::sync::mail::{Event, State};
+use ore_core::sync::{Last, Order, step};
 use ore_core::{RemoteMailboxId, ServerError, SyncScope, Timestamp};
 use ore_net::stream::HangUp;
 use ore_sync::{Pace, Unwatched, Watch, WatchHandle};
@@ -35,6 +36,7 @@ fn paused() -> State {
         error: ServerError::Unavailable("No connection.".to_owned()),
         failures: 1,
         order: Order::HandOverFirst,
+        failing: Vec::new(),
     }
 }
 

@@ -51,8 +51,8 @@ fn a_row_lies_under_the_period_of_the_newest_copy_of_it_listed() {
             account: fixture::WORK,
             mailboxes: vec![fixture::WORK_INBOX],
             subject: message_id.to_owned(),
-            message_id: Some(message_id.to_owned()),
-            list_id: list.map(str::to_owned),
+            message_id: Some(message_id.into()),
+            list_id: list.map(Into::into),
             received,
             ..NewMessage::default()
         };

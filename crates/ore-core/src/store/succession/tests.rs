@@ -98,7 +98,7 @@ fn what_was_done_to_a_message_just_sent_is_taken_back_of_its_servers_copy() {
     assert_eq!((store.goes_on_as(stand_in), store.goes_on_as(copy)), (copy, copy));
 
     store.undo(&undo, at(8));
-    assert_eq!(store.message(copy).unwrap().mailboxes, [mailbox(&store, HOME, "Sent")]);
+    assert_eq!(*store.message(copy).unwrap().mailboxes, [mailbox(&store, HOME, "Sent")]);
     assert_eq!(store.claim(HOME, at(20)), [], "back where its server has it, there is nothing to ask");
 }
 
@@ -114,6 +114,6 @@ fn a_snooze_is_taken_back_of_the_message_its_server_says_anew_each_time_it_does(
     assert_eq!((store.goes_on_as(first), store.snoozed_until(last)), (last, Some(at(9_000))));
 
     store.undo(&undo, at(1));
-    assert_eq!(store.message(last).unwrap().mailboxes, [mailbox(&store, WORK, "INBOX")]);
+    assert_eq!(*store.message(last).unwrap().mailboxes, [mailbox(&store, WORK, "INBOX")]);
     assert_eq!(store.snoozed_until(last), None);
 }

@@ -12,15 +12,14 @@
 //! its labels, which file it in the account's mailboxes, and the conversation Gmail puts it in
 //! (X-GM-THRID).
 
-use std::collections::{BTreeMap, HashSet};
-
-use ore_core::{ChangeSet, Flags, Header, Reading, RemoteMailboxId, RemoteRef, ServerError, SyncScope, SyncState};
-use ore_imap::{Fetch, Selected, UidSet};
+use ore_core::{ChangeSet, Header, Known, Reading, RemoteMailboxId, RemoteRef, ServerError, SyncScope, SyncState};
+use ore_imap::Fetch;
 
 use super::super::link::{Choose, Dial, Link};
-use super::super::names::{Cursor, Name};
+use super::super::names::{Cursor, Name, by_mailbox};
 use super::super::outline;
-use super::super::reading::{BATCH, Reread, add_missing, compare, first_read, gone, list_with, older_batch};
+use super::super::pass::Pass;
+use super::super::reading::{BATCH, gone, list_with, older_batch};
 use super::cursor::{AccountCursor, FolderRead};
 use super::places::{Folder, Opening, Places};
 
@@ -37,14 +36,6 @@ impl Gmailed {
     fn of(fetch: &Fetch) -> Self {
         Self { labels: fetch.gmail_labels().map(<[Vec<u8>]>::to_vec).unwrap_or_default(), thread: fetch.gmail_thread() }
     }
-}
-
-/// A folder as this pass reads it: chosen afresh, and how far it is read.
-struct Pass {
-    folder: Folder,
-    mailbox: RemoteMailboxId,
-    selected: Selected,
-    cursor: Cursor,
 }
 
 /// Trash or Spam while Gmail won't open it, and how far it was read before, where the pass that
@@ -73,7 +64,7 @@ pub(super) fn sync<D: Dial>(
         None => AccountCursor::default(),
     };
     read.see_labels(places.labels());
-    let mut passes = Vec::new();
+    let mut passes: Vec<(Folder, Pass)> = Vec::new();
     let mut closed = Vec::new();
     for (folder, mailbox) in places.folders() {
         let before = read.get(folder, &mailbox);
@@ -85,32 +76,23 @@ pub(super) fn sync<D: Dial>(
                 continue;
             }
         };
-        let cursor = match before.filter(|cursor| cursor.validity == selected.uid_validity) {
-            Some(cursor) => {
-                let mut cursor = cursor.clone();
-                let found =
-                    link.run(|client| client.uid_search(&format!("UID {}", UidSet::starting_at(cursor.next))))?;
-                cursor.take_new(&found.uids);
-                cursor
-            }
-            None => first_read(link, &selected)?,
-        };
-        passes.push(Pass { folder, mailbox, selected, cursor });
+        let read = before.filter(|cursor| cursor.validity == selected.uid_validity).cloned();
+        passes.push((folder, Pass::begin(link, mailbox, selected, read, &state.known)?));
     }
     if !changes.reset {
         changes.vanished = stale(&passes, &closed, &state.known);
     }
-    if let Some(pass) = passes.iter_mut().find(|pass| !pass.cursor.unlisted.is_empty()) {
+    if let Some((folder, pass)) = passes.iter_mut().find(|(_, pass)| !pass.cursor.unlisted.is_empty()) {
         let batch = pass.cursor.take_batch(BATCH);
         link.select(&pass.mailbox, Choose::AsItWas)?;
-        changes.upserts = list(link, places, pass.folder, &pass.mailbox, pass.selected.uid_validity, &batch)?;
+        changes.upserts = list(link, places, *folder, &pass.mailbox, pass.selected.uid_validity, &batch)?;
     }
-    let listed = passes.iter().all(|pass| pass.cursor.unlisted.is_empty());
+    let listed = passes.iter().all(|(_, pass)| pass.cursor.unlisted.is_empty());
     if listed {
-        for pass in &mut passes {
+        for (folder, pass) in &mut passes {
             // What the account held before a reset is forgotten: it is no more to be checked.
             if !changes.reset {
-                recheck(link, places, &mut changes, pass, state)?;
+                recheck(link, places, &mut changes, *folder, pass, state)?;
             }
             pass.cursor.modseq.passed(pass.selected.highest_modseq);
         }
@@ -167,14 +149,8 @@ pub(super) fn refetch<D: Dial>(
     places: &mut Places,
     references: &[RemoteRef],
 ) -> Result<ChangeSet, ServerError> {
-    let mut changes = ChangeSet::new(SyncScope::Account);
-    let mut by_mailbox: BTreeMap<RemoteMailboxId, Vec<Name>> = BTreeMap::new();
-    for reference in references {
-        match Name::of(reference) {
-            Some(name) => by_mailbox.entry(name.mailbox.clone()).or_default().push(name),
-            None => changes.vanished.push(reference.clone()),
-        }
-    }
+    let (by_mailbox, nameless) = by_mailbox(references);
+    let mut changes = ChangeSet { vanished: nameless, ..ChangeSet::new(SyncScope::Account) };
     for (mailbox, names) in by_mailbox {
         if let Some(folder) = places.folder(&mailbox)
             && let Some(selected) = link.open(&mailbox, Choose::Afresh)?
@@ -223,67 +199,42 @@ pub(super) fn thread_of(hint: &str) -> Option<u64> {
 /// Of the messages Ore holds (`known`), those named under no folder this pass reads, or under
 /// a UIDVALIDITY that no longer holds: gone from Ore, to be read anew where they are. What became
 /// of those of a `closed` folder can't be told, so they stay.
-fn stale(passes: &[Pass], closed: &[Closed], known: &HashSet<RemoteRef>) -> Vec<RemoteRef> {
+fn stale(passes: &[(Folder, Pass)], closed: &[Closed], known: &Known) -> Vec<RemoteRef> {
     let read = |name: &Name| {
-        passes.iter().any(|pass| pass.mailbox == name.mailbox && pass.selected.uid_validity == name.validity)
-            || closed.iter().any(|folder| folder.mailbox == name.mailbox)
+        passes.iter().any(|(_, pass)| pass.numbers(name)) || closed.iter().any(|folder| folder.mailbox == name.mailbox)
     };
     known.iter().filter(|reference| Name::of(reference).is_none_or(|name| !read(&name))).cloned().collect()
 }
 
-/// Holds what `pass`'s folder has against what Ore holds of it, into `changes`: the messages gone,
+/// Holds what `pass`'s `folder` has against what Ore holds of it, into `changes`: the messages gone,
 /// those it has that Ore should have and lacks, and the flags and labels of the rest, those changed
 /// since they were all read where Gmail says.
 fn recheck<D: Dial>(
     link: &mut Link<D>,
     places: &mut Places,
     changes: &mut ChangeSet,
+    folder: Folder,
     pass: &Pass,
     state: &SyncState,
 ) -> Result<(), ServerError> {
     let validity = pass.selected.uid_validity;
-    let named = |uid: u32| Name::new(&pass.mailbox, validity, uid).reference();
-    let named_here = state.known.iter().filter_map(Name::of);
-    let held = named_here.filter(|name| name.mailbox == pass.mailbox && name.validity == validity);
-    link.select(&pass.mailbox, Choose::AsItWas)?;
-    let listed: HashSet<RemoteRef> = changes.upserts.iter().map(|header| header.reference.clone()).collect();
-    let compared = compare(link, held.map(|name| name.uid).collect(), pass.cursor.oldest, |uid| {
-        let reference = named(uid);
-        state.lacks(&reference) && !listed.contains(&reference)
-    })?;
-    changes.vanished.extend(compared.gone.into_iter().map(named));
-    let missing = list(link, places, pass.folder, &pass.mailbox, validity, &compared.missing);
-    add_missing(changes, missing, &state.progress)?;
-    let fetched = Reread::of(&pass.cursor, &pass.selected).fetch(link, &compared.there, "(UID FLAGS X-GM-LABELS)")?;
-    let changed: Vec<Rechecked> = fetched.iter().filter_map(Rechecked::of).collect();
-    places.learn(link, changed.iter().filter_map(|message| message.labels.as_ref()).flatten())?;
-    for message in changed {
-        changes.flags.push((named(message.uid), message.flags));
-        if let Some(labels) = message.labels {
-            changes.placements.push((named(message.uid), places.filed(pass.folder, &labels)));
+    let list = |link: &mut Link<D>, uids: &[u32]| list(link, places, folder, &pass.mailbox, validity, uids);
+    let rechecked = pass.recheck(link, changes, state, "(UID FLAGS X-GM-LABELS)", list)?;
+    places.learn(link, rechecked.fetched.iter().filter_map(Fetch::gmail_labels).flatten())?;
+    for fetch in &rechecked.fetched {
+        let (Some(uid), Some(flags)) = (fetch.uid(), fetch.flags()) else { continue };
+        changes.flags.push((pass.named(uid), outline::flags(flags)));
+        if let Some(labels) = fetch.gmail_labels() {
+            changes.placements.push((pass.named(uid), places.filed(folder, labels)));
         }
     }
     Ok(())
 }
 
-/// What a recheck read of one message Ore holds: its flags, and its labels where Gmail gave them.
-struct Rechecked {
-    uid: u32,
-    flags: Flags,
-    labels: Option<Vec<Vec<u8>>>,
-}
-
-impl Rechecked {
-    fn of(fetch: &Fetch) -> Option<Self> {
-        let labels = fetch.gmail_labels().map(<[Vec<u8>]>::to_vec);
-        Some(Self { uid: fetch.uid()?, flags: outline::flags(fetch.flags()?), labels })
-    }
-}
-
 /// How far each folder is read, to be written in the account's cursor: those of `passes` now, the
 /// `closed` ones as they were.
-fn folders_read(passes: Vec<Pass>, closed: Vec<Closed>) -> Vec<FolderRead> {
-    let read = passes.into_iter().map(|pass| (pass.folder, pass.mailbox, Some(pass.cursor)));
+fn folders_read(passes: Vec<(Folder, Pass)>, closed: Vec<Closed>) -> Vec<FolderRead> {
+    let read = passes.into_iter().map(|(folder, pass)| (folder, pass.mailbox, Some(pass.cursor)));
     let folders = read.chain(closed.into_iter().map(|folder| (folder.folder, folder.mailbox, folder.cursor)));
     folders.filter_map(|(folder, mailbox, cursor)| Some(FolderRead { folder, mailbox, cursor: cursor? })).collect()
 }

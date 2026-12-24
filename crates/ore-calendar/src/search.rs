@@ -14,21 +14,21 @@
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
-use std::cmp::Ordering;
+use std::cmp::{Ordering, Reverse};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use ore_core::search::{DateBound, Field, Folded, Needle, SearchQuery, Searchable, Term};
 
 use crate::calendar::CalendarId;
-use crate::event::{Event, Response, Series, Status};
+use crate::event::{Event, Response};
 use crate::layout::days_of;
 use crate::notes;
-use crate::occurrence::{self, Occurrence};
-use crate::time::{InstanceStart, Window};
+use crate::occurrence::{self, Occurrence, happens_in};
+use crate::time::Window;
+use crate::timeline::{Repeating, Timeline, once};
 
 mod criteria;
 #[cfg(test)]
@@ -55,8 +55,7 @@ impl Found {
 pub const MOST: usize = 100;
 
 /// How far ahead of now a series is looked through for its next time, and behind now for its last:
-/// two years, as far as the calendar is read either way and a little more. Within the days a search
-/// names, which may never end, it is looked through this far at first.
+/// two years, as far as the calendar is read either way and a little more.
 const REACH: SignedDuration = SignedDuration::from_hours(2 * 366 * 24);
 
 /// The shown calendars' events made ready to search: each part of an event folded for search the
@@ -65,31 +64,21 @@ const REACH: SignedDuration = SignedDuration::from_hours(2 * 366 * 24);
 pub struct Index {
     /// Single events, series and their changed instances, each with what of it is folded so far.
     events: Vec<Indexed>,
-    /// The instances of each series with a row of their own, by calendar and series: the series
-    /// passes over them.
-    own_rows: HashMap<CalendarId, HashMap<String, HashSet<InstanceStart>>>,
-    /// Each calendar's zone, which a timed series without one of its own counts in.
-    zones: HashMap<CalendarId, TimeZone>,
     /// Each calendar's place: which of an event's copies stands for the others.
     order: HashMap<CalendarId, usize>,
 }
 
 impl Index {
-    /// `events` as the store holds them: single events, series and their changed instances, those
-    /// cancelled on their own among them.
-    pub fn new(events: &[Arc<Event>], zones: HashMap<CalendarId, TimeZone>, order: HashMap<CalendarId, usize>) -> Self {
-        let mut own_rows: HashMap<CalendarId, HashMap<String, HashSet<InstanceStart>>> = HashMap::new();
-        for event in events {
-            if let Series::Instance { series, start } = &event.series {
-                own_rows.entry(event.calendar).or_default().entry(series.clone()).or_default().insert(*start);
-            }
-        }
-        let events = events
-            .iter()
-            .filter(|event| event.status != Status::Cancelled)
-            .map(|event| Indexed { event: Arc::clone(event), folded: Default::default() })
+    /// The events of `timeline` on the calendars that `shows`.
+    pub fn new(timeline: &Timeline, shows: impl Fn(CalendarId) -> bool, order: HashMap<CalendarId, usize>) -> Self {
+        let once = timeline.once().map(|event| Happens::Once(Arc::clone(event)));
+        let series = timeline.series().map(|series| Happens::Repeats(Arc::clone(series)));
+        let events = once
+            .chain(series)
+            .filter(|happens| shows(happens.event().calendar))
+            .map(|happens| Indexed { happens, folded: Default::default() })
             .collect();
-        Self { events, own_rows, zones, order }
+        Self { events, order }
     }
 
     /// The events `query` finds, as of `now`, their days read in `display`, the person's zone;
@@ -111,64 +100,32 @@ impl Index {
         let found: Vec<Occurrence> = self
             .events
             .iter()
-            .filter(|indexed| declined || indexed.event.my_response() != Some(Response::Declined))
+            .filter(|indexed| declined || indexed.happens.event().my_response() != Some(Response::Declined))
             .filter(|indexed| matcher.finds(*indexed))
-            .filter_map(|indexed| self.listed_by(&indexed.event, now, display, within))
+            .filter_map(|indexed| indexed.happens.listed_by(now, display, within))
             .collect();
-        let ahead = Window::new(now, Timestamp::MAX);
-        let (mut coming, mut past): (Vec<Listed>, Vec<Listed>) = occurrence::merging_copies(found, &self.order)
+        let mut found: Vec<(Window, Occurrence)> = occurrence::merging_copies(found, &self.order)
             .into_iter()
-            .map(|occurrence| Listed::new(occurrence, display))
-            .partition(|listed| ahead.touches(listed.window.start, listed.window.end));
-        coming.sort_by(|a, b| a.in_time(b));
+            .map(|occurrence| (occurrence.time.window(display), occurrence))
+            .collect();
+        found.sort_by(in_time);
+        let ahead = Window::new(now, Timestamp::MAX);
+        let (mut coming, mut past): (Vec<_>, Vec<_>) =
+            found.into_iter().partition(|(window, _)| ahead.touches(window.start, window.end));
         coming.truncate(MOST);
-        // The latest kept, then the latest day first, yet each day's events in the order they
-        // happened, as a day reads.
-        past.sort_by(|a, b| b.in_time(a));
-        past.truncate(MOST);
-        past.sort_by(|a, b| b.day.cmp(&a.day).then_with(|| a.in_time(b)));
-        let listed = |found: Vec<Listed>| found.into_iter().map(|listed| listed.occurrence).collect();
+        // The latest kept, the latest day first, yet each day's events in the order they happened, as
+        // a day reads.
+        past.drain(..past.len().saturating_sub(MOST));
+        past.sort_by_cached_key(|(_, occurrence)| Reverse(days_of(&occurrence.time, display).0));
+        let listed = |found: Vec<(Window, Occurrence)>| found.into_iter().map(|(_, occurrence)| occurrence).collect();
         Found { coming: listed(coming), past: listed(past) }
     }
+}
 
-    /// The time `event` is listed by: its own, or a series' next within [`REACH`], else its last.
-    /// Within the days a search names, its first time in them, and nothing when it has none.
-    fn listed_by(
-        &self,
-        event: &Arc<Event>,
-        now: Timestamp,
-        display: &TimeZone,
-        within: Option<Window>,
-    ) -> Option<Occurrence> {
-        let zone = |event: &Event| self.zones.get(&event.calendar).cloned();
-        let own_rows = self.own_rows.get(&event.calendar).and_then(|series| series.get(event.remote.as_str()));
-        let own_row = |start| own_rows.is_some_and(|starts| starts.contains(&start));
-        let first_in = |window| occurrence::first_in(event, window, false, display, zone, own_row);
-        match (within, &event.series) {
-            (Some(within), Series::Recurring(_)) => {
-                // Further each time, so that a series is placed little past where it is found.
-                let mut from = within.start.max(event.time.window(display).start);
-                let mut reach = REACH;
-                while from < within.end {
-                    let to = from.saturating_add(reach).map_or(within.end, |to| to.min(within.end));
-                    let first = first_in(Window::new(from, to));
-                    if first.is_some() {
-                        return first;
-                    }
-                    (from, reach) = (to, reach.saturating_mul(2));
-                }
-                return None;
-            }
-            (Some(within), _) => return first_in(within),
-            (None, Series::Recurring(_)) => {}
-            (None, _) => {
-                return Some(Occurrence::new(Arc::clone(event), event.time.clone(), event.series.instance_start()));
-            }
-        }
-        let next = Window::new(now, now.saturating_add(REACH).unwrap_or(Timestamp::MAX));
-        let last = Window::new(now.saturating_sub(REACH).unwrap_or(Timestamp::MIN), now);
-        first_in(next).or_else(|| occurrence::first_in(event, last, true, display, zone, own_row))
-    }
+/// The earlier first; at the same time, by title without case, then by which event it is.
+fn in_time((a_window, a): &(Window, Occurrence), (b_window, b): &(Window, Occurrence)) -> Ordering {
+    let title = |occurrence: &Occurrence| occurrence.event.title.to_lowercase();
+    a_window.start.cmp(&b_window.start).then_with(|| title(a).cmp(&title(b))).then_with(|| a.id().cmp(&b.id()))
 }
 
 /// What to ask a calendar service's search for, so that what it finds holds every event `query`
@@ -211,33 +168,6 @@ pub fn service_searches(query: &SearchQuery) -> Vec<String> {
     searches
 }
 
-/// An occurrence found, with its place in time worked out once for sorting.
-struct Listed {
-    occurrence: Occurrence,
-    window: Window,
-    /// The day it starts on, in the person's zone.
-    day: Date,
-    title: String,
-}
-
-impl Listed {
-    fn new(occurrence: Occurrence, display: &TimeZone) -> Self {
-        let window = occurrence.time.window(display);
-        let (day, _) = days_of(&occurrence.time, display);
-        let title = occurrence.event.title.to_lowercase();
-        Self { occurrence, window, day, title }
-    }
-
-    /// The earlier first; at the same time, by title without case, then by which event it is.
-    fn in_time(&self, other: &Self) -> Ordering {
-        self.window
-            .start
-            .cmp(&other.window.start)
-            .then_with(|| self.title.cmp(&other.title))
-            .then_with(|| self.occurrence.id().cmp(&other.occurrence.id()))
-    }
-}
-
 /// The parts of an event a word can be looked for in.
 #[derive(Clone, Copy, Debug)]
 enum Part {
@@ -266,15 +196,48 @@ impl Part {
     }
 }
 
+/// An event as a search lists it, once.
+enum Happens {
+    /// A single event, or an instance changed on its own.
+    Once(Arc<Event>),
+    Repeats(Arc<Repeating>),
+}
+
+impl Happens {
+    fn event(&self) -> &Event {
+        match self {
+            Self::Once(event) => event,
+            Self::Repeats(series) => &series.event,
+        }
+    }
+
+    /// The time it is listed by: its own, or a series' next within [`REACH`], else its last. Within
+    /// the days a search names, its first time in them, and nothing when it has none.
+    fn listed_by(&self, now: Timestamp, display: &TimeZone, within: Option<Window>) -> Option<Occurrence> {
+        match (self, within) {
+            (Self::Once(event), within) => {
+                let is_listed = within.is_none_or(|within| happens_in(&event.time, within, display));
+                is_listed.then(|| once(event))
+            }
+            (Self::Repeats(series), Some(within)) => series.first_in(within, display),
+            (Self::Repeats(series), None) => {
+                let next = Window::new(now, now.saturating_add(REACH).unwrap_or(Timestamp::MAX));
+                let last = Window::new(now.saturating_sub(REACH).unwrap_or(Timestamp::MIN), now);
+                series.first_in(next, display).or_else(|| series.last_in(last, display))
+            }
+        }
+    }
+}
+
 /// One event, each part folded the first time a word is looked for in it.
 struct Indexed {
-    event: Arc<Event>,
+    happens: Happens,
     folded: [OnceCell<Folded>; PARTS],
 }
 
 impl Indexed {
     fn text(&self, part: Part) -> Cow<'_, str> {
-        let event = &self.event;
+        let event = self.happens.event();
         match part {
             Part::Title => Cow::Borrowed(&event.title),
             Part::Place => Cow::Borrowed(&event.location),

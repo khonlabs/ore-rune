@@ -19,7 +19,7 @@ fn run_now(rt: &mut Runtime<Host>, command: Command) -> bool {
 }
 
 fn mailboxes(rt: &Runtime<Host>, message: MessageId) -> Vec<MailboxId> {
-    rt.state.store.message(message).map(|m| m.mailboxes.clone()).unwrap_or_default()
+    rt.state.store.message(message).map(|m| m.mailboxes.to_vec()).unwrap_or_default()
 }
 
 /// The keys `command` comes with.

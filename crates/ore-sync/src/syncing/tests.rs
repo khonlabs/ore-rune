@@ -6,17 +6,19 @@ use ore_core::filter::{Actions, Criteria, Filter};
 use ore_core::new_mail::RECENT;
 use ore_core::outbox::Failure;
 use ore_core::request::HOLD;
-use ore_core::sync::{Event, FULL_PASS_EVERY, Last, State};
+use ore_core::sync::mail::{Ask, Event, State};
+use ore_core::sync::{FULL_PASS_EVERY, Last};
 use ore_core::{
     Account, AccountEdit, AccountId, Action, Address, Change, ChangeSet, Draft, DraftId, Flags, Header, MailIntent,
     MailStore, MailboxRole, MessageId, OutboxId, Prefill, Provider, Reading, RemoteMailbox, Scope, SenderAlias,
     ServerError, Stage, SyncCursor, SyncScope, Timestamp, Upload, fixture,
 };
 
-use super::{Older, Syncing, Turn};
+use super::{News, Older, Syncing};
 use crate::demo::DemoServer;
 use crate::demo::tests::{header, listing, name, reference, server};
 use crate::job::tests::Dropping;
+use crate::kept::{Kept, Turn};
 use crate::{Done, DoubtReply, Job, Listing, Session, run};
 
 const ACCOUNT: AccountId = AccountId(1);
@@ -38,16 +40,16 @@ fn store() -> MailStore {
 
 /// Runs `job` and every job after it at `now`, as the account's worker and the app do: what came
 /// of them all.
-fn work(syncing: &mut Syncing, store: &mut MailStore, server: &DemoServer, job: Option<Job>, now: Timestamp) -> Turn {
+fn work(syncing: &mut Syncing, store: &mut MailStore, server: &DemoServer, job: Option<Job>, now: Timestamp) -> News {
     let mut session = server.session();
-    let mut all = Turn::default();
+    let mut all = News::default();
     let mut job = job;
     while let Some(next) = job {
         let turn = syncing.finished(store, run(&mut session, next), now);
-        all.inserted.extend(turn.inserted);
-        all.arrived.extend(turn.arrived);
-        all.refused.extend(turn.refused);
-        all.unsaved.extend(turn.unsaved);
+        all.inserted.extend(turn.news.inserted);
+        all.arrived.extend(turn.news.arrived);
+        all.refused.extend(turn.news.refused);
+        all.unsaved.extend(turn.news.unsaved);
         job = turn.job;
     }
     all
@@ -463,7 +465,7 @@ fn a_message_in_doubt_filed_where_ore_doesnt_know_yet_is_read_again_later() {
 
 /// The account's server is asked how its mail stands, and what Ore is found to lack is read at
 /// `now`: what came of it.
-fn read_lacking(syncing: &mut Syncing, store: &mut MailStore, server: &DemoServer, now: Timestamp) -> Turn {
+fn read_lacking(syncing: &mut Syncing, store: &mut MailStore, server: &DemoServer, now: Timestamp) -> News {
     let survey = server.session().survey(&store.sync_state(ACCOUNT, &SyncScope::Account)).unwrap().unwrap();
     store.doubt_unlike(ACCOUNT, &survey, now);
     let job = syncing.wake(store, now);
@@ -532,12 +534,12 @@ fn new_mail_waits_for_the_rest_of_its_burst_and_not_for_older_mail() {
     let (mut store, mut syncing) = synced(&server);
     let now = at(0) + 2 * RECENT;
     let ago = |hours: i64| now.as_second() - at(0).as_second() - hours * 3_600;
-    let told = |store: &MailStore, turn: &Turn| -> Vec<String> {
+    let told = |store: &MailStore, turn: &Turn<Syncing>| -> Vec<String> {
         assert!(matches!(turn.job, Some(Job::Sync { .. })), "it reads on");
-        assert_eq!(turn.inserted, turn.arrived);
-        turn.arrived.iter().map(|id| store.server_copy(*id).unwrap().reference.to_string()).collect()
+        assert_eq!(turn.news.inserted, turn.news.arrived);
+        turn.news.arrived.iter().map(|id| store.server_copy(*id).unwrap().reference.to_string()).collect()
     };
-    syncing.handle(&mut store, Event::Pushed(SyncScope::Account), now);
+    syncing.handle(&mut store, Event::Asked(Ask::Pushed(SyncScope::Account)), now);
 
     // More came than one batch lists, over a day and more: one burst.
     let turn = syncing.finished(&mut store, read_part(&[("a", ago(1)), ("b", ago(2))], None), now);
@@ -559,17 +561,32 @@ fn new_mail_waits_for_the_rest_of_its_burst_and_not_for_older_mail() {
 fn what_came_before_a_pass_ended_short_is_told_of_at_once_and_fetched_once_its_server_is_back() {
     let server = server();
     let (mut store, mut syncing) = synced(&server);
-    syncing.handle(&mut store, Event::Pushed(SyncScope::Account), at(70));
+    syncing.handle(&mut store, Event::Asked(Ask::Pushed(SyncScope::Account)), at(70));
     let turn = syncing.finished(&mut store, read_part(&[("a", 60)], None), at(70));
-    assert_eq!((turn.inserted, turn.arrived), (Vec::new(), Vec::new()));
+    assert_eq!((turn.news.inserted, turn.news.arrived), (Vec::new(), Vec::new()));
     let turn = syncing.finished(&mut store, Done::Synced(Err(offline())), at(70));
     assert!(matches!(syncing.state(), State::Paused { .. }));
     let a = named(&store, "a");
-    assert_eq!((turn.inserted, turn.arrived), (Vec::new(), vec![a]));
+    assert_eq!((turn.news.inserted, turn.news.arrived), (Vec::new(), vec![a]));
 
     let job = syncing.handle(&mut store, Event::Refresh, at(80));
     let turn = work(&mut syncing, &mut store, &server, job, at(80));
     assert_eq!((turn.inserted, turn.arrived), (vec![a], Vec::new()), "told of once");
+}
+
+#[test]
+fn what_came_before_its_worker_stopped_is_told_of_once_another_reads_on() {
+    let server = server();
+    let (mut store, mut syncing) = synced(&server);
+    server.put(header("a", "INBOX", 60));
+    syncing.handle(&mut store, Event::Asked(Ask::Pushed(SyncScope::Account)), at(70));
+    let turn = syncing.finished(&mut store, read_part(&[("a", 60)], None), at(70));
+    assert_eq!(turn.news.arrived, [], "more of its burst may come");
+
+    syncing.lost_worker(&mut store, offline(), at(71));
+    let job = syncing.wake(&mut store, at(71));
+    assert_eq!(job, Some(Job::List), "read whole again");
+    assert_eq!(work(&mut syncing, &mut store, &server, job, at(71)).arrived, [named(&store, "a")]);
 }
 
 /// A server keeping drafts: [`server`], listing Drafts too.
@@ -669,7 +686,7 @@ fn a_refusal_of_a_draft_saved_again_meanwhile_isnt_told_and_the_newer_save_goes_
     let job = syncing.wake(&mut store, at(15));
     assert_eq!(save_draft(&mut store, "Whole", 16), id, "saved again while the first save is on its way");
     let turn = syncing.finished(&mut store, run(&mut server.session(), job.expect("the upload")), at(17));
-    assert_eq!(turn.unsaved, [], "the newer save may yet be kept");
+    assert_eq!(turn.news.unsaved, [], "the newer save may yet be kept");
     assert!(matches!(store.upload(id), Some(Upload::Going { .. })), "{:?}", store.upload(id));
 
     server.list(

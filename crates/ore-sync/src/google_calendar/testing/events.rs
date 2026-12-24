@@ -15,8 +15,9 @@ use ore_calendar::{InstanceStart, Recurrence, Window};
 use ore_net::Response;
 use serde_json::{Map, Value, json};
 
-use super::{GoogleCalendar, Kept, Query, State, checks, done, not_found};
+use super::{GoogleCalendar, Kept, State, checks, done, not_found};
 use crate::google::testing::{answer, refusing};
+use crate::web::testing::Query;
 
 impl GoogleCalendar {
     /// Puts `event` on `calendar` as it is, as someone else would, or changes it to it: one with no
@@ -262,7 +263,7 @@ impl State {
         if self.find(calendar, series).is_none() {
             return not_found();
         }
-        let start = query.get("originalStart").and_then(|original| start_named(original));
+        let start = query.get("originalStart").and_then(start_named);
         let instance = start.and_then(|start| {
             let mut events = self.events.get(calendar)?.iter().map(|kept| &kept.resource);
             let own = events.find(|event| {

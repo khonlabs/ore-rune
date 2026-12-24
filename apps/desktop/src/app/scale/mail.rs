@@ -3,9 +3,8 @@
 //!
 //! `ORE_SCALE` says how many messages, [`MESSAGES`] unless it does.
 
-use ore_core::{
-    Action, ChangeSet, Header, MailIntent, MailStore, MessageId, RemoteMailboxId, Scope, SyncScope, fixture,
-};
+use ore_core::selection::Event;
+use ore_core::{Action, ChangeSet, Header, MailIntent, MessageId, RemoteMailboxId, Scope, SyncScope, fixture};
 use ore_feature_message_list as message_list;
 use ore_store::Database;
 use rune::{Key, Mods};
@@ -13,6 +12,7 @@ use rune::{Key, Mods};
 use super::{now, once, rest, tell, times};
 use crate::app::App;
 use crate::app::outside::Outside;
+use crate::shell;
 use crate::testing::{arriving, press, settle, type_text, window};
 
 /// How many messages, unless `ORE_SCALE` says.
@@ -34,8 +34,7 @@ fn scale_of_mail() {
     once("save", || Database::open(&path).unwrap().save(&changes).unwrap());
     drop((mail, changes));
 
-    let saved = once("load the file", || Database::open(&path).unwrap().load().unwrap());
-    drop(once("restore the store", || MailStore::restore(saved).unwrap()));
+    drop(once("load the file", || Database::open(&path).unwrap().load().unwrap()));
 
     let started = now();
     let (mut rt, woken) =
@@ -47,6 +46,16 @@ fn scale_of_mail() {
     times(rt, "a frame at rest", |rt, _| _ = rt.frame(1.0 / 60.0));
     times(rt, "a poll", |rt, _| {
         rt.update(|app, tx| _ = app.poll(0.0, tx));
+    });
+    times(rt, "the menu bar", |rt, _| drop(shell::menu_bar(&rt.state)));
+    times(rt, "what a pass starts from", |rt, _| {
+        rt.update(|app, _| {
+            for mailbox in app.store.mailboxes().iter().filter(|mailbox| mailbox.account == fixture::PERSONAL) {
+                let scope = SyncScope::Mailbox(mailbox.remote.clone().unwrap());
+                drop(app.store.sync_state(fixture::PERSONAL, &scope));
+            }
+            drop(app.store.sync_state(fixture::WORK, &SyncScope::Account));
+        });
     });
     let [x, y, w, h] = rt
         .elements()
@@ -61,6 +70,7 @@ fn scale_of_mail() {
     rt.update(|app, _| app.open_message(first));
     settle(rt, &woken);
     times(rt, "next message (down)", |rt, _| press(rt, Key::Down, Mods::default()));
+    times(rt, "the menu bar on it", |rt, _| drop(shell::menu_bar(&rt.state)));
     times(rt, "flag the open message", |rt, nth| {
         rt.update(|app, _| {
             let open = app.selection.open().unwrap();
@@ -87,6 +97,17 @@ fn scale_of_mail() {
         });
         rest(rt);
     }
+    // Their servers have yet to say what else they have of each.
+    times(rt, "a poll once archived", |rt, _| {
+        rt.update(|app, tx| _ = app.poll(0.0, tx));
+    });
+    once("take it back", || {
+        rt.update(|app, tx| _ = app.undo(tx.clock()));
+        rt.frame(1.0 / 60.0);
+    });
+    // What came back is chosen again: what follows is without.
+    rt.update(|app, _| app.choose(Event::Close));
+    rest(rt);
     times(rt, "a new message comes", |rt, nth| {
         rt.update(|app, _| {
             let mailbox = RemoteMailboxId::new(fixture::WORK_INBOX.0.to_string());
@@ -101,6 +122,19 @@ fn scale_of_mail() {
         rt.update(|app, _| app.open_scope(scopes[nth % scopes.len()]));
         rt.frame(1.0 / 60.0);
     });
+    once("choose every message", || {
+        rt.update(|app, _| app.choose(Event::All));
+        rt.frame(1.0 / 60.0);
+    });
+    times(rt, "scroll with all chosen", |rt, _| {
+        rt.wheel(x + w / 2.0, y + h / 2.0, -240.0);
+        rt.frame(1.0 / 60.0);
+    });
+    times(rt, "a poll with all chosen", |rt, _| {
+        rt.update(|app, tx| _ = app.poll(0.0, tx));
+    });
+    times(rt, "the menu bar then", |rt, _| drop(shell::menu_bar(&rt.state)));
+    rt.update(|app, _| app.choose(Event::Close));
     rt.update(|app, _| message_list::focus_search(app));
     rt.frame(1.0 / 60.0);
     let typed: Vec<char> = "budget review from:person is:unread".chars().collect();

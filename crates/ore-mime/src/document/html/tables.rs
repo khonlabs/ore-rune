@@ -111,9 +111,11 @@ impl TableParts {
 
     pub fn close_row(&mut self) {
         let Some(look) = self.row.take() else { return };
-        if self.table.collapse
-            && let Some(row) = self.rows().last_mut()
-        {
+        let collapse = self.table.collapse;
+        let Some(row) = self.rows().last_mut() else { return };
+        // As a box's blocks are ([`Stack::finish`](super::stack::Stack::finish)).
+        row.shrink_to_fit();
+        if collapse {
             frame_row(row, look.border, (true, true));
         }
     }

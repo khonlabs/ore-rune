@@ -1,7 +1,7 @@
 use ore_ai::{AskId, Change, Failure, Language, Offer, Text};
 use ore_core::chat::ConversationView;
 use ore_core::document::{Block as Paragraph, Text as Words};
-use ore_core::{Document, MessageId, Scope, fixture};
+use ore_core::{Document, MessageId, Scope, ServerError, fixture};
 use rune::{PointerPress, Runtime};
 
 use super::*;
@@ -315,4 +315,23 @@ fn a_bubble_translates_from_its_menu() {
     assert!(says(&rt, "Show Original"));
     click(&mut rt, "reader-menu-translate");
     assert!(says(&rt, "รอบสองมาแล้วค่ะ"));
+}
+
+/// Come back to where the server is out of reach, say, the body long let go.
+#[test]
+fn a_translation_shows_under_why_its_body_cant_be_had_in_either_view() {
+    let (mut rt, open, _) = design(Offer::Ready, TO);
+    translate_message(&mut rt, open);
+    answer(&mut rt, 0, Ok("Round two is up."));
+    rt.update(|host, _| {
+        host.bodies.clear();
+        host.failed.insert(open, ServerError::Unavailable("No connection.".to_owned()));
+    });
+    for view in [ConversationView::Thread, ConversationView::Chat] {
+        rt.update(|host, _| host.conversation_view = view);
+        settle(&mut rt);
+        assert!(shows(&rt, &format!("reader-download-again-{}", open.0)), "{view:?}");
+        assert!(says(&rt, "Round two is up."), "{view:?}");
+        assert!(!shows(&rt, &format!("reader-preview-{}", open.0)), "{view:?}");
+    }
 }

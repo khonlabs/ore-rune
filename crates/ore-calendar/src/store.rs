@@ -22,6 +22,7 @@ use crate::occurrence::{self, Occurrence};
 use crate::request::{Request, RequestId, Work};
 use crate::search::Index;
 use crate::time::Window;
+use crate::timeline::Timeline;
 
 mod apply;
 mod families;
@@ -73,6 +74,8 @@ pub struct CalendarStore {
     server: Families,
     /// Event rows as shown.
     rows: Families,
+    /// The same rows, those of the calendars hidden among them, in order of time.
+    timeline: Timeline,
     /// The rows shown under each UID: every copy of one event, across calendars.
     uids: HashMap<String, BTreeSet<EventId>>,
     requests: BTreeMap<RequestId, Request>,
@@ -201,42 +204,31 @@ impl CalendarStore {
     /// What happens in `window` on the shown calendars, as a day shows it, copies of one event on
     /// several calendars shown once. All-day events' days are read in `display`, the person's zone.
     pub fn occurrences(&self, window: Window, display: &TimeZone) -> Vec<Occurrence> {
-        let found = occurrence::occurrences(&self.shown_rows(), window, display, |event| self.calendar_zone(event));
-        occurrence::merging_copies(found, &self.order())
+        occurrence::merging_copies(self.timeline.occurrences(window, display, |id| self.shows(id)), &self.order())
     }
 
     /// The occurrences in `window` on the person's own calendars, each account's primary one,
     /// whether it shows or not: what takes the person's time, as [`occurrences`](Self::occurrences)
     /// places them, a copy on each calendar holding one.
     pub fn own_occurrences(&self, window: Window, display: &TimeZone) -> Vec<Occurrence> {
-        let own: HashSet<CalendarId> =
-            self.calendars.values().filter(|calendar| calendar.primary).map(|calendar| calendar.id).collect();
-        let rows: Vec<Arc<Event>> = self.rows.rows().filter(|row| own.contains(&row.calendar)).cloned().collect();
-        occurrence::occurrences(&rows, window, display, |event| self.calendar_zone(event))
+        let is_own = |id| self.calendar(id).is_some_and(|calendar| calendar.primary);
+        self.timeline.occurrences(window, display, is_own)
     }
 
     /// The events of the shown calendars made ready to search, as the store holds them now.
     pub fn search_index(&self) -> Index {
-        let zones = self.calendars.values().filter_map(|calendar| Some((calendar.id, calendar.time_zone()?))).collect();
-        Index::new(&self.shown_rows(), zones, self.order())
+        Index::new(&self.timeline, |id| self.shows(id), self.order())
     }
 
-    /// The rows of the shown calendars, instances cancelled on their own among them.
-    fn shown_rows(&self) -> Vec<Arc<Event>> {
-        let shown: HashSet<CalendarId> =
-            self.calendars.values().filter(|calendar| calendar.is_shown()).map(|calendar| calendar.id).collect();
-        self.rows.rows().filter(|row| shown.contains(&row.calendar)).cloned().collect()
+    /// Whether the events of calendar `id` show.
+    fn shows(&self, id: CalendarId) -> bool {
+        self.calendar(id).is_some_and(Calendar::is_shown)
     }
 
     /// Each calendar's place in [`calendars`](Self::calendars): which of an event's copies stands
     /// for the others.
     fn order(&self) -> HashMap<CalendarId, usize> {
         self.calendars().into_iter().enumerate().map(|(place, calendar)| (calendar.id, place)).collect()
-    }
-
-    /// The zone a timed series without one of its own counts in: its calendar's.
-    fn calendar_zone(&self, event: &Event) -> Option<TimeZone> {
-        self.calendars.get(&event.calendar).and_then(Calendar::time_zone)
     }
 
     /// Meets everyone the person's events are with, on any calendar: each event's organizer and
@@ -263,7 +255,7 @@ impl CalendarStore {
 
     /// The zone a series counts its instances in: its own, else its calendar's, else UTC.
     fn series_zone(&self, event: &Event) -> TimeZone {
-        event.time.zone().or_else(|| self.calendar_zone(event)).unwrap_or(TimeZone::UTC)
+        zone_among(&self.calendars, event)
     }
 
     /// Changes what the store keeps of `account`. Kept as it was (the same palette, settings or
@@ -287,15 +279,21 @@ impl CalendarStore {
         }
         let shown = self.shown_with(&families, self.requests.values());
         for whole in &families {
-            for row in self.rows.take_family(whole) {
+            let family = self.rows.take_family(whole);
+            self.timeline.remove(&family);
+            for row in family {
                 self.forget_uid(&row);
             }
         }
-        for row in shown.rows() {
-            if let Some(uid) = row.uid.as_ref().filter(|_| row.status != Status::Cancelled) {
-                self.uids.entry(uid.clone()).or_default().insert(row.id());
+        for whole in &families {
+            let family: Vec<Arc<Event>> = shown.family(whole).cloned().collect();
+            self.timeline.insert(&family, |event| zone_among(&self.calendars, event));
+            for row in family {
+                if let Some(uid) = row.uid.as_ref().filter(|_| row.status != Status::Cancelled) {
+                    self.uids.entry(uid.clone()).or_default().insert(row.id());
+                }
+                self.rows.insert(row);
             }
-            self.rows.insert(row.clone());
         }
         self.revision += 1;
     }
@@ -342,6 +340,8 @@ impl CalendarStore {
     /// Shows calendar `id` again: its service's copy with every change on its way to it made over
     /// it; none when its service no longer lists it, or it is on its way off the list.
     fn rebuild_calendar(&mut self, id: CalendarId) {
+        let zone_of = |store: &Self| store.calendar(id).and_then(Calendar::time_zone);
+        let zone_before = zone_of(self);
         let leaving = self.requests.values().any(|request| request.work == Work::Unsubscribe { calendar: id });
         match self.listed.get(&id).filter(|_| !leaving) {
             Some(listed) => {
@@ -353,6 +353,13 @@ impl CalendarStore {
             }
             None => {
                 self.calendars.remove(&id);
+            }
+        }
+        if zone_of(self) != zone_before {
+            for whole in self.rows.families_of(id) {
+                let family: Vec<Arc<Event>> = self.rows.family(&whole).cloned().collect();
+                self.timeline.remove(&family);
+                self.timeline.insert(&family, |event| zone_among(&self.calendars, event));
             }
         }
         self.revision += 1;
@@ -395,4 +402,11 @@ impl CalendarStore {
         self.rebuild(changed);
         self.rebuild_calendar(id);
     }
+}
+
+/// The zone a series counts its instances in: its own, else that of its calendar among `calendars`,
+/// else UTC.
+fn zone_among(calendars: &BTreeMap<CalendarId, Calendar>, series: &Event) -> TimeZone {
+    let calendars_own = || calendars.get(&series.calendar).and_then(Calendar::time_zone);
+    series.time.zone().or_else(calendars_own).unwrap_or(TimeZone::UTC)
 }

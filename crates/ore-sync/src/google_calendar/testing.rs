@@ -24,12 +24,12 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use jiff::Timestamp;
 use ore_net::{FetchError, Http, Method, Request, Response};
-use percent_encoding::percent_decode_str;
 use serde_json::{Map, Value, json};
 
 use super::{GoogleCalendarAccount, GoogleCalendarSession};
 use crate::google::testing::{answer, refusing, token_server, tokens};
 use crate::quota::testing::Stopwatch;
+use crate::web::testing::{Query, decode};
 use events::{bounds, merge};
 
 const HOST: &str = "https://www.googleapis.com/calendar/v3";
@@ -194,9 +194,6 @@ impl Http for GoogleCalendar {
     }
 }
 
-/// What a request's query names, by name.
-type Query = BTreeMap<String, String>;
-
 impl State {
     fn next_change(&mut self) -> u64 {
         self.change += 1;
@@ -205,12 +202,7 @@ impl State {
 
     fn answer(&mut self, request: &Request) -> Response {
         let Some(rest) = request.url.strip_prefix(HOST) else { return not_found() };
-        let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
-        let query: Query = query
-            .split('&')
-            .filter_map(|pair| pair.split_once('='))
-            .map(|(name, value)| (name.to_owned(), decode(value)))
-            .collect();
+        let (path, query) = Query::split(rest);
         let segments: Vec<String> = path.trim_start_matches('/').split('/').map(decode).collect();
         let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
         let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
@@ -236,8 +228,7 @@ impl State {
             (Method::Patch, ["calendars", calendar, "events", id]) => self.patch(calendar, id, body, version),
             (Method::Delete, ["calendars", calendar, "events", id]) => self.delete(calendar, id),
             (Method::Post, ["calendars", calendar, "events", id, "move"]) => {
-                let destination = query.get("destination").cloned().unwrap_or_default();
-                self.move_event(calendar, id, &destination)
+                self.move_event(calendar, id, query.get("destination").unwrap_or_default())
             }
             _ => not_found(),
         }
@@ -294,7 +285,7 @@ impl State {
     /// has run out, or comes with one of `others`, which no read of what changed may name.
     fn since(&self, query: &Query, others: &[&str]) -> Result<Option<u64>, Response> {
         let Some(token) = query.get("syncToken") else { return Ok(None) };
-        if others.iter().any(|name| query.contains_key(*name)) {
+        if others.iter().any(|name| query.get(name).is_some()) {
             let message = "Sync token cannot be used with other query restrictions.";
             return Err(refusing(400, "syncTokenWithRequestedOrdering", message));
         }
@@ -397,8 +388,4 @@ fn not_found() -> Response {
 /// The answer to a request done that has nothing to say.
 fn done() -> Response {
     Response { status: 204, content_type: None, retry_after: None, body: Vec::new() }
-}
-
-fn decode(text: &str) -> String {
-    percent_decode_str(text).decode_utf8_lossy().into_owned()
 }

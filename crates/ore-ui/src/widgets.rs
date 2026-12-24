@@ -72,11 +72,6 @@ pub fn unread_dot(signal: Color) -> El {
     el().size(space::SM, space::SM).radius(space::XS).fill(signal)
 }
 
-/// A dot's room when the row is read, so every row's text starts at the same edge.
-pub fn dot_space() -> El {
-    el().size(space::SM, space::SM)
-}
-
 /// How wide and tall an [`avatar`] is: the two lines of a name and what follows it.
 pub const AVATAR: f32 = 4.0 * space::GRID;
 
@@ -214,6 +209,23 @@ pub fn working_glyph(k: &Kit, glyph: &'static Icon, size: ControlSize, working: 
     work_slot(icon(glyph, side).color(ink).key("glyph"), loader, after).size(side, side)
 }
 
+/// A quiet button of `glyph` alone, which `says` what it does in its tooltip and to assistive
+/// technology. Name it with `IconButton::label` where the tooltip alone doesn't: where it explains
+/// rather than names, or where others on the page say the same.
+pub fn quiet_button(glyph: &'static Icon, says: impl Into<String>) -> IconButton {
+    IconButton::new(glyph).variant(IconButtonVariant::GhostMuted).help(says)
+}
+
+/// A [`quiet_button`] with a loader in place of its glyph while what it was pressed for is `coming`:
+/// a summary, a translation.
+pub fn coming_button(k: &Kit, glyph: &'static Icon, coming: bool, says: impl Into<String>) -> IconButton {
+    if !coming {
+        return quiet_button(glyph, says);
+    }
+    let loader = Loader::new().size(space::MD).color(k.c.icon_muted).build(k);
+    IconButton::from_el(loader).variant(IconButtonVariant::GhostMuted).help(says)
+}
+
 /// A quiet button that has servers checked, as Get Mail's does: `glyph`, and a loader in its place
 /// while `working` has gone on for [`CHECK_SHOWS_AFTER`]. The caller names it and says what a press
 /// does.
@@ -230,6 +242,15 @@ pub fn note(k: &Kit, line: impl Into<String>) -> El {
 /// A small spinner, read out as `label`.
 pub fn loader(k: &Kit, label: &str) -> El {
     Loader::new().size(space::MD).color(k.c.icon_faint).build(k).label(label.to_owned())
+}
+
+/// Work going on in the place of what it will bring: a small spinner, and `says` beside it.
+pub fn working(k: &Kit, says: impl Into<String>) -> El {
+    row()
+        .gap(space::SM)
+        .center_y()
+        .child(Loader::new().size(space::MD).color(k.c.icon_faint).build(k))
+        .child(text(says.into()).font(k.ty.ui).color(k.c.text_muted))
 }
 
 /// `controls` side by side on the quiet track a rune-kit `SegmentedControl` stands on, at its

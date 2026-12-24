@@ -3,13 +3,14 @@ use ore_core::{Change, ChangeSet, Flags, Progress, Reading, SyncScope, SyncState
 use super::super::DemoServer;
 use super::super::tests::{header, listing, reference};
 use crate::Session;
+use crate::session::{known, learn};
 
 /// What a scope held here takes in from `changes`, as the store would.
 fn take(state: &mut SyncState, changes: &ChangeSet) {
     if changes.reset {
         *state = SyncState::default();
     }
-    state.known.extend(changes.upserts.iter().map(|header| header.reference.clone()));
+    learn(&mut state.known, changes.upserts.iter().map(|header| header.reference.clone()));
     for gone in &changes.vanished {
         state.known.remove(gone);
     }
@@ -94,7 +95,7 @@ fn a_place_the_server_never_gave_reads_the_window_anew_and_nothing_back() {
     let server = windowed();
     let stale = SyncState {
         progress: Progress { cursor: Some(ore_core::SyncCursor::new("99")), ..Progress::default() },
-        known: [reference("gone")].into(),
+        known: known([reference("gone")]),
         ..SyncState::default()
     };
     let first = server.session().sync(&SyncScope::Account, &stale).unwrap();

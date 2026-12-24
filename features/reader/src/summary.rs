@@ -13,9 +13,9 @@
 
 use ore_ai::{AskId, Failure, Offer, Text};
 use ore_core::MessageId;
-use ore_ui::{Scheme, icons, space};
+use ore_ui::{Scheme, icons, space, widgets};
 use rune::{El, Tx, col, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Loader, MenuItem};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, MenuItem};
 
 use crate::{ReaderHost, Reading, conversation, transcript, words};
 
@@ -256,10 +256,8 @@ pub(crate) fn button<H: ReaderHost>(host: &H, k: &Kit) -> Option<El> {
     };
     let help =
         if ready { "Sum up this conversation" } else { "Finish setting up AI in Settings to sum up conversations" };
-    let button = IconButton::new(&icons::SPARKLES)
-        .variant(IconButtonVariant::GhostMuted)
+    let button = widgets::quiet_button(&icons::SPARKLES, help)
         .label("Summarize")
-        .help(help)
         .on_press(|host: &mut H| {
             ask_or_set_up(host);
         })
@@ -293,17 +291,10 @@ pub(crate) fn message_button<H: ReaderHost>(host: &H, message: MessageId, from: 
     let summary = &host.reader().summary;
     let own = summary.of() == Some(Summed::Message(message));
     let does = does(host, message);
-    let glyph = if own && summary.is_coming() {
-        IconButton::from_el(Loader::new().size(space::MD).color(k.c.icon_muted).build(k))
-    } else {
-        IconButton::new(&icons::SPARKLES)
-    };
-    let button = glyph
-        .variant(IconButtonVariant::GhostMuted)
+    let button = widgets::coming_button(k, &icons::SPARKLES, own && summary.is_coming(), does)
         .control_size(ControlSize::Small)
         .pressed(own && matches!(summary, Summary::Shown { .. }))
         .label(format!("{does}, message from {from}"))
-        .help(does)
         .on_press(move |host: &mut H| press(host, message))
         .build(k)
         .key(format!("reader-message-{}-summarize", message.0));
@@ -347,7 +338,9 @@ fn card_of<H: ReaderHost>(host: &H, of: Summed, k: &Kit) -> Option<El> {
     };
     let (body, copy) = match summary {
         Summary::Idle => return None,
-        Summary::Gathering { .. } | Summary::Asking { .. } => (waiting(k), None),
+        Summary::Gathering { .. } | Summary::Asking { .. } => {
+            (widgets::working(k, "Summarizing…").key("reader-summary-waiting"), None)
+        }
         Summary::Shown { text: summary, .. } => {
             let shown = col().w_full().gap(space::SM).child(blocks(summary, k)).child(follow_up::<H>(k));
             (shown, Some(summary.plain()))
@@ -357,22 +350,18 @@ fn card_of<H: ReaderHost>(host: &H, of: Summed, k: &Kit) -> Option<El> {
     let mut tools = row().gap(space::XS).center_y();
     if let Some(plain) = copy {
         tools = tools.child(
-            IconButton::new(&icons::DUPLICATE)
-                .variant(IconButtonVariant::GhostMuted)
+            widgets::quiet_button(&icons::DUPLICATE, "Copy the summary")
                 .control_size(ControlSize::Small)
                 .label("Copy Summary")
-                .help("Copy the summary")
                 .on_press(move |_: &mut H, tx: &mut Tx| tx.copy(plain.clone()))
                 .build(k)
                 .key("reader-summary-copy"),
         );
     }
     tools = tools.child(
-        IconButton::new(&icons::CLOSE)
-            .variant(IconButtonVariant::GhostMuted)
+        widgets::quiet_button(&icons::CLOSE, "Close the summary")
             .control_size(ControlSize::Small)
             .label("Close Summary")
-            .help("Close the summary")
             .on_press(|host: &mut H| {
                 step(&mut host.reader_mut().summary, Event::Closed);
             })
@@ -418,15 +407,6 @@ fn follow_up<H: ReaderHost>(k: &Kit) -> El {
         .build(k)
         .key("reader-summary-follow-up");
     row().w_full().child(button)
-}
-
-fn waiting(k: &Kit) -> El {
-    row()
-        .key("reader-summary-waiting")
-        .gap(space::SM)
-        .center_y()
-        .child(Loader::new().size(space::MD).color(k.c.icon_faint).build(k))
-        .child(text("Summarizing…").font(k.ty.ui).color(k.c.text_muted))
 }
 
 /// What the model made of the conversation, block by block.

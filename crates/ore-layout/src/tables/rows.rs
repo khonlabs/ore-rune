@@ -3,10 +3,11 @@
 
 use ore_core::document::VerticalAlign;
 
+use crate::along::span;
 use crate::boxes::{Case, Edges, outer};
 use crate::engine::{Laid, NEAR};
 
-use super::{Sheet, span};
+use super::Sheet;
 
 /// How tall a row is.
 #[derive(Clone, Copy, Debug, Default)]

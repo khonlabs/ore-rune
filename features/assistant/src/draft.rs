@@ -6,7 +6,7 @@
 use ore_ai::{Part, Source};
 use ore_ui::{icons, space, widgets};
 use rune::{El, Tx, col, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuItem};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Menu, MenuItem};
 
 use crate::chat::Chat;
 use crate::{Aside, AssistantHost, Drafted};
@@ -80,7 +80,7 @@ fn use_draft<H: AssistantHost>(host: &mut H, at: DraftAt, how: Drafted, now: f64
     let draft = panel
         .shown_chat()
         .and_then(|chat| chat.exchanges().get(at.exchange))
-        .and_then(|exchange| exchange.reply.parts().get(at.part));
+        .and_then(|exchange| exchange.answer.reply().parts().get(at.part));
     if let Some(Part::Draft(body)) = draft {
         let body = body.clone();
         host.write(how, body, now);
@@ -139,11 +139,9 @@ fn actions<H: AssistantHost>(host: &H, chat: &Chat, at: DraftAt, body: &str, k: 
     }
     let copied = body.to_owned();
     actions.child(rune::spacer()).child(
-        IconButton::new(&icons::DUPLICATE)
-            .variant(IconButtonVariant::GhostMuted)
+        widgets::quiet_button(&icons::DUPLICATE, "Copy the draft")
             .control_size(ControlSize::Small)
             .label("Copy Draft")
-            .help("Copy the draft")
             .on_press(move |_: &mut H, tx: &mut Tx| tx.copy(copied.clone()))
             .build(k)
             .key(at.key("-copy")),
@@ -152,11 +150,9 @@ fn actions<H: AssistantHost>(host: &H, chat: &Chat, at: DraftAt, body: &str, k: 
 
 /// The menu of the other ways to use the draft at `at`.
 fn more<H: AssistantHost>(open: bool, at: DraftAt, ways: &[Drafted], k: &Kit, layer: &mut Vec<El>) -> El {
-    let trigger = IconButton::new(&icons::ELLIPSIS)
-        .variant(IconButtonVariant::GhostMuted)
+    let trigger = widgets::quiet_button(&icons::ELLIPSIS, "More ways to use this draft")
         .control_size(ControlSize::Small)
         .label("More Ways to Use the Draft")
-        .help("More ways to use this draft")
         .expanded(open)
         .on_press(move |host: &mut H| host.panel_mut().aside = if open { Aside::Nothing } else { Aside::Ways(at) })
         .build(k)

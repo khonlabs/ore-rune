@@ -7,7 +7,7 @@
 //! ([`Extent`]).
 
 use ore_core::later::Snooze;
-use ore_core::{Action, MailIntent, Message, MessageId};
+use ore_core::{Action, MailIntent, MessageId};
 use ore_ui::{Scheme, format, icons};
 use rune::{El, PointerPress, el};
 use rune_kit::{Kit, Menu, MenuItem};
@@ -15,17 +15,12 @@ use rune_kit::{Kit, Menu, MenuItem};
 use crate::triage::{self, Command, Extent};
 use crate::{Asking, ReaderHost, newest_first};
 
-/// Snooze: a button that opens the times the chosen messages can be snoozed until. `None` for
-/// mail thrown away.
-pub(crate) fn menu<H: ReaderHost>(host: &H, chosen: &[&Message], k: &Kit) -> Option<Menu> {
-    if chosen.is_empty() || triage::discarded(host.store(), chosen).is_some() {
-        return None;
-    }
-    let ids: Vec<MessageId> = chosen.iter().map(|m| m.id).collect();
+/// Snooze, as the toolbar has it: a button that opens the times the chosen messages can be snoozed until,
+/// with nothing in it yet.
+pub(crate) fn menu<H: ReaderHost>(host: &H, k: &Kit) -> Menu {
     let open = matches!(host.reader().asking, Some(Asking::Snooze));
-    let menu = triage::menu(host, ("snooze", &icons::CLOCK, "Snooze…", Command::Snooze), "Snooze until", open, k)
-        .group_label("Snooze until");
-    Some(items::<H>(&ids, Extent::Rows, "snooze").into_iter().fold(menu, Menu::item))
+    triage::menu(host, ("snooze", &icons::CLOCK, "Snooze…", Command::Snooze), "Snooze until", open, k)
+        .group_label("Snooze until")
 }
 
 /// Opens the times `row`'s messages, what it stands for, can be snoozed until, in a menu at `at`:

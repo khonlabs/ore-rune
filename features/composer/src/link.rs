@@ -17,7 +17,7 @@ use crate::formatting::change;
 use crate::writing::Field;
 
 /// The bar's link button: pressed on a link.
-pub(crate) fn button<H: ComposerHost>(_host: &H, id: ComposerId, body: &TextEdit, k: &Kit) -> El {
+pub(crate) fn button<H: ComposerHost>(id: ComposerId, body: &TextEdit, k: &Kit) -> El {
     IconButton::new(&icons::LINK)
         .variant(IconButtonVariant::GhostMuted)
         .label("Insert Link")
@@ -56,7 +56,7 @@ pub(crate) fn dialog<H: ComposerHost>(
         .label("Web address or email address")
         .placeholder("https://")
         .spellcheck(false)
-        .on_edit(move |host: &mut H| host.dock_mut().address_mut(id))
+        .on_edit_opt(move |host: &mut H| host.dock_mut().address_mut(id))
         .on_submit(move |host: &mut H, tx: &mut Tx| apply(host, id, tx.clock()))
         .build(k)
         .key(id.key("link-address"));

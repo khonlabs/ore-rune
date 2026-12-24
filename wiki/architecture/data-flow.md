@@ -1,12 +1,11 @@
 ---
 sources:
   - apps/desktop/src/app.rs
-  - apps/desktop/src/app/history.rs
-  - apps/desktop/src/app/motion.rs
-  - apps/desktop/src/app/workers.rs
 ---
 
 # Data flow
+
+เกี่ยวข้อง: [หลักการและชั้น dependency](overview.md), [เมลบน disk](../storage/database.md), [Sync ในหน้าต่าง](../sync/in-the-app.md), [ความเร็ว](../tooling/speed.md)
 
 **อ่าน:** `MailStore` → `*Host::store()` → `view` (ทุก frame ที่ state เปลี่ยน; idle window ไม่วาดอะไร)
 - แถวของ list (`message_list::rows`) ประกอบครั้งเดียวผ่าน `rune::Selector` ต่อ `MailStore::listing_revision(scope)` ซึ่งขยับเมื่อ
@@ -32,13 +31,13 @@ notification: `App::perform_on_rows_unseen`; เมนูของข้อค�
 
 **`App::poll` (`app/poll.rs`)** ดูทุกอย่างใหม่ทุก frame เป็นขั้นที่พึ่งขั้นก่อนหน้า: `take_news` (สิ่งที่ thread อื่นและระบบส่งมา; ก่อน sync
 account ที่เพิ่งเพิ่มจึงเริ่มเลย) → `move_mail_on` (sync, ส่ง แล้ว save ก่อนขอ body ใด ๆ เพราะ disk ทำงานตามลำดับ) → `follow_mail` (list,
-sidebar, เมนู, notice, ปฏิทิน) → `refresh_pages` (body, หน้าเมล, reader และ composer ที่ตามมัน)
+sidebar, เมนู, notice, ปฏิทิน) → `refresh_pages` (body, หน้าเมล, reader และ composer ที่ตามมัน) → การออกจาก Ore, ผู้ช่วย และสิ่งที่ถามไว้ล่วงหน้า (เมลข้าง ๆ, ส่วนที่เหลือของ conversation)
 - **ปลุกครั้งเดียว** — ท้าย poll `wake_for_next` ตั้ง `NEXT_DUE` ที่เวลาที่เร็วสุดใน `next_due` รายการเดียวของทุกอย่างที่รอนาฬิกา (hold ของ outbox,
   snooze, sync, เที่ยงคืนของ list, นาทีของปฏิทิน, reminder, notice, …). การปลุกทำอย่างเดียวคือให้ poll อีกรอบ ซึ่งหาเวลาใหม่ทั้งหมดเสมอ
   key เดียวจึงพอ: ของใหม่ที่ต้องรอเวลาเพิ่มบรรทัดใน `next_due` ไม่ตั้ง wake เอง
 
 **บันทึก:** `MailStore` จด journal → `App::poll` ส่ง `take_changes()` ให้ disk thread ทุก frame ที่มีการเปลี่ยน
-(write-behind) → `App::close` ตอน quit/close เขียนที่เหลือ
+(write-behind; `app/disk.rs` คือฝั่งหน้าต่าง `app/disk/keeper.rs` คือฝั่ง thread) → `App::close` ตอน quit/close เขียนที่เหลือ
 
 **งานนอก UI thread:** งานที่ถามครั้งหนึ่งตอบครั้งหนึ่งใช้ `Workers` (`app/workers.rs`) ซึ่งนับเองว่ามีอะไรยังไม่ถูกรับเข้า (`is_idle`) และ
 ให้งานที่เริ่ม worker ไม่ได้ตอบทางเดียวกัน (`answer`); connection ที่ถือไว้ใช้ `app/serving.rs`. `AppSpec::setup` ส่ง waker ให้ `App::setup`; disk thread หรือ worker ทำงานเสร็จแล้ว wake →

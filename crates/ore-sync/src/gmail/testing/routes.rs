@@ -4,12 +4,12 @@
 use ore_core::Timestamp;
 use ore_mime::part;
 use ore_net::{Method, Response};
-use percent_encoding::percent_decode_str;
 use serde_json::{Value, json};
 
 use super::finding::finds;
 use super::{JSON, Kept, Kind, Record, State};
 use crate::gmail::labels::{DRAFT, SENT, SPAM, TRASH};
+use crate::web::testing::Query;
 
 const HOST: &str = "https://gmail.googleapis.com";
 
@@ -39,9 +39,7 @@ pub(super) fn answer(
     content_type: Option<&str>,
     body: &[u8],
 ) -> Response {
-    let path = url.strip_prefix(HOST).unwrap_or(url);
-    let (path, query) = path.split_once('?').unwrap_or((path, ""));
-    let query = Query::parse(query);
+    let (path, query) = Query::split(url.strip_prefix(HOST).unwrap_or(url));
     if path == "/batch/gmail/v1" {
         return batch(state, content_type.unwrap_or_default(), body);
     }
@@ -54,33 +52,6 @@ pub(super) fn answer(
     };
     let body = reply.json.map(|json| json.to_string().into_bytes()).unwrap_or_default();
     Response { status: reply.status, content_type: Some(JSON.to_owned()), retry_after: None, body }
-}
-
-/// A request's query, its values decoded.
-struct Query(Vec<(String, String)>);
-
-impl Query {
-    fn parse(query: &str) -> Self {
-        let decode = |text: &str| percent_decode_str(text).decode_utf8_lossy().into_owned();
-        Self(
-            query
-                .split('&')
-                .filter(|pair| !pair.is_empty())
-                .map(|pair| {
-                    let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
-                    (decode(name), decode(value))
-                })
-                .collect(),
-        )
-    }
-
-    fn get(&self, name: &str) -> Option<&str> {
-        self.0.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str())
-    }
-
-    fn number(&self, name: &str) -> Option<usize> {
-        self.get(name).and_then(|value| value.parse().ok())
-    }
 }
 
 fn mailbox(state: &mut State, method: Method, path: &str, query: &Query, body: &[u8]) -> Reply {

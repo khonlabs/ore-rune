@@ -174,7 +174,7 @@ fn save_account(tx: &Transaction<'_>, account: AccountId, kept: Option<&Calendar
 }
 
 fn account(row: &Row<'_>) -> Result<(AccountId, CalendarAccount), Error> {
-    let palette = json::palette_of(&json::parse(&row.get::<_, String>(1)?, "palette")?)?;
+    let palette = json::palette_of(&json::parse(rows::text(row, 1)?, "palette")?)?;
     let minutes: i64 = row.get(2)?;
     let settings = Settings {
         default_event_minutes: u32::try_from(minutes)
@@ -182,7 +182,7 @@ fn account(row: &Row<'_>) -> Result<(AccountId, CalendarAccount), Error> {
         reminds_answered_only: row.get(3)?,
         adds_calls: row.get(4)?,
     };
-    let unsupported = items(&row.get::<_, String>(5)?)?.into_iter().collect();
+    let unsupported = items(rows::text(row, 5)?)?.into_iter().collect();
     let kept = CalendarAccount { palette, settings, unsupported, list_token: row.get(6)? };
     Ok((AccountId(id(row.get(0)?)?), kept))
 }
@@ -207,8 +207,8 @@ fn save_calendar(tx: &Transaction<'_>, id: CalendarId, listed: Option<&Listed>) 
 
 fn calendar(row: &Row<'_>) -> Result<Listed, Error> {
     let (calendar, account) = (CalendarId(id(row.get(0)?)?), AccountId(id(row.get(1)?)?));
-    let calendar = json::calendar_of(&json::parse(&row.get::<_, String>(2)?, "calendar")?, calendar, account)?;
-    let listing = listing(&row.get::<_, String>(3)?, row.get(4)?, row.get(5)?)?;
+    let calendar = json::calendar_of(&json::parse(rows::text(row, 2)?, "calendar")?, calendar, account)?;
+    let listing = listing(rows::text(row, 3)?, row.get(4)?, row.get(5)?)?;
     Ok(Listed { calendar, listing })
 }
 
@@ -247,9 +247,9 @@ fn event(row: &Row<'_>) -> Result<Event, Error> {
     let id = EventId {
         calendar: CalendarId(id(row.get(0)?)?),
         event: row.get(1)?,
-        instance: json::instance_of(&row.get::<_, String>(2)?)?,
+        instance: json::instance_of(rows::text(row, 2)?)?,
     };
-    let event = json::event_of(&json::parse(&row.get::<_, String>(3)?, "calendar event")?)?;
+    let event = json::event_of(&json::parse(rows::text(row, 3)?, "calendar event")?)?;
     // A row is kept under its own id: one under another's would show twice, or not at all.
     if event.id() != id {
         return Err(Error::Corrupt(format!("a calendar event “{}” kept under another’s id", id.event)));
@@ -283,10 +283,10 @@ fn request(row: &Row<'_>) -> Result<Request, Error> {
     let tries = Tries { asked: count(row.get(6)?)?, troubles: count(row.get(7)?)? };
     Ok(Request {
         id: RequestId(id(row.get(0)?)?),
-        work: json::work_of(&json::parse(&row.get::<_, String>(1)?, "change to a calendar")?)?,
+        work: json::work_of(&json::parse(rows::text(row, 1)?, "change to a calendar")?)?,
         notify: row.get(2)?,
         reached: row.get(3)?,
-        stage: stage(&row.get::<_, String>(4)?, row.get(5)?, tries, row.get(8)?)?,
+        stage: stage(rows::text(row, 4)?, row.get(5)?, tries, row.get(8)?)?,
     })
 }
 

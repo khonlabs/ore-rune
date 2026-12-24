@@ -233,6 +233,22 @@ impl Command {
         matches!(self, Self::Copy | Self::Cut | Self::Paste)
     }
 
+    /// Whether it would act on the event picked where it shows, or add one there: it waits while the
+    /// editor is open in front of them.
+    fn waits_for_editor(self) -> bool {
+        matches!(
+            self,
+            Self::OpenEvent
+                | Self::Accept
+                | Self::Maybe
+                | Self::Decline
+                | Self::Nudge(_)
+                | Self::Cut
+                | Self::Paste
+                | Self::Delete
+        )
+    }
+
     /// What it does, as Settings, the menu bar and the toolbar name it.
     pub(crate) fn title(self) -> &'static str {
         match self {
@@ -323,63 +339,54 @@ pub fn offers<H: CalendarHost>(host: &H) -> Vec<Offer<Command>> {
     let half = host.calendar_half();
     let browsing = half.browsing();
     let height = host.calendar_choices().hour_height;
-    let searching = half.is_searching();
     let hours = half.shows_hours();
     let store = host.calendars();
-    let picked_id = half.picked();
-    let picked = picked_id.and_then(|id| Actions::of(store, id));
+    let takes_events = store.default_calendar().is_some();
+    let picked = half.picked();
+    let actions = picked.and_then(|id| Actions::of(store, id));
+    let may = |may: fn(&Actions) -> bool| actions.as_ref().is_some_and(may);
     let editor = half.editor.editor();
-    // While the editor is open, what would change the event picked behind it waits.
-    let free = editor.is_none();
-    let answers = free && picked.as_ref().is_some_and(|actions| actions.answer.is_some());
-    let editing_picked = picked_id.is_some_and(|id| half.editor.edits(id));
+    let would_do = |command: Command| match command {
+        Command::NewEvent => takes_events,
+        Command::QuickEvent => takes_events && !half.quick_event.is_open(),
+        Command::Save => half.editor.can_save(),
+        Command::Show(kind) => kind != browsing.kind() || half.is_searching(),
+        Command::Today | Command::Previous | Command::Next => true,
+        Command::GoToDate => !half.go_to.is_open(),
+        Command::Refresh => host.can_refresh_services(),
+        Command::ZoomIn => hours && height.taller().is_some(),
+        Command::ZoomOut => hours && height.shorter().is_some(),
+        Command::ActualZoom => hours && !height.is_actual_size(),
+        Command::NextEvent => next_pick(host, 1).is_some(),
+        Command::PreviousEvent => next_pick(host, -1).is_some(),
+        Command::OpenEvent => actions.is_some() && browsing.details().is_none(),
+        Command::Edit => may(|actions| actions.may_edit) && !picked.is_some_and(|id| half.editor.edits(id)),
+        Command::Duplicate | Command::Copy => may(|actions| actions.may_duplicate),
+        Command::JoinCall => may(|actions| actions.call.is_some()),
+        Command::EmailGuests => may(|actions| actions.email.is_some()),
+        Command::Accept | Command::Maybe | Command::Decline => may(|actions| actions.answer.is_some()),
+        Command::Nudge(nudge) => {
+            let (days, minutes) = nudge.by();
+            picked.is_some_and(|id| actions::nudged(store, id, days, minutes, half.zone()).is_some())
+        }
+        Command::Cut => may(|actions| actions.may_duplicate && actions.may_delete),
+        Command::Paste => half.clipboard.holds() && takes_events,
+        Command::Delete => may(|actions| actions.may_delete),
+        Command::Deselect => picked.is_some(),
+    };
     let keymap = host.keyboard().keymap;
     let offer = |binding: &Binding<Command>| {
         let command = binding.command;
-        let (title, enabled) = match command {
-            Command::NewEvent => (command.title(), store.default_calendar().is_some()),
-            Command::QuickEvent => (command.title(), store.default_calendar().is_some() && !half.quick_event.is_open()),
-            Command::Save => match editor {
-                Some(editor) if editor.draft().is_new() => ("Add Event", half.editor.can_save()),
-                _ => (command.title(), half.editor.can_save()),
-            },
-            Command::Show(kind) => (kind.title(), kind != browsing.kind() || searching),
-            Command::Today => (command.title(), true),
-            Command::GoToDate => (command.title(), !half.go_to.is_open()),
-            Command::Previous => (stepping(browsing.page(), -1), true),
-            Command::Next => (stepping(browsing.page(), 1), true),
-            Command::Refresh => (command.title(), host.can_refresh_services()),
-            Command::ZoomIn => (command.title(), hours && height.taller().is_some()),
-            Command::ZoomOut => (command.title(), hours && height.shorter().is_some()),
-            Command::ActualZoom => (command.title(), hours && !height.is_actual_size()),
-            Command::NextEvent => (command.title(), next_pick(host, 1).is_some()),
-            Command::PreviousEvent => (command.title(), next_pick(host, -1).is_some()),
-            Command::OpenEvent => (command.title(), free && picked.is_some() && browsing.details().is_none()),
-            Command::Edit => {
-                (command.title(), !editing_picked && picked.as_ref().is_some_and(|actions| actions.may_edit))
-            }
-            Command::Duplicate => (command.title(), picked.as_ref().is_some_and(|actions| actions.may_duplicate)),
-            Command::JoinCall => (command.title(), picked.as_ref().is_some_and(|actions| actions.call.is_some())),
-            Command::EmailGuests => (command.title(), picked.as_ref().is_some_and(|actions| actions.email.is_some())),
-            Command::Accept | Command::Maybe | Command::Decline => (command.title(), answers),
-            Command::Nudge(nudge) => {
-                let (days, minutes) = nudge.by();
-                let moves = picked_id.and_then(|id| actions::nudged(store, id, days, minutes, half.zone()));
-                (command.title(), free && moves.is_some())
-            }
-            Command::Copy => (command.title(), picked.as_ref().is_some_and(|actions| actions.may_duplicate)),
-            Command::Cut => {
-                let may = picked.as_ref().is_some_and(|actions| actions.may_duplicate && actions.may_delete);
-                (command.title(), free && may)
-            }
-            Command::Paste => (command.title(), free && half.clipboard.holds() && store.default_calendar().is_some()),
-            Command::Delete => (command.title(), free && picked.as_ref().is_some_and(|actions| actions.may_delete)),
-            Command::Deselect => (command.title(), picked_id.is_some()),
+        let title = match command {
+            Command::Save if editor.is_some_and(|editor| editor.draft().is_new()) => "Add Event",
+            Command::Previous => stepping(browsing.page(), -1),
+            Command::Next => stepping(browsing.page(), 1),
+            _ => command.title(),
         };
         // The menu bar's own Copy, Cut and Paste keep these keys for text.
         let keys = keymap.keys(binding);
         let keys = if command.is_clipboard() { keys.without(&binding.keys) } else { keys };
-        Offer { command, title, keys, enabled }
+        Offer { command, title, keys, enabled: would_do(command) && !(editor.is_some() && command.waits_for_editor()) }
     };
     tables().map(offer).collect()
 }
@@ -390,7 +397,9 @@ pub fn offers<H: CalendarHost>(host: &H) -> Vec<Offer<Command>> {
 /// picked, or no event is picked, its details show already, the editor is open on it, the person
 /// may not do that with it, or it doesn't move so.
 pub fn run<H: CalendarHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool {
-    let editing = host.calendar_half().editor.is_open();
+    if command.waits_for_editor() && host.calendar_half().editor.is_open() {
+        return false;
+    }
     match command {
         Command::NewEvent => actions::new_event(host),
         Command::QuickEvent => quick_event::open(host),
@@ -418,19 +427,6 @@ pub fn run<H: CalendarHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool
         Command::ActualZoom => zoom(host, |_| Some(HourHeight::ACTUAL_SIZE), tx),
         Command::NextEvent => pick_in_turn(host, 1, tx),
         Command::PreviousEvent => pick_in_turn(host, -1, tx),
-        // While the editor is open, what would change the event picked behind it waits.
-        Command::OpenEvent
-        | Command::Accept
-        | Command::Maybe
-        | Command::Decline
-        | Command::Nudge(_)
-        | Command::Cut
-        | Command::Paste
-        | Command::Delete
-            if editing =>
-        {
-            false
-        }
         Command::OpenEvent => open_event(host, tx),
         Command::Edit => with_picked(host, |host, id| actions::edit(host, id)),
         Command::Duplicate => with_picked(host, |host, id| actions::duplicate(host, id)),
@@ -484,12 +480,9 @@ fn pick_in_turn<H: CalendarHost>(host: &mut H, steps: isize, tx: &mut Tx) -> boo
 /// show in its place, or the year shows no day's events beside it.
 fn next_pick<H: CalendarHost>(host: &H, steps: isize) -> Option<(EventId, String)> {
     let half = host.calendar_half();
-    let browsing = half.browsing();
-    let page = browsing.page();
-    let shown = half.shown.borrow();
     let drawn = half.drawn(host.calendars(), host.calendar_choices().declined);
-    let id = drawn.step_from(browsing.picked(), steps, shown.ids(page))?;
-    Some((id.clone(), shown.place(page, id)?.key.clone()))
+    let id = drawn.step_from(half.browsing().picked(), steps, |id| half.place(&drawn, id).is_some())?;
+    Some((id.clone(), half.place(&drawn, id)?.key))
 }
 
 /// Shows the details of the event picked, while they don't show, scrolling the event into view
@@ -498,8 +491,9 @@ fn open_event<H: CalendarHost>(host: &mut H, tx: &mut Tx) -> bool {
     let half = host.calendar_half();
     let browsing = half.browsing();
     let Some(id) = half.picked().filter(|_| browsing.details().is_none()).cloned() else { return false };
-    if let Some(place) = half.shown.borrow().place(browsing.page(), &id) {
-        tx.scroll_into_view(place.key.clone());
+    let drawn = half.drawn(host.calendars(), host.calendar_choices().declined);
+    if let Some(place) = half.place(&drawn, &id) {
+        tx.scroll_into_view(place.key);
     }
     host.calendar_half_mut().browsing_mut().open(id);
     true

@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use jiff::Timestamp;
 
 use super::normalize_message_id;
+use crate::ids::each_once;
 use crate::{Action, MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, Message, MessageId, Scope, ThreadId};
 
 /// How much of a conversation the person had seen when they did something to it whole, which tells
@@ -36,16 +37,30 @@ impl MailStore {
         rows: &[Vec<&Message>],
         now: Timestamp,
     ) -> Vec<&'a Mailbox> {
-        let Some(first) = messages.first() else { return Vec::new() };
+        self.targets(messages, rows, now).collect()
+    }
+
+    /// Whether there is any mailbox `messages` can be moved to ([`move_targets`](Self::move_targets)),
+    /// without working out every one.
+    pub fn can_move(&self, messages: &[&Message], rows: &[Vec<&Message>], now: Timestamp) -> bool {
+        self.targets(messages, rows, now).next().is_some()
+    }
+
+    fn targets<'a>(
+        &'a self,
+        messages: &[&Message],
+        rows: &[Vec<&Message>],
+        now: Timestamp,
+    ) -> impl Iterator<Item = &'a Mailbox> {
         let ids = |messages: &[&Message]| -> Vec<MessageId> { messages.iter().map(|message| message.id).collect() };
         let (moved, conversations) = (ids(messages), rows.iter().map(|row| ids(row)).collect::<Vec<_>>());
         // Mail always moves into the person's own mailbox it isn't in: only the rest is worked out.
-        let leads_somewhere = |mailbox: &Mailbox| {
+        let leads_somewhere = move |mailbox: &Mailbox| {
             mailbox.role == MailboxRole::Custom
                 || self.file_into(&moved, mailbox.id, Scope::AllMail, &conversations, now).is_some()
         };
-        let takes = |mailbox: &&Mailbox| takes(mailbox, messages) && leads_somewhere(mailbox);
-        self.mailboxes_of(first.account).filter(takes).collect()
+        let of_account = messages.first().into_iter().flat_map(|first| self.mailboxes_of(first.account));
+        of_account.filter(move |mailbox| takes(mailbox, messages) && leads_somewhere(mailbox))
     }
 
     /// What moving `messages` to mailbox `to` from the `open` scope is: what `to`'s role says is done
@@ -161,13 +176,8 @@ impl MailStore {
             }
             Action::Sort(_) => return messages.to_vec(),
         };
-        let mut reach = messages.to_vec();
-        for id in whole() {
-            if !reach.contains(&id) && self.message(id).is_some_and(with) {
-                reach.push(id);
-            }
-        }
-        reach
+        let with = |id: &MessageId| self.message(*id).is_some_and(with);
+        each_once(messages.iter().copied().chain(whole().filter(with))).collect()
     }
 
     /// What the person has seen of conversation `thread` at `at`.

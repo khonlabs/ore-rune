@@ -3,9 +3,9 @@
 
 use ore_calendar::draft::reminder_choices;
 use ore_calendar::event::{Reminder, ReminderMethod, Reminders};
-use ore_ui::{icons, space};
+use ore_ui::{icons, space, widgets};
 use rune::{El, row, text};
-use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, SelectOption, Switch};
+use rune_kit::{Button, ButtonVariant, SelectOption, Switch};
 
 use super::sections::{Sections, section as titled};
 use super::{KEY, Menu, change};
@@ -59,13 +59,8 @@ fn calendar_reminders<H: CalendarHost>(sections: &Sections<H>) -> String {
         return "Google Calendar’s for all-day events".to_owned();
     }
     let calendar = draft.calendar(sections.host.calendars());
-    let alerts: Vec<String> = calendar
-        .map(|calendar| calendar.default_reminders.as_slice())
-        .unwrap_or_default()
-        .iter()
-        .filter(|reminder| reminder.method == ReminderMethod::Popup)
-        .map(|reminder| reminder_words(reminder.minutes, false))
-        .collect();
+    let defaults = calendar.map(|calendar| calendar.default_reminders.as_slice()).unwrap_or_default();
+    let alerts: Vec<String> = Reminder::alerts(defaults).map(|minutes| reminder_words(minutes, false)).collect();
     if alerts.is_empty() { "None".to_owned() } else { alerts.join(", ") }
 }
 
@@ -89,10 +84,7 @@ fn row_of<H: CalendarHost>(
         let Ok(minutes) = id.parse() else { return };
         change(host, |draft, _| draft.set_reminder_minutes(at, minutes));
     });
-    let remove = IconButton::new(&icons::CLOSE)
-        .variant(IconButtonVariant::GhostMuted)
-        .label("Remove Notification")
-        .help("Remove Notification")
+    let remove = widgets::quiet_button(&icons::CLOSE, "Remove Notification")
         .disabled(!may)
         .on_press(move |host: &mut H| change(host, |draft, _| draft.remove_reminder(at)))
         .build(k)

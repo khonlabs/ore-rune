@@ -5,11 +5,11 @@
 
 use ore_core::Platform;
 use ore_core::new_mail::Notify;
-use rune::{El, Tx, text};
+use rune::{El, Tx};
 use rune_kit::{Button, Kit};
 
 use crate::{Choice, SettingsHost};
-use ore_ui::settings::{Setting, setting_with_detail};
+use ore_ui::settings::{Setting, caption, setting_with_detail};
 
 /// Whether the system shows Ore's notifications, as the host last heard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,8 +106,7 @@ fn unavailable(platform: Platform, k: &Kit) -> El {
 
 /// A row saying what stands in the way, in the warning's colour.
 fn warning(k: &Kit, name: &str, detail: &str, control: Option<El>) -> El {
-    let detail = text(detail).font(k.ty.caption()).color(k.c.warning.fg).wrap().key("settings-notifications-detail");
-    setting_with_detail(k, name, detail, control)
+    setting_with_detail(k, name, caption(k, detail, true).key("settings-notifications-detail"), control)
 }
 
 #[cfg(test)]

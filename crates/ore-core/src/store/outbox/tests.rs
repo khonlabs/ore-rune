@@ -3,6 +3,7 @@ use std::sync::Arc;
 use super::*;
 use crate::fixture::{self, PERSONAL, PERSONAL_DRAFTS, PERSONAL_INBOX, PERSONAL_SENT};
 use crate::store::sync::tests::{HOME, WORK, header, named, upserts};
+use crate::store::tests::open_from;
 use crate::{
     AccountId, Address, ChangeSet, DraftId, Flags, Header, OutgoingAttachment, Phase, Prefill, RemoteMailbox, Saved,
     Scope, SyncScope, Unsendable, outbox::Failure,
@@ -41,8 +42,8 @@ fn reply(store: &mut MailStore) -> (Draft, MessageId) {
     let answered = store.messages_in(Scope::Mailbox(PERSONAL_INBOX))[0];
     let original = store.message(answered).unwrap().clone();
     let prefill = Prefill {
-        in_reply_to: original.message_id.clone(),
-        references: original.message_id.clone().into_iter().collect(),
+        in_reply_to: original.message_id.as_deref().map(str::to_owned),
+        references: original.message_id.iter().map(|id| id.to_string()).collect(),
         ..Prefill::default()
     };
     let mut draft = Draft::start(DraftId::new("D-1"), &prefill, store.account(PERSONAL).unwrap());
@@ -158,9 +159,9 @@ fn a_message_delivered_is_filed_in_sent_in_its_conversation() {
     assert_eq!(store.outbox().count(), 0);
     assert_eq!(in_mailbox(&store, PERSONAL_SENT)[0], copy, "the newest in Sent");
     let sent = store.message(copy).unwrap();
-    assert_eq!(sent.from, Address::new("Nok Chaiyo", "nok@example.com"));
-    assert_eq!(sent.to, [Address::new("Ploy Srisuk", "ploy@ore.example")]);
-    assert_eq!(sent.bcc, [Address::email("anan@example.org")], "the sender's copy names Bcc");
+    assert_eq!(*sent.from, Address::new("Nok Chaiyo", "nok@example.com"));
+    assert_eq!(*sent.to, [Address::new("Ploy Srisuk", "ploy@ore.example")]);
+    assert_eq!(*sent.bcc, [Address::email("anan@example.org")], "the sender's copy names Bcc");
     assert_eq!(sent.message_id.as_deref(), Some("abc@ore.example"));
     assert_eq!(sent.received, at(6));
     assert!(sent.is_read() && !sent.flags.contains(Flags::DRAFT));
@@ -183,7 +184,7 @@ fn a_message_answered_is_marked_so_on_its_server_from_whichever_account_the_answ
     store.apply_changes(HOME, upserts(inbox, vec![header("1", &["INBOX"], 0)])).unwrap();
     let asked = named(&store, HOME, "1");
 
-    let prefill = Prefill { in_reply_to: store.message(asked).unwrap().message_id.clone(), ..Prefill::default() };
+    let prefill = Prefill { in_reply_to: named_as(&store, asked), ..Prefill::default() };
     let mut draft = Draft::start(DraftId::new("D-9"), &prefill, store.account(WORK).unwrap());
     draft.to = "ploy@ore.example".to_owned();
     let id = store.queue(draft, stamp(), at(0)).unwrap();
@@ -207,13 +208,18 @@ fn a_message_not_on_its_way_isnt_delivered() {
     assert_eq!(store.delivered(OutboxId(99), &unnamed("abc@ore.example"), at(6)), None);
 }
 
+/// The `Message-ID` of a message, for an answer to name.
+fn named_as(store: &MailStore, message: MessageId) -> Option<String> {
+    store.message(message).unwrap().message_id.as_deref().map(str::to_owned)
+}
+
 /// A message of WORK's answering one in HOME's Inbox, on its way; and the one it answers.
 fn answering() -> (MailStore, OutboxId, MessageId) {
     let mut store = filing();
     let inbox = SyncScope::Mailbox(crate::RemoteMailboxId::new("INBOX"));
     store.apply_changes(HOME, upserts(inbox, vec![header("1", &["INBOX"], 0)])).unwrap();
     let asked = named(&store, HOME, "1");
-    let prefill = Prefill { in_reply_to: store.message(asked).unwrap().message_id.clone(), ..Prefill::default() };
+    let prefill = Prefill { in_reply_to: named_as(&store, asked), ..Prefill::default() };
     let mut draft = Draft::start(DraftId::new("D-9"), &prefill, store.account(WORK).unwrap());
     draft.to = "ploy@ore.example".to_owned();
     let id = store.queue(draft, stamp(), at(0)).unwrap();
@@ -385,7 +391,7 @@ fn the_outbox_is_saved_and_a_try_cut_short_waits_for_the_person() {
         ..Saved::default()
     };
 
-    let mut restored = MailStore::restore(saved.clone()).unwrap();
+    let mut restored = open_from(saved.clone()).unwrap();
     assert!(restored.take_changes().is_empty(), "nothing to save");
     assert_eq!(phase(&restored, held), Phase::Held { until: at(50) });
     let Phase::Unsent { tries: 1, maybe_sent: true, .. } = phase(&restored, sending_id) else {
@@ -397,10 +403,10 @@ fn the_outbox_is_saved_and_a_try_cut_short_waits_for_the_person() {
 
     let mut twice = saved.clone();
     twice.outbox.push(saved.outbox[0].clone());
-    assert_eq!(MailStore::restore(twice).err(), Some(StoreError::DuplicateQueued(sending_id)));
+    assert_eq!(open_from(twice).err(), Some(StoreError::DuplicateQueued(sending_id)));
     let mut orphan = saved;
     orphan.outbox[0].draft.account = AccountId(99);
-    assert_eq!(MailStore::restore(orphan).err(), Some(StoreError::UnknownAccount(AccountId(99))));
+    assert_eq!(open_from(orphan).err(), Some(StoreError::UnknownAccount(AccountId(99))));
 }
 
 #[test]
@@ -588,7 +594,7 @@ fn a_copy_to_file_is_saved_and_one_on_its_way_is_tried_again_when_ore_opens() {
         ..Saved::default()
     };
 
-    let mut restored = MailStore::restore(saved.clone()).unwrap();
+    let mut restored = open_from(saved.clone()).unwrap();
     assert!(restored.take_changes().is_empty(), "nothing to save");
     assert_eq!(stage(&restored, id), Stage::Due { at: at(6), tries: 1 }, "it may have been filed");
     assert_eq!(restored.file_due(at(7)), [id]);
@@ -597,14 +603,14 @@ fn a_copy_to_file_is_saved_and_one_on_its_way_is_tried_again_when_ore_opens() {
 
     let mut twice = saved.clone();
     twice.sent_copies.push(saved.sent_copies[0].clone());
-    assert_eq!(MailStore::restore(twice).err(), Some(StoreError::DuplicateQueued(id)));
+    assert_eq!(open_from(twice).err(), Some(StoreError::DuplicateQueued(id)));
     let mut queued_too = saved.clone();
     let draft = saved.sent_copies[0].draft.clone();
     queued_too.outbox.push(Queued { id, draft, stamp: stamp(), phase: Phase::Held { until: at(0) } });
-    assert_eq!(MailStore::restore(queued_too).err(), Some(StoreError::DuplicateQueued(id)));
+    assert_eq!(open_from(queued_too).err(), Some(StoreError::DuplicateQueued(id)));
     let mut orphan = saved;
     orphan.sent_copies[0].draft.account = AccountId(99);
-    assert_eq!(MailStore::restore(orphan).err(), Some(StoreError::UnknownAccount(AccountId(99))));
+    assert_eq!(open_from(orphan).err(), Some(StoreError::UnknownAccount(AccountId(99))));
 }
 
 #[test]

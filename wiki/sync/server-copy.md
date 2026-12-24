@@ -93,6 +93,7 @@ sources:
 - **`ServerCopy { reference, mailboxes, flags, wording, version }`** — สิ่งที่ server บอกล่าสุด เก็บข้างเมล (`Servers`, เหมือน draft) ไม่อยู่ใน
   `Message` ที่ UI อ่าน; เมลแสดง = copy ⊕ สิ่งที่ยังขอ server อยู่ ([สิ่งที่ขอ server](requests.md)) — เปลี่ยนแค่ copy ไม่ขยับ `revision`
 - **`sync_state(account, scope)`** — `SyncState { progress, known, let_go, stand_ins, drafts, mailboxes }`: known = ชื่อเมลของทั้ง account หรือที่ server
-  file ใน mailbox นั้น ให้ provider บอกได้ว่าอะไรหายจาก server; let_go = ที่ลบถาวรที่นี่แล้ว server ยังอาจมี: `lacks` = ไม่มีที่นี่และไม่ใช่ที่ลบ,
+  file ใน mailbox นั้น ให้ provider บอกได้ว่าอะไรหายจาก server. `Known` คือ map ชื่อ → เมลที่ store เก็บไว้อยู่แล้วต่อ account (และต่อ folder ของ account ที่อ่านทีละ
+  folder) ส่งให้ job ทั้งก้อนโดยไม่ copy: pass ที่ไม่มีอะไรใหม่ไม่ต้องไล่ดูเมล และการค้นกับ conversation ที่ถาม server ใช้อันเดียวกัน; let_go = ที่ลบถาวรที่นี่แล้ว server ยังอาจมี: `lacks` = ไม่มีที่นี่และไม่ใช่ที่ลบ,
   `wants` = ควร list เมื่อเจอ (`lacks` หรือเป็นตัวแทน); drafts = ที่ข้อความเปลี่ยนได้ในที่, mailboxes = แต่ละ mailbox อ่านถึงไหน (ให้ survey)
 - เมลที่อยู่ที่นี่ที่เดียวไม่มีชื่อบน server จึงไม่มี change set ไหนแตะ ยกเว้นตัวแทนใน Sent ที่ให้ที่แก่สำเนาของ server (ข้างบน)

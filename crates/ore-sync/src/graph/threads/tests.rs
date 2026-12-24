@@ -1,12 +1,13 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
-use ore_core::{RemoteMailboxId, SyncCursor, SyncScope, SyncState, Timestamp};
+use ore_core::{Known, RemoteMailboxId, SyncCursor, SyncScope, SyncState, Timestamp};
 
 use super::*;
 use crate::Session;
 use crate::graph::GraphSession;
 use crate::graph::testing::{Graph, account, message};
+use crate::session::{known, learn};
 
 const INBOX: &str = "f-inbox";
 const ROOT: &str = "conv:launch@example.com";
@@ -35,12 +36,12 @@ fn launch() -> (Arc<Graph>, String) {
 }
 
 /// What Ore holds of the Inbox once synced to the present, and how far it read it.
-fn synced(session: &mut GraphSession) -> (HashSet<RemoteRef>, HashMap<SyncScope, SyncCursor>) {
+fn synced(session: &mut GraphSession) -> (Known, HashMap<SyncScope, SyncCursor>) {
     let scope = SyncScope::Mailbox(RemoteMailboxId::new(INBOX));
     let mut state = SyncState::default();
     loop {
         let changes = session.sync(&scope, &state).unwrap();
-        state.known.extend(changes.upserts.iter().map(|header| header.reference.clone()));
+        learn(&mut state.known, changes.upserts.iter().map(|header| header.reference.clone()));
         state.progress.cursor = changes.cursor.clone().or(state.progress.cursor);
         if !changes.more() {
             return (state.known, HashMap::from([(scope, state.progress.cursor.unwrap())]));
@@ -48,7 +49,7 @@ fn synced(session: &mut GraphSession) -> (HashSet<RemoteRef>, HashMap<SyncScope,
     }
 }
 
-fn asking(hint: Option<&str>, known: HashSet<RemoteRef>, cursors: HashMap<SyncScope, SyncCursor>) -> ThreadSearch {
+fn asking(hint: Option<&str>, known: Known, cursors: HashMap<SyncScope, SyncCursor>) -> ThreadSearch {
     ThreadSearch {
         hint: hint.map(str::to_owned),
         message_ids: vec!["launch@example.com".to_owned()],
@@ -130,7 +131,7 @@ fn a_long_conversation_is_listed_page_by_page() {
         graph.put(&answer(&format!("Re: Launch {n:03}"), &format!("answer-{n}@example.com")), INBOX, at(60 + n));
     }
     let mut session = account(&graph).session();
-    let known = HashSet::from([RemoteRef::new(start.as_str())]);
+    let known = known([RemoteRef::new(start.as_str())]);
 
     let found = found(&mut session, asking(Some(ROOT), known, HashMap::new()));
 
@@ -144,7 +145,7 @@ fn without_outlooks_name_for_it_nothing_is_asked() {
     session.mailboxes().unwrap();
     let before = graph.asked().len();
 
-    let asked = asking(None, HashSet::new(), HashMap::new());
+    let asked = asking(None, Known::default(), HashMap::new());
     assert_eq!(session.search_thread(&asked), Ok(Vec::new()));
     assert_eq!(graph.asked().len(), before);
 }

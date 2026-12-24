@@ -22,10 +22,12 @@ mod event_menu;
 mod go_to;
 mod header;
 pub mod keys;
+mod lanes;
 mod listing;
 mod look;
 mod month;
 mod page;
+mod pen;
 mod quick_event;
 mod schedule;
 mod search;
@@ -320,11 +322,6 @@ impl CalendarHalf {
             || self.editor.is_asking()
     }
 
-    /// Whether the editor is open, beside the page or in its quick form.
-    pub fn is_editing(&self) -> bool {
-        self.editor.is_open()
-    }
-
     /// Closes what Settings › Calendar has open, as Settings closes with it open: a menu, or the
     /// search over the world's zones.
     pub fn close_settings(&mut self) {
@@ -362,7 +359,7 @@ impl CalendarHalf {
         let key = (store.revision(), page.first(), page.last(), page.days().len(), self.zone.iana_name(), declined);
         self.drawn.get_or_compute(key, || {
             let occurrences = store.occurrences(page.window(&self.zone), &self.zone);
-            Drawn::new(&occurrences, page.days(), &self.zone, declined)
+            Drawn::new(occurrences, page.days(), &self.zone, declined)
         })
     }
 }

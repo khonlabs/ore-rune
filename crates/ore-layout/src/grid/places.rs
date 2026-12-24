@@ -2,6 +2,7 @@
 //! ones, row by row (CSS Grid §8.5).
 
 use std::collections::HashSet;
+use std::ops::Range;
 
 use ore_core::document::{Frame, Tracks};
 
@@ -9,13 +10,11 @@ use ore_core::document::{Frame, Tracks};
 const MOST_ROWS: usize = 10_000;
 
 /// A box and the columns and rows it is on.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Place<'d> {
     pub item: &'d Frame,
-    pub column: usize,
-    pub columns: usize,
-    pub row: usize,
-    pub rows: usize,
+    pub columns: Range<usize>,
+    pub rows: Range<usize>,
 }
 
 /// Places `items` on a grid of so many `columns`, in their order.
@@ -88,7 +87,7 @@ impl Taken {
 
     fn take<'d>(&mut self, item: &'d Frame, at: [usize; 2], size: [usize; 2]) -> Place<'d> {
         self.places.extend(covered(at, size));
-        Place { item, column: at[0], columns: size[0], row: at[1], rows: size[1] }
+        Place { item, columns: at[0]..at[0] + size[0], rows: at[1]..at[1] + size[1] }
     }
 }
 

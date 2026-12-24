@@ -1,6 +1,8 @@
 //! What an IMAP session writes into the store's opaque names: a message's name on the server, and
 //! how far a mailbox has been read. Both are read back only by this session.
 
+use std::collections::BTreeMap;
+
 use ore_core::{RemoteMailboxId, RemoteRef, SyncCursor};
 
 /// The most UIDs a cursor holds as still to be listed: more than any mailbox gets between syncs,
@@ -35,10 +37,29 @@ impl Name {
         RemoteRef::new(format!("{}:{}:{}", self.mailbox, self.validity, self.uid))
     }
 
+    /// Whether it is of a message in `mailbox`, as that is numbered under `validity`.
+    pub fn is_in(&self, mailbox: &RemoteMailboxId, validity: u32) -> bool {
+        self.mailbox == *mailbox && self.validity == validity
+    }
+
     /// The UIDs of those of `names`, names of one mailbox, that hold while it is under `validity`.
     pub fn uids(names: &[Self], validity: u32) -> Vec<u32> {
         names.iter().filter(|name| name.validity == validity).map(|name| name.uid).collect()
     }
+}
+
+/// The names `references` write, by the mailbox each is in, and those of `references` this session
+/// never wrote, which name nothing on the server.
+pub(super) fn by_mailbox(references: &[RemoteRef]) -> (BTreeMap<RemoteMailboxId, Vec<Name>>, Vec<RemoteRef>) {
+    let mut by_mailbox: BTreeMap<RemoteMailboxId, Vec<Name>> = BTreeMap::new();
+    let mut nameless = Vec::new();
+    for reference in references {
+        match Name::of(reference) {
+            Some(name) => by_mailbox.entry(name.mailbox.clone()).or_default().push(name),
+            None => nameless.push(reference.clone()),
+        }
+    }
+    (by_mailbox, nameless)
 }
 
 /// How far a mailbox has been read: the UIDVALIDITY it was read under, the UID new mail is looked
@@ -135,9 +156,9 @@ impl Cursor {
         format!("{} {} {} {} {unlisted}", self.validity, self.next, self.modseq.field(), self.oldest)
     }
 
-    /// Takes `found`, the UIDs from `next` on, as new mail still to list, and moves `next` past them.
-    pub fn take_new(&mut self, found: &[u32]) {
-        let found = found.iter().copied().filter(|&uid| uid >= self.next);
+    /// Takes those of `found` from `next` on as new mail still to list, and moves `next` past them.
+    pub fn take_new<'f>(&mut self, found: impl IntoIterator<Item = &'f u32>) {
+        let found = found.into_iter().copied().filter(|&uid| uid >= self.next);
         self.unlisted.extend(found);
         self.unlisted.sort_unstable();
         self.unlisted.dedup();

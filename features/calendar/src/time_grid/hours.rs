@@ -10,12 +10,10 @@
 //! carries an event, it stays faint where it was and its ghost shows where letting go would land
 //! it.
 
-use std::collections::HashMap;
-
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use ore_calendar::event::EventId;
-use ore_calendar::layout::{GridPlaced, days_of, drawn_minutes, grid_items, grid_minutes, place_in_grid};
+use ore_calendar::layout::{Slot, days_of, drawn_minutes, grid_items, grid_minutes, place_in_grid};
 use ore_calendar::occurrence::Occurrence;
 use ore_calendar::time::instant;
 use ore_ui::{Scheme, space};
@@ -26,7 +24,7 @@ use crate::chips::{self, GAP};
 use crate::details::Hang;
 use crate::dragging::{self, Edge, Grip, Spot};
 use crate::drawn::Drawn;
-use crate::look::{Look, faded_before};
+use crate::pen::{Pen, presses};
 use crate::{CalendarChoice, CalendarHost, HourHeight, Kind, actions, keep, when};
 
 /// The scroll viewport's key, which the hours are scrolled by.
@@ -167,11 +165,11 @@ fn ruler(hour: f32, scheme: &Scheme, label: impl Fn(u8) -> String) -> El {
 
 /// How the page's hours are drawn: an hour's height and a day's width, in points; and the event a
 /// drag would land, wherever it lands.
-struct Grid<'a> {
+struct Grid<'a, H> {
+    pen: Pen<'a, H>,
     hour: f32,
     day_width: f32,
     ghost: Option<Occurrence>,
-    scheme: &'a Scheme,
 }
 
 /// The days side by side over the hours' lines, each with its timed events, and the line at the
@@ -181,7 +179,7 @@ fn days<H: CalendarHost>(host: &H, drawn: &Drawn, hour: f32, scheme: &Scheme) ->
     let page = half.browsing().page();
     let seen = half.seen.clone();
     let day_width = super::day_width(half);
-    let grid = Grid { hour, day_width, ghost: half.ghost(drawn, host.calendars()), scheme };
+    let grid = Grid { pen: Pen::new(host, scheme), hour, day_width, ghost: half.ghost(drawn, host.calendars()) };
     let mut columns = row().key("day-columns").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).on_layout_any(
         move |rect @ [_, _, width, _], tx: &mut Tx| {
             seen.hours.set(Some(rect));
@@ -190,7 +188,7 @@ fn days<H: CalendarHost>(host: &H, drawn: &Drawn, hour: f32, scheme: &Scheme) ->
     );
     for (place, day) in page.days().iter().enumerate() {
         let last = place + 1 == page.days().len();
-        columns = columns.child(day_column(host, *day, &drawn.timed[place], last, &grid));
+        columns = columns.child(day_column(&grid, *day, drawn.of_day(place), last));
     }
     let mut area = el().key("days").grow(1.0).min_w(0.0).h_full().child(lines(host, hour, scheme)).child(columns);
     if let Some(line) = now_line(host, hour, scheme) {
@@ -223,104 +221,92 @@ fn lines<H: CalendarHost>(host: &H, hour: f32, scheme: &Scheme) -> El {
 /// One day's column: its timed events, placed side by side where they overlap, and the event a drag
 /// would land on it, or the quick editor's. A press on an empty hour lets go of the event picked
 /// and places a new one there, and a drag draws one, while there is a calendar to put it on.
-fn day_column<H: CalendarHost>(host: &H, day: Date, occurrences: &[Occurrence], last: bool, grid: &Grid) -> El {
-    let half = host.calendar_half();
-    let (zone, store, scheme) = (half.zone(), host.calendars(), grid.scheme);
-    let border = scheme.kit.c.border_muted;
+fn day_column<'a, H: CalendarHost>(
+    grid: &Grid<'a, H>,
+    day: Date,
+    occurrences: impl Iterator<Item = &'a Occurrence>,
+    last: bool,
+) -> El {
+    let Grid { ref pen, hour, .. } = *grid;
+    let kit = &pen.scheme.kit;
     let mut column = el()
         .key(format!("hours-{day}"))
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .border_sides([0.0, if last { 0.5 } else { 0.0 }, 0.0, 0.5], border);
-    column = match store.default_calendar() {
-        Some(_) => {
-            let hour = grid.hour;
-            let spot = move |drag: &rune::Drag| Spot::Hour { day, minute: (drag.y / hour * 60.0).floor() as i32 };
-            dragging::draggable::<H>(column, move |drag| Grip::Empty(spot(drag)))
-        }
+        .border_sides([0.0, if last { 0.5 } else { 0.0 }, 0.0, 0.5], kit.c.border_muted);
+    column = match pen.store.default_calendar() {
+        Some(_) => dragging::draggable(column, move |_: &H, drag| {
+            Grip::Empty(Spot::Hour { day, minute: (drag.y / hour * 60.0).floor() as i32 })
+        }),
         None => column.on_press(|host: &mut H| host.calendar_half_mut().browsing_mut().pick(None)),
     };
-    let by_id: HashMap<EventId, &Occurrence> =
-        occurrences.iter().map(|occurrence| (occurrence.id(), occurrence)).collect();
+    // A day's block is about as wide as the page: what hangs from it hangs under it.
+    let alone = pen.half.browsing().kind() == Kind::Day;
+    let mut events = el().pin(Some(0.0), Some(0.0), Some(TRAILING_ROOM), Some(0.0));
     let mut held = None;
-    for slot in place_in_grid(grid_items(occurrences, day, zone), least_minutes(grid.hour)) {
-        let Some(occurrence) = by_id.get(&slot.id) else { continue };
-        let picked = half.browsing().picked() == Some(&slot.id);
-        let look = Look::new(occurrence, store, zone, faded_before(host), picked, scheme);
-        let size = block_size(&slot, grid.hour, grid.day_width);
-        // A day's block is about as wide as the page: the details hang under its first line.
-        let key = when::event_key_on(&slot.id, day);
-        match half.browsing().kind() {
-            Kind::Day => half.drew(&slot.id, &chips::title_key(&key), Hang::Under),
-            _ => half.drew(&slot.id, &key, Hang::Beside),
+    for (occurrence, slot) in place_in_grid(grid_items(occurrences, day, pen.zone), least_minutes(hour)) {
+        let id = occurrence.id();
+        let look = pen.look(occurrence);
+        let size @ [width, height] = block_size(&slot, hour, grid.day_width);
+        let key = when::event_key_on(&id, day);
+        let mut block = pen.block(occurrence, &look, size, &key);
+        if width < chips::NARROW {
+            block = block.help(format!("{}\n{}", look.title, when::start_and_end(&occurrence.time, pen.zone)));
         }
-        let mut block = chips::block::<H>(occurrence, &look, size, store, zone, scheme, &key);
-        if actions::may_move(occurrence, store) {
-            let (first, last) = days_of(&occurrence.time, zone);
-            let edges = Edges { start: first == day, end: last == day, height: size[1] };
-            let copies = actions::may_copy(occurrence, store);
-            block = movable::<H>(block, occurrence.id(), copies, edges, &key);
+        block = match alone {
+            true => pen.drawn(block, occurrence, &look, &chips::title_key(&key), Hang::Under),
+            false => pen.drawn(block, occurrence, &look, &key, Hang::Beside),
+        };
+        if actions::may_move(occurrence, pen.store) {
+            let (first, last) = days_of(&occurrence.time, pen.zone);
+            block = block
+                .children((first == day).then(|| edge::<H>(Edge::Start, height, &id, &key)).flatten())
+                .children((last == day).then(|| edge::<H>(Edge::End, height, &id, &key)).flatten());
         }
-        if half.dragging.holds(&slot.id) {
-            block = dragging::held(block);
-            held = Some(slot.clone());
+        if pen.half.dragging.holds(&id) {
+            held = Some(slot);
         }
-        column = column.child(placed(&key, &slot, grid.hour, block));
+        events = events.child(placed(block, slot, hour).key(key));
     }
     if let Some(ghost) = &grid.ghost
-        && let Some(minutes) = grid_minutes(&ghost.time, day, zone)
+        && let Some(minutes) = grid_minutes(&ghost.time, day, pen.zone)
     {
-        let slot = ghost_slot(ghost.id(), drawn_minutes(minutes, least_minutes(grid.hour)), held);
-        let look = Look::new(ghost, store, zone, faded_before(host), true, scheme);
-        let size = block_size(&slot, grid.hour, grid.day_width);
+        let slot = ghost_slot(drawn_minutes(minutes, least_minutes(hour)), held);
         let key = format!("lifted-{day}");
-        match half.browsing().kind() {
-            Kind::Day => half.drew_ghost(&key, Hang::Under),
-            _ => half.drew_ghost(&key, Hang::Beside),
-        }
-        let shape = chips::block_shape(ghost, &look, size, zone, scheme, &key);
-        column = column.child(placed(&key, &slot, grid.hour, chips::lifted(shape, &scheme.kit)));
+        let block = pen.block(ghost, &pen.ghost_look(ghost), block_size(&slot, hour, grid.day_width), &key);
+        pen.half.drew_ghost(&key, if alone { Hang::Under } else { Hang::Beside });
+        events = events.child(placed(chips::lifted(block, kit), slot, hour).key(key));
     }
-    column
+    column.child(events)
 }
 
 /// Where the ghost of what a drag carries goes in a day, over `minutes` of it: in the place of the
 /// event held there while it starts where that does, as one made longer or shorter does; else
 /// across the day, over what it would land on.
-fn ghost_slot(id: EventId, [start, end]: [i32; 2], held: Option<GridPlaced>) -> GridPlaced {
+fn ghost_slot([start, end]: [i32; 2], held: Option<Slot>) -> Slot {
     match held {
-        Some(held) if held.start == start => GridPlaced { start, end, ..held },
-        _ => GridPlaced { id, start, end, column: 0, span: 1, columns: 1 },
+        Some(held) if held.start == start => Slot { end, ..held },
+        _ => Slot { start, end, column: 0, span: 1, columns: 1 },
     }
 }
 
-/// Which edges of an event's block on a day are its own, to drag: its top on the day it starts, its
-/// bottom on the day it ends; and how tall the block is, in points.
-struct Edges {
-    start: bool,
-    end: bool,
-    height: f32,
-}
-
-/// `block` of event `id`, keyed `key`, moved by dragging it, or a copy of it where it `copies`; and
-/// made to start or end otherwise by the `edges` that are its own.
-fn movable<H: CalendarHost>(block: El, id: EventId, copies: bool, edges: Edges, key: &str) -> El {
-    let mut block = block;
-    for (edge, own) in [(Edge::Start, edges.start), (Edge::End, edges.end)] {
-        let Some(reach) = own.then(|| edge_reach(edge, edges.height)).flatten() else { continue };
-        let (name, top, bottom) = match edge {
-            Edge::Start => ("start", Some(0.0), None),
-            Edge::End => ("end", None, Some(0.0)),
-        };
-        let held = id.clone();
-        let grip =
-            el().key(format!("{key}-{name}")).pin(Some(0.0), top, Some(0.0), bottom).h(reach).cursor(Cursor::ResizeNs);
-        // The pointer's alone: a screen reader has the event itself, and what may be done with it.
-        let grip = chips::presses::<H>(grip, id.clone()).a11y_hidden();
-        block = block.child(dragging::draggable::<H>(grip, move |_| Grip::Edge(held.clone(), edge)));
-    }
-    dragging::movable::<H>(block, id, copies)
+/// The `edge` of event `id`'s block, `height` points tall and keyed `key`, dragged to make it start or
+/// end otherwise; None where the block is too short for it.
+fn edge<H: CalendarHost>(edge: Edge, height: f32, id: &EventId, key: &str) -> Option<El> {
+    let (name, top, bottom) = match edge {
+        Edge::Start => ("start", Some(0.0), None),
+        Edge::End => ("end", None, Some(0.0)),
+    };
+    let grip = el()
+        .key(format!("{key}-{name}"))
+        .pin(Some(0.0), top, Some(0.0), bottom)
+        .h(edge_reach(edge, height)?)
+        .cursor(Cursor::ResizeNs);
+    // The pointer's alone: a screen reader has the event itself, and what may be done with it.
+    let grip = presses::<H>(grip, id.clone()).a11y_hidden();
+    let id = id.clone();
+    Some(dragging::draggable(grip, move |_: &H, _| Grip::Edge(id.clone(), edge)))
 }
 
 /// How far into a block `height` points tall its `edge` reaches, to drag it: the bottom a third of
@@ -335,7 +321,7 @@ fn edge_reach(edge: Edge, height: f32) -> Option<f32> {
 }
 
 /// The size of a placed event's block in a day `day_width` points wide.
-fn block_size(slot: &GridPlaced, hour: f32, day_width: f32) -> [f32; 2] {
+fn block_size(slot: &Slot, hour: f32, day_width: f32) -> [f32; 2] {
     let column = (day_width - TRAILING_ROOM).max(0.0) / slot.columns.max(1) as f32;
     [(column * slot.span as f32 - GAP).max(0.0), height([slot.start, slot.end], hour)]
 }
@@ -356,17 +342,11 @@ fn top(start: i32, hour: f32) -> f32 {
     start as f32 / 60.0 * hour + GAP / 2.0
 }
 
-/// `block`, keyed `key`, where `slot` places it in its day: by its minutes down the hours, and by
-/// its columns among those it overlaps, as fractions of a row across the day. The row is keyed by
-/// the block, so events coming and going before it leave it who it is.
-fn placed(key: &str, slot: &GridPlaced, hour: f32, block: El) -> El {
-    let fraction = |columns: usize| columns as f32 / slot.columns.max(1) as f32;
-    row()
-        .key(format!("{key}-placed"))
-        .pin(Some(0.0), Some(top(slot.start, hour)), Some(TRAILING_ROOM), None)
-        .h(height([slot.start, slot.end], hour))
-        .child(el().w_frac(fraction(slot.column)))
-        .child(row().w_frac(fraction(slot.span)).h_full().pl(GAP / 2.0).pr(GAP / 2.0).child(block))
+/// `block` where `slot` places it in its day: by its minutes down the hours, and by its columns among
+/// those it overlaps.
+fn placed(block: El, slot: Slot, hour: f32) -> El {
+    let columns = [slot.column, slot.span, slot.columns];
+    chips::across(block, columns, top(slot.start, hour), GAP / 2.0).h(height([slot.start, slot.end], hour))
 }
 
 /// The time it is now across today's column, a dot where it starts, in the signal colour: the

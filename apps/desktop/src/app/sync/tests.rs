@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use jiff::SignedDuration;
 use ore_core::request::HOLD;
-use ore_core::sync::State;
+use ore_core::sync::mail::State;
 use ore_core::{
     Account, AccountId, Action, Address, Attachments, Body, ChangeSet, Directory, Draft, DraftId, DraftSave, Flags,
     Header, MailIntent, MailboxId, MailboxRole, MessageId, Prefill, Provider, RemoteMailbox, RemoteMailboxId,
@@ -22,7 +22,7 @@ use ore_mime::builder::Built;
 use ore_net::{FetchError, Http, Request, Response};
 use ore_oauth::Client;
 use ore_sync::demo::DemoServer;
-use ore_sync::{Answered, CalendarSession, Session, Transport, Watch};
+use ore_sync::{Answered, CalendarSession, Kept, Session, Transport, Watch};
 use ore_ui::format;
 use rune::dirs::AppDirs;
 use rune::{Key, Runtime};
@@ -238,12 +238,12 @@ pub(super) fn named(app: &App, remote: &str) -> Option<MessageId> {
 }
 
 pub(super) fn state(app: &App) -> &State {
-    app.syncs.lines[&SYNCED].syncing.state()
+    app.syncs.mail.get(SYNCED).expect("kept up to date").state()
 }
 
 /// Whether the synced account's server is watched.
 pub(super) fn watcher(app: &App) -> &Watcher {
-    &app.syncs.lines[&SYNCED].watcher
+    app.syncs.watchers.of(SYNCED)
 }
 
 /// Lets the window take in what its servers tell it unasked, until `done` holds of it.
@@ -303,8 +303,8 @@ fn an_answer_that_comes_as_the_person_reads_its_conversation_is_read_on_its_serv
 fn accounts_ore_cant_reach_are_kept_here_alone() {
     let (rt, _woken) = synced(&server());
     let syncs = &rt.state.syncs;
-    assert_eq!(syncs.lines.keys().copied().collect::<Vec<_>>(), vec![SYNCED]);
-    assert_eq!(syncs.unreached, BTreeSet::from([fixture::PERSONAL, fixture::WORK]));
+    assert_eq!(syncs.mail.accounts(), vec![SYNCED]);
+    assert_eq!(syncs.mail.unreached(), &BTreeSet::from([fixture::PERSONAL, fixture::WORK]));
 }
 
 /// Google's and Microsoft's APIs as tests see them: an access token for every refresh token, a grant
@@ -373,9 +373,13 @@ fn an_icloud_account_with_no_password_kept_waits_for_the_person_to_sign_in_and_r
     settle(&mut rt, &woken);
 
     let syncs = &rt.state.syncs;
-    assert_eq!(syncs.unreached, BTreeSet::from([fixture::WORK]), "a copy that isn't Google's client reaches no Gmail");
+    assert_eq!(
+        syncs.mail.unreached(),
+        &BTreeSet::from([fixture::WORK]),
+        "a copy that isn't Google's client reaches no Gmail"
+    );
     // Its server out of reach would have paused it instead: no password, no connection.
-    assert_eq!(syncs.lines[&fixture::PERSONAL].syncing.state(), &State::SignedOut);
+    assert_eq!(syncs.mail.get(fixture::PERSONAL).unwrap().state(), &State::SignedOut);
     let personal = rt.state.store.account(fixture::PERSONAL).unwrap().clone();
     let transport = rt.state.syncs.transport(&personal).map(|_| ());
     assert_eq!(transport, Err(ServerError::NoCredentials), "nothing is sent until the person signs in");
@@ -390,8 +394,8 @@ fn a_gmail_account_with_no_refresh_token_kept_waits_for_the_person_to_sign_in_an
     let (mut rt, woken) = opened(reaching(Arc::new(MemoryKeychain::new()), &services));
     settle(&mut rt, &woken);
 
-    assert!(rt.state.syncs.unreached.is_empty());
-    assert_eq!(rt.state.syncs.lines[&fixture::WORK].syncing.state(), &State::SignedOut);
+    assert!(rt.state.syncs.mail.unreached().is_empty());
+    assert_eq!(rt.state.syncs.mail.get(fixture::WORK).unwrap().state(), &State::SignedOut);
     let work = rt.state.store.account(fixture::WORK).unwrap().clone();
     let transport = rt.state.syncs.transport(&work).map(|_| ());
     assert_eq!(transport, Err(ServerError::NoCredentials), "nothing is sent until the person signs in");
@@ -655,7 +659,7 @@ fn an_account_removed_is_no_longer_kept_up_to_date() {
     let calls = server.calls();
     rt.update(|app, tx| app.remove_account(SYNCED, Removal::Here, tx.clock()));
     settle(&mut rt, &woken);
-    assert!(rt.state.syncs.lines.is_empty());
+    assert!(rt.state.syncs.mail.accounts().is_empty());
 
     assert!(!rt.update_if(|app, _| app.get_mail()), "no server is left to ask");
     settle(&mut rt, &woken);
@@ -685,7 +689,7 @@ fn a_message_kept_nowhere_goes_to_an_account_added_once_its_drafts_is_listed() {
     let [draft] = kept(&rt.state).unwrap()[..] else { panic!("one draft kept") };
     let draft = rt.state.store.message(draft).unwrap();
     assert_eq!(
-        (draft.from.email.as_str(), draft.to.as_slice()),
+        (draft.from.email.as_str(), &draft.to[..]),
         ("me@demo.example", &Draft::addresses("ploy@ore.example")[..])
     );
 }
@@ -695,24 +699,24 @@ fn a_worker_that_stops_is_told_and_get_mail_starts_another() {
     let (mut rt, woken) = opened(Broken);
     let stopped = "Ore stopped keeping me@demo.example up to date after a problem of its own. Get Mail tries again.";
     assert_eq!(told_texts(&rt), vec![stopped]);
-    assert!(rt.state.syncs.stopped.contains(&SYNCED));
+    assert!(rt.state.syncs.mail.is_stopped(SYNCED));
     assert!(rt.state.is_settled(), "nothing left waiting on it");
     let why = "Ore stopped keeping this account up to date after a problem of its own. Get Mail tries again.";
     assert_eq!(marked(&rt).as_deref(), Some(why), "until then, its name says so");
 
     assert!(rt.update_if(|app, _| app.get_mail()), "Get Mail has a server to ask");
-    assert!(rt.state.syncs.stopped.is_empty(), "started again");
+    assert!(rt.state.syncs.mail.get(SYNCED).is_some(), "started again");
     settle(&mut rt, &woken);
-    assert!(rt.state.syncs.stopped.contains(&SYNCED), "it stopped again");
+    assert!(rt.state.syncs.mail.is_stopped(SYNCED), "it stopped again");
 }
 
 #[test]
 fn signing_in_to_an_account_again_starts_another_worker_for_one_that_stopped() {
     let (mut rt, _woken) = opened(Broken);
-    assert!(rt.state.syncs.stopped.contains(&SYNCED));
+    assert!(rt.state.syncs.mail.is_stopped(SYNCED));
     rt.update(|app, _| {
         app.account_signed_in(SYNCED);
-        assert!(app.syncs.stopped.is_empty() && app.syncs.lines.contains_key(&SYNCED));
+        assert!(app.syncs.mail.get(SYNCED).is_some());
     });
 }
 
@@ -862,7 +866,7 @@ fn a_change_whose_worker_stopped_before_its_answer_came_is_asked_again_with_get_
     rt.state.store.apply(&MailIntent::one(Action::MarkRead(true), m1), format::now() - HOLD).unwrap();
     let draft = save_plans(&mut rt);
     settle(&mut rt, &woken);
-    assert!(rt.state.syncs.stopped.contains(&SYNCED), "its worker went, and the answers with it");
+    assert!(rt.state.syncs.mail.is_stopped(SYNCED), "its worker went, and the answers with it");
 
     assert!(rt.update_if(|app, _| app.get_mail()));
     settle(&mut rt, &woken);
@@ -878,12 +882,12 @@ fn a_change_that_stops_its_worker_each_time_keeps_no_new_mail_away() {
     let m1 = named(&rt.state, "m1").unwrap();
     rt.state.store.apply(&MailIntent::one(Action::MarkRead(true), m1), format::now() - HOLD).unwrap();
     settle(&mut rt, &woken);
-    assert!(rt.state.syncs.stopped.contains(&SYNCED));
+    assert!(rt.state.syncs.mail.is_stopped(SYNCED));
 
     server.put(header("m3", 30));
     assert!(rt.update_if(|app, _| app.get_mail()));
     settle(&mut rt, &woken);
-    assert!(rt.state.syncs.stopped.contains(&SYNCED), "asked again, it stopped the worker again");
+    assert!(rt.state.syncs.mail.is_stopped(SYNCED), "asked again, it stopped the worker again");
     assert!(named(&rt.state, "m3").is_some(), "once the mail was read");
 }
 
@@ -1006,7 +1010,7 @@ fn the_message_open_stays_open_as_its_server_says_it_anew_and_what_was_done_to_i
     rt.update(|app, _| assert!(app.undo(0.0)));
     settle(&mut rt, &woken);
     let inbox = rt.state.store.mailbox_with_role(SYNCED, MailboxRole::Inbox).unwrap().id;
-    assert_eq!(rt.state.store.message(last).unwrap().mailboxes, [inbox]);
+    assert_eq!(*rt.state.store.message(last).unwrap().mailboxes, [inbox]);
     assert_eq!(rt.state.selection.open(), Some(last), "back, and open where it was");
 }
 

@@ -250,19 +250,19 @@ fn message() -> Message {
         id: MessageId(1),
         account: AccountId(1),
         thread: ThreadId(1),
-        mailboxes: Vec::new(),
-        from: Address::new("Ploy Srisuk", "ploy@ore.example"),
-        to: vec![Address::new("Nok", "nok@ore.example")],
-        cc: vec![Address::new("Mika", "mika@ore.example")],
-        bcc: Vec::new(),
-        reply_to: Vec::new(),
+        mailboxes: [].into(),
+        from: Address::new("Ploy Srisuk", "ploy@ore.example").into(),
+        to: [Address::new("Nok", "nok@ore.example")].into(),
+        cc: [Address::new("Mika", "mika@ore.example")].into(),
+        bcc: [].into(),
+        reply_to: [].into(),
         subject: "Q4 budget, revised".to_owned(),
         preview: "Numbers for the planning meeting".to_owned(),
         received: Timestamp::from_second(1_796_428_800).unwrap(),
         flags: Flags::SEEN,
         message_id: None,
         in_reply_to: None,
-        references: Vec::new(),
+        references: [].into(),
         thread_hint: None,
         size: None,
         attachments: vec![Attachment {
@@ -288,7 +288,7 @@ fn finds(input: &str, message: &Message, body: Option<&str>) -> bool {
 #[test]
 fn terms_match_their_fields() {
     let mut m = message();
-    m.bcc = vec![Address::new("Tao", "tao@ore.example")];
+    m.bcc = [Address::new("Tao", "tao@ore.example")].into();
     for input in [
         "budget",
         "BUDG",
@@ -340,6 +340,40 @@ fn a_one_letter_word_beside_longer_ones_is_still_being_typed() {
 }
 
 #[test]
+fn a_query_narrows_the_one_it_was_typed_on_from_where_it_can_find_no_more() {
+    let narrows = |earlier: &str, typed: &str| SearchQuery::parse(typed).narrows(&SearchQuery::parse(earlier));
+    for (earlier, typed) in [
+        ("bu", "budget"),
+        ("budget", "budget rev"),
+        ("budget r", "budget re"),
+        ("budget", "\"budget review\""),
+        ("plan OR budget", "plan"),
+        ("from:pl", "from:ploy"),
+        ("filename:port", "filename:report"),
+        ("ชุม", "ประชุม"),
+        ("budget -plan", "budget review -plan"),
+        ("budget", "budget is:unread has:attachment"),
+        ("budget after:2026/01/31", "budget after:2026/01/31 larger:5M"),
+    ] {
+        assert!(narrows(earlier, typed), "{earlier:?} → {typed:?}");
+    }
+    for (earlier, typed, why) in [
+        ("b", "bu", "a letter alone is a word of its own"),
+        ("bu", "du", "another word"),
+        ("budget -pla", "budget -plan", "less is left out"),
+        ("\"plan\"", "\"plans\"", "in quotes, a word is whole"),
+        ("plan", "plan OR budget", "either will do"),
+        ("plan", "from:plan", "found in another place"),
+        ("budget is:unread", "budget", "read mail too"),
+        ("budget", "budget in:trash", "it looks elsewhere"),
+        ("larger:5", "larger:5M", "another size"),
+        ("plan older_than:1d", "plan older_than:1d budget", "mail grows old meanwhile"),
+    ] {
+        assert!(!narrows(earlier, typed), "{earlier:?} → {typed:?}: {why}");
+    }
+}
+
+#[test]
 fn the_body_is_searched_once_fetched() {
     let m = message();
     assert!(!finds("spreadsheet", &m, None));
@@ -359,6 +393,9 @@ fn filters_narrow_by_flags_files_and_dates() {
     assert!(!finds("before:2026/12/05", &m, None));
     assert!(finds("newer_than:1d", &m, None));
     assert!(!finds("older_than:1d", &m, None));
+    for unit in ["d", "m", "y"] {
+        assert!(finds(&format!("newer_than:{}{unit}", i32::MAX), &m, None), "since before any time there is");
+    }
     m.attachments = Attachments::default();
     assert!(finds("-has:attachment", &m, None));
 }
@@ -490,7 +527,7 @@ fn a_mailing_list_is_found_by_its_name_or_its_address() {
     let mut m = message();
     assert!(!finds("list:rust", &m, None), "it came through none");
     assert!(finds("-list:rust", &m, None));
-    m.list_id = Some("Rust Users <rust-users.lists.example>".to_owned());
+    m.list_id = Some("Rust Users <rust-users.lists.example>".into());
     for input in
         ["list:rust-users@lists.example", "list:rust-users.lists.example", "list:users", r#"list:"rust users""#]
     {

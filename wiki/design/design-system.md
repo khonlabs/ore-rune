@@ -83,7 +83,8 @@ sources:
   คงเดิม) และบอก `contrast` ไว้ให้ view ที่จางหรือตีเส้นตามกฎของตัวเอง: event ในปฏิทินไม่จาง (จบแล้ว, ปฏิเสธ) และมีเส้นรอบทุกอัน
   (`Look::steps_back`, `Look::paint`)
 - **popover** — `Scheme::new` เปิด `kit.popover_escape`: Escape ปิด popover (เช่น Outbox) แบบเดียวกับ menu และ dialog
-- **format** — `ore_ui::format`: วันที่ในรายการ/header, `time_of_day` ("14:05"), ขนาดไฟล์; อ่านนาฬิกาด้วย `now()` และ zone ด้วย `zone()`
+- **format** — `ore_ui::format`: วันที่ในรายการ/header, `time_of_day` ("14:05"), ขนาดไฟล์, จำนวนพร้อมคำนับ (`counted`: "1 message",
+  "3 messages"); อ่านนาฬิกาด้วย `now()` และ zone ด้วย `zone()`
   (ระบบตอบครั้งหนึ่งแล้วจำไว้หลายนาที; `reread_zone()` ให้ครั้งถัดไปถามใหม่ — `App::focus` เมื่อหน้าต่างกลับมา และการสลับมา
   ครึ่งปฏิทิน เรียกมัน)
   - `short_date` (แถวใน list) นับเป็นวันบนปฏิทินใน zone ของผู้ใช้ ไม่ใช่ช่วง 24 ชั่วโมง: วันนี้ → เวลา ("09:41"), เมื่อวาน →
@@ -91,6 +92,10 @@ sources:
     (นาฬิกาตั้งผิด) แสดงวันที่
   - `day_end` คือเที่ยงคืนถัดไปใน zone: list จำไว้ (`dates_until`) — `refresh` คืน true เมื่อวันที่นับจากเปลี่ยน (เที่ยงคืน, ตั้ง
     นาฬิกา, ย้าย zone) และ `dates_due` บอก app ให้ปลุกหน้าต่างตอนนั้น แถวจึงไม่ค้าง "09:41" ของเมื่อวาน
+- **suggestions** — `ore_ui::suggestions`: สิ่งที่ช่องพิมพ์แนะนำในรายการที่ห้อยจากช่อง (To/Cc/Bcc, แขกของ event, `@` ของ assistant).
+  `Suggestions` ไม่เคยว่าง (ไม่มีอะไรแนะนำ = `None`) และมีหนึ่งอันที่ถูกเลือกไว้เสมอ. คีย์บอร์ดอยู่ในช่องตลอด ช่องจึงถาม `ListKey::of` ก่อนว่าปุ่มเป็นของ
+  รายการไหม: ↓/↑ เลื่อน, Return เลือก, Escape ปิดจนกว่าจะพิมพ์อีก, Tab แล้วแต่ช่อง (composer เลือก, แขกของ event และ assistant ปิดแล้วไปต่อ);
+  ระหว่างที่ input method ประกอบคำอยู่ ทุกปุ่มเป็นของช่อง
 - **widgets** — `ore_ui::widgets`: `selectable` (ข้อความที่ลากเลือกและ copy ได้ แถบคลุมเป็น `Kit::selection` ของ Kit ที่วาดมัน —
   แถบของ Rune เองเป็นขาว 20% ซึ่งมองไม่เห็นบนหน้าสว่าง; ทางเดียวที่ทำให้ข้อความเลือกได้ `El::selectable` ตรง ๆ clippy ไม่ให้),
   `writing_area` (ช่องหลายบรรทัดที่ใช้เขียน: ข้อความ, signature, แนวการเขียน, notes ของ event — Return ขึ้นบรรทัดใหม่. `TextArea` ของ Rune
@@ -105,10 +110,13 @@ sources:
   เป็นคำล้วน: ตัดขึ้นบรรทัดใหม่ในความกว้างของ dialog; `dialog_title` เมื่อชื่อมีคำที่คนอื่นตั้ง: title ของ Dialog ตัดบรรทัดแค่ระหว่างคำ
   ที่อยู่ยาวจึงล้นออกนอก dialog ถ้าไม่ผ่านมัน), `Confirm` (คำถามก่อนทำสิ่งที่เอาคืนไม่ได้หรือที่ควรคิดก่อน: ปุ่มที่ทำกับปุ่มที่คงไว้
   อย่างเดิม ซึ่งเป็นค่าเริ่มต้นเสมอ — Return กดมัน, Space ก็เช่นกันเพราะมันถือ focus, และ Escape ปิดแบบเดียวกัน; `LinkCheckDialog`
-  คือคำถามนั้นของลิงก์ที่อาจหลอก), `note` กับ `loader` (คำและ loader ที่ท้ายรายการบอกว่ายังมีอะไรจะมา) และ `ellipsis_toggle`
+  คือคำถามนั้นของลิงก์ที่อาจหลอก), `note` กับ `loader` (คำและ loader ที่ท้ายรายการบอกว่ายังมีอะไรจะมา),
+  `working` (loader กับคำว่ากำลังทำอะไร ในที่ของสิ่งที่งานนั้นจะให้) และ `ellipsis_toggle`
   (จุดสามจุด `icons::ELLIPSIS` บน pill เงียบ ๆ แบบ "Show trimmed content" ของ Gmail: rune-kit `Button` GhostMuted ขนาด Mini บนพื้น
   `layer_02` รัศมีเดียวกับปุ่ม — hover/press ของปุ่มทาทับพื้นนั้น, `expanded` ค้างพื้นตอนกดตอนแสดงอยู่; ชื่อ "Show {name}"/"Hide {name}")
-  และ `working_button` (`IconButton` GhostMuted ที่งานยังทำต่อหลังกด เช่น Get Mail: glyph ค้างที่เดิมจนงานนานถึง
+  `quiet_button` (`IconButton` GhostMuted ที่มีแค่ glyph: คำเดียวเป็นทั้ง tooltip และชื่อ เพราะ `label` กับ `help` ที่เหมือนกัน
+  screen reader อ่านสองรอบ; ใส่ `label` ต่างหากเมื่อ tooltip อธิบายมากกว่าบอกชื่อ), `coming_button` (ปุ่มนั้นที่ `Loader`
+  แทน glyph ทันทีขณะสิ่งที่กดขอกำลังมา) และ `working_button` (ปุ่มนั้นที่งานยังทำต่อหลังกด เช่น Get Mail: glyph ค้างที่เดิมจนงานนานถึง
   `CHECK_SHOWS_AFTER` (1 s, กฎเดียวกับเครื่องหมายใน sidebar) แล้ว `Loader` เข้าแทน; `work_slot` คือกฎนั้นสำหรับสองอย่างใดก็ได้ที่ผลัดที่กัน และ
   `working_glyph` สำหรับ glyph ในปุ่มของตัวเอง, สิ่งที่คนรออยู่ตรงนั้นใช้ `WORK_SHOWS_AFTER` (0.5 s) — loader `enter_delay` และ glyph ออกด้วย
   `child_exit_motion` ที่หน่วงเท่ากัน; งานที่จบเร็วกว่านั้นไม่มีอะไรกระพริบ เพราะ glyph ที่กลับมาระหว่างออกกลับทันที และ loader

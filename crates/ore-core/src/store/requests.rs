@@ -113,7 +113,7 @@ impl MailStore {
     fn leaves_from(&self, account: AccountId, id: MessageId, request: &Request) -> Option<RemoteMailboxId> {
         let outlives_moves = |provider: &Provider| !provider.names_by_mailbox();
         self.account(account).filter(|account| outlives_moves(&account.provider))?;
-        match (&request.change.refile, self.servers.copy(id)?.mailboxes.as_slice()) {
+        match (&request.change.refile, &*self.servers.copy(id)?.mailboxes) {
             (Some(Refile::To(_)), [mailbox]) => self.mailbox(*mailbox)?.remote.clone(),
             _ => None,
         }
@@ -425,7 +425,7 @@ impl MailStore {
         let waiting = self.waiting_change(id);
         let placed = self.base_on(id, &copy);
         let reference = renamed.unwrap_or(copy.reference);
-        let mut copy = ServerCopy { reference, mailboxes: placed.mailboxes, flags: placed.flags, ..copy };
+        let mut copy = ServerCopy { reference, mailboxes: placed.mailboxes.into(), flags: placed.flags, ..copy };
         if let Some(other) = self.servers.named(account, &copy.reference).filter(|other| *other != id) {
             if let Some(theirs) = self.servers.copy(other) {
                 copy = theirs.clone();

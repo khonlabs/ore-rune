@@ -1,12 +1,12 @@
 use jiff::Timestamp;
 use ore_core::ServerError;
-use ore_core::sync::Status;
+use ore_core::sync::{Status, step};
 
 use crate::Window;
 use crate::busy::{BusyQuery, FreeBusy};
 use crate::sync::asked::Finding;
 use crate::sync::tests::{DONE, HOME, at, offline, paused, read, reading_work, refused, synced};
-use crate::sync::{Effect, Event, State, step};
+use crate::sync::{Answer, Ask, CalendarTask, Effect, Event, State};
 
 /// Asking when Ploy and Mika are busy over the hour `hour`.
 fn busy_query(hour: i64) -> BusyQuery {
@@ -17,13 +17,13 @@ fn busy_query(hour: i64) -> BusyQuery {
 /// Asks `query` in `state` at `now`: the finding that follows it, and what the step asked.
 fn find(state: &mut State, query: &BusyQuery, now: Timestamp) -> (Finding, Effect) {
     let mut finding = Finding::new(query.clone());
-    let effect = step(state, Event::FindBusy(query.clone()), now);
+    let effect = step(state, Event::Asked(Ask::FindBusy(query.clone())), now);
     finding.settle(state);
     (finding, effect)
 }
 
 fn find_busy(query: &BusyQuery) -> Effect {
-    Effect::FindBusy { query: query.clone() }
+    Effect::Do(CalendarTask::FindBusy { query: query.clone() })
 }
 
 #[test]
@@ -37,7 +37,7 @@ fn people_asked_about_between_passes_are_asked_in_a_pass_of_their_own_that_rests
 
     let busy = [("ploy@example.com".to_owned(), FreeBusy::Unknown)].into_iter().collect();
     finding.answered(Ok(busy));
-    assert_eq!(step(&mut state, Event::FoundBusy, at(11)), Effect::Changed);
+    assert_eq!(step(&mut state, Event::Did(Answer::FoundBusy), at(11)), Effect::Changed);
     assert!(finding.ended().is_some_and(Result::is_ok));
     assert_eq!(state, synced(at(0)));
 }
@@ -60,8 +60,8 @@ fn a_question_under_way_is_answered_before_the_one_asked_after_it() {
     let (earlier, later) = (busy_query(9), busy_query(10));
     find(&mut state, &earlier, at(1));
     find(&mut state, &later, at(2));
-    assert_eq!(step(&mut state, Event::FoundBusy, at(3)), find_busy(&later));
-    assert_eq!(step(&mut state, Event::FoundBusy, at(4)), Effect::Changed);
+    assert_eq!(step(&mut state, Event::Did(Answer::FoundBusy), at(3)), find_busy(&later));
+    assert_eq!(step(&mut state, Event::Did(Answer::FoundBusy), at(4)), Effect::Changed);
     assert_eq!(state, synced(at(0)));
 }
 
@@ -97,5 +97,5 @@ fn a_question_goes_on_after_a_pass_that_ends_short() {
     assert_eq!(step(&mut state, Event::Failed(refused()), at(2)), find_busy(&query));
     finding.settle(&state);
     assert_eq!(finding.ended(), None, "still to be asked");
-    assert_eq!(step(&mut state, Event::FoundBusy, at(3)), Effect::Changed);
+    assert_eq!(step(&mut state, Event::Did(Answer::FoundBusy), at(3)), Effect::Changed);
 }

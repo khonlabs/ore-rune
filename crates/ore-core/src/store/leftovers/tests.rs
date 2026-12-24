@@ -1,10 +1,10 @@
 use super::*;
+use crate::AccountId;
 use crate::outbox::Failure;
 use crate::store::outbox::tests::by_draft::{outlook, sending_draft};
 use crate::store::outbox::tests::message_id;
 use crate::store::sync::tests::{HOME, at, reference};
-use crate::store::tests::saved;
-use crate::{AccountId, Saved};
+use crate::store::tests::{open_from, saved};
 
 /// An Outlook account, one message of which was withdrawn, leaving its draft there.
 fn withdrawn() -> (MailStore, OutboxId) {
@@ -73,19 +73,19 @@ fn a_leftover_is_saved_and_one_being_taken_away_is_asked_for_again_when_ore_open
     let (mut store, id) = withdrawn();
     store.clear_due(at(7));
     store.journal.accounts.insert(HOME);
-    let kept: Saved = saved(&store.take_changes());
+    let kept = saved(&store.take_changes());
 
-    let mut restored = MailStore::restore(kept.clone()).unwrap();
+    let mut restored = open_from(kept.clone()).unwrap();
     assert!(restored.take_changes().is_empty(), "nothing to save");
     assert_eq!(restored.clear_due(at(8)), [id]);
     assert!(sending_draft(&mut restored) > id, "a new id");
 
     let mut twice = kept.clone();
-    twice.leftovers.push(kept.leftovers[0].clone());
-    assert_eq!(MailStore::restore(twice).err(), Some(StoreError::DuplicateQueued(id)));
+    twice.beside.leftovers.push(kept.beside.leftovers[0].clone());
+    assert_eq!(open_from(twice).err(), Some(StoreError::DuplicateQueued(id)));
     let mut orphan = kept;
-    orphan.leftovers[0].account = AccountId(99);
-    assert_eq!(MailStore::restore(orphan).err(), Some(StoreError::UnknownAccount(AccountId(99))));
+    orphan.beside.leftovers[0].account = AccountId(99);
+    assert_eq!(open_from(orphan).err(), Some(StoreError::UnknownAccount(AccountId(99))));
 }
 
 #[test]

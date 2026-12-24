@@ -4,8 +4,8 @@
 //! kind of event sets, which reminders a calendar's give way to. Saving turns the edit into the
 //! change to make ([`Save`]), which the caller asks the person about and hands to the store.
 
+use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use jiff::{SignedDuration, Timestamp};
 
 use crate::calendar::{Calendar, CalendarId};
 use crate::change::EventChanges;
@@ -18,7 +18,7 @@ use crate::notes::Notes;
 use crate::occurrence::Occurrence;
 use crate::permissions::Permissions;
 use crate::store::CalendarStore;
-use crate::time::EventTime;
+use crate::time::{EventTime, minutes_after};
 
 mod finding;
 mod guests;
@@ -381,8 +381,7 @@ fn add_organizer(attendees: &mut Vec<Attendee>, calendar: &Calendar) {
 pub fn usual_time(store: &CalendarStore, start: Timestamp, zone: &TimeZone) -> Option<EventTime> {
     let calendar = store.default_calendar()?;
     let minutes = store.settings(calendar.account).default_event_minutes;
-    let end = start.saturating_add(SignedDuration::from_mins(minutes.into())).unwrap_or(start);
-    Some(EventTime::timed(start, end, zone.iana_name()))
+    Some(EventTime::timed(start, minutes_after(start, minutes), zone.iana_name()))
 }
 
 #[cfg(test)]

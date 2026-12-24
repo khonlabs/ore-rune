@@ -59,7 +59,7 @@ fn reopened(store: &MailStore) -> MailStore {
     whole.journal.accounts.insert(HOME);
     whole.journal.messages.extend(store.messages.keys().copied());
     whole.journal.outbox.extend(store.outbox.keys().chain(store.leftovers.keys()).copied());
-    MailStore::restore(crate::store::tests::saved(&whole.take_changes())).unwrap()
+    crate::store::tests::open_from(crate::store::tests::saved(&whole.take_changes())).unwrap()
 }
 
 #[test]

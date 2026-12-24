@@ -3,7 +3,7 @@ use ore_core::document::ColorScheme;
 use super::*;
 
 fn element<'t>(name: &'t str, classes: &[&'t str], id: Option<&'t str>) -> Element<'t> {
-    Element { name, id, classes: classes.to_vec(), ..Element::default() }
+    Element::named(name, id, classes.to_vec())
 }
 
 /// The values `property` takes from the rules `element` matches, in the order they apply, in a
@@ -56,6 +56,29 @@ fn descendant_and_child_selectors_look_up_the_tree() {
     assert_eq!(values(&sheet, "margin", &td, &[&body, &table, &tr]), ["0"]);
     let tbody = element("tbody", &[], None);
     assert!(values(&sheet, "padding", &td, &[&table, &tbody, &tr]).is_empty(), "the tr isn't right inside the table");
+}
+
+#[test]
+fn a_selector_may_name_what_is_beside_an_element_around() {
+    let mut sheet = Sheet::default();
+    sheet.add(Media::ALL, "u + .body td { margin: 0 } .top ~ div > td { padding: 4px } .top td { margin: 9px }");
+    let (page, body, td) = (element("body", &[], None), element("div", &["body"], None), element("td", &[], None));
+    let (none, beside) = (VecDeque::new(), VecDeque::from([element("p", &["top"], None), element("u", &[], None)]));
+    let around =
+        [Ancestor { element: &page, closed_children: &beside }, Ancestor { element: &body, closed_children: &none }];
+    let matched = sheet.view(Window::wide(ColorScheme::Light)).matching(&td, &none, &around, &mut Budget::default());
+    let declared = matched.expect("within the budget").element.concat();
+    let said: Vec<_> = declared.iter().map(|declaration| (&*declaration.property, &*declaration.value)).collect();
+    assert_eq!(said, [("margin", "0"), ("padding", "4px")], "`u` and `.top` aren't around the cell");
+}
+
+#[test]
+fn a_name_may_escape_its_characters() {
+    let mut sheet = Sheet::default();
+    sheet.add(Media::ALL, r".sm\:w-full { width: 100% } .\33 col > p { width: 33% } .a\.b { width: 1px }");
+    let of = |class: &str| values(&sheet, "width", &element("td", &[class], None), &[]);
+    assert_eq!((of("sm:w-full"), of("a.b")), (vec!["100%".to_owned()], vec!["1px".to_owned()]));
+    assert_eq!(values(&sheet, "width", &element("p", &[], None), &[&element("div", &["3col"], None)]), ["33%"]);
 }
 
 #[test]

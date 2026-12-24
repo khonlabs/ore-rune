@@ -9,7 +9,8 @@ use std::collections::HashMap;
 use ore_calendar::event::EventId;
 
 use crate::details::Hang;
-use crate::{CalendarHalf, Page};
+use crate::drawn::Drawn;
+use crate::{CalendarHalf, Kind, Page, schedule};
 
 /// Where the page drew an event first: as the element keyed `key`, its details hanging `hang`
 /// from there.
@@ -57,21 +58,26 @@ impl Shown {
         self.ghost.as_ref().filter(|_| self.page.as_ref() == Some(page))
     }
 
-    /// The events `page` drew, when it was last drawn, in no order of their own: none when it isn't
-    /// the page last drawn.
-    pub(crate) fn ids(&self, page: &Page) -> impl Iterator<Item = &EventId> {
-        let drawn = self.page.as_ref() == Some(page);
-        self.places.keys().filter(move |_| drawn)
-    }
-
     /// Where `page` drew `id` first, when it was last drawn: None when it drew none of it, or
     /// `page` isn't the page last drawn.
-    pub(crate) fn place(&self, page: &Page, id: &EventId) -> Option<&Place> {
+    fn place(&self, page: &Page, id: &EventId) -> Option<&Place> {
         self.places.get(id).filter(|_| self.page.as_ref() == Some(page))
     }
 }
 
 impl CalendarHalf {
+    /// Where the page draws event `id` of `drawn` first: None where it draws none of it, as a month
+    /// that folds a crowded day away, or while what a search finds shows in its place. The schedule
+    /// lists every one, those far from what shows of it built once they come near.
+    pub(crate) fn place(&self, drawn: &Drawn, id: &EventId) -> Option<Place> {
+        let page = self.browsing.page();
+        match page.kind() {
+            _ if self.is_searching() => None,
+            Kind::Schedule => schedule::place(page, drawn, id),
+            Kind::Day | Kind::Week | Kind::Month | Kind::Year => self.shown.borrow().place(page, id).cloned(),
+        }
+    }
+
     /// Notes that the page drew event `id` as the element keyed `key`: its details hang from the
     /// first place the page draws it, `hang` from there, and the keyboard may pick it.
     pub(crate) fn drew(&self, id: &EventId, key: &str, hang: Hang) {

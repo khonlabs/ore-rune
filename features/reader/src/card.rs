@@ -5,7 +5,7 @@
 use std::f32::consts::PI;
 
 use ore_core::adding::Reconnection;
-use ore_core::{Account, Address, Message, MessageId, ServerError};
+use ore_core::{Account, Address, Document, Message, MessageId, ServerError};
 use ore_page::{Amount, Room};
 use ore_ui::prose::{self, TextScale};
 use ore_ui::{Scheme, face, format, icons, space, surface, widgets};
@@ -170,16 +170,16 @@ pub(crate) fn shown_email(person: &Address) -> Option<String> {
 /// Reply-To where replies go elsewhere than the sender; none when it names no one, as mail sent
 /// to Bcc alone does. Every address shows: whether to reply to all turns on who they are.
 pub(crate) fn addresses(message: &Message, k: &Kit) -> Vec<El> {
-    let replies_elsewhere = match message.reply_to.as_slice() {
+    let replies_elsewhere = match &message.reply_to[..] {
         [] => false,
         [only] => !only.is(&message.from.email),
         _ => true,
     };
     [
-        ("To", message.to.as_slice()),
-        ("Cc", message.cc.as_slice()),
-        ("Bcc", message.bcc.as_slice()),
-        ("Reply-To", if replies_elsewhere { message.reply_to.as_slice() } else { &[] }),
+        ("To", &message.to[..]),
+        ("Cc", &message.cc[..]),
+        ("Bcc", &message.bcc[..]),
+        ("Reply-To", if replies_elsewhere { &message.reply_to[..] } else { &[] }),
     ]
     .into_iter()
     .filter(|(_, people)| !people.is_empty())
@@ -214,45 +214,53 @@ fn address_row(label: &str, people: &[Address], k: &Kit) -> El {
         .child(widgets::selectable(k, people))
 }
 
-/// What `message` says and the files it came with, under its header, that it waits to be sent and
-/// the invitation it carries above them.
+/// What `message` says and the files it came with, under its header, that it waits to be sent above
+/// them.
 fn content<H: ReaderHost>(host: &H, message: &Message, scheme: &Scheme) -> El {
-    let id = message.id;
-    let mut content = col().w_full().px(space::SM).pt(space::SM).pb(space::SM).gap(space::MD);
-    content =
-        content.children(scheduled::banner(host, message, scheme)).children(blocking::banner(host, message, scheme));
-    if let Some(invited) = host.invitation(id) {
-        content = content.child(invitation::card::<H>(id, invited, scheme));
-    }
-    content =
-        content.children(summary::of_message(host, id, &scheme.kit)).children(translation::line(host, id, &scheme.kit));
-    // In the person's language, once they asked: in place of its own words.
-    let translated =
-        translation::shown(host, id).map(|said| translation::view(id, said, host.text_scale(), &scheme.kit));
-    match host.reading(id) {
-        Reading::Read(document) => {
-            if document.has_remote_images() && !crate::loads_remote_images(host, id) && translated.is_none() {
-                content = content.child(remote_images_withheld::<H>(id, scheme));
-            }
-            content = content.child(
-                translated.unwrap_or_else(|| body::view(host, id, document, Amount::Fresh, Room::Across, scheme)),
-            );
+    let over = col().w_full().padding(space::SM).gap(space::MD).children(scheduled::banner(host, message, scheme));
+    said(host, message, over, files::Room::CARD, scheme, |document| {
+        vec![body::view(host, message.id, document, Amount::Fresh, Room::Across, scheme)]
+    })
+}
+
+/// Adds to `over` what `message` says and the files it came with, and above them all that is asked
+/// or told of it: that its sender is blocked, the invitation it carries, its summary, and its
+/// translation, which stands in place of its own words once the person asked for it. `page` draws
+/// those, once they are read.
+pub(crate) fn said<H: ReaderHost>(
+    host: &H,
+    message: &Message,
+    over: El,
+    files: files::Room,
+    scheme: &Scheme,
+    page: impl FnOnce(&Document) -> Vec<El>,
+) -> El {
+    let (id, k) = (message.id, &scheme.kit);
+    let translated = translation::shown(host, id).map(|said| translation::view(id, said, host.text_scale(), k));
+    // Without a body to read, its first lines stand in for it.
+    let preview = || preview(message, host.text_scale(), scheme);
+    let over = over
+        .children(blocking::banner(host, message, scheme))
+        .children(host.invitation(id).map(|invited| invitation::card::<H>(id, invited, scheme)))
+        .children(summary::of_message(host, id, k))
+        .children(translation::line(host, id, k));
+    let content = match (host.reading(id), translated) {
+        (Reading::Pending, _) => over.child(loading(id, scheme)),
+        (Reading::Failed(why), translated) => {
+            over.child(download_failed(host, message, why, scheme)).child(translated.unwrap_or_else(preview))
         }
-        Reading::Pending => content = content.child(loading(id, scheme)),
-        // Without a body to read, its first lines stand in for it.
-        Reading::Unavailable => {
-            content = content.child(translated.unwrap_or_else(|| preview(message, host.text_scale(), scheme)));
+        (Reading::Read(_) | Reading::Unavailable, Some(translated)) => over.child(translated),
+        (Reading::Read(document), None) => {
+            let withheld = document.has_remote_images() && !crate::loads_remote_images(host, id);
+            over.children(withheld.then(|| remote_images_withheld::<H>(id, scheme))).children(page(document))
         }
-        Reading::Failed(why) => {
-            content = content.child(download_failed(host, message, why, scheme));
-            content = content.child(translated.unwrap_or_else(|| preview(message, host.text_scale(), scheme)));
-        }
-    }
-    content.children(files::view(host, message, files::Room::CARD, scheme))
+        (Reading::Unavailable, None) => over.child(preview()),
+    };
+    content.children(files::view(host, message, files, scheme))
 }
 
 /// The start of what `message` says, where its body can't be had, as large as the body would be.
-pub(crate) fn preview(message: &Message, scale: TextScale, scheme: &Scheme) -> El {
+fn preview(message: &Message, scale: TextScale, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let preview = text(message.preview.clone())
         .key(format!("reader-preview-{}", message.id.0))
@@ -263,7 +271,7 @@ pub(crate) fn preview(message: &Message, scale: TextScale, scheme: &Scheme) -> E
 }
 
 /// That `message`'s body is coming, once it takes long enough to notice.
-pub(crate) fn loading(message: MessageId, scheme: &Scheme) -> El {
+fn loading(message: MessageId, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let loader = Loader::new().size(space::MD).color(k.c.icon_faint).build(k);
     el().key(format!("reader-loading-{}", message.0))
@@ -277,7 +285,7 @@ pub(crate) fn loading(message: MessageId, scheme: &Scheme) -> El {
 /// account signs in with something Ore keeps; none when it never will be given (it is gone, or
 /// larger than Ore reads); Try Again otherwise. Once the account signs in again, the body comes on
 /// its own.
-pub(crate) fn download_failed<H: ReaderHost>(host: &H, message: &Message, why: &ServerError, scheme: &Scheme) -> El {
+fn download_failed<H: ReaderHost>(host: &H, message: &Message, why: &ServerError, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let id = message.id;
     let reconnects = |account: &&Account| why.wants_sign_in() && Reconnection::of(account).is_some();
@@ -309,7 +317,7 @@ pub(crate) fn download_failed<H: ReaderHost>(host: &H, message: &Message, why: &
 }
 
 /// Why `message`'s pictures from the web don't show, and the button that loads them.
-pub(crate) fn remote_images_withheld<H: ReaderHost>(message: MessageId, scheme: &Scheme) -> El {
+fn remote_images_withheld<H: ReaderHost>(message: MessageId, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let load = Button::new("Load Images")
         .control_size(ControlSize::Small)

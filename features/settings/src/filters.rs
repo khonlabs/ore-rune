@@ -182,7 +182,7 @@ pub(crate) fn overlay<H: SettingsHost>(host: &H, account: &Account, draft: &Draf
             .width(Some(FIELD_WIDTH))
             .label(field.name())
             .spellcheck(false)
-            .on_edit(move |host: &mut H| host.settings_mut().accounts_mut().filter_field_mut(field))
+            .on_edit_opt(move |host: &mut H| Some(host.settings_mut().accounts_mut().filter_mut()?.field_mut(field)))
             .build(k)
             .key(field.key());
         line(k, field.name(), input)

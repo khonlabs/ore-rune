@@ -19,14 +19,14 @@ mod tests;
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
-use jiff::{Span, Timestamp, ToSpan};
+use jiff::{Span, Timestamp};
 
 pub use bodies::{BodyHits, BodyIndex, BodyTexts};
 pub use excerpt::excerpt;
 pub use index::{IndexText, Lookup};
 pub use matcher::{Matcher, Searchable};
-pub(crate) use text::words;
 pub use text::{Folded, Needle, Reach, fold, word_ranges};
+pub(crate) use text::{is_thai, words};
 
 use crate::{Categories, Mailbox, MailboxRole};
 
@@ -143,17 +143,18 @@ pub enum Unit {
 }
 
 impl DateBound {
-    /// The moment the bound stands for: the start of the day in `tz`, or `now` less the span.
+    /// The moment the bound stands for: the start of the day in `tz`, or `now` less the span. None for one
+    /// before any time there is, which bounds nothing.
     pub fn resolve(self, now: Timestamp, tz: &TimeZone) -> Option<Timestamp> {
         match self {
             Self::Day(date) => date.to_zoned(tz.clone()).ok().map(|z| z.timestamp()),
             Self::Ago(count, unit) => {
-                let span: Span = match unit {
-                    Unit::Day => count.days(),
-                    Unit::Month => count.months(),
-                    Unit::Year => count.years(),
+                let span = match unit {
+                    Unit::Day => Span::new().try_days(count),
+                    Unit::Month => Span::new().try_months(count),
+                    Unit::Year => Span::new().try_years(count),
                 };
-                now.to_zoned(tz.clone()).checked_sub(span).ok().map(|z| z.timestamp())
+                now.to_zoned(tz.clone()).checked_sub(span.ok()?).ok().map(|z| z.timestamp())
             }
         }
     }
@@ -193,6 +194,13 @@ impl SearchQuery {
     /// `now` and its days starting at midnight in `tz`.
     pub fn matcher(&self, now: Timestamp, tz: &TimeZone) -> Matcher {
         Matcher::new(self, now, tz)
+    }
+
+    /// Whether the query finds only mail that `earlier` finds, asked from the same place at or after it
+    /// of the same mail, as one typed on from it does: a search among what that found finds it all. False
+    /// where that takes more than reading the two to tell.
+    pub fn narrows(&self, earlier: &Self) -> bool {
+        matcher::narrows(self, earlier)
     }
 
     /// The words and phrases the query looks for in bodies, each once: for an index to find

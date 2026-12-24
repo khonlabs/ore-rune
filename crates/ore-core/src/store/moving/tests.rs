@@ -23,7 +23,7 @@ fn let_go(store: &MailStore, message: MessageId, to: MailboxId, open: MailboxId)
 fn filed(store: &MailStore, message: MessageId, action: Action) -> Vec<MailboxId> {
     let mut store = store.clone();
     store.apply(&MailIntent::one(action, message), DAY0).unwrap();
-    store.message(message).unwrap().mailboxes.clone()
+    store.message(message).unwrap().mailboxes.to_vec()
 }
 
 #[test]
@@ -80,6 +80,22 @@ fn mail_is_offered_no_mailbox_that_would_leave_it_where_it_is() {
 
     let (received, reply) = answered(&store);
     assert!(targets(&store.conversation_at(received), &[reply]).contains(&WORK_SPAM), "the rest of it can be");
+}
+
+#[test]
+fn mail_can_be_moved_while_any_mailbox_would_take_it() {
+    let store = fixture::demo();
+    let can = |ids: &[MessageId]| {
+        let messages: Vec<&Message> = ids.iter().filter_map(|id| store.message(*id)).collect();
+        let rows: Vec<Vec<&Message>> = messages.iter().map(|&message| vec![message]).collect();
+        let can = store.can_move(&messages, &rows, DAY0);
+        assert_eq!(can, !store.move_targets(&messages, &rows, DAY0).is_empty(), "{ids:?}");
+        can
+    };
+    let (home, work) = (newest(&store, PERSONAL_INBOX), newest(&store, WORK_INBOX));
+    assert!(can(&[home]) && can(&[work]) && can(&[newest(&store, PERSONAL_SENT)]));
+    assert!(!can(&[home, work]), "each is moved among its own account's mailboxes");
+    assert!(!can(&[]));
 }
 
 #[test]
@@ -176,7 +192,7 @@ fn moving_or_junking_a_conversation_from_its_reply_in_sent_takes_it_out_of_the_i
         let mut store = fixture::demo();
         let reached = store.reach(&action, &[reply], &[store.conversation_at(reply)]);
         store.apply(&MailIntent::new(action.clone(), reached), DAY0).unwrap();
-        let filed = |id| store.message(id).unwrap().mailboxes.clone();
+        let filed = |id| store.message(id).unwrap().mailboxes.to_vec();
         assert!(!filed(received).contains(&WORK_INBOX), "{action:?} leaves none of it in the Inbox");
         assert!(!filed(reply).contains(&WORK_SPAM), "{action:?}: what the person wrote is no junk");
         assert!(filed(reply).contains(&WORK_SENT));
@@ -235,15 +251,15 @@ fn where_mail_lives_in_folders_what_the_person_wrote_goes_back_to_sent_and_draft
     let received = newest(&store, PERSONAL_INBOX);
     let own = Address::email(&store.account(store.message(received).unwrap().account).unwrap().email);
     let wrote = |remote, mailbox, flags| NewMessage {
-        from: own.clone(),
-        to: vec![Address::email("ploy@elsewhere.example")],
+        from: own.clone().into(),
+        to: [Address::email("ploy@elsewhere.example")].into(),
         mailboxes: vec![mailbox],
         flags,
         ..answering(&store, received, remote, 10)
     };
     let (sent, draft) = (wrote("sent", PERSONAL_SENT, Flags::SEEN), wrote("draft", PERSONAL_DRAFTS, Flags::DRAFT));
     let (sent, draft) = (store.ingest(sent).unwrap(), store.ingest(draft).unwrap());
-    let filed = |store: &MailStore| [received, sent, draft].map(|id| store.message(id).unwrap().mailboxes.clone());
+    let filed = |store: &MailStore| [received, sent, draft].map(|id| store.message(id).unwrap().mailboxes.to_vec());
     let homes = [vec![PERSONAL_INBOX], vec![PERSONAL_SENT], vec![PERSONAL_DRAFTS]];
 
     store.apply(&MailIntent::new(Action::Trash, [received, sent, draft]), DAY0).unwrap();
@@ -262,8 +278,8 @@ fn what_the_person_sent_themselves_comes_back_to_the_inbox() {
     let first = newest(&store, WORK_INBOX);
     let own = Address::email(&store.account(store.message(first).unwrap().account).unwrap().email);
     let note = NewMessage {
-        from: own.clone(),
-        to: vec![own],
+        from: own.clone().into(),
+        to: [own].into(),
         mailboxes: vec![WORK_INBOX, WORK_SENT],
         ..answering(&store, first, "note", 10)
     };
@@ -312,7 +328,7 @@ fn marking_a_conversation_unread_goes_on_the_newest_message_that_came_and_readin
     let own = Address::email(&store.account(store.message(first).unwrap().account).unwrap().email);
     let came = store.ingest(answering(&store, first, "came", 10)).unwrap();
     let wrote = |remote, after, mailbox| NewMessage {
-        from: own.clone(),
+        from: own.clone().into(),
         mailboxes: vec![mailbox],
         ..answering(&store, first, remote, after)
     };
@@ -420,11 +436,11 @@ fn what_is_brought_of_a_conversation_goes_where_the_rest_of_it_went_but_for_what
 fn answering(store: &MailStore, answered: MessageId, remote: &str, after: i64) -> NewMessage {
     let answered = store.message(answered).unwrap().clone();
     NewMessage {
-        from: Address::email("ploy@elsewhere.example"),
+        from: Address::email("ploy@elsewhere.example").into(),
         received: Timestamp::from_second(answered.received.as_second() + after).unwrap(),
         flags: Flags::empty(),
         in_reply_to: answered.message_id.clone(),
-        message_id: Some(format!("<{remote}@example.com>")),
+        message_id: Some(format!("<{remote}@example.com>").into()),
         ..answered.into()
     }
 }
@@ -439,7 +455,7 @@ fn an_answer_on_its_way_when_a_conversation_was_filed_isnt_filed_unseen() {
     let theirs = store.message(first).unwrap().clone();
     let second = |after| Timestamp::from_second(theirs.received.as_second() + after).unwrap();
     let own = Address::email(&store.account(theirs.account).unwrap().email);
-    let draft = NewMessage { from: own, ..answering(&store, first, "own", 40) };
+    let draft = NewMessage { from: own.into(), ..answering(&store, first, "own", 40) };
     store.ingest(draft).unwrap();
 
     let seen = store.seen_of(theirs.thread, second(60));

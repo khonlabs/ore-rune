@@ -6,12 +6,14 @@
 //! that opened before.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use super::{Named, normalize_message_id, same_message_id};
+use crate::message::ids;
 use crate::{Draft, MailStore, Message, MessageId};
 
 /// The Message-ID each message renamed since Ore opened has now, by the one it had, normalized.
-pub(super) type Renamed = HashMap<String, String>;
+pub(super) type Renamed = HashMap<String, Arc<str>>;
 
 impl MailStore {
     /// Message `id` has the place of the one that went by the Message-ID `was`: what answers that
@@ -38,12 +40,13 @@ impl MailStore {
     /// Files draft `id`, which names what it answers otherwise than it did, in that one's
     /// conversation.
     fn file_anew(&mut self, id: MessageId) {
-        let (Some(filed), Some(draft)) = (self.messages.get(&id).cloned(), self.drafts.get(&id)) else { return };
-        self.threads.leave(&filed);
-        let (in_reply_to, references) = (draft.in_reply_to.clone(), draft.references.clone());
-        let mut message = Message { in_reply_to, references, ..filed };
-        message.thread = self.join_conversation(id, Named::from(&message), true);
-        self.put(message);
+        let (Some(filed), Some(draft)) = (self.messages.get(&id), self.drafts.get(&id)) else { return };
+        self.threads.leave(filed);
+        let mut anew = Message::clone(filed);
+        anew.in_reply_to = draft.in_reply_to.as_deref().map(Arc::from);
+        anew.references = ids(&draft.references);
+        let thread = self.join_conversation(id, Named::from(&anew), true);
+        self.change(id, |message| *message = Message { thread, ..anew });
     }
 
     /// `draft`, which may have been begun before a message it answers was renamed, naming each as it
@@ -60,7 +63,7 @@ fn name_anew(renamed: &Renamed, draft: &mut Draft) -> bool {
     let mut any = false;
     for named in draft.in_reply_to.iter_mut().chain(&mut draft.references) {
         if let Some(now) = renamed.get(&normalize_message_id(named)) {
-            named.clone_from(now);
+            *named = now.to_string();
             any = true;
         }
     }

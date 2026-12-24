@@ -95,7 +95,7 @@ fn the_ring_goes_round_the_picture_wherever_its_line_is() {
     // A line more over it moves it, and what goes round it.
     rt.update(|host, _| {
         let id = host.dock.composers()[0].id;
-        let body = host.dock.edit_mut(id, Field::Body);
+        let body = host.dock.edit_mut(id, Field::Body).unwrap();
         let (start, end) = body.range();
         body.set_caret(0);
         body.insert("Hello\n");

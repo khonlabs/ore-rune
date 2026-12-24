@@ -1,7 +1,7 @@
 //! Hearing from an account's server without asking: a [`Watch`] waits on a connection of its own
 //! for the server to say that something changed (IMAP IDLE), and tells of each change by the scope
 //! it is in, for the account's syncing to read that scope next
-//! ([`Event::Pushed`](ore_core::sync::Event::Pushed)).
+//! ([`Ask::Pushed`](ore_core::sync::mail::Ask::Pushed)).
 //!
 //! A server that never says so unasked (Gmail, Outlook, to an app with no address on the web) is
 //! asked instead, every so often ([`ask_on`]): closely while the person is at Ore, where a change

@@ -9,12 +9,12 @@
 //! leaves without writing in goes ([`follow_reader`]).
 
 use ore_core::{Answer, Draft};
-use ore_ui::{Scheme, face, icons, motion, space, surface};
+use ore_ui::{Scheme, face, icons, motion, space, surface, widgets};
 use rune::{Edge, El, Icon, KeyEvent, Transition, Tx, col, el, icon, row, text};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuItem};
+use rune_kit::{ControlSize, Kit, Menu, MenuItem};
 
 use crate::answering;
-use crate::asking::{Asking, ask, stop_asking};
+use crate::asking::{InMenu, has_open, stop_asking, toggle};
 use crate::dock::{Composer, ComposerId, Opened, Seat, Stage};
 use crate::leaving::discard;
 use crate::writing::{Field, Writing};
@@ -187,11 +187,9 @@ fn head<H: ComposerHost>(host: &H, composer: &Composer, writing: &Writing, schem
         .child(ways::<H>(host, composer, k, layer))
         .child(if writing.shows_recipients { el().grow(1.0) } else { names::<H>(id, writing, k) })
         .child(
-            IconButton::new(&icons::OPEN_OUTSIDE)
-                .variant(IconButtonVariant::GhostMuted)
+            widgets::quiet_button(&icons::OPEN_OUTSIDE, "Pop Out to Write in the Corner")
                 .control_size(ControlSize::Small)
                 .label("Pop Out")
-                .help("Pop Out to Write in the Corner")
                 .on_press(move |host: &mut H| pop_out(host, id))
                 .build(k)
                 .key(id.key("pop-out")),
@@ -237,14 +235,11 @@ fn ways<H: ComposerHost>(host: &H, composer: &Composer, k: &Kit, layer: &mut Vec
         .label(format!("Type of Response: {label}"))
         .child(icon(glyph, 16.0).color(k.c.icon_muted))
         .child(icon(k.glyph.chevron_down, 12.0).color(k.c.icon_muted))
-        .on_press(move |host: &mut H| {
-            let open = matches!(host.dock().composer(id).and_then(|c| c.questions.asked()), Some(Asking::Answering));
-            if open { stop_asking(host, id) } else { ask(host, id, Asking::Answering) }
-        });
+        .on_press(move |host: &mut H| toggle(host, id, InMenu::Answering));
     let menu = Menu::new(id.key("ways"))
         .label("Type of Response")
         .trigger(k.interactive(trigger))
-        .open(matches!(composer.questions.asked(), Some(Asking::Answering)))
+        .open(has_open(host, id, InMenu::Answering))
         .on_close(move |host: &mut H| stop_asking(host, id));
     let items = WAYS.iter().map(|&(answer, glyph, label, key)| {
         let item = MenuItem::new(label).key(id.key(key)).icon(glyph).radio(answering == Some(answer));

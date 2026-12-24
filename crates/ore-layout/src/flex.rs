@@ -3,6 +3,7 @@
 
 use ore_core::document::{Axis, Cross, Extent, Flex, Frame, Justify, Length, Look, Overflow, Sides};
 
+use crate::along::before;
 use crate::boxes::{Case, Edges, Size, Want, outer};
 use crate::engine::{Engine, Laid, NEAR, Room, Setting};
 use crate::placed::Placed;
@@ -178,11 +179,7 @@ impl<'d> Engine<'d, '_> {
         let left = height - own - margins;
         let auto = [look.margin.top.is_auto(), look.margin.bottom.is_auto()];
         if auto != [false; 2] {
-            return match auto {
-                [true, true] => (left / 2.0).max(0.0),
-                [true, false] => left.max(0.0),
-                _ => 0.0,
-            } + item.margin.top;
+            return item.margin.top + before(left.max(0.0), auto, cross);
         }
         let cross = look.share.cross.unwrap_or(cross);
         if cross == Cross::Stretch && look.height.is_none() && left > NEAR {
@@ -191,10 +188,8 @@ impl<'d> Engine<'d, '_> {
         }
         item.margin.top
             + match cross {
-                Cross::Stretch | Cross::Start => 0.0,
-                Cross::Center => left / 2.0,
-                Cross::End => left,
                 Cross::Baseline => above - item.margin.top - item.laid.first.unwrap_or(own),
+                cross => before(left, auto, cross),
             }
     }
 
@@ -232,11 +227,7 @@ impl<'d> Engine<'d, '_> {
             let width = item.laid.size[0];
             let left = inner.width - width - item.margin.left - item.margin.right;
             let cross = look.share.cross.unwrap_or(flex.cross);
-            let from = match ([look.margin.left.is_auto(), look.margin.right.is_auto()], cross) {
-                ([true, true], _) | ([false, false], Cross::Center) => left / 2.0,
-                ([true, false], _) | ([false, false], Cross::End) => left,
-                _ => 0.0,
-            };
+            let from = before(left, [look.margin.left.is_auto(), look.margin.right.is_auto()], cross);
             let from = if setting.is_right_to_left() { left - from } else { from };
             let top = if flex.reversed { whole - at - item.length } else { at };
             content.add(std::mem::take(&mut item.laid), [from + item.margin.left, top]);

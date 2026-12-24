@@ -1,14 +1,16 @@
+use std::collections::HashSet;
+
 use jiff::Timestamp;
 
 use crate::{
     Account, AccountId, Address, Applied, Attachment, Attachments, Body, Call, Change, ChangeSet, Directory, Draft,
     DraftId, DraftVersion, Flags, Header, MailStore, MailboxId, MailboxRole, MessageId, NewMessage, Organization,
     Progress, Provider, Reading, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope, ServerCopy, StoreError, SyncCursor,
-    SyncScope, Work,
+    SyncScope, SyncState, Work,
 };
 
 use crate::fixture;
-use crate::store::tests::saved;
+use crate::store::tests::{open_from, saved};
 
 /// An account of IMAP folders.
 pub(in crate::store) const HOME: AccountId = AccountId(1);
@@ -138,7 +140,7 @@ fn a_change_set_brings_mail_filed_where_its_server_files_it() {
         store.server_copy(one),
         Some(&ServerCopy {
             reference: reference("1"),
-            mailboxes: vec![inbox],
+            mailboxes: [inbox].into(),
             flags: Flags::empty(),
             wording: None,
             version: None
@@ -164,10 +166,10 @@ fn a_message_already_here_keeps_its_place_while_its_flags_filing_and_preview_cha
     assert_eq!(named(&store, HOME, "1"), id, "the same message");
     let message = store.message(id).unwrap();
     let archive = mailbox(&store, HOME, "Archive");
-    assert_eq!((message.mailboxes.as_slice(), message.flags), (&[archive][..], Flags::SEEN | Flags::FLAGGED));
+    assert_eq!((&*message.mailboxes, message.flags), (&[archive][..], Flags::SEEN | Flags::FLAGGED));
     assert_eq!(message.preview, "A better start");
     let copy = store.server_copy(id).unwrap();
-    assert_eq!((copy.mailboxes.as_slice(), copy.flags), (&[archive][..], Flags::SEEN | Flags::FLAGGED));
+    assert_eq!((&*copy.mailboxes, copy.flags), (&[archive][..], Flags::SEEN | Flags::FLAGGED));
 }
 
 #[test]
@@ -221,6 +223,20 @@ fn a_message_kept_before_sizes_were_learns_its_size_when_listed_again() {
 }
 
 #[test]
+fn a_message_kept_with_a_blank_for_what_it_answers_is_itself_when_listed_again() {
+    let mut store = listed();
+    let blank = Header { in_reply_to: Some(" ".to_owned()), ..header("1", &["INBOX"], 10) };
+    store.apply_changes(HOME, upserts(inbox(), vec![blank.clone()])).unwrap();
+    let id = named(&store, HOME, "1");
+    let mut kept = saved(&store.take_changes());
+    kept.messages[0].message.in_reply_to = Some(" ".into());
+
+    let mut reopened = open_from(kept).unwrap();
+    reopened.apply_changes(HOME, upserts(inbox(), vec![blank])).unwrap();
+    assert_eq!(named(&reopened, HOME, "1"), id);
+}
+
+#[test]
 fn a_message_that_says_something_else_takes_the_old_ones_place() {
     let mut store = store();
     store.apply_changes(HOME, upserts(inbox(), vec![header("1", &["INBOX"], 10)])).unwrap();
@@ -259,8 +275,8 @@ fn flags_and_placements_restate_the_messages_here_and_pass_over_the_rest() {
     assert!(applied.inserted.is_empty(), "a message not here comes whole, or not at all");
     let projects = mailbox(&store, HOME, "Projects");
     let message = store.message(id).unwrap();
-    assert_eq!((message.mailboxes.as_slice(), message.flags), (&[projects][..], Flags::SEEN));
-    assert_eq!(store.server_copy(id).unwrap().mailboxes, vec![projects]);
+    assert_eq!((&*message.mailboxes, message.flags), (&[projects][..], Flags::SEEN));
+    assert_eq!(*store.server_copy(id).unwrap().mailboxes, [projects]);
     assert_eq!(store.unread_count(Scope::Mailbox(projects)), 0);
     assert!(store.revision() > revision);
 }
@@ -350,9 +366,9 @@ fn nothing_is_filed_where_contents_follow_from_the_rest() {
     store.apply_changes(WORK, upserts(SyncScope::Account, vec![starred])).unwrap();
 
     let id = named(&store, WORK, "m1");
-    let filed = vec![mailbox(&store, WORK, "INBOX"), mailbox(&store, WORK, "Label_1")];
-    assert_eq!(store.message(id).unwrap().mailboxes, filed);
-    assert_eq!(store.server_copy(id).unwrap().mailboxes, filed);
+    let filed = [mailbox(&store, WORK, "INBOX"), mailbox(&store, WORK, "Label_1")];
+    assert_eq!(*store.message(id).unwrap().mailboxes, filed);
+    assert_eq!(*store.server_copy(id).unwrap().mailboxes, filed);
     let flagged = Scope::Mailbox(mailbox(&store, WORK, "STARRED"));
     assert_eq!(store.messages_in(flagged), [id], "the flag says what Starred holds");
 }
@@ -616,14 +632,14 @@ fn sent_here(store: &mut MailStore, answered: &Header) -> MessageId {
         .ingest(NewMessage {
             account: HOME,
             mailboxes: vec![mailbox(store, HOME, "Sent")],
-            from: Address::new("Me", "me@home.example"),
-            to: vec![answered.from.clone()],
+            from: Address::new("Me", "me@home.example").into(),
+            to: [answered.from.clone()].into(),
             subject: format!("Re: {}", answered.subject),
             received: at(30),
             flags: Flags::SEEN,
-            message_id: Some("<sent-1@home.example>".to_owned()),
-            in_reply_to: answered.message_id.clone(),
-            references: answered.message_id.clone().into_iter().collect(),
+            message_id: Some("<sent-1@home.example>".into()),
+            in_reply_to: answered.message_id.as_deref().map(Into::into),
+            references: answered.message_id.as_deref().map(Into::into).into_iter().collect(),
             ..NewMessage::default()
         })
         .unwrap();
@@ -728,15 +744,37 @@ fn a_sync_starts_from_how_far_its_scope_was_read_and_what_it_holds() {
 
     let state = store.sync_state(HOME, &inbox());
     assert_eq!(state.progress.cursor, cursor("A"));
-    assert_eq!(state.known, [reference("1")].into());
+    let names = |state: &SyncState| state.known.iter().cloned().collect::<HashSet<_>>();
+    assert_eq!(names(&state), [reference("1")].into());
     assert!(state.drafts.is_empty() && state.mailboxes.is_empty());
     let account = store.sync_state(HOME, &SyncScope::Account);
-    assert_eq!(account.known, [reference("1"), reference("2"), reference("3")].into());
+    assert_eq!(names(&account), [reference("1"), reference("2"), reference("3")].into());
     assert_eq!(account.drafts, [reference("3")].into());
     assert_eq!(account.progress, Progress::default());
     assert_eq!(account.mailboxes, [(name("INBOX"), state.progress)].into(), "how far each mailbox was read");
     assert!(store.sync_state(HOME, &SyncScope::Mailbox(name("Elsewhere"))).known.is_empty());
     assert!(store.sync_state(WORK, &SyncScope::Account).known.is_empty(), "each account's own");
+}
+
+#[test]
+fn what_a_sync_knows_of_a_mailbox_follows_where_its_mail_is_filed_and_is_the_syncs_own() {
+    let mut store = store();
+    store
+        .apply_changes(HOME, upserts(inbox(), vec![header("1", &["INBOX"], 10), header("2", &["INBOX"], 20)]))
+        .unwrap();
+    let projects = SyncScope::Mailbox(name("Projects"));
+    let handed_out = store.sync_state(HOME, &inbox());
+
+    let moved = ChangeSet { placements: vec![(reference("1"), vec![name("Projects")])], ..ChangeSet::new(inbox()) };
+    store.apply_changes(HOME, moved).unwrap();
+    let names = |state: SyncState| state.known.iter().cloned().collect::<Vec<_>>();
+    assert_eq!(names(store.sync_state(HOME, &inbox())), [reference("2")]);
+    assert_eq!(names(store.sync_state(HOME, &projects)), [reference("1")]);
+    let gone = ChangeSet { vanished: vec![reference("1")], ..ChangeSet::new(projects.clone()) };
+    store.apply_changes(HOME, gone).unwrap();
+    assert!(store.sync_state(HOME, &projects).known.is_empty());
+
+    assert_eq!(handed_out.known.iter().count(), 2, "a sync under way goes by what was here as it began");
 }
 
 #[test]
@@ -750,7 +788,7 @@ fn what_a_server_holds_is_saved_and_restored() {
     store.apply_changes(HOME, changes).unwrap();
     store.apply_changes(WORK, upserts(SyncScope::Account, vec![header("m1", &["Label_1"], 20)])).unwrap();
 
-    let restored = MailStore::restore(saved(&store.take_changes())).unwrap();
+    let restored = open_from(saved(&store.take_changes())).unwrap();
 
     for account in [HOME, WORK] {
         for scope in [SyncScope::Account, inbox()] {
@@ -770,12 +808,11 @@ fn a_saved_store_giving_two_messages_one_name_is_refused() {
         .apply_changes(HOME, upserts(inbox(), vec![header("1", &["INBOX"], 10), header("2", &["INBOX"], 20)]))
         .unwrap();
     let mut saved = saved(&store.take_changes());
-    let first = saved.servers[0].1.reference.clone();
-    saved.servers[1].1.reference = first.clone();
-    assert_eq!(
-        MailStore::restore(saved).err(),
-        Some(StoreError::DuplicateRemoteRef { account: HOME, reference: first })
-    );
+    let copies: Vec<_> = saved.messages.iter_mut().filter_map(|saved| saved.server.as_mut()).collect();
+    let [one, other] = copies.try_into().unwrap();
+    let first = one.reference.clone();
+    other.reference = first.clone();
+    assert_eq!(open_from(saved).err(), Some(StoreError::DuplicateRemoteRef { account: HOME, reference: first }));
 }
 
 #[test]
@@ -783,9 +820,9 @@ fn a_saved_scope_of_a_mailbox_no_longer_listed_is_refused() {
     let mut store = listed();
     store.apply_changes(HOME, ChangeSet { cursor: cursor("A"), ..ChangeSet::new(inbox()) }).unwrap();
     let mut saved = saved(&store.take_changes());
-    saved.progress[0].1 = SyncScope::Mailbox(name("Elsewhere"));
+    saved.beside.progress[0].1 = SyncScope::Mailbox(name("Elsewhere"));
     let refused = StoreError::UnknownRemoteMailbox { account: HOME, mailbox: name("Elsewhere") };
-    assert_eq!(MailStore::restore(saved).err(), Some(refused));
+    assert_eq!(open_from(saved).err(), Some(refused));
 }
 
 #[test]
@@ -883,7 +920,7 @@ fn a_message_kept_before_mailing_lists_were_learns_its_list_when_listed_again() 
     let list = Some("<rust.lists.example>".to_owned());
     let named_by_its_server = Header { list_id: list.clone(), ..header("1", &["INBOX"], 10) };
     store.apply_changes(HOME, upserts(inbox(), vec![named_by_its_server])).unwrap();
-    assert_eq!(store.message(id).unwrap().list_id, list);
+    assert_eq!(store.message(id).unwrap().list_id, list.map(Into::into));
     assert!(store.revision() > revision, "a search by it is made again");
 }
 

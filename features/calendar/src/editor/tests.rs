@@ -164,7 +164,7 @@ fn escape_closes_it_wherever_the_keyboard_is() {
     assert!(shown(&rt, &key("keep")), "a change made: it asks first");
     // A field that never hears the keyboard left it is drawn from an empty one: its hint over
     // what was typed.
-    assert!(!rt.state.half.editor.editor().unwrap().fields.title.focused);
+    assert!(!rt.state.half.editor.editor().unwrap().fields.edit(Field::Title).focused);
     press(&mut rt, Key::Enter);
     press(&mut rt, Key::Text("nastics".to_owned()));
     assert_eq!(draft(&rt).unwrap().event().title, "Gymnastics", "kept, and typed on");
@@ -418,7 +418,7 @@ fn a_time_typed_counts_once_saved_even_before_its_field_is_left() {
             Editing::Open(editor) => editor,
             _ => panic!("the editor is open"),
         };
-        editor.fields.starts.time.set_value(values::time_value(time(10, 0, 0, 0)));
+        editor.fields.bound_mut(Bound::Start).time.set_value(values::time_value(time(10, 0, 0, 0)));
     });
     save(&mut rt);
     let moved = event(&rt, &standup);
@@ -500,7 +500,7 @@ fn the_details_close_for_the_editor_and_its_menus_ask_over_the_window() {
     click(&mut rt, &key("repeat-trigger"));
     assert!(rt.state.half.is_asking());
     rt.update(|host, _| host.half.dismiss());
-    assert!(!rt.state.half.is_asking() && rt.state.half.is_editing(), "leaving the calendar keeps the editor");
+    assert!(!rt.state.half.is_asking() && rt.state.half.editor.is_open(), "leaving the calendar keeps the editor");
 }
 
 #[test]
@@ -617,7 +617,7 @@ fn cancel_escape_and_leaving_the_calendar_leave_the_event_as_it_was() {
     rt.update(|host, _| host.half.dismiss());
     settle(&mut rt);
     assert!(
-        !shown(&rt, &sheet("dialog")) && rt.state.half.is_editing(),
+        !shown(&rt, &sheet("dialog")) && rt.state.half.editor.is_open(),
         "leaving the calendar closes it, not the editor"
     );
 }

@@ -9,10 +9,8 @@ fn press(rt: &mut rune::Runtime<crate::tests::Host>, key: Key) {
 }
 
 fn shown(rt: &rune::Runtime<crate::tests::Host>) -> Vec<String> {
-    match &only(rt).suggesting {
-        Suggesting::Hidden => Vec::new(),
-        Suggesting::Shown { people, .. } => people.iter().map(|person| person.email.clone()).collect(),
-    }
+    let suggesting = only(rt).suggesting.iter();
+    suggesting.flat_map(|suggesting| suggesting.people.found()).map(|person| person.email.clone()).collect()
 }
 
 fn id(rt: &rune::Runtime<crate::tests::Host>) -> ComposerId {

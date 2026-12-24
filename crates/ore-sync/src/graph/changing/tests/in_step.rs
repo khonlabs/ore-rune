@@ -2,7 +2,7 @@
 
 use jiff::SignedDuration;
 use ore_core::request::HOLD;
-use ore_core::sync::Event;
+use ore_core::sync::mail::{Ask, Event};
 use ore_core::{
     Action, Draft, DraftId, Flags, MailIntent, MessageId, Prefill, Receipt, RemoteMailboxId, RemoteRef, ServerError,
     Stamp, SyncScope,
@@ -11,11 +11,11 @@ use ore_net::FetchError;
 
 use crate::graph::testing::in_step::{ACCOUNT, InStep, START};
 use crate::graph::testing::{Failure, Graph, at, message};
-use crate::{Job, Session, run};
+use crate::{Job, Kept, Session, run};
 
 /// A reply to the message Outlook calls `name`, as the person writes one.
 fn reply_to(ore: &InStep, name: &str) -> Draft {
-    let answered = ore.message(name).message_id.clone();
+    let answered = ore.message(name).message_id.as_deref().map(str::to_owned);
     let prefill =
         Prefill { in_reply_to: answered.clone(), references: answered.into_iter().collect(), ..Prefill::default() };
     let mut draft = Draft::start(DraftId::new("D-1"), &prefill, ore.store.account(ACCOUNT).unwrap());
@@ -162,7 +162,7 @@ fn new_mail_comes_in_between_the_lots_of_a_change_to_hundreds() {
     let mut job = ore.syncing.wake(&mut ore.store, ore.now);
     let new = graph.put(&message("ploy@example.com", "New", "new@x"), "f-inbox", at(START));
     let inbox = SyncScope::Mailbox(RemoteMailboxId::new("f-inbox"));
-    ore.syncing.handle(&mut ore.store, Event::Pushed(inbox.clone()), ore.now);
+    ore.syncing.handle(&mut ore.store, Event::Asked(Ask::Pushed(inbox.clone())), ore.now);
     let mut order = Vec::new();
     while let Some(next) = job {
         order.push(match &next {

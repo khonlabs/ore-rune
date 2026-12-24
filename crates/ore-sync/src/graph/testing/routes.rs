@@ -10,12 +10,12 @@ use base64::engine::general_purpose::STANDARD;
 use ore_core::Timestamp;
 use ore_mime::message::HeaderSummary;
 use ore_net::{Method, Request, Response};
-use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use serde_json::{Value, json};
 
 use super::describing::Asked;
 use super::{DUMPSTER, Dropped, File, JSON, Kept, State, UPLOADS, Upload, failing, listing, sending};
 use crate::graph::api::ROOT;
+use crate::web::testing::{Query, decode};
 
 /// The most bytes a request carries.
 const MOST_REQUEST: usize = 4 * 1024 * 1024;
@@ -59,56 +59,6 @@ fn respond(reply: Reply) -> Response {
     Response { status: reply.status, content_type: Some(JSON.to_owned()), retry_after: None, body: reply.body }
 }
 
-/// A request's query, its values decoded, in the order written.
-#[derive(Default)]
-pub(super) struct Query(Vec<(String, String)>);
-
-impl Query {
-    fn parse(query: &str) -> Self {
-        Self(
-            query
-                .split('&')
-                .filter(|pair| !pair.is_empty())
-                .map(|pair| {
-                    let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
-                    (decode(name), decode(value))
-                })
-                .collect(),
-        )
-    }
-
-    /// A query that selects `fields`.
-    pub fn selecting(fields: &str) -> Self {
-        Self(vec![("$select".to_owned(), fields.to_owned())])
-    }
-
-    pub fn get(&self, name: &str) -> Option<&str> {
-        self.0.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str())
-    }
-
-    pub fn number(&self, name: &str) -> Option<usize> {
-        self.get(name).and_then(|value| value.parse().ok())
-    }
-
-    /// The query written again, `name` set to `value`.
-    pub fn with(&self, name: &str, value: &str) -> String {
-        let pairs = self.0.iter().filter(|(key, _)| key != name).map(|(key, value)| (key.as_str(), value.as_str()));
-        pairs
-            .chain([(name, value)])
-            .map(|(key, value)| format!("{}={}", encode(key), encode(value)))
-            .collect::<Vec<_>>()
-            .join("&")
-    }
-}
-
-fn decode(text: &str) -> String {
-    percent_decode_str(text).decode_utf8_lossy().into_owned()
-}
-
-fn encode(text: &str) -> String {
-    utf8_percent_encode(text, NON_ALPHANUMERIC).to_string()
-}
-
 fn header<'r>(request: &'r Request, name: &str) -> Option<&'r str> {
     request.headers.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value.as_str())
 }
@@ -117,12 +67,10 @@ pub(super) fn answer(state: &mut State, request: &Request) -> Response {
     if request.body.len() > MOST_REQUEST {
         return respond(refused(413, "RequestEntityTooLarge", "The request is larger than Graph takes."));
     }
-    let path = request.url.strip_prefix(ROOT).unwrap_or(&request.url);
-    let (path, query) = path.split_once('?').unwrap_or((path, ""));
+    let (path, query) = Query::split(request.url.strip_prefix(ROOT).unwrap_or(&request.url));
     if path == "/$batch" {
         return respond(batch(state, &request.body));
     }
-    let query = Query::parse(query);
     let page = header(request, "Prefer")
         .and_then(|prefer| prefer.split(',').find_map(|part| part.trim().strip_prefix("odata.maxpagesize=")))
         .and_then(|size| size.parse().ok());

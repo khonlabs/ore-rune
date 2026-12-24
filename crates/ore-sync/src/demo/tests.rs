@@ -7,6 +7,7 @@ use ore_mime::builder::{self, Built, Purpose};
 use ore_mime::message::ParsedMessage;
 
 use super::{DemoServer, listed};
+use crate::session;
 use crate::{SendError, Session, Transport};
 
 pub(crate) fn name(remote: &str) -> RemoteMailboxId {
@@ -72,7 +73,7 @@ fn read(cursor: &str, known: &[&str]) -> SyncState {
             reached_end: true,
             new_since: Some(Timestamp::UNIX_EPOCH),
         },
-        known: known.iter().map(|remote| reference(remote)).collect(),
+        known: session::known(known.iter().map(|remote| reference(remote))),
         ..SyncState::default()
     }
 }

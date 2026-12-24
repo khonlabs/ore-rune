@@ -1,9 +1,9 @@
 //! The dock and each composer in it: a title bar that minimizes, resizes and closes the composer,
 //! and while it is expanded its fields, the message and its foot ([`sheet`]).
 
-use ore_ui::{Scheme, icons, space};
+use ore_ui::{Scheme, icons, space, widgets};
 use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuItem};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Menu, MenuItem};
 
 use crate::dock::{Composer, ComposerId, Dock, Seat, Stage};
 use crate::leaving::close;
@@ -61,7 +61,7 @@ pub(crate) fn dock<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut Vec<E
             .items_end()
             .gap(GAP)
             .children(corner)
-            .on_layout(|host: &mut H, [_, _, width, _]: [f32; 4]| host.dock_mut().laid_out(width))
+            .on_layout(|host: &mut H, [_, _, width, _]: [f32; 4]| host.dock_mut().room = Some(width))
     });
     let mut full_size = Vec::new();
     if let Some(composer) = full.and_then(|id| dock.composer(id)) {
@@ -92,7 +92,7 @@ pub(crate) fn footprint(dock: &Dock) -> f32 {
         return 0.0;
     }
     let wanted = widths.iter().sum::<f32>() + GAP * (widths.len() - 1) as f32;
-    EDGE + dock.room().map_or(wanted, |room| wanted.min(room))
+    EDGE + dock.room.map_or(wanted, |room| wanted.min(room))
 }
 
 /// The composers in the corner, as they fit in its room.
@@ -113,7 +113,7 @@ fn fit(dock: &Dock) -> Fit<'_> {
     let corner: Vec<&Composer> =
         dock.composers().iter().filter(|composer| composer.seat == Seat::Corner && Some(composer.id) != full).collect();
     let minimized = corner.iter().filter(|composer| Some(composer.id) != expanded).count();
-    let mut giving_way = dock.room().map_or(0, |room| giving_way(minimized, expanded.is_some(), room));
+    let mut giving_way = dock.room.map_or(0, |room| giving_way(minimized, expanded.is_some(), room));
     let (mut shown, mut more) = (Vec::new(), Vec::new());
     for composer in corner {
         if giving_way > 0 && Some(composer.id) != expanded {
@@ -147,13 +147,13 @@ fn giving_way(minimized: usize, expanded: bool, room: f32) -> usize {
 /// fit, oldest first: picking one expands it.
 fn more<H: ComposerHost>(dock: &Dock, more: &[&Composer], k: &Kit, layer: &mut Vec<El>) -> El {
     let c = &k.c;
-    let open = dock.is_listing_more();
+    let open = dock.listing_more;
     let button = Button::new(format!("{} More", more.len()))
         .variant(ButtonVariant::GhostMuted)
         .control_size(ControlSize::Large)
         .trailing(icon(k.glyph.chevron_up, 16.0).color(c.icon_muted))
         .help("Messages That Don’t Fit")
-        .on_press(move |host: &mut H| host.dock_mut().list_more(!open))
+        .on_press(move |host: &mut H| host.dock_mut().listing_more = !open)
         .build(k)
         .w_full()
         .key("composer-more");
@@ -168,7 +168,7 @@ fn more<H: ComposerHost>(dock: &Dock, more: &[&Composer], k: &Kit, layer: &mut V
         .label("Messages That Don’t Fit")
         .trigger(k.elevate(panel, &k.elevation.floating))
         .open(open)
-        .on_close(|host: &mut H| host.dock_mut().list_more(false));
+        .on_close(|host: &mut H| host.dock_mut().listing_more = false);
     let items = more.iter().map(|composer| {
         let id = composer.id;
         MenuItem::new(composer.title())
@@ -245,33 +245,33 @@ fn title_bar<H: ComposerHost>(composer: &Composer, expanded: bool, full: bool, k
                 .role("heading"),
         );
     if expanded {
-        let (glyph, label) =
+        let (glyph, says) =
             if full { (&icons::EXIT_FULL_SIZE, "Exit Full Size") } else { (&icons::FULL_SIZE, "Full Size") };
         bar = bar.child(
-            bar_button(IconButton::new(glyph), label, label)
+            widgets::quiet_button(glyph, says)
+                .control_size(ControlSize::Small)
                 .on_press(|host: &mut H| host.dock_mut().toggle_full_size())
                 .build(k)
                 .key(id.key("full-size")),
         );
     }
-    let (glyph, label) = if expanded { (k.glyph.chevron_down, "Minimize") } else { (k.glyph.chevron_up, "Expand") };
+    let (glyph, says) = if expanded { (k.glyph.chevron_down, "Minimize") } else { (k.glyph.chevron_up, "Expand") };
     bar.child(
-        bar_button(IconButton::new(glyph), label, label)
+        widgets::quiet_button(glyph, says)
+            .control_size(ControlSize::Small)
             .on_press(move |host: &mut H| toggle(host, id))
             .build(k)
             .key(id.key("minimize")),
     )
     .child(
-        bar_button(IconButton::new(k.glyph.close), "Close", "Close and Keep Draft")
+        widgets::quiet_button(k.glyph.close, "Close and Keep Draft")
+            .control_size(ControlSize::Small)
+            .label("Close")
             .on_press(move |host: &mut H| close(host, id))
             .build(k)
             .key(id.key("close")),
     )
     .on_press(move |host: &mut H| toggle(host, id))
-}
-
-fn bar_button(button: IconButton, label: &str, help: &str) -> IconButton {
-    button.variant(IconButtonVariant::GhostMuted).control_size(ControlSize::Small).label(label).help(help)
 }
 
 fn toggle<H: ComposerHost>(host: &mut H, id: ComposerId) {

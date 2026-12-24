@@ -2,12 +2,13 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-use ore_ai::KeptChat;
+use ore_ai::{Answer, KeptChat};
 use ore_calendar::store::{CalendarList, CalendarStore, EventPage};
 use ore_calendar::{Calendar, CalendarId, Event, EventId, EventTime, Palette, Swatch};
 use ore_core::{
     Account, AccountId, Address, Body, MailStore, Mailbox, MailboxId, MailboxRole, NewMessage, Provider, Scope, fixture,
 };
+use ore_store::Database;
 
 use super::*;
 use crate::testing::kept_at;
@@ -85,7 +86,7 @@ fn arrival(subject: &str) -> NewMessage {
     NewMessage {
         account: HOME,
         mailboxes: vec![INBOX],
-        from: Address::new("Ploy", "ploy@example.com"),
+        from: Address::new("Ploy", "ploy@example.com").into(),
         subject: subject.to_owned(),
         ..NewMessage::default()
     }
@@ -474,9 +475,9 @@ fn chat(id: u64, open: MessageId, account: AccountId) -> KeptChat {
         added: Vec::new(),
         numbers: [open].into_iter().collect(),
         accounts: vec![account],
-        exchanges: vec![ore_ai::KeptExchange {
+        exchanges: vec![ore_ai::Exchange {
             question: "What is asked of me?".to_owned(),
-            answer: "To confirm Friday [1].".to_owned(),
+            answer: Answer::new("To confirm Friday [1].".to_owned()),
             left_out: 0,
             at: "2026-12-01T09:00:00Z".parse().unwrap(),
         }],
@@ -495,7 +496,7 @@ fn chats_are_kept_beside_the_mail_and_go_with_an_account_whose_mail_they_read() 
     let open_at = |scope| mail.messages_in(Scope::Mailbox(scope))[0];
     let (work, personal) = (open_at(fixture::WORK_INBOX), open_at(fixture::PERSONAL_INBOX));
     let mut kept = [chat(1, work, fixture::WORK), chat(2, personal, fixture::PERSONAL), chat(3, work, fixture::WORK)];
-    kept[1].exchanges[0].answer = "About the zebraquokka dinner [1].".to_owned();
+    kept[1].exchanges[0].answer = Answer::new("About the zebraquokka dinner [1].".to_owned());
     disk.keep_chats(kept.iter().cloned().map(ChatChange::Keep).collect());
     disk.keep_chats(vec![ChatChange::Forget(3)]);
     disk.keep_chats(Vec::new());

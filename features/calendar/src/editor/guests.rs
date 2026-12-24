@@ -6,10 +6,10 @@
 //! and what the guests may do, where the person may say (Google Calendar's guest permissions).
 
 use ore_calendar::event::{Attendee, GuestPermissions};
-use ore_ui::widgets::avatar;
+use ore_ui::widgets::{avatar, quiet_button};
 use ore_ui::{icons, space};
 use rune::{AutoComplete, El, Tx, col, row, text};
-use rune_kit::{Checkbox, IconButton, IconButtonVariant, Kit, State, TextInput};
+use rune_kit::{Checkbox, Kit, State, TextInput};
 
 use super::sections::{Sections, paste, section as titled, take};
 use super::{Editor, Field, KEY, edit, find_time, suggestions};
@@ -48,7 +48,7 @@ pub(super) fn section<H: CalendarHost>(sections: &Sections<H>, layer: &mut Vec<E
     let manages = sections.permissions().manage_guests;
     let mut parts: Vec<El> = guests.iter().map(|guest| row_of::<H>(sections, guest, manages)).collect();
     if takes {
-        let field = TextInput::new(&editor.fields.guests)
+        let field = TextInput::new(editor.fields.edit(Field::Guests))
             .width(None)
             .label("Add guests")
             .placeholder("Add guests by email")
@@ -113,10 +113,7 @@ fn row_of<H: CalendarHost>(sections: &Sections<H>, guest: &Attendee, manages: bo
             })
             .build(k)
             .key(format!("{KEY}-optional-{email}"));
-        let remove = IconButton::new(&icons::CLOSE)
-            .variant(IconButtonVariant::GhostMuted)
-            .label(format!("Remove {name}"))
-            .help(format!("Remove {name}"))
+        let remove = quiet_button(&icons::CLOSE, format!("Remove {name}"))
             .on_press(move |host: &mut H| {
                 let email = email.clone();
                 super::change(host, move |draft, _| draft.remove_guest(&email));
@@ -167,10 +164,10 @@ fn permissions<H: CalendarHost>(k: &Kit, allowed: GuestPermissions) -> El {
 /// the guest being typed, as a person who went there from the title and typed it does.
 pub(crate) fn type_guests<H: CalendarHost>(host: &mut H, typed: &str) {
     edit(host, |editor, _| {
-        editor.fields.title.focused = false;
-        editor.fields.guests.focused = true;
-        let text = format!("{}{typed}", editor.fields.guests.text);
-        super::show(&mut editor.fields.guests, &text);
+        editor.fields.edit_mut(Field::Title).focused = false;
+        editor.fields.edit_mut(Field::Guests).focused = true;
+        let text = format!("{}{typed}", editor.fields.edit(Field::Guests).text);
+        super::show(editor.fields.edit_mut(Field::Guests), &text);
         editor.guest_error = None;
     });
     suggestions::suggest(host);
@@ -180,7 +177,7 @@ pub(crate) fn type_guests<H: CalendarHost>(host: &mut H, typed: &str) {
 /// address, and leaves the field as it is. Nothing is typed where the editor takes no guests.
 pub(super) fn add_typed<H: CalendarHost>(editor: &mut Editor, host: &H) {
     let store = host.calendars();
-    let typed = editor.fields.guests.text.clone();
+    let typed = editor.fields.edit(Field::Guests).text.clone();
     if typed.trim().is_empty() || !editor.draft.takes_guests(store) {
         return;
     }
@@ -189,7 +186,7 @@ pub(super) fn add_typed<H: CalendarHost>(editor: &mut Editor, host: &H) {
     editor.change(&zone, |draft| invited = draft.invite(&typed, store, &mut || host.random()));
     match invited {
         Ok(()) => {
-            super::show(&mut editor.fields.guests, "");
+            super::show(editor.fields.edit_mut(Field::Guests), "");
             editor.guest_error = None;
         }
         Err(error) => editor.guest_error = Some(error),

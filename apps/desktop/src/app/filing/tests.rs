@@ -44,13 +44,13 @@ fn carry(rt: &mut Runtime<App>, woken: &Receiver<()>, message: MessageId, mailbo
 /// A row of `scope` whose conversation the person answered, and their answer, in Sent alone.
 fn answered(rt: &Runtime<App>) -> (MessageId, MessageId) {
     let store = &rt.state.store;
-    let is_sent = |id: &MessageId| store.message(*id).unwrap().mailboxes == [fixture::WORK_SENT];
+    let is_sent = |id: &MessageId| *store.message(*id).unwrap().mailboxes == [fixture::WORK_SENT];
     let answer = |row: &MessageId| store.conversation_at(*row).into_iter().find(is_sent);
     rows(&rt.state).iter().find_map(|row| Some((*row, answer(row)?))).expect("a conversation the person answered")
 }
 
 fn filed(rt: &Runtime<App>, message: MessageId) -> Vec<MailboxId> {
-    rt.state.store.message(message).unwrap().mailboxes.clone()
+    rt.state.store.message(message).unwrap().mailboxes.to_vec()
 }
 
 #[test]

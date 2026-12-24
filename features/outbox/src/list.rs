@@ -121,11 +121,10 @@ fn entry(
 /// A paperclip by how large the files the draft carries are together, where it carries any: a large
 /// one is what a server most often turns a message down for, and what it is slow to go for.
 fn carried(draft: &Draft, key: &str, k: &Kit) -> Option<El> {
-    let count = match draft.files.len() {
-        0 => return None,
-        1 => "1 file".to_owned(),
-        count => format!("{count} files"),
-    };
+    if draft.files.is_empty() {
+        return None;
+    }
+    let count = format::counted(draft.files.len(), "file", "files");
     let size = format::file_size(draft.files.iter().map(|file| file.data.len() as u64).sum());
     let clip = icon(&icons::PAPERCLIP, CLIP).color(k.c.icon_muted).label(count.clone());
     let size = text(size).font(k.ty.small).color(k.c.text_muted);

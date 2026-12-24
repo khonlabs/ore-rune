@@ -17,7 +17,6 @@
 
 use std::io;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 
 use ore_core::{
     Account, AccountId, Attachments, Body, DraftVersion, MailStore, MailboxRole, Message, MessageId, RemoteRef,
@@ -27,8 +26,8 @@ use ore_mime::message::{Content, File, ParsedMessage};
 use ore_sync::Session;
 use ore_ui::format;
 
-use super::{Stopped, reached_since};
-use crate::app::serving::serve;
+use super::reached_since;
+use crate::app::serving::{Stopped, Worker, serve};
 use crate::app::wake::Wake;
 pub(crate) use queue::Wanted;
 use queue::{Ask, Queue};
@@ -62,8 +61,7 @@ pub(super) struct Downloads {
 
 /// A worker with a session of its own, which downloads one message at a time.
 struct Lane {
-    jobs: Sender<Download>,
-    done: Receiver<Came>,
+    worker: Worker<Download, Came>,
     /// The message it is downloading.
     at: Option<Ask>,
 }
@@ -311,27 +309,24 @@ fn next<'s>(
 
 impl Lane {
     fn start(session: Box<dyn Session>, wake: &Wake) -> io::Result<Self> {
-        let (jobs, done) = serve("ore-download", session, wake, |session, job: Download| Came {
+        let worker = serve("ore-download", session, wake, |session, job: Download| Came {
             read: download(session, &job),
             version: job.version,
         })?;
-        Ok(Self { jobs, done, at: None })
+        Ok(Self { worker, at: None })
     }
 
     /// The message it was at and what came of it, once it is done.
     fn take(&mut self) -> Result<Option<(Ask, Came)>, Stopped> {
-        match self.done.try_recv() {
-            Ok(came) => Ok(self.at.take().map(|ask| (ask, came))),
-            Err(TryRecvError::Empty) => Ok(None),
-            Err(TryRecvError::Disconnected) => Err(Stopped),
-        }
+        let came = self.worker.take()?;
+        Ok(came.and_then(|came| Some((self.at.take()?, came))))
     }
 
     /// Hands it `ask`, whose copy on its server is `copy`, being free.
     fn give(&mut self, ask: Ask, copy: &ServerCopy) -> Result<(), Stopped> {
         self.at = Some(ask);
         let (reference, version) = (copy.reference.clone(), copy.version.clone());
-        self.jobs.send(Download { reference, version, wanted: ask.wanted }).map_err(|_| Stopped)
+        self.worker.hand(Download { reference, version, wanted: ask.wanted })
     }
 }
 

@@ -87,13 +87,7 @@ pub(crate) fn open_saying<H: ComposerHost>(host: &mut H, request: Request, sayin
             if written {
                 prefill.body = saying;
             }
-            let id = host.new_draft_id();
-            let store = host.store();
-            let Some(account) = prefill.account.and_then(|a| store.account(a)).or_else(|| store.accounts().first())
-            else {
-                return false;
-            };
-            let draft = Draft::start(id, &prefill, account);
+            let Some(draft) = new_draft(host, &prefill) else { return false };
             let id = add_writing(host, Opened::New, Writing::new(draft, None));
             if written {
                 keep(host, id);
@@ -150,16 +144,22 @@ pub(crate) fn open_with_files<H: ComposerHost>(
     prefill: &Prefill,
     files: Vec<OutgoingAttachment>,
 ) -> bool {
-    let id = host.new_draft_id();
-    let store = host.store();
-    let Some(account) = prefill.account.and_then(|a| store.account(a)).or_else(|| store.accounts().first()) else {
-        return false;
-    };
-    let mut draft = Draft::start(id, prefill, account);
+    let Some(mut draft) = new_draft(host, prefill) else { return false };
     draft.files = files;
     let id = add_writing(host, Opened::New, Writing::new(draft, None));
     keep(host, id);
     true
+}
+
+/// The draft of a new message as `prefill` fills it in; none with no account to write from.
+fn new_draft<H: ComposerHost>(host: &mut H, prefill: &Prefill) -> Option<Draft> {
+    let id = host.new_draft_id();
+    Some(Draft::start(id, prefill, writes_from(host.store(), prefill.account)?))
+}
+
+/// The account a new message goes from: `named` while the person has it, else their first.
+fn writes_from(store: &MailStore, named: Option<AccountId>) -> Option<&Account> {
+    named.and_then(|account| store.account(account)).or_else(|| store.accounts().first())
 }
 
 /// Starts composer `id`, waiting for what it starts from, with `original`, the host's reading of
@@ -343,8 +343,8 @@ fn as_file(image: InlineImage, message: &Message) -> OutgoingAttachment {
 /// A message from `account`, else the first account, that says `saying` alone, and `alert` over it;
 /// none without an account.
 fn blank(store: &MailStore, account: Option<AccountId>, id: DraftId, saying: String, alert: Alert) -> Option<Started> {
-    let account = account.and_then(|a| store.account(a)).or_else(|| store.accounts().first())?;
-    let draft = Draft::start(id, &Prefill { body: saying, ..Prefill::default() }, account);
+    let prefill = Prefill { body: saying, ..Prefill::default() };
+    let draft = Draft::start(id, &prefill, writes_from(store, account)?);
     Some((Writing::new(draft, None), Some(alert)))
 }
 

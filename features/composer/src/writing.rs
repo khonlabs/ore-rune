@@ -137,8 +137,8 @@ pub(crate) struct Writing {
     /// The files the person took off, for ⌘Z to give back.
     removed: Removed,
     pub(crate) assist: Assist,
-    /// The people the address field being typed in suggests.
-    pub(crate) suggesting: Suggesting,
+    /// The people the address field being typed in suggests, while it suggests any.
+    pub(crate) suggesting: Option<Suggesting>,
     /// What the draft encloses shows under its text: a forward's at once, a reply's quote once the
     /// person asks.
     pub(crate) shows_enclosure: bool,
@@ -186,7 +186,7 @@ impl Writing {
             coming: Coming::default(),
             removed: Removed::default(),
             assist: Assist::default(),
-            suggesting: Suggesting::default(),
+            suggesting: None,
             shows_enclosure,
             shows_formatting: true,
             shows_recipients: resume == Field::To,
@@ -248,9 +248,7 @@ impl Writing {
         if !field.takes_people() {
             return;
         }
-        if self.suggesting.shows(field) {
-            self.suggesting = Suggesting::Hidden;
-        }
+        self.suggesting.take_if(|suggesting| suggesting.field == field);
         if recipients::chip(self.edit_mut(field), true) {
             self.changed(field, now);
         }

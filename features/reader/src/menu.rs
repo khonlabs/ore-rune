@@ -29,9 +29,9 @@ use ore_ai::Offer;
 use ore_core::document::{ColorScheme, ImageSource, Window, fresh, plain};
 use ore_core::{Message, MessageId};
 use ore_ui::keys::Keyboard;
-use ore_ui::{Scheme, format, icons};
+use ore_ui::{Scheme, format, icons, widgets};
 use rune::{El, PointerPress, Tx, el};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuEntry, MenuItem};
+use rune_kit::{ControlSize, Kit, Menu, MenuEntry, MenuItem};
 
 use crate::triage::{self, Command, Extent, Filing};
 use crate::{
@@ -166,16 +166,13 @@ pub(crate) fn more_button<H: ReaderHost>(host: &H, message: MessageId, k: &Kit) 
 
 /// The menu under message `message`'s More button, `open` or not, without its items.
 fn more_menu<H: ReaderHost>(message: MessageId, open: bool, k: &Kit) -> Menu {
-    let trigger = IconButton::new(&icons::ELLIPSIS)
-        .variant(IconButtonVariant::GhostMuted)
-        .control_size(ControlSize::Small)
-        .label("More")
-        .help("More")
-        .on_press(move |host: &mut H| {
+    let trigger = widgets::quiet_button(&icons::ELLIPSIS, "More").control_size(ControlSize::Small).on_press(
+        move |host: &mut H| {
             let menu =
                 MessagesMenu { messages: vec![message], at: None, submenu: None, on: Opened::More, picture: None };
             host.reader_mut().asking = Some(Asking::Menu(menu));
-        });
+        },
+    );
     Menu::new(format!("reader-message-{}-more-menu", message.0))
         .trigger(trigger.build(k).key(format!("reader-message-{}-more", message.0)))
         .open(open)

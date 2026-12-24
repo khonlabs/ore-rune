@@ -116,6 +116,46 @@ fn today_goes_back_to_the_top_of_the_schedule_it_starts() {
     assert_eq!(first(&rt), top);
 }
 
+/// A page of ten talks a day, from 10 to 30 December: far more than a window shows.
+fn full() -> Host {
+    let mut full = host(Kind::Schedule);
+    let talk = |(day, hour): (i32, i32)| {
+        let at = |minute: i32| format!("2026-12-{day}T{hour:02}:{minute:02}:00Z");
+        meeting(TEAM, &format!("Talk {day} at {hour}"), &at(0), &at(30))
+    };
+    let events = (10..=30).flat_map(|day| (8..18).map(move |hour| (day, hour))).map(talk).collect();
+    full.store.apply_events(EventPage { calendar: TEAM, events, removed: Vec::new(), listing: None });
+    full
+}
+
+#[test]
+fn only_the_lines_near_what_shows_are_built() {
+    let mut rt = window(full());
+    let built = |rt: &rune::Runtime<Host>| {
+        let is_line = |key: &str| key.starts_with("schedule-") && key.contains("Talk");
+        rt.elements().iter().filter(|e| e.key.as_deref().is_some_and(is_line)).count()
+    };
+    assert!((1..150).contains(&built(&rt)), "{} of 210", built(&rt));
+    rt.update(|host, tx| tx.scroll_to_y(list_key(host.half.browsing().page()), 100_000.0));
+    settle(&mut rt);
+    assert!(shown(&rt, &listed(&event(TEAM, "Talk 30 at 17"), date(2026, 12, 30))));
+    assert!((1..150).contains(&built(&rt)), "{} of 210", built(&rt));
+}
+
+#[test]
+fn an_event_far_down_comes_into_view_as_its_details_open() {
+    let mut rt = window(full());
+    let last = event(TEAM, "Talk 30 at 17");
+    let line = listed(&last, date(2026, 12, 30));
+    assert!(!shown(&rt, &line), "far below what shows");
+    rt.update(|host, _| host.half.browsing_mut().open(last.clone()));
+    settle(&mut rt);
+    let list = element(&rt, "schedule-from-2026-12-09").rect;
+    let at = element(&rt, &line).rect;
+    assert!(at[1] >= list[1] && at[1] + at[3] <= list[1] + list[3], "{at:?} in {list:?}");
+    assert!(shown(&rt, "calendar-details"), "{:?}", texts(&rt));
+}
+
 #[test]
 fn the_mark_of_an_events_kind_stands_beside_its_title() {
     let birthday = ore_calendar::event::Event {

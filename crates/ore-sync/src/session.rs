@@ -179,5 +179,20 @@ pub(crate) fn mailbox_scopes(mailboxes: &[RemoteMailbox]) -> Vec<SyncScope> {
         .collect()
 }
 
+/// What a store tells a session it knows, holding the messages of these names: which message of its own
+/// each is means nothing to a session.
+#[cfg(test)]
+pub(crate) fn known(named: impl IntoIterator<Item = RemoteRef>) -> ore_core::Known {
+    let mut known = ore_core::Known::default();
+    learn(&mut known, named);
+    known
+}
+
+/// Has `known` hold the messages of these names too.
+#[cfg(test)]
+pub(crate) fn learn(known: &mut ore_core::Known, named: impl IntoIterator<Item = RemoteRef>) {
+    named.into_iter().for_each(|reference| known.insert(reference, ore_core::MessageId(0)));
+}
+
 #[cfg(test)]
 mod tests;

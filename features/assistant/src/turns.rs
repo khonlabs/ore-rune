@@ -3,13 +3,13 @@
 //! cites a press away. A chat nothing was asked in offers what to ask first; a question on its
 //! way says how far it has come, and one that came to nothing says why.
 
-use ore_ai::{Block, Failure, Part, Reply, Source, Starter, Text, cites};
+use ore_ai::{Block, Exchange, Failure, Part, Reply, Source, Starter, Text, cites};
 use ore_core::{MailStore, MessageId};
-use ore_ui::{Scheme, icons, space, widgets};
+use ore_ui::{Scheme, format, icons, space, widgets};
 use rune::{El, Link, LinkPaint, ScrollSpec, Span, TextStyle, Tx, col, rich, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Loader};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 
-use crate::chat::{Asking, Chat, Exchange, Phase, Stage};
+use crate::chat::{Asking, Chat, Phase, Stage};
 use crate::draft::{self, DraftAt};
 use crate::panel::MEASURE;
 use crate::{AssistantHost, ask_again, start};
@@ -29,7 +29,7 @@ pub(crate) fn view<H: AssistantHost>(host: &H, chat: &Chat, scheme: &Scheme, lay
         Phase::Failed { question: asked, why } => said.child(question(next, asked, k)).child(failed::<H>(why, k)),
     };
     col()
-        .key(format!("assistant-chat-{}", chat.id.0))
+        .key(format!("assistant-chat-{}", chat.id().0))
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -106,17 +106,6 @@ fn failed<H: AssistantHost>(why: &Failure, k: &Kit) -> El {
         .child(actions)
 }
 
-/// A line that says the assistant is at work.
-fn working(words: String, k: &Kit) -> El {
-    row()
-        .key("assistant-working")
-        .gap(space::SM)
-        .center_y()
-        .role("status")
-        .child(Loader::new().size(space::MD).color(k.c.icon_faint).build(k))
-        .child(text(words).font(k.ty.ui).color(k.c.text_muted))
-}
-
 /// A chat being shown: what its answers are drawn with.
 struct Shown<'a, H> {
     host: &'a H,
@@ -129,22 +118,16 @@ impl<H: AssistantHost> Shown<'_, H> {
     /// it, and a word on the mail it wasn't given where there was too much.
     fn answer(&self, at: usize, exchange: &Exchange, layer: &mut Vec<El>) -> El {
         let k = self.k;
-        let plain = exchange.reply.plain();
-        let copy = IconButton::new(&icons::DUPLICATE)
-            .variant(IconButtonVariant::GhostMuted)
+        let plain = exchange.answer.reply().plain();
+        let copy = widgets::quiet_button(&icons::DUPLICATE, "Copy the answer")
             .control_size(ControlSize::Small)
             .label("Copy Answer")
-            .help("Copy the answer")
             .on_press(move |_: &mut H, tx: &mut Tx| tx.copy(plain.clone()))
             .build(k)
             .key(format!("assistant-answer-{at}-copy"));
         let mut foot = row().w_full().gap(space::SM).center_y().child(copy);
         if exchange.left_out > 0 {
-            let older = if exchange.left_out == 1 {
-                "1 older message".to_owned()
-            } else {
-                format!("{} older messages", exchange.left_out)
-            };
+            let older = format::counted(exchange.left_out, "older message", "older messages");
             foot = foot.child(
                 text(format!("{older} didn’t fit and went unread."))
                     .key(format!("assistant-answer-{at}-left-out"))
@@ -159,7 +142,7 @@ impl<H: AssistantHost> Shown<'_, H> {
             .key(format!("assistant-answer-{at}"))
             .w_full()
             .gap(space::SM)
-            .children(self.parts(Some(at), &exchange.reply, layer))
+            .children(self.parts(Some(at), exchange.answer.reply(), layer))
             .child(foot)
     }
 
@@ -167,18 +150,17 @@ impl<H: AssistantHost> Shown<'_, H> {
     /// so far.
     fn coming(&self, asking: &Asking, layer: &mut Vec<El>) -> El {
         let held = col().key("assistant-coming").w_full().gap(space::SM);
+        let working = |says: &str| widgets::working(self.k, says).key("assistant-working").role("status");
         match &asking.stage {
             Stage::Reading => {
                 let count = self.chat.reading(self.host.store()).messages().count();
-                let words = match count {
-                    0 => "Thinking…".to_owned(),
-                    1 => "Reading 1 message…".to_owned(),
-                    count => format!("Reading {count} messages…"),
-                };
-                held.child(working(words, self.k))
+                held.child(match count {
+                    0 => working("Thinking…"),
+                    _ => working(&format!("Reading {}…", format::counted(count, "message", "messages"))),
+                })
             }
-            Stage::Answering { reply, .. } if reply.is_empty() => held.child(working("Thinking…".to_owned(), self.k)),
-            Stage::Answering { reply, .. } => held.children(self.parts(None, reply, layer)),
+            Stage::Answering { answer, .. } if answer.reply().is_empty() => held.child(working("Thinking…")),
+            Stage::Answering { answer, .. } => held.children(self.parts(None, answer.reply(), layer)),
         }
     }
 
@@ -248,7 +230,7 @@ impl<H: AssistantHost> Shown<'_, H> {
         shown.on_link(|host: &mut H, id: &str, _: &mut Tx| {
             let cited = id.parse().ok().and_then(|number| {
                 let chat = host.panel().shown_chat()?;
-                chat.numbers().message(number).filter(|&message| host.store().message(message).is_some())
+                chat.kept().numbers.message(number).filter(|&message| host.store().message(message).is_some())
             });
             if let Some(message) = cited {
                 crate::visit(host, message);
@@ -258,6 +240,6 @@ impl<H: AssistantHost> Shown<'_, H> {
 
     /// The message the chat cites as `number`, while it is still in `store`.
     fn cited(&self, store: &MailStore, number: u32) -> Option<MessageId> {
-        self.chat.numbers().message(number).filter(|&message| store.message(message).is_some())
+        self.chat.kept().numbers.message(number).filter(|&message| store.message(message).is_some())
     }
 }

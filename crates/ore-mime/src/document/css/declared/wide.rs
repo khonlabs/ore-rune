@@ -10,13 +10,14 @@ use super::{
 impl Declared {
     /// Applies one declaration whose value is one every property takes: whether it is.
     pub(super) fn apply_wide(&mut self, property: &str, value: &str, around: Around<'_>) -> bool {
-        let from = match value.to_ascii_lowercase().as_str() {
+        const WIDE: [&str; 5] = ["inherit", "initial", "unset", "revert", "revert-layer"];
+        let Some(wide) = WIDE.into_iter().find(|wide| value.eq_ignore_ascii_case(wide)) else { return false };
+        let from = match wide {
             // What passes down does where an element says nothing of it.
             "inherit" if !inherits(property) => around.parent.settled(around.by),
             "inherit" | "unset" => Self::unset(),
             "initial" => Self::initial(),
-            "revert" | "revert-layer" => around.defaults.clone(),
-            _ => return false,
+            _ => (around.defaults)(),
         };
         self.take(property.strip_prefix("-webkit-").unwrap_or(property), &from);
         true

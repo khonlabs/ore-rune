@@ -13,27 +13,32 @@ fn week() -> Vec<Date> {
 
 fn drawn(store: &CalendarStore, days: &[Date], declined: bool) -> Drawn {
     let window = Window::days(days[0], *days.last().unwrap(), &TimeZone::UTC);
-    Drawn::new(&store.occurrences(window, &TimeZone::UTC), days, &TimeZone::UTC, declined)
+    Drawn::new(store.occurrences(window, &TimeZone::UTC), days, &TimeZone::UTC, declined)
 }
 
-fn titles(occurrences: &[Occurrence]) -> Vec<&str> {
-    occurrences.iter().map(|occurrence| occurrence.event.title.as_str()).collect()
+fn titles<'a>(occurrences: impl Iterator<Item = &'a Occurrence>) -> Vec<&'a str> {
+    occurrences.map(|occurrence| occurrence.event.title.as_str()).collect()
+}
+
+/// The titles of the timed events on the day at `place`, those no bar is drawn for.
+fn timed(drawn: &Drawn, place: usize) -> Vec<&str> {
+    titles(drawn.of_day(place).filter(|occurrence| !is_spanning(&occurrence.time, &TimeZone::UTC)))
 }
 
 #[test]
 fn all_day_events_span_the_days_and_timed_ones_sit_on_theirs() {
     let drawn = drawn(&store(), &week(), true);
-    assert_eq!(titles(&drawn.spanning), ["Offsite"]);
-    assert_eq!(titles(&drawn.timed[1]), ["Standup"]);
-    assert_eq!(titles(&drawn.timed[2]), ["Design review"]);
-    assert!(drawn.timed[3].is_empty() && drawn.timed[6].is_empty());
+    assert_eq!(titles(drawn.spanning()), ["Offsite"]);
+    assert_eq!(timed(&drawn, 1), ["Standup"]);
+    assert_eq!(timed(&drawn, 2), ["Design review"]);
+    assert!(timed(&drawn, 3).is_empty() && timed(&drawn, 6).is_empty());
 }
 
 #[test]
 fn an_event_past_midnight_is_on_both_days_it_reaches() {
     let drawn = drawn(&store(), &week(), true);
-    assert_eq!(titles(&drawn.timed[4]), ["Late call"]);
-    assert_eq!(titles(&drawn.timed[5]), ["Late call"]);
+    assert_eq!(timed(&drawn, 4), ["Late call"]);
+    assert_eq!(timed(&drawn, 5), ["Late call"]);
 }
 
 #[test]
@@ -47,8 +52,8 @@ fn a_timed_event_a_day_or_longer_spans_the_days_as_a_bar() {
         listing: None,
     });
     let drawn = drawn(&store, &week(), true);
-    assert!(titles(&drawn.spanning).contains(&"Trip"));
-    assert!(drawn.timed.iter().all(|day| !titles(day).contains(&"Trip")));
+    assert!(titles(drawn.spanning()).contains(&"Trip"));
+    assert!((0..7).all(|day| !timed(&drawn, day).contains(&"Trip")));
 }
 
 #[test]
@@ -56,14 +61,15 @@ fn where_the_person_works_is_written_under_the_date_not_drawn_as_an_event() {
     let drawn = drawn(&store(), &week(), true);
     assert_eq!(drawn.places[0], Some(WorkPlace::Office { label: Some("Bangkok HQ".to_owned()) }));
     assert!(drawn.places[1..].iter().all(Option::is_none));
-    assert!(!titles(&drawn.spanning).iter().any(|title| title.starts_with("works-")));
+    assert!(!titles(drawn.spanning()).iter().any(|title| title.starts_with("works-")));
 }
 
 #[test]
 fn declined_events_stay_only_while_the_person_shows_them() {
     let hidden = drawn(&store(), &week(), false);
-    assert!(hidden.timed[2].is_empty());
-    let declined = &drawn(&store(), &week(), true).timed[2][0];
+    assert!(timed(&hidden, 2).is_empty());
+    let shown = drawn(&store(), &week(), true);
+    let declined = shown.find(&id_of(&shown, "Design review")).expect("it shows");
     assert!(is_event(declined, true));
     assert!(!is_event(declined, false));
 }
@@ -79,7 +85,7 @@ fn an_invitation_not_declined_is_an_event_either_way() {
         listing: None,
     });
     let drawn = drawn(&store, &week(), false);
-    assert_eq!(titles(&drawn.timed[3]), ["Lunch"]);
+    assert_eq!(timed(&drawn, 3), ["Lunch"]);
 }
 
 #[test]
@@ -87,8 +93,8 @@ fn days_left_off_the_page_take_nothing_with_them() {
     // A week without its weekend: the late call's Saturday half has no column to sit in.
     let days: Vec<Date> = week().into_iter().take(5).collect();
     let drawn = drawn(&store(), &days, true);
-    assert_eq!(drawn.timed.len(), 5);
-    assert_eq!(titles(&drawn.timed[4]), ["Late call"]);
+    assert_eq!(drawn.days.len(), 5);
+    assert_eq!(timed(&drawn, 4), ["Late call"]);
     assert_eq!(page_days(&days, (date(2026, 12, 12), date(2026, 12, 13))), 5..5);
     assert_eq!(page_days(&days, (date(2026, 12, 5), date(2026, 12, 8))), 0..2);
 }
@@ -102,19 +108,13 @@ fn a_day_lists_its_all_day_events_first_then_the_rest_by_start() {
     ];
     store.apply_events(ore_calendar::store::EventPage { calendar: TEAM, events, removed: Vec::new(), listing: None });
     let drawn = drawn(&store, &week(), true);
-    let thursday: Vec<&str> = drawn
-        .of_day(3, date(2026, 12, 10), &TimeZone::UTC)
-        .iter()
-        .map(|occurrence| occurrence.event.title.as_str())
-        .collect();
-    assert_eq!(thursday, ["Offsite", "Night shift", "Breakfast"]);
-    assert!(drawn.of_day(6, date(2026, 12, 13), &TimeZone::UTC).is_empty());
+    assert_eq!(titles(drawn.of_day(3)), ["Offsite", "Night shift", "Breakfast"]);
+    assert!(titles(drawn.of_day(6)).is_empty());
 }
 
 /// The id of the event the page draws titled `title`.
 fn id_of(drawn: &Drawn, title: &str) -> EventId {
-    let mut occurrences = drawn.spanning.iter().chain(drawn.timed.iter().flatten());
-    occurrences.find(|occurrence| occurrence.event.title == title).map(Occurrence::id).expect(title)
+    drawn.events.iter().find(|occurrence| occurrence.event.title == title).map(Occurrence::id).expect(title)
 }
 
 /// Where stepping `steps` from the event titled `from` (none, when None) lands, among the events
@@ -122,8 +122,7 @@ fn id_of(drawn: &Drawn, title: &str) -> EventId {
 fn step(drawn: &Drawn, from: Option<&str>, steps: isize, folded: &[&str]) -> Option<String> {
     let picked = from.map(|title| id_of(drawn, title));
     let folded: Vec<EventId> = folded.iter().map(|title| id_of(drawn, title)).collect();
-    let shown = drawn.order.keys().filter(|id| !folded.contains(id));
-    let id = drawn.step_from(picked.as_ref(), steps, shown)?;
+    let id = drawn.step_from(picked.as_ref(), steps, |id| !folded.contains(id))?;
     Some(drawn.find(id)?.event.title.clone())
 }
 
@@ -146,11 +145,11 @@ fn with_none_of_the_page_picked_the_keyboard_starts_at_the_first_or_going_back_t
     assert_eq!(step(&drawn, None, 1, &[]).as_deref(), Some("Standup"));
     assert_eq!(step(&drawn, None, -1, &[]).as_deref(), Some("Late call"));
     let elsewhere = EventId { calendar: TEAM, event: "on-another-page".to_owned(), instance: None };
-    let first = drawn.step_from(Some(&elsewhere), 1, drawn.order.keys());
+    let first = drawn.step_from(Some(&elsewhere), 1, |_| true);
     assert_eq!(first, Some(&id_of(&drawn, "Standup")), "picked off the page");
-    let empty = Drawn::new(&[], &week(), &TimeZone::UTC, true);
-    assert_eq!(empty.step_from(None, 1, empty.order.keys()), None);
-    assert_eq!(empty.step_from(None, -1, empty.order.keys()), None);
+    let empty = Drawn::new(Vec::new(), &week(), &TimeZone::UTC, true);
+    assert_eq!(empty.step_from(None, 1, |_| true), None);
+    assert_eq!(empty.step_from(None, -1, |_| true), None);
 }
 
 #[test]

@@ -302,7 +302,7 @@ fn input<H: AccountsHost>(form: &Form, field: Field, placeholder: &str) -> TextI
         .spellcheck(field == Field::Name)
         .invalid(problem.is_some())
         .read_only(form.phase().is_waiting())
-        .on_edit(move |host: &mut H| host.sheet_mut().field_mut(field))
+        .on_edit_opt(move |host: &mut H| host.sheet_mut().field_mut(field))
         .on_change(|host: &mut H, _: &mut Tx| act(host, Event::Edited))
         .on_submit(|host: &mut H, _: &mut Tx| submit(host));
     if field == Field::Password {

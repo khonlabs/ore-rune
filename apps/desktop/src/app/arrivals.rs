@@ -10,8 +10,8 @@ use super::disk::{Done, Loaded};
 use super::{App, MailEvent, files};
 
 impl App {
-    /// Sends what changed in the mail and the calendars since the last save to the disk.
-    /// Whatever the disk is asked after it reads what it holds: a body, a search.
+    /// Sends what changed in the mail and the calendars since the last save to the disk, for whatever it
+    /// is asked next, a body or a search, to find it.
     pub(super) fn save_changes(&mut self) {
         self.disk.save(self.store.take_changes(), self.calendars.take_changes());
     }
@@ -34,30 +34,36 @@ impl App {
         finished.into_iter().fold(false, |changed, done| self.take_done(done, tx) | changed)
     }
 
+    /// Puts what the mail file held in place of the empty stores the window opened with, and the
+    /// person back where they were in it.
+    fn opened(&mut self, loaded: Loaded) {
+        let Loaded { mail, calendars, calendars_unread, chats, chats_unread } = loaded;
+        self.store.replace(mail);
+        self.resume_threads();
+        // What the tabs had open is kept outside the mail file, which may be another than
+        // they were kept of, begun anew or put back from a copy: let go of what isn't
+        // in it before more mail comes, to which it would give the same ids.
+        self.workspace.let_go(|message| self.store.message(message).is_none());
+        // The chats kept are about this mail.
+        ore_feature_assistant::restore(self, chats);
+        // What an earlier run couldn't forget, it forgets now.
+        for account in self.store.secrets_to_forget() {
+            self.keys.sweep(account);
+        }
+        self.calendars = calendars;
+        self.history.clear();
+        self.tell_all(calendars_unread.into_iter().chain(chats_unread));
+        self.notifications.look_back();
+        // Where the person was in it as Ore closed.
+        self.arrive(self.workspace.tab().left().clone());
+        self.step_mail(MailEvent::Loaded);
+    }
+
     /// Takes in one thing the disk finished. True when what the window shows changed.
     pub(super) fn take_done(&mut self, done: Done, tx: &mut Tx) -> bool {
         match done {
             Done::Loaded(loaded) => {
-                let Loaded { mail, calendars, calendars_unread, chats, chats_unread } = *loaded;
-                self.store.replace(mail);
-                self.resume_threads();
-                // What the tabs had open is kept outside the mail file, which may be another than
-                // they were kept of, begun anew or put back from a copy: let go of what isn't
-                // in it before more mail comes, to which it would give the same ids.
-                self.workspace.let_go(|message| self.store.message(message).is_none());
-                // The chats kept are about this mail.
-                ore_feature_assistant::restore(self, chats);
-                // What an earlier run couldn't forget, it forgets now.
-                for account in self.store.secrets_to_forget() {
-                    self.keys.sweep(account);
-                }
-                self.calendars = calendars;
-                self.history.clear();
-                self.tell_all(calendars_unread.into_iter().chain(chats_unread));
-                self.notifications.look_back();
-                // Where the person was in it as Ore closed.
-                self.arrive(self.workspace.tab().left().clone());
-                self.step_mail(MailEvent::Loaded);
+                self.opened(*loaded);
                 true
             }
             Done::InUse(path) => {

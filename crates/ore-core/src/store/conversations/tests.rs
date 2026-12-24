@@ -133,6 +133,11 @@ fn marking_a_conversation_read_marks_it_whole_where_its_row_lies_and_a_message_a
         .expect("a conversation in Design with mail outside it");
     let whole = store.conversation_at(row);
     assert_eq!(gathering.marked_together(&store, [row]), whole, "its row reads for all of it");
+    assert_eq!(
+        gathering.whole_rows(&store, whole.iter().copied()),
+        std::slice::from_ref(&whole),
+        "all of it chosen is one row still"
+    );
     assert!(gathering.stood_for(&store, [row]).len() < whole.len(), "filing stays with what the list shows");
     assert_eq!(store.gather_by_message(&listed).marked_together(&store, [row]), [row]);
 }

@@ -11,6 +11,7 @@ use rune::{Key, Runtime};
 
 use super::{once, times};
 use crate::app::App;
+use crate::shell;
 use crate::testing::{command, press, settle, type_key, window};
 
 /// How many messages the long conversation holds.
@@ -46,6 +47,7 @@ fn scale_of_pages() {
             rt.pointer_move(800.0 + nth as f32 * 7.0, 300.0 + nth as f32 * 11.0);
             rt.frame(1.0 / 60.0);
         });
+        times(rt, "the menu bar on it", |rt, _| drop(shell::menu_bar(&rt.state)));
         for (name, answer) in [("reply to it", Answer::Reply), ("forward it", Answer::Forward)] {
             once(name, || {
                 rt.update(|app, _| _ = reader::answer(app, answer));
@@ -76,19 +78,19 @@ fn arrived(app: &mut App, subject: &str, html: String) -> MessageId {
     let new = NewMessage {
         account: fixture::PERSONAL,
         mailboxes: vec![fixture::PERSONAL_INBOX],
-        from: Address::new("Shop", "news@shop.example"),
-        to: vec![Address::new("Me", "me@demo.example")],
-        cc: Vec::new(),
-        bcc: Vec::new(),
-        reply_to: Vec::new(),
+        from: Address::new("Shop", "news@shop.example").into(),
+        to: vec![Address::new("Me", "me@demo.example")].into(),
+        cc: Vec::new().into(),
+        bcc: Vec::new().into(),
+        reply_to: Vec::new().into(),
         subject: subject.to_owned(),
         preview: words(12),
         received: ore_ui::format::now(),
         flags: Flags::SEEN,
         message_id: None,
         in_reply_to: None,
-        references: Vec::new(),
-        thread_hint: Some(subject.to_owned()),
+        references: [].into(),
+        thread_hint: Some(subject.into()),
         size: None,
         list_id: None,
         attachments: Attachments::default(),

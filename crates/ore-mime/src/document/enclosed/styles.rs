@@ -16,7 +16,7 @@
 //! `<style>` element, strings closed on their line and brackets closed, and no braces, semicolons or
 //! at-signs but those this writes. So a rule, and a declaration in it, ends where it is read to.
 
-use super::super::css::{self, MAX_MEDIA_NESTING, block_end, skip_at_rule, without_comments};
+use super::super::css::{self, MAX_MEDIA_NESTING, at_rule_parts, block_end, skip_at_rule, without_comments};
 use super::Message;
 use super::scoping::scoped;
 
@@ -94,17 +94,13 @@ fn rules(text: &str, nesting: usize, message: &mut Message, out: &mut String) {
 /// Writes the at-rule `text` starts with to `out` if it is an `@media` rule ([`media`]); leaves out
 /// any other. What follows it.
 fn at_rule<'t>(text: &'t str, nesting: usize, message: &mut Message, out: &mut String) -> &'t str {
-    let name_end = text[1..].find(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).map_or(text.len(), |n| n + 1);
-    if !text[1..name_end].eq_ignore_ascii_case("media") || nesting >= MAX_MEDIA_NESTING {
-        return skip_at_rule(text);
-    }
-    let after = &text[name_end..];
-    let Some(open) = after.find(['{', ';']).filter(|&open| after[open..].starts_with('{')) else {
+    let media_rule = at_rule_parts(text).filter(|(name, ..)| name.eq_ignore_ascii_case("media"));
+    let Some((_, query, block)) = media_rule.filter(|_| nesting < MAX_MEDIA_NESTING) else {
         return skip_at_rule(text);
     };
-    let Some(close) = block_end(&after[open..]) else { return "" };
-    media(after[..open].trim(), &after[open + 1..open + close], nesting, message, out);
-    &after[open + close + 1..]
+    let Some(close) = block_end(block) else { return "" };
+    media(query.trim(), &block[1..close], nesting, message, out);
+    &block[close + 1..]
 }
 
 /// Writes the rules of `block`, inside `nesting` `@media` rules and one more of `query`, to `out`, in

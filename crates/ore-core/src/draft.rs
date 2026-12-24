@@ -132,8 +132,8 @@ impl Draft {
             formatting: Formatting::default(),
             pictures: Vec::new(),
             files,
-            in_reply_to: message.in_reply_to.clone(),
-            references: message.references.clone(),
+            in_reply_to: message.in_reply_to.as_deref().map(str::to_owned),
+            references: message.references.iter().map(ToString::to_string).collect(),
             signature: None,
             enclosure: None,
         }

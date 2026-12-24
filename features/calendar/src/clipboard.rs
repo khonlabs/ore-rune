@@ -7,6 +7,7 @@
 
 use jiff::tz::TimeZone;
 use ore_calendar::draft::Draft;
+use ore_calendar::event::EventId;
 use ore_calendar::layout::days_of;
 use ore_calendar::moving;
 use ore_calendar::occurrence::Occurrence;
@@ -38,10 +39,9 @@ impl Clipboard {
 }
 
 /// Keeps event `id` to paste. False when no copy of it can be made.
-pub(crate) fn copy<H: CalendarHost>(host: &mut H, id: &ore_calendar::event::EventId) -> bool {
+pub(crate) fn copy<H: CalendarHost>(host: &mut H, id: &EventId) -> bool {
     let store = host.calendars();
-    let may = Actions::of(store, id).is_some_and(|actions| actions.may_duplicate);
-    let Some(occurrence) = store.occurrence(id).filter(|_| may) else { return false };
+    let Some(occurrence) = store.occurrence(id).filter(|_| actions::may_copy(id, store)) else { return false };
     host.calendar_half_mut().clipboard.kept = Some(occurrence);
     true
 }
@@ -49,7 +49,7 @@ pub(crate) fn copy<H: CalendarHost>(host: &mut H, id: &ore_calendar::event::Even
 /// Keeps event `id` to paste and deletes it, once the person has said which of a series' events
 /// go and whether its guests hear of it. False when no copy of it can be made, or it may not be
 /// deleted.
-pub(crate) fn cut<H: CalendarHost>(host: &mut H, id: &ore_calendar::event::EventId) -> bool {
+pub(crate) fn cut<H: CalendarHost>(host: &mut H, id: &EventId) -> bool {
     let may_delete = Actions::of(host.calendars(), id).is_some_and(|actions| actions.may_delete);
     may_delete && copy(host, id) && actions::delete(host, id)
 }

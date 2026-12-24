@@ -68,8 +68,7 @@ fn add<D: Dial>(
     let Opened { folder, mailbox, validity, read } = opened;
     let named = |uid: u32| Name::new(mailbox, *validity, uid).reference();
     let held = state.known.iter().filter_map(Name::of);
-    let held: Vec<u32> =
-        held.filter(|name| name.mailbox == *mailbox && name.validity == *validity).map(|name| name.uid).collect();
+    let held: Vec<u32> = held.filter(|name| name.is_in(mailbox, *validity)).map(|name| name.uid).collect();
     link.select(mailbox, Choose::AsItWas)?;
     let mut lacking = Vec::new();
     for set in asked(link, &held, *read)? {

@@ -7,16 +7,15 @@ fn lists_read_back_as_written() {
     let cases: [&[&str]; 6] =
         [&[], &[""], &["", ""], &["Projects", "2026"], &["a\\b", "line\nbreak", "\\n"], &["ประชุม", "\\"]];
     for case in cases {
-        let items_in: Vec<String> = case.iter().map(|item| (*item).to_owned()).collect();
-        assert_eq!(items(&list(&items_in)).unwrap(), items_in, "{case:?}");
+        assert_eq!(items::<String>(&list(case)).unwrap(), case);
     }
-    assert_ne!(list(&[]), list(&[String::new()]), "no items isn't one empty item");
+    assert_ne!(list(&[""; 0]), list(&[""]), "no items isn't one empty item");
 }
 
 #[test]
 fn a_list_written_otherwise_is_corrupt() {
     for column in ["a", "a\\x\n", "a\\"] {
-        assert!(matches!(items(column), Err(Error::Corrupt(_))), "{column:?}");
+        assert!(matches!(items::<String>(column), Err(Error::Corrupt(_))), "{column:?}");
     }
 }
 

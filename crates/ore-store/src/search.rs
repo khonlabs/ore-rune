@@ -54,7 +54,7 @@ fn index(connection: &Connection, message: i64, text: &str) -> Result<(), Error>
 
 /// Indexes every message's search text: for mail written before the indexes were.
 pub(crate) fn index_all(connection: &Connection) -> Result<(), Error> {
-    rows::each(connection, EVERY_TEXT, |row| index(connection, row.get(0)?, &row.get::<_, String>(1)?))
+    rows::each(connection, EVERY_TEXT, |row| index(connection, row.get(0)?, rows::text(row, 1)?))
 }
 
 /// What search reads of `message`: its body's plain text, or its preview while it has none.
@@ -75,7 +75,7 @@ pub(crate) fn find<'a>(
     Ok(hits)
 }
 
-fn holding(connection: &Connection, needle: &Needle) -> Result<HashSet<MessageId>, Error> {
+fn holding(connection: &Connection, needle: &Needle) -> Result<Vec<MessageId>, Error> {
     match needle.lookup() {
         Lookup::Word { word, whole } => found(connection, IN_WORDS, &phrase(&[word], !whole)),
         Lookup::Thai(thai) => holding_thai(connection, thai),
@@ -85,13 +85,14 @@ fn holding(connection: &Connection, needle: &Needle) -> Result<HashSet<MessageId
             checked(connection, Some(narrowed), needle)
         }
         Lookup::ThaiRuns(runs) => {
-            let mut narrowed: Option<HashSet<MessageId>> = None;
+            let mut narrowed: Option<Vec<MessageId>> = None;
             for run in runs {
-                let holds = holding_thai(connection, run)?;
-                narrowed = Some(match narrowed {
-                    Some(narrowed) => narrowed.intersection(&holds).copied().collect(),
-                    None => holds,
-                });
+                let mut holds = holding_thai(connection, run)?;
+                if let Some(narrowed) = narrowed {
+                    let narrowed: HashSet<MessageId> = narrowed.into_iter().collect();
+                    holds.retain(|message| narrowed.contains(message));
+                }
+                narrowed = Some(holds);
             }
             checked(connection, narrowed, needle)
         }
@@ -99,7 +100,7 @@ fn holding(connection: &Connection, needle: &Needle) -> Result<HashSet<MessageId
 }
 
 /// The messages whose Thai holds `thai`.
-fn holding_thai(connection: &Connection, thai: &str) -> Result<HashSet<MessageId>, Error> {
+fn holding_thai(connection: &Connection, thai: &str) -> Result<Vec<MessageId>, Error> {
     if thai.chars().count() >= TRIGRAM {
         found(connection, IN_THAI, &phrase(&[thai], false))
     } else {
@@ -111,21 +112,21 @@ fn holding_thai(connection: &Connection, thai: &str) -> Result<HashSet<MessageId
 /// `needle`, each read and checked.
 fn checked(
     connection: &Connection,
-    narrowed: Option<HashSet<MessageId>>,
+    narrowed: Option<Vec<MessageId>>,
     needle: &Needle,
-) -> Result<HashSet<MessageId>, Error> {
-    let mut holding = HashSet::new();
+) -> Result<Vec<MessageId>, Error> {
+    let mut holding = Vec::new();
     match narrowed {
         Some(narrowed) => {
             for message in narrowed {
                 if text(connection, key(message.0)?)?.is_some_and(|text| needle.is_in(&text)) {
-                    holding.insert(message);
+                    holding.push(message);
                 }
             }
         }
         None => rows::each(connection, EVERY_TEXT, |row| {
-            if needle.is_in(&row.get::<_, String>(1)?) {
-                holding.insert(MessageId(id(row.get(0)?)?));
+            if needle.is_in(rows::text(row, 1)?) {
+                holding.push(MessageId(id(row.get(0)?)?));
             }
             Ok(())
         })?,
@@ -134,7 +135,7 @@ fn checked(
 }
 
 /// The messages a query of `sql` on `parameter` gives the rowids of.
-fn found(connection: &Connection, sql: &str, parameter: &str) -> Result<HashSet<MessageId>, Error> {
+fn found(connection: &Connection, sql: &str, parameter: &str) -> Result<Vec<MessageId>, Error> {
     connection.prepare_cached(sql)?.query_and_then([parameter], |row| Ok(MessageId(id(row.get(0)?)?)))?.collect()
 }
 

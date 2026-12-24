@@ -12,8 +12,9 @@ pub(super) fn scoped(selectors: &str, scope: &str) -> String {
     scoped.join(", ")
 }
 
-/// `selector` reaching only into the element of class `scope`: `None` for one that says nothing, or
-/// asks for more of the page's `<html>` than its place in another page can answer.
+/// `selector` reaching only into the element of class `scope`: `None` for one that says nothing, asks
+/// for more of the page's `<html>` than its place in another page can answer, or for what is beside
+/// it, where a page has nothing and another has its own words.
 fn one(selector: &str, scope: &str) -> Option<String> {
     if selector.is_empty() {
         return None;
@@ -24,6 +25,9 @@ fn one(selector: &str, scope: &str) -> Option<String> {
         Some(_) => return None,
         None => selector,
     };
+    if inside.starts_with(['+', '~']) {
+        return None;
+    }
     match root(inside, &["body"]) {
         Some(after) => Some(format!(".{scope} > div{after}")),
         None => Some(format!(".{scope} {inside}")),
