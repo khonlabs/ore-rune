@@ -66,11 +66,14 @@ impl SignIn {
     }
 
     /// Waits for the person to come back from the page, and trades the code it sent back for what
-    /// the service grants: the account's refresh token, above all.
+    /// the service grants: the account's refresh token, above all. One that doesn't let Ore at the
+    /// mail is no sign-in: kept, it would take the place of one that does.
     pub fn finish(self, http: &dyn Http) -> Result<Granted, SignInError> {
-        let answer = self.loopback.wait()?;
-        let code = self.authorization.code(&answer)?;
+        let code = self.loopback.wait(&self.authorization)?;
         let tokens = exchange(http, &self.client, &self.authorization, &code)?;
+        if self.client.mail_scope.as_deref().is_some_and(|mail| !tokens.allow(mail)) {
+            return Err(SignInError::NoMail(self.client.service));
+        }
         let refresh = tokens.refresh.ok_or(SignInError::NoRefreshToken)?;
         Ok(Granted { refresh, access: tokens.access, identity: tokens.identity, tenant: tokens.tenant })
     }

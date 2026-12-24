@@ -1,13 +1,13 @@
 //! Where the browser comes back to Ore once the person has signed in (RFC 8252 §7.3): an address on
 //! this computer alone, at a port the system picks, listened on only while a sign-in waits.
 
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use crate::{SignInError, form};
+use crate::{Authorization, SignInError, form};
 
 /// The longest a connection is given to say what it asks. A browser opens some ahead of time and
 /// asks nothing on them, while what it asks on one comes at once; one closed unasked is opened
@@ -50,24 +50,35 @@ impl Loopback {
         Stopper { address, stopped: self.stopped.clone() }
     }
 
-    /// Waits for the browser to come back, and gives the query it comes back with: the service's
-    /// answer. The browser is shown a page saying it can be closed. Anything else asked (an icon)
-    /// is answered that there is nothing there.
-    pub fn wait(self) -> Result<Vec<(String, String)>, SignInError> {
+    /// Waits for the browser to come back with the service's answer to `authorization`, and gives
+    /// the code in it, or why there is none. The browser is shown a page that sends the person back
+    /// to Ore. Any program on this computer, and any page open in the browser, can ask here too:
+    /// what answers another sign-in, or none, is told so and ends nothing, and anything else asked
+    /// (an icon) isn't there.
+    pub fn wait(self, authorization: &Authorization) -> Result<String, SignInError> {
         loop {
-            let (mut stream, _) = self.listener.accept().map_err(|err| SignInError::NoLoopback(err.to_string()))?;
+            let mut stream = match self.listener.accept() {
+                Ok((stream, _)) => stream,
+                // Whoever connected has gone already.
+                Err(err) if matches!(err.kind(), ErrorKind::ConnectionAborted | ErrorKind::ConnectionReset) => continue,
+                Err(err) => return Err(SignInError::NoLoopback(err.to_string())),
+            };
             if self.stopped.load(Ordering::SeqCst) {
                 return Err(SignInError::Stopped);
             }
             let Some(target) = request_line(&mut stream).and_then(|line| target(&line)) else { continue };
-            match target.split_once('?') {
-                Some(("/", query)) => {
-                    let answer = form::decode(query);
-                    let declined = answer.iter().any(|(name, _)| name == "error");
-                    respond(&mut stream, "200 OK", if declined { DECLINED_PAGE } else { SIGNED_IN_PAGE });
-                    return Ok(answer);
-                }
-                _ => respond(&mut stream, "404 Not Found", ""),
+            let Some(("/", query)) = target.split_once('?') else {
+                respond(&mut stream, "404 Not Found", "");
+                continue;
+            };
+            let answer = authorization.answer(&form::decode(query));
+            match &answer {
+                Some(Ok(_)) => respond(&mut stream, "200 OK", LET_IN_PAGE),
+                Some(Err(_)) => respond(&mut stream, "200 OK", TURNED_DOWN_PAGE),
+                None => respond(&mut stream, "400 Bad Request", ANOTHER_PAGE),
+            }
+            if let Some(answer) = answer {
+                return answer;
             }
         }
     }
@@ -131,13 +142,31 @@ fn respond(stream: &mut TcpStream, status: &str, page: &str) {
         .ok();
 }
 
-const SIGNED_IN_PAGE: &str = "<!doctype html><meta charset=utf-8><title>Ore</title>\
-    <body style=\"font:16px system-ui;margin:4em auto;max-width:28em\">\
-    <h1 style=\"font-size:20px\">You’re signed in</h1><p>You can close this tab and go back to Ore.</p>";
+/// A page of Ore's own, under `$title`, saying `$text`.
+macro_rules! page {
+    ($title:literal, $text:literal) => {
+        concat!(
+            "<!doctype html><meta charset=utf-8><title>Ore</title>",
+            "<body style=\"font:16px system-ui;margin:4em auto;max-width:28em\">",
+            "<h1 style=\"font-size:20px\">",
+            $title,
+            "</h1><p>",
+            $text,
+            "</p>"
+        )
+    };
+}
 
-const DECLINED_PAGE: &str = "<!doctype html><meta charset=utf-8><title>Ore</title>\
-    <body style=\"font:16px system-ui;margin:4em auto;max-width:28em\">\
-    <h1 style=\"font-size:20px\">Ore wasn’t signed in</h1><p>You can close this tab and go back to Ore.</p>";
+/// The service let Ore in. Ore has yet to trade the code for the account's tokens, so the page
+/// doesn't say that they are signed in: Ore does.
+const LET_IN_PAGE: &str = page!("Go back to Ore", "Ore is finishing signing you in. You can close this tab.");
+
+const TURNED_DOWN_PAGE: &str = page!("Ore wasn’t signed in", "You can close this tab and go back to Ore.");
+
+const ANOTHER_PAGE: &str = page!(
+    "This isn’t the sign-in Ore is waiting for",
+    "It may be an earlier one. Sign in on the page Ore opened last, or start again in Ore."
+);
 
 #[cfg(test)]
 mod tests;

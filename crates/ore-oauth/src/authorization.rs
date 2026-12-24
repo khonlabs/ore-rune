@@ -83,23 +83,26 @@ impl Authorization {
         &self.redirect
     }
 
-    /// The code the page sent back in `answer`, the query of the address it sent the browser to:
-    /// the person signed in and let Ore in. Or why not.
-    pub fn code(&self, answer: &[(String, String)]) -> Result<String, SignInError> {
-        let value = |name: &str| answer.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str());
-        if let Some(error) = value("error") {
-            return Err(match error {
-                "access_denied" => SignInError::Declined,
-                _ => SignInError::Refused(Refusal::of(error, None).told(self.service)),
-            });
+    /// What `query`, that of an address the browser was sent to, answers this sign-in: the code, as
+    /// the person signed in and let Ore in, or why there is none. None when it answers another
+    /// sign-in, or is made up: only the page knows the `state` (RFC 6749 §10.12), which it sends
+    /// back with a refusal too (§4.1.2.1). Microsoft's examples of one leave it out
+    /// (<https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow>), and
+    /// one made up lets nobody in.
+    pub(crate) fn answer(&self, query: &[(String, String)]) -> Option<Result<String, SignInError>> {
+        let value = |name: &str| query.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str());
+        let error = value("error");
+        match value("state") {
+            Some(state) if state == self.state => {}
+            None if error.is_some() => {}
+            _ => return None,
         }
-        if value("state") != Some(self.state.as_str()) {
-            return Err(SignInError::Mismatched);
-        }
-        match value("code") {
-            Some(code) if !code.is_empty() => Ok(code.to_owned()),
-            _ => Err(SignInError::Refused("The sign-in page sent no code back.".to_owned())),
-        }
+        Some(match (error, value("code")) {
+            (Some("access_denied"), _) => Err(SignInError::Declined),
+            (Some(error), _) => Err(SignInError::Refused(Refusal::of(error, None).told(self.service))),
+            (None, Some(code)) if !code.is_empty() => Ok(code.to_owned()),
+            (None, _) => Err(SignInError::Refused("The sign-in page sent no code back.".to_owned())),
+        })
     }
 }
 
@@ -110,10 +113,11 @@ pub enum SignInError {
     Declined,
     /// The service wouldn't, or didn't say what Ore needs to know: what to tell the person of it.
     Refused(String),
-    /// What came back answers no sign-in Ore asked for.
-    Mismatched,
     /// The sign-in was stopped before the browser came back.
     Stopped,
+    /// The person let Ore in, but not at their mail: the service's page has them choose what they
+    /// allow. Names the service.
+    NoMail(&'static str),
     /// The service let Ore in, but without a refresh token: the account couldn't stay signed in.
     NoRefreshToken,
     /// Ore couldn't listen on this computer for the browser to come back. Says why, for a log.
@@ -127,8 +131,12 @@ impl fmt::Display for SignInError {
         match self {
             Self::Declined => f.write_str("Ore wasn’t given access."),
             Self::Refused(why) => f.write_str(why),
-            Self::Mismatched => f.write_str("The answer from the sign-in page doesn’t match this sign-in. Try again."),
             Self::Stopped => f.write_str("The sign-in was cancelled."),
+            Self::NoMail(service) => write!(
+                f,
+                "{service} says you didn’t allow Ore your mail. Sign in again, and select everything {service}’s page \
+                 lists for Ore."
+            ),
             Self::NoRefreshToken => f.write_str(
                 "Ore wasn’t allowed to stay signed in. Remove Ore from your account’s third-party access, then try again.",
             ),
