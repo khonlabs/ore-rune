@@ -187,7 +187,9 @@ impl<S: Read + Write> Client<S> {
 
     /// Runs what `command` writes for each part of `uids` one command names, in turn, and again for
     /// what of it a server left that takes only so many messages at a time: `take` is given each
-    /// answer with the UIDs it is of. One that won't say how far it went, or went nowhere, refuses.
+    /// answer with the UIDs it is of. One that won't say how far it went, or went nowhere, refuses,
+    /// and so does one that says on the way that it hit a limit, OK or not: Yahoo answers with part
+    /// of what was asked and `* NO [LIMIT] Rate limit hit.`.
     fn run_on<'a>(
         &mut self,
         uids: &UidSet,
@@ -197,6 +199,9 @@ impl<S: Read + Write> Client<S> {
         for mut left in uids.per_command() {
             while !left.is_empty() {
                 let answer = self.run(&command(&left))?;
+                if let Some(warned) = answer.warned(&Code::Limit) {
+                    return Err(Error::Refused(warned.clone()));
+                }
                 let limited = answer.codes().find_map(|code| match code {
                     Code::MessageLimit(down_to) => Some(*down_to),
                     _ => None,

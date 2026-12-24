@@ -22,7 +22,7 @@ const FOR_NOW: [&str; 8] = [
     "maximum number of connections",
     "system error",
     "server unavailable",
-    "temporarily unavailable",
+    "temporarily",
     "temporary failure",
     "try again later",
     SERVES_NOTHING,

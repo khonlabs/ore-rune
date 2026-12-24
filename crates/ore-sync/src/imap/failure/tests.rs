@@ -89,6 +89,7 @@ fn a_no_to_anything_else_is_for_good_unless_it_says_that_it_passes() {
     for busy in [
         no(None, "System Error (Failure)"),
         no(None, "UID FETCH Temporary failure on server"),
+        no(None, "UID FETCH Service is temporarily not available"),
         Error::Rejected(state(Condition::Bad, None, "User is authenticated but not connected.")),
     ] {
         comes_to(failure(busy.clone()), ServerError::Unavailable, &busy);

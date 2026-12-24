@@ -1,6 +1,6 @@
 use super::{Moved, Searched, Store};
 use crate::testing::{client, sent};
-use crate::{Error, UidSet};
+use crate::{Code, Error, UidSet};
 
 #[test]
 fn search_gathers_what_it_found() {
@@ -244,4 +244,11 @@ fn a_part_done_that_isnt_said_which_is_refused() {
         let found = client.uid_search_in(&UidSet::of([4, 9]), "UNDELETED");
         assert!(matches!(found, Err(Error::Refused(_))), "{said}: {found:?}");
     }
+}
+
+#[test]
+fn an_answer_cut_short_by_a_rate_limit_isnt_all_there_is() {
+    let mut client = client("", "* SEARCH 9\r\n* NO [LIMIT] Rate limit hit.\r\na1 OK UID SEARCH completed\r\n");
+    let Err(Error::Refused(why)) = client.uid_search("UNDELETED") else { panic!("refused") };
+    assert_eq!((why.code, why.text.as_str()), (Some(Code::Limit), "Rate limit hit."));
 }

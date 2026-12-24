@@ -41,8 +41,9 @@ SELECT ซ้ำ, sync ใช้ `Afresh` เพื่อได้ HIGHESTMODSEQ
 | server บอก | แปลว่า |
 |---|---|
 | `[AUTHENTICATIONFAILED]` `[AUTHORIZATIONFAILED]` `[EXPIRED]` | `SignInRefused` |
-| `[UNAVAILABLE]` `[INUSE]`; คำ "too many simultaneous connections", "system error" (Gmail), "temporary failure" (Yahoo), "server unavailable" (Exchange) … | `Unavailable` |
+| `[UNAVAILABLE]` `[INUSE]`; คำ "too many simultaneous connections", "system error" (Gmail), "temporary failure" กับ "temporarily" (Yahoo), "server unavailable" (Exchange) … | `Unavailable` |
 | `[THROTTLED]`; คำ "bandwidth limits" (Gmail), "rate limit" (Yahoo: [`NO [LIMIT] CAPABILITY Rate limit hit.`](https://bugzilla.mozilla.org/show_bug.cgi?id=1727971)), "throttled" (Exchange Online) | `RateLimited` |
+| `* NO [LIMIT] Rate limit hit.` กลางคำตอบที่จบด้วย OK (Yahoo: [ให้มาแค่บางส่วน](https://sourceforge.net/p/isync/bugs/87/)) | เหมือน command ถูกปฏิเสธด้วยคำนั้น: สิ่งที่ได้มาไม่ใช่ทั้งหมดที่มี |
 | `[OVERQUOTA]` `[LIMIT]` `[SERVERBUG]` ใน BYE หรือตอน sign in | สองอันแรก `RateLimited`, อันหลัง `Unavailable`: ตอนนั้นยังไม่ได้ขออะไรให้เกินพื้นที่ |
 | BYE อื่น หรือหลุด | `Unavailable` |
 | NO อื่นตอน sign in | `SignInRefused` เว้นแต่คำว่าลองใหม่ทีหลัง หรือคนมากไป (หลาย server ตอบแค่คำ) |

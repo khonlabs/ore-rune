@@ -559,8 +559,8 @@ fn a_message_is_read_whole_by_name() {
 fn a_message_the_server_gives_nothing_of_isnt_read_as_an_empty_one() {
     let server = TestServer::new();
     server.deliver("INBOX", "", &[]);
-    let gone = Err(ServerError::Refused("The server no longer has that message.".to_owned()));
-    assert_eq!(server.session().source(&named("INBOX", 101, 1)), gone);
+    let nothing = Err(ServerError::Refused("The server has nothing of that message.".to_owned()));
+    assert_eq!(server.session().source(&named("INBOX", 101, 1)), nothing);
 }
 
 #[test]

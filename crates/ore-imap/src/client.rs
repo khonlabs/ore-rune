@@ -47,6 +47,14 @@ impl Answer {
         });
         on_the_way.chain(self.done.code.as_ref())
     }
+
+    /// What the server said no to on the way, giving `code` for it, though the command was done.
+    pub(crate) fn warned(&self, code: &Code) -> Option<&State> {
+        self.data.iter().find_map(|item| match item {
+            Data::State(state) if state.condition == Condition::No && state.code.as_ref() == Some(code) => Some(state),
+            _ => None,
+        })
+    }
 }
 
 /// A command sent, whose outcome hasn't come.
