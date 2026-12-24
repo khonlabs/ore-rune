@@ -1,6 +1,7 @@
 ---
 sources:
   - crates/ore-core/src/compose.rs
+  - crates/ore-core/src/subject.rs
   - crates/ore-core/src/draft.rs
   - crates/ore-core/src/formatting.rs
   - crates/ore-core/src/store/drafts.rs
@@ -25,7 +26,8 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     เป็น `>` อีกตัว (`>> ` สองชั้น) — แบบเดียวกับที่ `compose::quote` ซ้อน quote เดิม (`> a` → `>> a`) คำตอบจึงเห็นว่าใครเขียน
     อะไรทุกชั้น ไม่ใช่ `body.plain` ที่ลบชั้นทิ้งไว้สำหรับค้น
   - Forward ส่งจาก address ของ account ยังไม่มีผู้รับ พร้อม block "Forwarded message" และไฟล์ของเมล
-  - หัวเรื่อง "Re:" / "Fwd:" ไม่ซ้อน (`reply_subject`, `forward_subject`)
+  - หัวเรื่อง "Re:" / "Fwd:" ไม่ซ้อน (`ore_core::subject`): หัวเรื่องที่บอกอยู่แล้วว่าเป็นคำตอบไม่ว่าภาษาไหน (`AW:`, `ตอบ:`, `回复：`, `Re[2]:`)
+    ไปตามเดิมทั้งบรรทัด. รายการคำเดียวกันตัดออกตอนเทียบว่าเป็น conversation เดียวกัน (`base_subject`)
   - เมลต้นทางไม่อยู่ในกล่องพิมพ์: `Prefill::enclosure` = `Enclosure { kind: Forward | Quote, head, said, html, images }` แบบ
     Gmail — `head` คือบรรทัด "On …, … wrote:" หรือ block "Forwarded message", `said` คือ text ที่ quote ได้, `html` คือ HTML
     เดิมที่ปลอดภัยจะห่อ (`ore_mime::enclosing::enclosable`: หน้าจาก `document::enclosed` กับ style ของมันที่จำกัดอยู่ในหน้านั้น,

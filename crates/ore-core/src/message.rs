@@ -4,7 +4,7 @@ use jiff::Timestamp;
 
 use crate::document::ImageSource;
 use crate::store::bare_message_id;
-use crate::{AccountId, Address, Category, MailboxId, MessageId, OutgoingMessage, Platform, ThreadId};
+use crate::{AccountId, Address, Category, MailboxId, MessageId, OutgoingMessage, Platform, ThreadId, display_subject};
 
 /// A message's state flags, as IMAP and every other provider keep them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -267,12 +267,6 @@ impl Message {
     pub fn display_subject(&self) -> &str {
         display_subject(&self.subject)
     }
-}
-
-/// A subject as rows and headers show it.
-pub fn display_subject(subject: &str) -> &str {
-    let subject = subject.trim();
-    if subject.is_empty() { "(No subject)" } else { subject }
 }
 
 /// A message arriving in the store: from a provider's sync, or the demo. The store gives it its

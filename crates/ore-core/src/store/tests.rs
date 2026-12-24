@@ -693,18 +693,7 @@ fn a_conversation_opened_in_trash_shows_all_of_it_that_lies_there() {
 }
 
 #[test]
-fn subjects_reduce_to_what_names_the_conversation() {
-    for (subject, base) in [
-        ("Re: Fwd: Budget", "budget"),
-        ("RE[2]: [ore-dev]  Budget\tplan", "budget plan"),
-        ("AW: Antw: SV: tr: Termin", "termin"),
-        ("Re (3): no", "re (3): no"),
-        ("Réponse: hello", "réponse: hello"),
-        ("Re:", ""),
-        ("ไม่มี prefix", "ไม่มี prefix"),
-    ] {
-        assert_eq!(base_subject(subject), base, "{subject:?}");
-    }
+fn message_ids_are_compared_without_brackets_or_case() {
     assert_eq!(normalize_message_id(" <ABC@Example.COM> "), "abc@example.com");
 }
 

@@ -9,6 +9,7 @@ use crate::address::written;
 use crate::store::same_message_id;
 use crate::{
     Account, Address, Discarded, Enclosed, Enclosure, MailStore, Message, Prefill, Timestamp, display_subject,
+    forward_subject, reply_subject,
 };
 
 /// How the person writes back to a message.
@@ -123,29 +124,6 @@ fn forward(account: &Account, original: &Message) -> Prefill {
         from: Some(account.email.clone()),
         forwards: Some(original.id),
         ..Prefill::default()
-    }
-}
-
-/// A reply's subject: "Re: " before the original's, unless it already starts with one.
-pub fn reply_subject(subject: &str) -> String {
-    prefixed(subject, "Re:", &["re:"])
-}
-
-/// A forward's subject: "Fwd: " before the original's, unless it already starts with one ("Fwd:"
-/// or "Fw:").
-pub fn forward_subject(subject: &str) -> String {
-    prefixed(subject, "Fwd:", &["fwd:", "fw:"])
-}
-
-fn prefixed(subject: &str, prefix: &str, known: &[&str]) -> String {
-    let subject = subject.trim();
-    let has_one = known.iter().any(|k| subject.get(..k.len()).is_some_and(|start| start.eq_ignore_ascii_case(k)));
-    if has_one {
-        subject.to_owned()
-    } else if subject.is_empty() {
-        prefix.to_owned()
-    } else {
-        format!("{prefix} {subject}")
     }
 }
 

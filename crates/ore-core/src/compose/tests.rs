@@ -236,21 +236,6 @@ fn references_fall_back_to_in_reply_to_and_hold_each_id_once() {
 }
 
 #[test]
-fn subjects_say_once_that_they_answer() {
-    assert_eq!(reply_subject("Lunch"), "Re: Lunch");
-    assert_eq!(reply_subject("  RE: Lunch "), "RE: Lunch");
-    assert_eq!(reply_subject("re:Lunch"), "re:Lunch");
-    assert_eq!(reply_subject("Fwd: Lunch"), "Re: Fwd: Lunch");
-    assert_eq!(reply_subject(""), "Re:");
-    assert_eq!(reply_subject("Ré: ข่าว"), "Re: Ré: ข่าว", "a prefix only in ASCII is known");
-    assert_eq!(forward_subject("Lunch"), "Fwd: Lunch");
-    assert_eq!(forward_subject("FW: Lunch"), "FW: Lunch");
-    assert_eq!(forward_subject("fwd: Lunch"), "fwd: Lunch");
-    assert_eq!(forward_subject("Re: Lunch"), "Fwd: Re: Lunch");
-    assert_eq!(forward_subject(" "), "Fwd:");
-}
-
-#[test]
 fn quotes_nest_and_leave_no_line_ending_in_a_space() {
     let text = "\r\n\r\nThanks!  \r\n\r\n> Are we on?\r\n>> Friday?\r\nPloy\r\n\r\n\r\n";
     assert_eq!(quote(text, "On…"), "On…\n> Thanks!\n>\n>> Are we on?\n>>> Friday?\n> Ploy");

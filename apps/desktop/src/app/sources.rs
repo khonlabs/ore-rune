@@ -7,7 +7,6 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use ore_core::compose::forward_subject;
 use ore_core::{MessageId, OutgoingAttachment, Platform, Prefill, filename};
 use ore_feature_composer as composer;
 use rune::Tx;
