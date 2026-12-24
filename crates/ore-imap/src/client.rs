@@ -15,8 +15,10 @@ use crate::command::{Command, Piece};
 use crate::response::{self, Code, Condition, Data, Response, State};
 use crate::{Error, reader};
 
-/// The largest literal a server that took LITERAL- (RFC 7888) takes unasked.
-const LITERAL_MINUS: usize = 4096;
+/// The largest literal sent before the server is ready for it, in bytes: what one that offers
+/// LITERAL- takes. One that offers LITERAL+ would read a larger one to its end only to refuse it, or
+/// close the connection instead of saying why (RFC 7888 §4).
+const UNASKED: usize = 4096;
 
 /// A conversation with a server over `S`.
 pub struct Client<S: Read + Write> {
@@ -202,7 +204,7 @@ impl<S: Read + Write> Client<S> {
 
     /// Whether a literal of `size` bytes goes without waiting for the server to be ready.
     fn takes_unasked(&self, size: usize) -> bool {
-        self.offers("LITERAL+") || (self.offers("LITERAL-") && size <= LITERAL_MINUS)
+        size <= UNASKED && (self.offers("LITERAL+") || self.offers("LITERAL-"))
     }
 
     /// Reads until the server is ready for more of the command under `tag` or gives its outcome,

@@ -37,7 +37,8 @@ sources:
     และ response นั้นจบตรงนั้น (`Fetch::is_cut_short`: ไม่รู้ว่ามันจบตรงไหน) — เสียแค่เมลฉบับนั้น ไม่ใช่ connection เพราะ response ถูกอ่าน
     มาทั้งก้อนแล้ว: ถ้าถือว่าทั้งคำตอบ Garbled เมลฉบับเดียวจะทำให้ mailbox นั้น sync ไม่ผ่านตลอดไป; INTERNALDATE ที่ผิดรูปข้ามไปเฉย ๆ
   - **ส่ง** (`command`) — argument ของ Ore เองส่งตามนั้น, string quote ได้ก็ quote ไม่งั้นเป็น literal; literal รอ server พร้อม
-    (`+`) เว้นแต่ server รับเลย (LITERAL+, หรือ LITERAL- ไม่เกิน 4 KiB); server ปฏิเสธก่อน literal → ไม่ส่งต่อ (ข้อความไม่ไปเปล่า ๆ);
+    (`+`) เว้นแต่ไม่เกิน 4 KiB และ server รับเลย (LITERAL+ หรือ LITERAL-); ที่ใหญ่กว่ารอเสมอ เพราะ server ที่ไม่เอาต้องอ่านจนจบก่อนปฏิเสธ หรือตัด
+    connection โดยไม่บอกเหตุ (RFC 7888 §4); server ปฏิเสธก่อน literal → ไม่ส่งต่อ (ข้อความไม่ไปเปล่า ๆ);
     literal ของ `Command` ยืมจากผู้เรียก ไม่ copy
   - **`append`** — ถามขีดจำกัดก่อน upload (RFC 7889): `APPENDLIMIT=<n>` ใน capability คือของทั้ง server, `APPENDLIMIT` เปล่า →
     `STATUS <mailbox> (APPENDLIMIT)` (NIL = ไม่จำกัด, 0 = ไม่รับเลย), ไม่มี → ไม่ถาม. ใหญ่เกิน = `MessageTooLarge { size, limit }` ที่บอกทั้งสอง

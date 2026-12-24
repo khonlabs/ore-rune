@@ -136,14 +136,18 @@ fn a_server_that_takes_literals_unasked_isnt_waited_for() {
 }
 
 #[test]
-fn literal_minus_takes_only_small_literals_unasked() {
+fn a_big_literal_waits_whatever_the_server_takes_unasked() {
     let big = vec![b'x'; 4097];
-    let mut client = client("LITERAL-", "+\r\na1 OK\r\na2 OK\r\n");
-    client.run(&Command::new("X").literal(&big)).unwrap();
-    client.run(&Command::new("Y").literal(b"abc")).unwrap();
-    let sent = sent(&client);
-    assert!(sent.starts_with("a1 X {4097}\r\nxxx"), "a big literal waits");
-    assert!(sent.ends_with("a2 Y {3+}\r\nabc\r\n"), "a small one goes at once");
+    for offered in ["LITERAL+", "LITERAL-"] {
+        let mut client = client(offered, "+\r\na1 OK\r\na2 OK\r\na3 NO [OVERQUOTA] Mailbox full\r\n");
+        client.run(&Command::new("X").literal(&big)).unwrap();
+        client.run(&Command::new("Y").literal(&big[1..])).unwrap();
+        client.run(&Command::new("Z").literal(&big)).unwrap_err();
+        let sent = sent(&client);
+        assert!(sent.starts_with("a1 X {4097}\r\nxxx"), "{offered}: a big literal waits");
+        assert!(sent.contains("a2 Y {4096+}\r\nxxx"), "{offered}: a small one goes at once");
+        assert!(sent.ends_with("a3 Z {4097}\r\n"), "{offered}: one the server won't have never goes");
+    }
 }
 
 #[test]
