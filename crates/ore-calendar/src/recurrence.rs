@@ -105,13 +105,22 @@ impl Recurrence {
         parsed
     }
 
-    /// Where the series' instances start, in order: those that may still be under way at the
-    /// window's start (starting up to `length` before it) to those that start before its end, with
-    /// a day to spare either side for the zones all-day instances are read in. The caller checks
-    /// each against the window exactly.
+    /// The recurrence read for a series first at `first`, counting in `zone`: ready to say where its
+    /// instances are in any stretch of time.
     ///
-    /// `first` is the series' start, its first instance unless its rule ends sooner, as Google
-    /// Calendar leaves a series with none left; `zone` is the one it counts in.
+    /// `first` is its first instance unless its rule ends sooner, as Google Calendar leaves a series
+    /// with none left.
+    pub fn instances(&self, first: InstanceStart, zone: &TimeZone) -> Instances {
+        let series = Series::new(first, zone);
+        let parsed = self.parsed(series.is_all_day(), zone);
+        // A series with no rule has its first instance, and the dates added.
+        let alone = parsed.rules.is_empty().then_some(first);
+        let given = alone.into_iter().chain(parsed.additions.iter().map(|&date| series.named_by(date))).collect();
+        let left_out = parsed.exclusions.iter().map(|&date| series.named_by(date)).collect();
+        Instances { rules: parsed.rules, exclusion_rules: parsed.exclusion_rules, given, left_out, series }
+    }
+
+    /// [`Instances::starts`], for a series placed this once.
     pub fn starts(
         &self,
         first: InstanceStart,
@@ -119,31 +128,7 @@ impl Recurrence {
         length: SignedDuration,
         window: Window,
     ) -> Vec<InstanceStart> {
-        let series = Series::new(first, zone);
-        let parsed = self.parsed(series.is_all_day(), zone);
-        let within = Window::new(
-            window.start.saturating_sub(length.saturating_add(TO_SPARE)).unwrap_or(window.start),
-            window.end.saturating_add(TO_SPARE).unwrap_or(window.end),
-        );
-        let ruled = parsed.rules.iter().flat_map(|rule| series.placed(rule, rule.dates(series.first_day()), within));
-        // A series with no rule has its first instance, and the dates added.
-        let alone = parsed.rules.is_empty().then_some(first);
-        let added = parsed.additions.iter().map(|&date| series.named_by(date));
-        let given = alone.into_iter().chain(added).filter(|start| within.contains(start.first_moment(zone)));
-        let mut starts: Vec<InstanceStart> = ruled.chain(given).collect();
-        starts.sort_unstable();
-        starts.dedup();
-
-        let mut left_out: HashSet<InstanceStart> =
-            parsed.exclusions.iter().map(|&date| series.named_by(date)).collect();
-        if let Some(last) = starts.last() {
-            let among = Window { end: just_after(last.first_moment(zone)), ..within };
-            for rule in &parsed.exclusion_rules {
-                left_out.extend(series.placed(rule, rule.picked_dates(series.first_day()), among));
-            }
-        }
-        starts.retain(|start| !left_out.contains(start));
-        starts
+        self.instances(first, zone).starts(length, window)
     }
 
     /// When the last instance starts, to tell a series that is over; None when it repeats forever or
@@ -261,6 +246,50 @@ impl Recurrence {
     pub fn replacing_rule(&self, rule: &Rule) -> Recurrence {
         let others = self.lines.iter().filter(|line| kind_of(line) != LineKind::Rule).cloned();
         Recurrence { lines: std::iter::once(rule_line(rule)).chain(others).collect() }
+    }
+}
+
+/// A series' recurrence read ([`Recurrence::instances`]).
+#[derive(Clone, Debug)]
+pub struct Instances {
+    series: Series,
+    rules: Vec<Rule>,
+    exclusion_rules: Vec<Rule>,
+    /// Those no rule makes: the dates added, and the first of a series with no rule.
+    given: Vec<InstanceStart>,
+    /// The dates left out.
+    left_out: HashSet<InstanceStart>,
+}
+
+impl Instances {
+    /// The zone the series counts in.
+    pub fn zone(&self) -> &TimeZone {
+        &self.series.zone
+    }
+
+    /// Where the series' instances start, in order: those that may still be under way at the
+    /// window's start (starting up to `length` before it) to those that start before its end, with
+    /// a day to spare either side for the zones all-day instances are read in. The caller checks
+    /// each against the window exactly.
+    pub fn starts(&self, length: SignedDuration, window: Window) -> Vec<InstanceStart> {
+        let Self { series, rules, exclusion_rules, given, left_out } = self;
+        let within = Window::new(
+            window.start.saturating_sub(length.saturating_add(TO_SPARE)).unwrap_or(window.start),
+            window.end.saturating_add(TO_SPARE).unwrap_or(window.end),
+        );
+        let ruled = rules.iter().flat_map(|rule| series.placed(rule, rule.dates(series.first_day()), within));
+        let given = given.iter().copied().filter(|start| within.contains(start.first_moment(&series.zone)));
+        let mut starts: Vec<InstanceStart> = ruled.chain(given).collect();
+        starts.sort_unstable();
+        starts.dedup();
+        starts.retain(|start| !left_out.contains(start));
+        if let Some(last) = starts.last().filter(|_| !exclusion_rules.is_empty()) {
+            let among = Window { end: just_after(last.first_moment(&series.zone)), ..within };
+            let taken_out = |rule| series.placed(rule, rule.picked_dates(series.first_day()), among);
+            let taken_out: HashSet<InstanceStart> = exclusion_rules.iter().flat_map(taken_out).collect();
+            starts.retain(|start| !taken_out.contains(start));
+        }
+        starts
     }
 }
 
