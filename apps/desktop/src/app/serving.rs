@@ -6,19 +6,45 @@
 
 use std::io;
 use std::ops::ControlFlow;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 
 use super::wake::Wake;
 
+/// The window's end of a worker, which does jobs `J` and hands back what comes of them, `D`.
+pub(crate) struct Worker<J, D> {
+    jobs: Sender<J>,
+    done: Receiver<D>,
+}
+
+/// A worker stopped on its own: it panicked, and with it went the job it was at.
+#[derive(Debug)]
+pub(crate) struct Stopped;
+
+impl<J, D> Worker<J, D> {
+    /// Hands it `job`, for once it is done with those handed before.
+    pub(crate) fn hand(&self, job: J) -> Result<(), Stopped> {
+        self.jobs.send(job).map_err(|_| Stopped)
+    }
+
+    /// The next of what came of its jobs, once it has come.
+    pub(crate) fn take(&self) -> Result<Option<D>, Stopped> {
+        match self.done.try_recv() {
+            Ok(done) => Ok(Some(done)),
+            Err(TryRecvError::Empty) => Ok(None),
+            Err(TryRecvError::Disconnected) => Err(Stopped),
+        }
+    }
+}
+
 /// Starts a worker named `name`, holding `session`: it does each job sent it with `work`, one at a
 /// time, hands back what came of it and wakes the window through `wake`, and wakes it once more as
-/// it ends. Where its jobs go, and where what came of them comes in.
+/// it ends.
 pub(crate) fn serve<S, J, D>(
     name: &str,
     session: Box<S>,
     wake: &Wake,
     mut work: impl FnMut(&mut S, J) -> D + Send + 'static,
-) -> io::Result<(Sender<J>, Receiver<D>)>
+) -> io::Result<Worker<J, D>>
 where
     S: ?Sized + Send + 'static,
     J: Send + 'static,
@@ -34,7 +60,7 @@ pub(crate) fn stream<S, J, D>(
     session: Box<S>,
     wake: &Wake,
     mut work: impl FnMut(&mut S, J, &mut dyn FnMut(D)) + Send + 'static,
-) -> io::Result<(Sender<J>, Receiver<D>)>
+) -> io::Result<Worker<J, D>>
 where
     S: ?Sized + Send + 'static,
     J: Send + 'static,
@@ -42,20 +68,20 @@ where
 {
     let (jobs, asked) = mpsc::channel();
     let (finished, done) = mpsc::channel();
-    let mut worker = Worker { session, finished, wake: Waking(wake.clone()) };
-    rune::task::serve(name, asked, move |job| worker.take(job, &mut work))?;
-    Ok((jobs, done))
+    let mut held = Held { session, finished, wake: Waking(wake.clone()) };
+    rune::task::serve(name, asked, move |job| held.take(job, &mut work))?;
+    Ok(Worker { jobs, done })
 }
 
 /// What a worker holds. As it ends, however it ends, these go in this order: the window, woken
 /// last, finds what came of its jobs no longer coming.
-struct Worker<S: ?Sized, D> {
+struct Held<S: ?Sized, D> {
     session: Box<S>,
     finished: Sender<D>,
     wake: Waking,
 }
 
-impl<S: ?Sized, D> Worker<S, D> {
+impl<S: ?Sized, D> Held<S, D> {
     /// Does `job` with `work`, handing back each piece of what came of it and waking the window.
     fn take<J>(&mut self, job: J, work: &mut impl FnMut(&mut S, J, &mut dyn FnMut(D))) -> ControlFlow<()> {
         let Self { session, finished, wake } = self;

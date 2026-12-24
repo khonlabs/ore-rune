@@ -22,7 +22,7 @@ use ore_net::{FetchError, Method};
 use crate::dice::Dice;
 use crate::graph::GraphSession;
 use crate::graph::testing::{Failure, Graph, account, message};
-use crate::{Done, Job, Session, Syncing, run};
+use crate::{Done, Job, Kept, Session, Syncing, run};
 
 const ACCOUNT: AccountId = AccountId(1);
 
@@ -498,10 +498,10 @@ impl Run {
                     self.came.remove(name.as_str());
                 }
                 let is_unforeseen = |(call, _): &&(Call, ServerError)| !matches!(&call.work, Work::Change(change) if change.mailboxes().any(|to| self.archives_gone.contains(to)));
-                let refused = turn.refused.iter().filter(is_unforeseen);
+                let refused = turn.news.refused.iter().filter(is_unforeseen);
                 self.refused.extend(refused.map(|(call, why)| format!("{call:?} refused: {why}")));
                 // One gone since it came is told of by no one.
-                for copy in turn.arrived.iter().filter_map(|message| self.store.server_copy(*message)) {
+                for copy in turn.news.arrived.iter().filter_map(|message| self.store.server_copy(*message)) {
                     *self.came.entry(copy.reference.to_string()).or_insert(100) += 1;
                 }
                 turn.job.map_or(Worker::Idle, Worker::Asked)

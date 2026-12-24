@@ -1,6 +1,6 @@
 //! Hearing from each account's server unasked. Once a full pass has reached an account's server, a
 //! watch of it ([`Watch`]) runs on a thread of its own: each change it tells of moves the account's
-//! syncing on to read that scope ([`Ask::Pushed`](ore_core::sync::mail::Ask::Pushed)), so new mail
+//! syncing on to read that scope ([`Ask::Pushed`]), so new mail
 //! comes as it arrives rather than with the next full pass.
 //!
 //! While the account's syncing is paused, or waits for the person to sign in again, its server is
@@ -10,15 +10,21 @@
 //! has reached the server, so a server that keeps letting go of it is tried once a pass, never in a
 //! loop. One whose server never says what changes is not started again.
 
+use std::collections::BTreeMap;
 use std::io;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 
-use ore_core::sync::mail::State;
-use ore_core::{SyncScope, Timestamp};
-use ore_sync::{Pace, Unwatched, Watch, WatchHandle};
+use ore_core::sync::mail::{Ask, Event, State};
+use ore_core::{AccountId, MailStore, SyncScope, Timestamp};
+use ore_sync::{Kept, Pace, Unwatched, Watch, WatchHandle};
 
+use super::Syncs;
 use crate::app::serving::Waking;
 use crate::app::wake::Wake;
+
+/// Whether each account's server is watched.
+#[derive(Default)]
+pub(super) struct Watchers(BTreeMap<AccountId, Watcher>);
 
 /// Whether an account's server is watched.
 pub(super) enum Watcher {
@@ -45,15 +51,53 @@ enum Heard {
     Ended(Unwatched),
 }
 
+impl Syncs {
+    /// Has each account's syncing read what its server told of by `now`, and starts or stops watching
+    /// as its syncing allows.
+    pub(super) fn follow_watches(&mut self, store: &mut MailStore, now: Timestamp) {
+        self.watchers.0.retain(|account, _| self.mail.get(*account).is_some());
+        for account in self.mail.accounts() {
+            let watcher = self.watchers.0.entry(account).or_insert_with(Watcher::new);
+            let Some(syncing) = self.mail.get(account) else { continue };
+            for scope in watcher.take_news(syncing.state()) {
+                self.mail.tell(store, account, Event::Asked(Ask::Pushed(scope)), now);
+            }
+            let Some(syncing) = self.mail.get(account) else { continue };
+            let watch = || store.account(account).and_then(|account| self.servers.watch(account));
+            watcher.follow(syncing.state(), watch, self.pace, &self.wake);
+        }
+    }
+}
+
+impl Watchers {
+    /// Lets `account`'s watch go, its syncing standing in `state`.
+    pub(super) fn let_go(&mut self, account: AccountId, state: &State) {
+        if let Some(watcher) = self.0.get_mut(&account) {
+            watcher.let_go(state);
+        }
+    }
+
+    /// Has every watch ask at `pace` from now on.
+    pub(super) fn set_pace(&self, pace: Pace) {
+        self.0.values().for_each(|watcher| watcher.set_pace(pace));
+    }
+
+    /// Whether `account`'s server is watched.
+    #[cfg(test)]
+    pub(super) fn of(&self, account: AccountId) -> &Watcher {
+        &self.0[&account]
+    }
+}
+
 impl Watcher {
     /// An account's server, not watched until a full pass has reached it.
-    pub(super) fn new() -> Self {
+    fn new() -> Self {
         Self::Off { after: None }
     }
 
     /// The scopes the watch told of since last asked, the account's syncing standing in `state`. A
     /// watch that has ended is off from now on, or for good when its server never says.
-    pub(super) fn take_news(&mut self, state: &State) -> Vec<SyncScope> {
+    fn take_news(&mut self, state: &State) -> Vec<SyncScope> {
         let Self::On(watching) = self else { return Vec::new() };
         let mut news = Vec::new();
         let never = loop {
@@ -72,13 +116,7 @@ impl Watcher {
     /// Starts or stops watching as the account's syncing in `state` allows: `watch` makes a watch
     /// of its server, which asks at `pace` where it has to, and wakes the window through `wake` each
     /// time it tells something.
-    pub(super) fn follow(
-        &mut self,
-        state: &State,
-        watch: impl FnOnce() -> Option<Box<dyn Watch>>,
-        pace: Pace,
-        wake: &Wake,
-    ) {
+    fn follow(&mut self, state: &State, watch: impl FnOnce() -> Option<Box<dyn Watch>>, pace: Pace, wake: &Wake) {
         match self {
             Self::On(_) if matches!(state, State::Paused { .. } | State::SignedOut) => {
                 *self = Self::Off { after: None };
@@ -98,14 +136,14 @@ impl Watcher {
 
     /// Lets the watch go, when there is one, the account's syncing standing in `state`: another starts
     /// once the next full pass has reached the server.
-    pub(super) fn let_go(&mut self, state: &State) {
+    fn let_go(&mut self, state: &State) {
         if let Self::On(_) = self {
             *self = Self::Off { after: state.synced_at() };
         }
     }
 
     /// Has the watch, when there is one, ask at `pace` from now on.
-    pub(super) fn set_pace(&self, pace: Pace) {
+    fn set_pace(&self, pace: Pace) {
         if let Self::On(watching) = self {
             watching.handle.set_pace(pace);
         }

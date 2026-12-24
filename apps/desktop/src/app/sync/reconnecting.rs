@@ -4,12 +4,13 @@
 //! A connection made before then may be dead, and nothing says so: the server's word that it closed
 //! never came, or went to a computer asleep. So none of those is used again. The ones kept for the
 //! next request are let go ([`Servers::let_go`](super::Servers::let_go)), so is each watch, which
-//! would wait on in vain ([`Watcher::let_go`](super::watching::Watcher::let_go)), and each account
+//! would wait on in vain ([`Watchers::let_go`](super::watching::Watchers::let_go)), and each account
 //! is checked whole: what a watch missed comes with that.
 
 use ore_calendar::CalendarStore;
-use ore_core::sync::mail::Event;
+use ore_core::sync::Event;
 use ore_core::{MailStore, Timestamp};
+use ore_sync::Kept;
 use ore_ui::format;
 use rune::{NetworkStatus, PowerEvent, Tx};
 
@@ -17,16 +18,14 @@ use super::Syncs;
 use crate::App;
 
 impl Syncs {
-    /// The way to each server and calendar service may have opened again at `now`. What to tell the
-    /// person.
-    fn reconnect(&mut self, store: &mut MailStore, calendars: &mut CalendarStore, now: Timestamp) -> Vec<String> {
+    /// The way to each server and calendar service may have opened again at `now`.
+    fn reconnect(&mut self, store: &mut MailStore, calendars: &mut CalendarStore, now: Timestamp) {
         self.servers.let_go();
-        for line in self.lines.values_mut() {
-            line.watcher.let_go(line.syncing.state());
+        for (account, syncing) in self.mail.kept() {
+            self.watchers.let_go(account, syncing.state());
         }
-        let mut problems = self.tell_all(store, Event::Reconnect, now);
-        problems.extend(self.calendars.tell_all(store, calendars, &ore_calendar::sync::Event::Reconnect, now));
-        problems
+        self.mail.tell_all(store, &Event::Reconnect, now);
+        self.calendars.lines.tell_all(calendars, &Event::Reconnect, now);
     }
 }
 
@@ -47,8 +46,7 @@ impl App {
 
     /// The way to each server and calendar service may have opened again at `now`.
     pub(super) fn reconnect(&mut self, now: Timestamp) {
-        let problems = self.syncs.reconnect(&mut self.store, &mut self.calendars, now);
-        self.tell_all(problems);
+        self.syncs.reconnect(&mut self.store, &mut self.calendars, now);
     }
 }
 

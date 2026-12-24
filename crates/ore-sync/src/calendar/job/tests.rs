@@ -184,20 +184,6 @@ fn a_service_that_is_gone_or_wants_no_more_leaves_the_rest_for_later_untried() {
     assert_eq!((failure, asked), (Some(slowed), 1));
 }
 
-#[test]
-fn a_job_no_worker_could_do_fails_with_its_calls_asked_again_later() {
-    let failed = Job::Perform(vec![call(1)]).failed(offline());
-    let expected = Performed { answers: vec![(call(1), Outcome::Unreachable)], failure: Some(offline()) };
-    assert_eq!(failed, Done::Performed(expected));
-    assert_eq!(Job::List { since: None }.failed(offline()), Done::Listed { whole: true, result: Err(offline()) });
-    assert_eq!(
-        Job::Subscribe { remote: "team@example.com".to_owned() }.failed(offline()),
-        Done::Subscribed { remote: "team@example.com".to_owned(), result: Err(offline()) }
-    );
-    let query = ploy_busy();
-    assert_eq!(Job::Busy { query: query.clone() }.failed(offline()), Done::Busy { query, result: Err(offline()) });
-}
-
 /// Asking when Ploy is busy over the first hour.
 fn ploy_busy() -> BusyQuery {
     let window = Window::new(Timestamp::UNIX_EPOCH, Timestamp::from_second(3_600).unwrap());

@@ -75,23 +75,6 @@ pub struct Performed {
     pub failure: Option<ServerError>,
 }
 
-impl Job {
-    /// What came of this job when no worker could do it, for `error`: the calls it hands over are
-    /// asked again later.
-    pub fn failed(self, error: ServerError) -> Done {
-        match self {
-            Self::List { since } => Done::Listed { whole: since.is_none(), result: Err(error) },
-            Self::Perform(calls) => Done::Performed(Performed {
-                answers: calls.into_iter().map(|call| (call, Outcome::Unreachable)).collect(),
-                failure: Some(error),
-            }),
-            Self::Read { calendar, read, .. } => Done::Read { calendar: calendar.id, read, result: Err(error) },
-            Self::Subscribe { remote } => Done::Subscribed { remote, result: Err(error) },
-            Self::Busy { query } => Done::Busy { query, result: Err(error) },
-        }
-    }
-}
-
 /// Does `job` through `session`.
 pub fn run(session: &mut dyn CalendarSession, job: Job) -> Done {
     match job {

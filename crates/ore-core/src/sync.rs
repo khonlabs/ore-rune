@@ -122,11 +122,10 @@ impl<T: Task> State<T> {
         Self::Resting { next: now, last: Last::Never }
     }
 
-    /// An account whose worker stopped, as another starts at `now`. Handing over a change may be
-    /// what stopped it, so the full pass due reads first: one that does so each time never keeps from
-    /// the person what is new on the server.
-    pub fn restarted(now: Timestamp) -> Self {
-        let error = ServerError::Unavailable("Ore’s worker for this account stopped.".to_owned());
+    /// An account whose worker stopped at `now`, `error` saying so, for another to go on from. Handing
+    /// over a change may be what stopped it, so the full pass due reads first: one that does so each
+    /// time never keeps from the person what is new on the server.
+    pub fn restarted(error: ServerError, now: Timestamp) -> Self {
         Self::Paused { since: now, until: now, error, failures: 0, order: Order::ReadFirst, failing: Vec::new() }
     }
 

@@ -11,7 +11,7 @@ use ore_net::FetchError;
 
 use crate::graph::testing::in_step::{ACCOUNT, InStep, START};
 use crate::graph::testing::{Failure, Graph, at, message};
-use crate::{Job, Session, run};
+use crate::{Job, Kept, Session, run};
 
 /// A reply to the message Outlook calls `name`, as the person writes one.
 fn reply_to(ore: &InStep, name: &str) -> Draft {

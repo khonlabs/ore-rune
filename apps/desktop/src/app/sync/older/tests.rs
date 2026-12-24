@@ -94,7 +94,7 @@ fn scroll_to_end(rt: &mut Runtime<App>, woken: &Receiver<()>) {
 
 /// How the synced account's ask for older mail stands: its server reads the account whole.
 fn ask(app: &App) -> Option<&Older> {
-    app.syncs.lines[&SYNCED].syncing.older(&SyncScope::Account)
+    app.syncs.mail.get(SYNCED)?.older(&SyncScope::Account)
 }
 
 #[test]

@@ -121,7 +121,7 @@ fn closing_waits_for_all_servers_at_once() {
     rt.update(|app, _| {
         app.perform(MailIntent::one(Action::MarkRead(true), m1));
         app.perform(MailIntent::one(Action::MarkRead(true), b1));
-        let _ = app.syncs.tell(&mut app.store, BESIDE, Event::Refresh, format::now());
+        app.syncs.mail.tell(&mut app.store, BESIDE, Event::Refresh, format::now());
         app.syncs.finish_changes(&mut app.store, &mut app.calendars, rune::time::now() + Duration::from_secs(1));
         assert_eq!(app.store.unsent_changes(SYNCED), 1, "its server says nothing");
         assert_eq!(app.store.unsent_changes(BESIDE), 0, "this one's answer is kept");
@@ -157,7 +157,7 @@ fn coming_back_to_ore_tries_a_server_that_was_out_of_reach() {
 
     server.fail_with(None);
     let later = format::now() + SignedDuration::from_secs(10);
-    rt.update(|app, _| assert_eq!(app.syncs.attend(&mut app.store, true, later), Vec::<String>::new()));
+    rt.update(|app, _| app.syncs.attend(&mut app.store, true, later));
     settle(&mut rt, &woken);
     assert!(matches!(state(&rt.state), State::Resting { .. }), "{:?}", state(&rt.state));
 

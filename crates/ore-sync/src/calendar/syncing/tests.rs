@@ -14,10 +14,11 @@ use ore_net::Method;
 use percent_encoding::percent_decode_str;
 use serde_json::json;
 
-use super::{Syncing, Turn, WHOLE_EVERY};
-use crate::calendar::{CalendarSession, Job, run};
+use super::{Syncing, WHOLE_EVERY};
+use crate::calendar::{CalendarSession, Done, Job, run};
 use crate::google::testing::refusing;
 use crate::google_calendar::testing::{GoogleCalendar, session};
+use crate::kept::{Kept, Turn};
 
 mod in_step;
 
@@ -65,7 +66,7 @@ fn drive(
     let mut job = job;
     let mut setbacks = Vec::new();
     while let Some(next) = job {
-        let Turn { job: after, setbacks: more } = syncing.finished(store, run(session, next), now);
+        let Turn { job: after, news: more } = syncing.finished(store, run(session, next), now);
         setbacks.extend(more);
         job = after;
     }
@@ -546,7 +547,8 @@ fn a_calendar_added_while_paused_is_tried_again_and_while_signed_out_fails_at_on
     let job = syncing.add(&mut store, LUNCH.to_owned(), now());
     assert!(matches!(&job, Some(Job::Subscribe { .. })), "paused, it tries again for it");
     let signed_out = ServerError::NoCredentials;
-    syncing.finished(&mut store, job.unwrap().failed(signed_out.clone()), now());
+    let refused = Done::Subscribed { remote: LUNCH.to_owned(), result: Err(signed_out.clone()) };
+    syncing.finished(&mut store, refused, now());
     assert_eq!(syncing.state(), &State::SignedOut);
     assert_eq!(syncing.take_added(), [(LUNCH.to_owned(), Err(signed_out.clone()))]);
 
@@ -555,14 +557,14 @@ fn a_calendar_added_while_paused_is_tried_again_and_while_signed_out_fails_at_on
 }
 
 #[test]
-fn giving_up_ends_what_is_still_being_added_and_leaves_what_ended() {
+fn a_worker_that_stops_ends_what_is_still_being_added_and_leaves_what_ended() {
     let google = google();
     let (mut syncing, mut store) = synced(&google);
     let job = syncing.add(&mut store, LUNCH.to_owned(), now());
     assert!(matches!(&job, Some(Job::Subscribe { .. })));
     let stopped = ServerError::Unavailable("The worker stopped.".to_owned());
-    syncing.give_up(&stopped);
-    syncing.give_up(&ServerError::NoCredentials);
+    syncing.lost_worker(&mut store, stopped.clone(), now());
+    syncing.lost_worker(&mut store, ServerError::NoCredentials, now());
     assert_eq!(syncing.take_added(), [(LUNCH.to_owned(), Err(stopped))], "ended once, by the first");
     assert_eq!(syncing.take_added(), []);
 }
@@ -609,16 +611,17 @@ fn an_answer_to_what_the_person_moved_on_from_is_let_go() {
 }
 
 #[test]
-fn nobody_is_asked_about_signed_out_and_giving_up_ends_what_is_asked() {
+fn nobody_is_asked_about_signed_out_and_a_worker_that_stops_ends_what_is_asked() {
     let google = google();
     let (mut syncing, mut store) = synced(&google);
     let job = syncing.find_busy(&mut store, busy_query(), now());
     assert!(job.is_some());
     let stopped = ServerError::Unavailable("The worker stopped.".to_owned());
-    syncing.give_up(&stopped);
+    syncing.lost_worker(&mut store, stopped.clone(), now());
     assert_eq!(syncing.take_busy(), Some((busy_query(), Err(stopped))));
 
-    syncing.finished(&mut store, job.unwrap().failed(ServerError::NoCredentials), now());
+    syncing.handle(&mut store, SyncEvent::Refresh, now());
+    syncing.finished(&mut store, Done::Listed { whole: true, result: Err(ServerError::NoCredentials) }, now());
     assert_eq!(syncing.state(), &State::SignedOut);
     assert_eq!(syncing.find_busy(&mut store, busy_query(), now()), None);
     assert_eq!(syncing.take_busy(), Some((busy_query(), Err(ServerError::NoCredentials))));

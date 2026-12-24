@@ -13,19 +13,18 @@
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::io;
-use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 
 use ore_core::server_search::{self, Ask, Event, Search};
 use ore_core::{
     AccountId, ChangeSet, Cursors, MailStore, MessageId, Scope, SearchHits, SearchPage, SearchQuery, SearchToken,
     ServerError, ServerSearch, ThreadId, ThreadSearch, Timestamp,
 };
-use ore_sync::Session;
+use ore_sync::{Kept, Session};
 use ore_ui::format;
 
-use super::{STOPPED, Syncs};
+use super::{Syncs, stopped};
 use crate::App;
-use crate::app::serving::stream;
+use crate::app::serving::{Stopped, Worker, stream};
 use crate::app::wake::Wake;
 
 /// Why an account's server isn't searched once the worker searching it stopped.
@@ -44,8 +43,7 @@ pub(super) struct Searching {
 
 /// One account's worker for searching its server.
 struct Searcher {
-    jobs: Sender<Job>,
-    answers: Receiver<Answer>,
+    worker: Worker<Job, Answer>,
     /// How many jobs it was handed that haven't ended.
     working: usize,
 }
@@ -113,13 +111,13 @@ impl Searcher {
     /// Searches through `session`, held by a worker of its own, which wakes the window through
     /// `wake` with each piece of what comes of a job.
     fn start(session: Box<dyn Session>, wake: &Wake) -> io::Result<Self> {
-        let (jobs, answers) = stream("ore-search", session, wake, |session, job, tell| work(session, job, tell))?;
-        Ok(Self { jobs, answers, working: 0 })
+        let worker = stream("ore-search", session, wake, |session, job, tell| work(session, job, tell))?;
+        Ok(Self { worker, working: 0 })
     }
 
     /// Hands the worker `job`. False once the worker has stopped.
     fn ask(&mut self, job: Job) -> bool {
-        let sent = self.jobs.send(job).is_ok();
+        let sent = self.worker.hand(job).is_ok();
         self.working += usize::from(sent);
         sent
     }
@@ -151,8 +149,12 @@ impl Syncs {
             return;
         };
         self.searching.numbered += 1;
-        let reached: Vec<AccountId> =
-            self.lines.keys().copied().filter(|&account| store.search_area(account, &query, scope).is_some()).collect();
+        let reached: Vec<AccountId> = self
+            .mail
+            .kept()
+            .map(|(account, _)| account)
+            .filter(|&account| store.search_area(account, &query, scope).is_some())
+            .collect();
         let (search, asks) = Search::start(self.searching.numbered, query, scope, reached);
         self.searching.search = Some(search);
         self.ask(store, asks, now);
@@ -188,9 +190,9 @@ impl Syncs {
     ) -> Option<Event> {
         let search = self.searching.search.as_ref()?;
         let failed = |why: ServerError| Some(Event::Failed { account, why });
-        let Some(line) = self.lines.get(&account) else { return failed(ServerError::Unavailable(STOPPED.to_owned())) };
+        let Some(syncing) = self.mail.get(account) else { return failed(stopped()) };
         // A try wouldn't change that, and its server would hold it against the account.
-        if let Some(why) = line.syncing.state().waits_for_sign_in() {
+        if let Some(why) = syncing.state().waits_for_sign_in() {
             return failed(why);
         }
         let Some(page) = store.server_search(account, search.query(), search.scope(), after, now, &format::zone())
@@ -242,15 +244,15 @@ impl Syncs {
         let mut stopped = Vec::new();
         for (&account, searcher) in &mut self.searching.workers {
             loop {
-                match searcher.answers.try_recv() {
-                    Ok(answer) => {
+                match searcher.worker.take() {
+                    Ok(Some(answer)) => {
                         if matches!(answer, Answer::Page { part: Part::Ended(_), .. } | Answer::Thread { .. }) {
                             searcher.working = searcher.working.saturating_sub(1);
                         }
                         answers.push((account, answer));
                     }
-                    Err(TryRecvError::Empty) => break,
-                    Err(TryRecvError::Disconnected) => {
+                    Ok(None) => break,
+                    Err(Stopped) => {
                         stopped.push(account);
                         break;
                     }
@@ -297,7 +299,7 @@ impl App {
 
     /// Whether any account is kept in step with a server, for a search to ask.
     pub(crate) fn can_search_servers(&self) -> bool {
-        !self.syncs.lines.is_empty()
+        self.syncs.mail.kept().next().is_some()
     }
 
     /// Asks the servers what a search for a query from a scope finds, in place of any search of

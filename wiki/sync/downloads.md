@@ -50,9 +50,9 @@ sync บอกแค่หัวเมลกับโครงของมัน
   ถามขนาด) → เดาตามว่าจะใช้ทำอะไร: ดึงล่วงหน้าและแซงได้ถ้า server ไม่ได้บอกว่ามีไฟล์ (`fetches_ahead`) แต่ถูกแซงได้เสมอ (`may_be_long`) เพราะ Outlook ไม่นับไฟล์ที่
   ส่งแบบ inline ว่าเป็นไฟล์
 - ไม่ลองเลยระหว่างที่ account รอผู้ใช้ sign in ใหม่ (`State::waits_for_sign_in`: `SignedOut`, หยุดพักเพราะ `SignInRefused`)
-  — ทุก sign-in ที่ server ปฏิเสธพาเข้าใกล้การล็อก account; account ที่ worker หยุด → `Failed(STOPPED)`;
+  — ทุก sign-in ที่ server ปฏิเสธพาเข้าใกล้การล็อก account; account ที่ worker หยุด → `Failed` ด้วยเหตุผลนั้น;
   account ที่ Ore ไปไม่ถึง / เมลที่อยู่ที่นี่อย่างเดียว → `Unavailable`
-- ดึงล่วงหน้า: เมลใหม่ที่ `Syncing` ให้มาแต่ละชุด (`Turn::inserted`, เวลาเดียวกับที่บอก: [เมลใหม่](new-mail.md)) ผ่าน `worth_fetching`:
+- ดึงล่วงหน้า: เมลใหม่ที่ `Syncing` ให้มาแต่ละชุด (`News::inserted`, เวลาเดียวกับที่บอก: [เมลใหม่](new-mail.md)) ผ่าน `worth_fetching`:
   ไม่เกิน 15 ฉบับ, ใน Inbox ก่อน ใหม่สุดก่อน แล้วที่เหลือ, ไม่เอาที่ทิ้งแล้ว (Trash/Junk) หรือฉบับยาว;
   pass ที่จบสั้นไม่ดึง (server ก็คงไม่ให้) เมลใหม่ของมันรอ pass ถัดไปที่ไปถึง server (ที่มาถึงยังถูกบอกทันที)
 - ข้าง ๆ ฉบับที่เปิด (`sync/nearby`): ทุกครั้งที่ฉบับที่ reader เปิดเปลี่ยน (`Nearby::moved`) ถาม disk (`Job::WithoutBodies`)

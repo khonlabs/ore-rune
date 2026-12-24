@@ -8,14 +8,17 @@ use std::collections::BTreeMap;
 use std::mem;
 
 use ore_core::new_mail::is_recent;
-use ore_core::sync::mail::{self, Ask, Event, Fetch, State};
+use ore_core::sync::mail::{self, Ask, Event, Fetch, MailTask, State};
 use ore_core::sync::{Effect, step};
 use ore_core::{
     AccountId, Call, ChangeSet, DraftSave, MailStore, MessageId, Outcome, Reading, RemoteMailbox, Rest, SaveOutcome,
     SenderAlias, ServerError, StoreError, SyncScope, Timestamp, Upload, Work,
 };
 
-use crate::{Answer, Done, DoubtAnswer, DoubtReply, Job, Performed, ReadBack, Reply, Reread, SaveAnswer, SaveReply};
+use crate::kept::{Kept, Turn};
+use crate::{
+    Answer, Done, DoubtAnswer, DoubtReply, Job, Performed, ReadBack, Reply, Reread, SaveAnswer, SaveReply, Session, run,
+};
 
 /// One account's syncing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,11 +50,9 @@ pub enum Older {
     Failed(ServerError),
 }
 
-/// What moving an account's syncing on came to.
+/// What the store took of a job's result that the app acts on.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Turn {
-    /// The job for the account's worker, when one starts.
-    pub job: Option<Job>,
+pub struct News {
     /// The messages new to Ore that came reading on: bodies worth fetching ahead. Older mail read
     /// back isn't. What came in a pass its server ended short waits for one it doesn't, as it would
     /// give none of it now either.
@@ -67,25 +68,135 @@ pub struct Turn {
     pub unsaved: Vec<(DraftSave, ServerError)>,
 }
 
-impl Syncing {
-    /// `account`'s syncing as Ore opens, its first full pass due at `now`.
-    pub fn new(account: AccountId, now: Timestamp) -> Self {
+impl Kept for Syncing {
+    type Task = MailTask;
+    type Store = MailStore;
+    type Session = dyn Session;
+    type Job = Job;
+    type Done = Done;
+    type News = News;
+
+    fn new(account: AccountId, now: Timestamp) -> Self {
         let (state, older, came) = (State::new(now), BTreeMap::new(), Came::default());
         Self { account, state, older, came, handing_over: false }
     }
 
-    /// `account`'s syncing as another worker takes the place of one that stopped, its full pass due
-    /// at `now` ([`State::restarted`]).
-    pub fn restarted(account: AccountId, now: Timestamp) -> Self {
-        Self { state: State::restarted(now), ..Self::new(account, now) }
+    fn state(&self) -> &State {
+        &self.state
     }
 
+    fn requests_due(&self, store: &MailStore) -> Option<Timestamp> {
+        store.requests_due(self.account)
+    }
+
+    fn handle(&mut self, store: &mut MailStore, event: Event, now: Timestamp) -> Option<Job> {
+        let mut event = event;
+        loop {
+            match step(&mut self.state, event, now) {
+                Effect::None | Effect::Changed => return None,
+                Effect::List { hurry } => {
+                    if hurry {
+                        store.hurry(self.account, now);
+                    }
+                    return Some(Job::List);
+                }
+                Effect::Perform => {
+                    let calls = store.claim(self.account, now);
+                    let saves = store.claim_saves(self.account, now);
+                    self.handing_over = !calls.is_empty() || !saves.is_empty();
+                    if self.handing_over {
+                        // What the person did is answered before anything in doubt is asked for,
+                        // which comes due again at once.
+                        return Some(Job::Perform { calls, saves });
+                    }
+                    let doubtful = store.claim_doubtful(self.account, now);
+                    if !doubtful.is_empty() {
+                        return Some(Job::Reread(doubtful));
+                    }
+                    // Nothing came due after all: done at once.
+                    event = Event::Performed;
+                }
+                Effect::Do(Fetch::Sync(scope)) => {
+                    let state = store.read_on(self.account, &scope, now);
+                    return Some(Job::Sync { scope, state });
+                }
+                Effect::Do(Fetch::Older(scope)) => {
+                    let state = store.sync_state(self.account, &scope);
+                    return Some(Job::Older { scope, state });
+                }
+            }
+        }
+    }
+
+    fn run(session: &mut Self::Session, job: Job) -> Done {
+        run(session, job)
+    }
+
+    /// A full pass getting to its end after the server was out of reach, the account's mail waiting to
+    /// be tried again is due at once.
+    fn finished(&mut self, store: &mut MailStore, done: Done, now: Timestamp) -> Turn<Self> {
+        let mut news = News::default();
+        let mut more_may_come = true;
+        let handed_over = mem::take(&mut self.handing_over);
+        let event = match done {
+            Done::Listed(Ok(listing)) => match self.take_listing(store, listing.mailboxes, listing.senders, now) {
+                Ok(()) => Event::Listed(listing.scopes),
+                Err(error) => Event::Failed(not_taken(error)),
+            },
+            Done::Listed(Err(error)) | Done::Synced(Err(error)) => Event::Failed(error),
+            Done::Synced(Ok(changes)) => {
+                let (scope, reading) = (changes.scope.clone(), changes.reading);
+                let rest = changes.rest(now);
+                match self.take(store, changes, now) {
+                    Ok(()) => {
+                        if reading == (Reading::On { more: false }) {
+                            store.settle_strays(self.account, &scope, now);
+                        }
+                        more_may_come = rest == Rest::New;
+                        Event::Did(mail::Answer::Synced { rest })
+                    }
+                    Err(StoreError::UnknownRemoteMailbox { .. }) => Event::Did(mail::Answer::Unlisted),
+                    Err(error) => Event::Failed(not_taken(error)),
+                }
+            }
+            Done::Performed(performed) => self.take_answers(store, performed, &mut news, now),
+            Done::Reread(reread) => self.take_reread(store, reread, now),
+        };
+        let failure = match &event {
+            Event::Failed(error) => Some(error.clone()),
+            Event::Did(mail::Answer::Unlisted) => Some(ServerError::unlisted()),
+            _ => None,
+        };
+        // Requests that came due during the job go before the pass's next one: noted, they start
+        // nothing yet. More of them than are handed over at once take turns with what the pass has to
+        // read.
+        if !handed_over && self.is_due(store, now) {
+            step(&mut self.state, Event::Due, now);
+        }
+        let lost = self.state.lost_server();
+        let mut job = self.handle(store, event, now);
+        if job.is_none() && self.is_due(store, now) {
+            job = self.handle(store, Event::Due, now);
+        }
+        if lost && !self.state.lost_server() {
+            store.hurry_outbox(self.account, now);
+        }
+        self.settle_older(failure.as_ref());
+        Came { inserted: news.inserted, arrived: news.arrived } = self.tell(store, more_may_come, now);
+        Turn { job, news }
+    }
+
+    fn lost_worker(&mut self, store: &mut MailStore, why: ServerError, now: Timestamp) {
+        store.lose_answers(self.account, now);
+        self.state = State::restarted(why, now);
+        self.older.clear();
+        self.handing_over = false;
+    }
+}
+
+impl Syncing {
     pub fn account(&self) -> AccountId {
         self.account
-    }
-
-    pub fn state(&self) -> &State {
-        &self.state
     }
 
     /// Whether the server is being asked to take what the person did or wrote: what came of it isn't
@@ -143,122 +254,6 @@ impl Syncing {
         });
     }
 
-    /// When it next has something to do on its own: a full pass or requests come due, a pause
-    /// ends. None while only a job's result or the person moves it on.
-    pub fn next_wake(&self, store: &MailStore) -> Option<Timestamp> {
-        let due = if self.state.heeds_due() { store.requests_due(self.account) } else { None };
-        self.state.next_tick().into_iter().chain(due).min()
-    }
-
-    /// The clock reached `now`: requests come due are handed over, a full pass come due starts, a
-    /// pause ends. The job for the worker, when one starts.
-    pub fn wake(&mut self, store: &mut MailStore, now: Timestamp) -> Option<Job> {
-        // A job started for requests due leaves a pass under way, which a tick starts no other in.
-        let job = if self.requests_due(store, now) { self.handle(store, Event::Due, now) } else { None };
-        job.or_else(|| self.handle(store, Event::Tick, now))
-    }
-
-    /// Whether the store has requests due at `now` that the state machine is to hear of.
-    fn requests_due(&self, store: &MailStore, now: Timestamp) -> bool {
-        self.state.heeds_due() && store.requests_due(self.account).is_some_and(|due| due <= now)
-    }
-
-    /// Moves it on by `event` at `now`, doing what the step asks of the store. The job for the
-    /// worker, when one starts.
-    pub fn handle(&mut self, store: &mut MailStore, event: Event, now: Timestamp) -> Option<Job> {
-        let mut event = event;
-        loop {
-            match step(&mut self.state, event, now) {
-                Effect::None | Effect::Changed => return None,
-                Effect::List { hurry } => {
-                    if hurry {
-                        store.hurry(self.account, now);
-                    }
-                    return Some(Job::List);
-                }
-                Effect::Perform => {
-                    let calls = store.claim(self.account, now);
-                    let saves = store.claim_saves(self.account, now);
-                    self.handing_over = !calls.is_empty() || !saves.is_empty();
-                    if self.handing_over {
-                        // What the person did is answered before anything in doubt is asked for,
-                        // which comes due again at once.
-                        return Some(Job::Perform { calls, saves });
-                    }
-                    let doubtful = store.claim_doubtful(self.account, now);
-                    if !doubtful.is_empty() {
-                        return Some(Job::Reread(doubtful));
-                    }
-                    // Nothing came due after all: done at once.
-                    event = Event::Performed;
-                }
-                Effect::Do(Fetch::Sync(scope)) => {
-                    let state = store.read_on(self.account, &scope, now);
-                    return Some(Job::Sync { scope, state });
-                }
-                Effect::Do(Fetch::Older(scope)) => {
-                    let state = store.sync_state(self.account, &scope);
-                    return Some(Job::Older { scope, state });
-                }
-            }
-        }
-    }
-
-    /// Takes what the worker did into the store at `now`, then moves on: the next job, and what
-    /// the store took that the app acts on. A full pass getting to its end after the
-    /// server was out of reach, the account's mail waiting to be tried again is due at once.
-    pub fn finished(&mut self, store: &mut MailStore, done: Done, now: Timestamp) -> Turn {
-        let mut turn = Turn::default();
-        let mut more_may_come = true;
-        let handed_over = mem::take(&mut self.handing_over);
-        let event = match done {
-            Done::Listed(Ok(listing)) => match self.take_listing(store, listing.mailboxes, listing.senders, now) {
-                Ok(()) => Event::Listed(listing.scopes),
-                Err(error) => Event::Failed(not_taken(error)),
-            },
-            Done::Listed(Err(error)) | Done::Synced(Err(error)) => Event::Failed(error),
-            Done::Synced(Ok(changes)) => {
-                let (scope, reading) = (changes.scope.clone(), changes.reading);
-                let rest = changes.rest(now);
-                match self.take(store, changes, now) {
-                    Ok(()) => {
-                        if reading == (Reading::On { more: false }) {
-                            store.settle_strays(self.account, &scope, now);
-                        }
-                        more_may_come = rest == Rest::New;
-                        Event::Did(mail::Answer::Synced { rest })
-                    }
-                    Err(StoreError::UnknownRemoteMailbox { .. }) => Event::Did(mail::Answer::Unlisted),
-                    Err(error) => Event::Failed(not_taken(error)),
-                }
-            }
-            Done::Performed(performed) => self.take_answers(store, performed, &mut turn, now),
-            Done::Reread(reread) => self.take_reread(store, reread, now),
-        };
-        let failure = match &event {
-            Event::Failed(error) => Some(error.clone()),
-            Event::Did(mail::Answer::Unlisted) => Some(ServerError::unlisted()),
-            _ => None,
-        };
-        // Requests that came due during the job go before the pass's next one: noted, they start
-        // nothing yet. More of them than are handed over at once take turns with what the pass has to
-        // read.
-        if !handed_over && self.requests_due(store, now) {
-            step(&mut self.state, Event::Due, now);
-        }
-        let lost = self.state.lost_server();
-        turn.job = self.handle(store, event, now);
-        if turn.job.is_none() && self.requests_due(store, now) {
-            turn.job = self.handle(store, Event::Due, now);
-        }
-        if lost && !self.state.lost_server() {
-            store.hurry_outbox(self.account, now);
-        }
-        self.settle_older(failure.as_ref());
-        Came { inserted: turn.inserted, arrived: turn.arrived } = self.tell(store, more_may_come, now);
-        turn
-    }
-
     /// What came and is to be told of at `now`: all of it, once the pass has ended, and what arrived
     /// even where its server ended it short.
     /// While older mail is still being read, or other scopes are, new mail doesn't wait for them:
@@ -275,7 +270,7 @@ impl Syncing {
     }
 
     /// Takes the server's answers to the calls and drafts handed over: how the job went.
-    fn take_answers(&mut self, store: &mut MailStore, performed: Performed, turn: &mut Turn, now: Timestamp) -> Event {
+    fn take_answers(&mut self, store: &mut MailStore, performed: Performed, news: &mut News, now: Timestamp) -> Event {
         let mut failure = performed.failure;
         for Answer { call, reply } in performed.answers {
             let mut read = None;
@@ -291,7 +286,7 @@ impl Syncing {
                     store.answer(&call, Outcome::Refused, now);
                     // Letting go of a draft's copy is nothing the person asked for: it shows again.
                     if !matches!(call.work, Work::LetGo(_)) {
-                        turn.refused.push((call, why));
+                        news.refused.push((call, why));
                     }
                     read = read_back;
                 }
@@ -310,7 +305,7 @@ impl Syncing {
                     store.answer_save(&save, SaveOutcome::Refused(why.to_string()), now);
                     // Saved again since it went up, that save goes next: nothing to tell yet.
                     if matches!(store.upload(save.message), Some(Upload::Refused { .. })) {
-                        turn.unsaved.push((save, why));
+                        news.unsaved.push((save, why));
                     }
                 }
             }

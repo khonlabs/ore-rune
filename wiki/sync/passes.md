@@ -1,6 +1,7 @@
 ---
 sources:
   - crates/ore-core/src/sync.rs
+  - crates/ore-sync/src/kept.rs
 ---
 
 # รอบของ sync (`ore_core::sync`)
@@ -8,7 +9,7 @@ sources:
 เกี่ยวข้อง: [Sync ต่อ account](account-sync.md), [รอบของ sync ปฏิทิน](../calendar/sync-passes.md), [Sync ในหน้าต่าง](in-the-app.md)
 
 เมลและปฏิทินของ account ตรงกับ server ด้วย state machine แบบเดียวกัน (`step(&mut State, Event, now) -> Effect`) คนละตัวต่อ account:
-service ของปฏิทินที่ล้มหยุดแค่ปฏิทิน. มันตัดสินว่าทำอะไรต่อ ไม่แตะ store ไม่แตะ network: `Syncing` ของแต่ละฝั่งอยู่ระหว่างมันกับ store และ
+service ของปฏิทินที่ล้มหยุดแค่ปฏิทิน. มันตัดสินว่าทำอะไรต่อ ไม่แตะ store ไม่แตะ network: `Syncing` ของแต่ละฝั่ง (`ore_sync::Kept`) อยู่ระหว่างมันกับ store และ
 worker ของ account คุยกับ server ทีละ job. สถานะเป็นอย่างใดอย่างหนึ่ง: `Resting` ระหว่างรอบ, `Working` อยู่ในรอบ, `Paused` หยุดพัก, `SignedOut`.
 
 ที่ต่างกันอยู่ใน trait `Task` ที่เดียว: อะไรคือ *scope* (สิ่งที่อ่านแยกกันได้: mailbox หรือปฏิทิน), อ่านมันอย่างไร, ผู้ใช้ขออะไรได้ และอยู่ตรงไหนของรอบ.

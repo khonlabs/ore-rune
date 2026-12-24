@@ -24,7 +24,7 @@ use ore_sync::{CalendarSession, CallError, EventsRead, Session, Transport, Watch
 use ore_ui::format;
 use rune::{Key, Mods, Runtime};
 
-use super::{CalendarSyncs, Found, not_kept, told};
+use super::{CalendarSyncs, Found, Wake, not_kept, told};
 use crate::app::sync::{Revoker, Servers, demo};
 use crate::app::{App, sync};
 use crate::testing::{
@@ -623,12 +623,10 @@ fn a_worker_that_stops_while_finding_answers_find_a_time() {
 
 #[test]
 fn asking_of_an_account_whose_calendars_arent_kept_is_answered_at_once_and_once() {
-    let app = crate::testing::demo();
     let mut store = ore_calendar::CalendarStore::default();
-    let mut syncs = CalendarSyncs::default();
+    let mut syncs = CalendarSyncs::new(Wake::default());
     let query = BusyQuery { people: vec![PLOY.to_owned()], window: Window::new(tomorrow_at(0), tomorrow_at(23)) };
-    let problems = syncs.find_busy(&app.store, &mut store, SYNCED, query.clone(), format::now());
-    assert!(problems.is_empty(), "nothing stopped: {problems:?}");
+    syncs.find_busy(&mut store, SYNCED, query.clone(), format::now());
     assert_eq!(syncs.take_found(), [Found { account: SYNCED, query, result: Err(not_kept()) }]);
     assert!(syncs.take_found().is_empty());
 }

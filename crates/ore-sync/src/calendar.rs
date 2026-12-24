@@ -22,7 +22,7 @@ mod job;
 mod syncing;
 
 pub use job::{AccountRead, Done, Job, Performed, run};
-pub use syncing::{Syncing, Turn, WHOLE_EVERY};
+pub use syncing::{Syncing, WHOLE_EVERY};
 
 /// A connection to an account's calendar service, held by the account's worker: each call is made
 /// on it, one at a time.

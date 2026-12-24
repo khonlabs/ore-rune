@@ -3,24 +3,14 @@
 //! draft waits in the Outbox.
 
 use ore_core::{Call, DraftSave, ServerError, Work};
+use ore_sync::News;
 
-/// What an account's server wouldn't do in the jobs taken in.
-#[derive(Debug, Default)]
-pub(super) struct Refused {
-    /// The calls, each with why: what they did is undone here.
-    pub calls: Vec<(Call, ServerError)>,
-    /// The drafts it wouldn't keep, each with why: they wait in the Outbox.
-    pub drafts: Vec<(DraftSave, ServerError)>,
-}
-
-impl Refused {
-    /// What to tell the person of it, `account` being the account's name: none when the server
-    /// refused nothing.
-    pub fn told(&self, account: &str) -> impl Iterator<Item = String> + use<> {
-        let calls = [Verdict::No, Verdict::Unread].map(|verdict| undone(account, verdict, &self.calls));
-        let drafts = [Verdict::No, Verdict::Unread].map(|verdict| unkept(account, verdict, &self.drafts));
-        calls.into_iter().chain(drafts).flatten()
-    }
+/// What to tell the person of what `news` says the server of the account called `account` refused:
+/// none when it refused nothing.
+pub(super) fn told(account: &str, news: &News) -> impl Iterator<Item = String> + use<> {
+    let calls = [Verdict::No, Verdict::Unread].map(|verdict| undone(account, verdict, &news.refused));
+    let drafts = [Verdict::No, Verdict::Unread].map(|verdict| unkept(account, verdict, &news.unsaved));
+    calls.into_iter().chain(drafts).flatten()
 }
 
 /// How a server came not to do what it was asked.

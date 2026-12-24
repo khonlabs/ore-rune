@@ -240,7 +240,7 @@ fn a_scope_pushed_before_the_listing_or_while_planned_is_read_once() {
 
 #[test]
 fn an_account_whose_worker_stopped_reads_first_and_hands_over_last() {
-    let mut state = State::restarted(at(0));
+    let mut state = State::restarted(offline(), at(0));
     assert_eq!(step(&mut state, Event::Refresh, at(0)), Effect::List { hurry: true }, "what waits is due with it");
     step(&mut state, Event::Due, at(1));
     assert_eq!(step(&mut state, Event::Listed(vec![inbox()]), at(1)), sync(inbox()));

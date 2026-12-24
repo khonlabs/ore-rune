@@ -20,7 +20,7 @@ use ore_core::{
 use crate::dice::Dice;
 use crate::gmail::testing::{self, Gmail, message};
 use crate::gmail::{GmailSession, categories};
-use crate::{Done, Job, Session, Syncing, run};
+use crate::{Done, Job, Kept, Session, Syncing, run};
 
 const ACCOUNT: AccountId = AccountId(1);
 
@@ -314,9 +314,9 @@ impl Run {
             Worker::Done(done) => {
                 self.log.push("sync: takes the answer".to_owned());
                 let turn = self.syncing.finished(&mut self.store, done, self.now);
-                self.refused.extend(turn.refused.iter().map(|(call, why)| format!("{call:?} refused: {why}")));
+                self.refused.extend(turn.news.refused.iter().map(|(call, why)| format!("{call:?} refused: {why}")));
                 // One gone since it came is told of by no one.
-                for copy in turn.arrived.iter().filter_map(|message| self.store.server_copy(*message)) {
+                for copy in turn.news.arrived.iter().filter_map(|message| self.store.server_copy(*message)) {
                     *self.came.entry(copy.reference.to_string()).or_insert(100) += 1;
                 }
                 turn.job.map_or(Worker::Idle, Worker::Asked)

@@ -332,7 +332,7 @@ fn a_change_the_service_keeps_failing_at_never_keeps_the_calendars_from_being_re
 
 #[test]
 fn an_account_whose_worker_stopped_reads_first_and_hands_over_last() {
-    let mut state = State::restarted(at(0));
+    let mut state = State::restarted(offline(), at(0));
     assert_eq!(state.next_tick(), Some(at(0)));
     assert_eq!(step(&mut state, Event::Refresh, at(0)), Effect::List { hurry: true }, "what waits is due with it");
     step(&mut state, Event::Due, at(1));

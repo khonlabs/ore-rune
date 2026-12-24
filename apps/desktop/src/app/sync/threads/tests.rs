@@ -442,7 +442,7 @@ fn a_conversation_due_again_wakes_no_one_while_a_full_pass_is_under_way() {
         let syncs = &mut app.syncs;
         syncs.threads.lookups.insert(ThreadId(u64::MAX), Lookup::Failed(ask, format::now()));
         assert_eq!(syncs.next_lookup(5.0), Some(5.0), "due, and the server reached");
-        syncs.tell_all(&mut app.store, ore_core::sync::mail::Event::Refresh, format::now());
+        syncs.mail.tell_all(&mut app.store, &ore_core::sync::Event::Refresh, format::now());
         assert_eq!(syncs.next_lookup(5.0), None);
     });
 }

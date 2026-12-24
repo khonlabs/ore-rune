@@ -20,11 +20,11 @@ use std::time::{Duration, Instant};
 
 use ore_calendar::CalendarStore;
 use ore_core::sync::mail::{Event, State};
-use ore_core::{MailStore, Timestamp};
-use ore_sync::Pace;
+use ore_core::{AccountId, MailStore, Timestamp};
+use ore_sync::{Kept, Pace, Syncing};
 use ore_ui::format;
 
-use super::{Line, Stopped, Syncs, Taken};
+use super::Syncs;
 use crate::App;
 
 /// How long closing waits for the servers to take what changed here: long enough for one in reach,
@@ -33,21 +33,18 @@ use crate::App;
 const CLOSE_WAIT: Duration = Duration::from_secs(3);
 
 impl Syncs {
-    /// The person came to Ore's window at `now` (`here`), or turned from it. What to tell them.
-    fn attend(&mut self, store: &mut MailStore, here: bool, now: Timestamp) -> Vec<String> {
+    /// The person came to Ore's window at `now` (`here`), or turned from it.
+    fn attend(&mut self, store: &mut MailStore, here: bool, now: Timestamp) {
         self.pace = if here { Pace::CLOSE } else { Pace::EASY };
-        let paused = |line: &Line| matches!(line.syncing.state(), State::Paused { .. });
-        if here && self.lines.values().any(paused) {
+        self.watchers.set_pace(self.pace);
+        let paused = self.mail.kept().filter(|(_, syncing)| matches!(syncing.state(), State::Paused { .. }));
+        let paused: Vec<AccountId> = paused.map(|(account, _)| account).collect();
+        if here && !paused.is_empty() {
             self.servers.let_go();
-        }
-        let mut stopped = Vec::new();
-        for (&account, line) in &mut self.lines {
-            line.watcher.set_pace(self.pace);
-            if here && paused(line) && line.handle(store, Event::Reconnect, now).is_err() {
-                stopped.push(account);
+            for account in paused {
+                self.mail.tell(store, account, Event::Reconnect, now);
             }
         }
-        self.stop(store, stopped, now)
     }
 
     /// Has each account's server, and its calendar service, take what changed and was written here,
@@ -59,9 +56,15 @@ impl Syncs {
             // Counted before the look, so that what finishes during it is looked at next.
             let calls = self.wake.calls();
             let now = format::now();
-            self.lines.retain(|_, line| line.finish_changes(store, now).is_ok());
-            let is_owed = self.lines.values().any(|line| line.is_owed_an_answer(store))
-                | self.calendars.finish_changes(calendars, now);
+            self.mail.take_finished(store, now);
+            self.calendars.lines.take_finished(calendars, now);
+            // After it, for what changed again while its server was being asked waited behind that.
+            store.end_hold(now);
+            calendars.end_hold(now);
+            self.mail.start_due(store, now);
+            self.calendars.lines.start_due(calendars, now);
+            let is_owed = self.mail.kept().any(|(_, syncing)| is_owed_an_answer(syncing, store))
+                || self.calendars.await_answers(calendars, now);
             if !is_owed || !self.wake.wait_past(calls, deadline) {
                 return;
             }
@@ -69,23 +72,12 @@ impl Syncs {
     }
 }
 
-impl Line {
-    /// Takes in what the worker finished by `now`, then hands it what changed or was written here,
-    /// none of it held any longer.
-    fn finish_changes(&mut self, store: &mut MailStore, now: Timestamp) -> Result<(), Stopped> {
-        self.take_finished(store, now, &mut Taken::default())?;
-        // After it, for what changed again while its server was being asked waited behind that.
-        store.end_hold(now);
-        self.start_due(store, now).map(drop)
-    }
-
-    /// Whether what its worker is at brings the server's answer for something done here, now or
-    /// later in the pass under way. What is being handed over is waited for even when nothing here
-    /// is left waiting on it: the copy the server keeps of a draft sent or thrown away since has to go
-    /// from it again.
-    fn is_owed_an_answer(&self, store: &MailStore) -> bool {
-        self.syncing.is_handing_over() || self.syncing.state().is_at_work() && store.has_unsent(self.syncing.account())
-    }
+/// Whether what `syncing`'s worker is at brings the server's answer for something done here, now or
+/// later in the pass under way. What is being handed over is waited for even when nothing here
+/// is left waiting on it: the copy the server keeps of a draft sent or thrown away since has to go
+/// from it again.
+fn is_owed_an_answer(syncing: &Syncing, store: &MailStore) -> bool {
+    syncing.is_handing_over() || syncing.state().is_at_work() && store.has_unsent(syncing.account())
 }
 
 impl App {
@@ -95,8 +87,7 @@ impl App {
         if !here {
             self.store.end_hold(now);
         }
-        let problems = self.syncs.attend(&mut self.store, here, now);
-        self.tell_all(problems);
+        self.syncs.attend(&mut self.store, here, now);
     }
 
     /// Ore is closing: what changed here goes to its servers now, and closing waits a little for

@@ -6,7 +6,8 @@ use ore_calendar::intent::Scope;
 use ore_calendar::request::Outcome;
 use ore_calendar::{CalendarIntent, EventId};
 use ore_feature_calendar::Kind as CalendarView;
-use ore_sync::calendar::{self as calendar_sync};
+use ore_sync::Kept;
+use ore_sync::calendar as calendar_sync;
 use ore_ui::format;
 
 use super::super::sync::demo;
@@ -84,9 +85,7 @@ pub(super) fn scene_add_calendar(s: &mut App, id: &str, asked: bool) {
 /// Keeps the accounts' calendars in step from now, for a scene that asks their calendar services
 /// something, which the settled snap shows answered.
 pub(super) fn scene_follow_calendars(s: &mut App) {
-    for problem in s.syncs.follow_calendars_now(&s.store, &mut s.calendars, format::now()) {
-        s.tell(problem);
-    }
+    s.syncs.follow_calendars(&s.store, &mut s.calendars, format::now());
 }
 
 /// The calendar half in `view` on today, the demo account added and its calendars read from its

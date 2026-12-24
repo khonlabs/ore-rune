@@ -4,7 +4,7 @@
 //!
 //! [`Syncing::load_older`]: ore_sync::Syncing::load_older
 
-use ore_core::{AccountId, MailStore, Scope, Timestamp};
+use ore_core::{MailStore, Scope, Timestamp};
 use ore_feature_message_list::OlderMail;
 use ore_sync::Older;
 use ore_ui::format;
@@ -20,8 +20,8 @@ impl Syncs {
     fn older_mail(&self, store: &MailStore, scope: Scope) -> OlderMail {
         let mut older = OlderMail::None;
         for (account, read) in store.older_mail(scope) {
-            let Some(line) = self.lines.get(&account) else { continue };
-            match line.syncing.older(&read) {
+            let Some(syncing) = self.mail.get(account) else { continue };
+            match syncing.older(&read) {
                 Some(Older::Loading) => return OlderMail::Loading,
                 None => older = OlderMail::Waiting,
                 Some(Older::Failed(why)) => {
@@ -36,30 +36,21 @@ impl Syncs {
 
     /// Asks each server holding older mail of `scope`'s for a batch of it, at `now`, unless it is
     /// being read already. One that couldn't give it is asked again only when the person asks
-    /// `again`, which ends a pause first. What to tell the person of workers that stopped.
-    fn load_older(&mut self, store: &mut MailStore, scope: Scope, again: bool, now: Timestamp) -> Vec<String> {
-        let mut stopped: Vec<AccountId> = Vec::new();
+    /// `again`, which ends a pause first.
+    fn load_older(&mut self, store: &mut MailStore, scope: Scope, again: bool, now: Timestamp) {
         for (account, read) in store.older_mail(scope) {
-            if stopped.contains(&account) {
-                continue;
-            }
-            let Some(line) = self.lines.get_mut(&account) else { continue };
-            let job = match (line.syncing.older(&read), again) {
-                (Some(Older::Loading), _) | (Some(Older::Failed(_)), false) => continue,
-                (_, true) => line.syncing.retry_older(store, read, now),
-                (None, false) => line.syncing.load_older(store, read, now),
-            };
-            if line.hand_over(store, job, now).is_err() {
-                stopped.push(account);
-            }
+            self.mail.step(store, account, now, |syncing, store| match (syncing.older(&read), again) {
+                (Some(Older::Loading), _) | (Some(Older::Failed(_)), false) => None,
+                (_, true) => syncing.retry_older(store, read, now),
+                (None, false) => syncing.load_older(store, read, now),
+            });
         }
-        self.stop(store, stopped, now)
     }
 
     /// Forgets the asks for older mail that failed, as the person turns to other mail.
     fn forget_failed_older(&mut self) {
-        for line in self.lines.values_mut() {
-            line.syncing.forget_failed_older();
+        for (_, syncing) in self.mail.all_mut() {
+            syncing.forget_failed_older();
         }
     }
 }
@@ -74,8 +65,7 @@ impl App {
     /// Asks the open scope's servers for a batch of the older mail they hold: `again` when the
     /// person asks after it failed.
     pub(crate) fn load_older(&mut self, again: bool) {
-        let problems = self.syncs.load_older(&mut self.store, self.scope, again, format::now());
-        self.tell_all(problems);
+        self.syncs.load_older(&mut self.store, self.scope, again, format::now());
     }
 
     /// The person turned to other mail: older mail that couldn't be read is theirs to ask for

@@ -336,20 +336,6 @@ fn a_refused_deletion_that_cant_be_read_back_is_asked_again_later() {
 }
 
 #[test]
-fn a_job_no_worker_could_do_fails_and_leaves_its_calls_and_drafts_for_later() {
-    assert_eq!(Job::List.failed(offline()), Done::Listed(Err(offline())));
-    let sync = Job::Sync { scope: SyncScope::Account, state: SyncState::default() };
-    assert_eq!(sync.failed(offline()), Done::Synced(Err(offline())));
-
-    let calls = vec![call(read(), &["m1"]), call(Work::DeleteForever, &["m2"])];
-    let saves = vec![draft_save()];
-    let answers = calls.iter().map(|call| Answer { call: call.clone(), reply: Reply::Later }).collect();
-    let unsaved = saves.iter().map(|save| SaveAnswer { save: save.clone(), reply: SaveReply::Later }).collect();
-    let failed = Job::Perform { calls, saves }.failed(offline());
-    assert_eq!(failed, Done::Performed(Performed { answers, saves: unsaved, failure: Some(offline()) }));
-}
-
-#[test]
 fn messages_in_doubt_are_read_again_together() {
     let server = server();
     let doubtful = vec![reference("m1"), reference("gone")];
@@ -366,8 +352,7 @@ fn messages_in_doubt_are_read_again_together() {
         answers: vec![DoubtAnswer { references: doubtful.clone(), reply: DoubtReply::Later }],
         failure: Some(offline()),
     });
-    assert_eq!(run(&mut Stubborn::new(offline()), Job::Reread(doubtful.clone())), later);
-    assert_eq!(Job::Reread(doubtful).failed(offline()), later);
+    assert_eq!(run(&mut Stubborn::new(offline()), Job::Reread(doubtful)), later);
 }
 
 #[test]

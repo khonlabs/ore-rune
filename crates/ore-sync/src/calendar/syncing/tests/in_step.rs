@@ -36,6 +36,7 @@ use crate::demo::DemoCalendar;
 use crate::dice::Dice;
 use crate::google::testing::refusing;
 use crate::google_calendar::testing::{GoogleCalendar, session_through};
+use crate::kept::Kept;
 
 /// The zones events are made in: one that never changes its clocks, one that does.
 const ZONES: [&str; 2] = ["Asia/Bangkok", "America/New_York"];
@@ -175,7 +176,7 @@ impl Device {
             Worker::Asked(job) => (Worker::Answered(run(&mut *self.session, job)), Vec::new()),
             Worker::Answered(done) => {
                 let turn = self.syncing.finished(&mut self.store, done, now);
-                let setbacks = turn.setbacks.iter().map(|setback| format!("{setback:?}")).collect();
+                let setbacks = turn.news.iter().map(|setback| format!("{setback:?}")).collect();
                 (turn.job.map_or(Worker::Idle, Worker::Asked), setbacks)
             }
         };
