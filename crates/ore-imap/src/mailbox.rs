@@ -114,7 +114,7 @@ impl<S: Read + Write> Client<S> {
                 Code::UidValidity(validity) => uid_validity = Some(*validity),
                 // UIDs start at 1: a UIDNEXT of 0 says nothing.
                 Code::UidNext(next) => uid_next = Some(*next).filter(|&next| next > 0),
-                Code::HighestModSeq(modseq) if condstore => highest_modseq = Some(*modseq),
+                Code::HighestModSeq(modseq) if condstore => highest_modseq = Some(*modseq).filter(|&modseq| modseq > 0),
                 Code::NoModSeq => highest_modseq = None,
                 Code::PermanentFlags(kept) => kept_flags = Some(kept.clone()),
                 _ => {}
@@ -148,15 +148,20 @@ impl<S: Read + Write> Client<S> {
                 Err(error) => return Err(error),
             }
         }
-        let mut said = Vec::new();
+        let mut statuses = Statuses::default();
         for mailbox in mailboxes {
-            match self.run(&Command::new("STATUS").string(mailbox).arg(items)) {
-                Ok(answer) => said.extend(answer.data),
-                Err(Error::Refused(_) | Error::Rejected(_)) => {}
+            let said = match self.run(&Command::new("STATUS").string(mailbox).arg(items)) {
+                Ok(answer) => Statuses::of(answer.data),
+                Err(Error::Refused(_) | Error::Rejected(_)) => continue,
                 Err(error) => return Err(error),
-            }
+            };
+            // By the name it was asked by: a server may answer in a spelling of its own, as `INBOX`
+            // for the `Inbox` it lists.
+            let stands = said.of.into_iter().last().map(|status| Status { name: mailbox.to_vec(), ..status });
+            statuses.of.extend(stands);
+            statuses.meanwhile.extend(said.meanwhile);
         }
-        Ok(Statuses::of(said))
+        Ok(statuses)
     }
 
     /// What a mailbox is asked of how it stands: with its latest change where the server keeps

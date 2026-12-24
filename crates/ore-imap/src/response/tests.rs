@@ -320,6 +320,27 @@ fn spaces_a_list_shouldnt_have_are_passed_over() {
 }
 
 #[test]
+fn spaces_a_line_shouldnt_have_are_passed_over() {
+    let numbers = |numbers: &[u32], modseq| Data::Search { numbers: numbers.to_vec(), modseq };
+    assert_eq!(untagged("* SEARCH  4  9 \r\n"), numbers(&[4, 9], None));
+    assert_eq!(untagged("* SEARCH 4  (MODSEQ  12) \r\n"), numbers(&[4], Some(12)));
+    assert_eq!(untagged("* 3 EXISTS \r\n"), Data::Exists(3));
+    assert_eq!(
+        untagged("* CAPABILITY  IMAP4rev1  IDLE \r\n"),
+        Data::Capability(vec!["IMAP4rev1".into(), "IDLE".into()])
+    );
+    let Data::List(mailbox) = untagged("* LIST () \"/\" INBOX \r\n") else { panic!("a mailbox") };
+    assert_eq!(mailbox.name, b"INBOX");
+}
+
+#[test]
+fn a_mailbox_that_keeps_no_mod_sequences_says_none() {
+    // RFC 7162 §3.1.7: such a mailbox stands at 0.
+    let Data::Status(status) = untagged("* STATUS Old (MESSAGES 2 HIGHESTMODSEQ 0)\r\n") else { panic!("a status") };
+    assert_eq!((status.messages, status.highest_modseq), (Some(2), None));
+}
+
+#[test]
 fn a_code_ore_cant_follow_goes_by_its_name_and_costs_nothing_else() {
     let state = |line: &str| tagged(line).1;
     let known = state("a1 OK [COPYUID 7 * 9:*] Moved\r\n");

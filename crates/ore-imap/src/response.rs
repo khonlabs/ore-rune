@@ -134,7 +134,7 @@ pub struct Status {
     pub unseen: Option<u32>,
     pub uid_next: Option<u32>,
     pub uid_validity: Option<u32>,
-    /// The mod-sequence of its latest change (CONDSTORE).
+    /// The mod-sequence of its latest change (CONDSTORE): none too of a mailbox that keeps none.
     pub highest_modseq: Option<u64>,
     /// The largest message it takes, in bytes (APPENDLIMIT); none too where it has no limit.
     pub append_limit: Option<u64>,
@@ -288,6 +288,7 @@ pub(crate) fn parse(received: Received) -> Result<Response, Error> {
         cursor.space()?;
         Response::Tagged { tag, state: state(&mut cursor)? }
     };
+    cursor.spaces();
     if cursor.at_end() { Ok(response) } else { Err(cursor.garbled("the line’s end")) }
 }
 
@@ -447,6 +448,10 @@ fn list_item(cursor: &mut Cursor<'_>) -> Result<ListItem, Error> {
     let name = cursor.astring()?;
     // LIST-EXTENDED may follow with its own data, which Ore doesn't read.
     while cursor.eat(b' ') {
+        cursor.spaces();
+        if cursor.at_end() {
+            break;
+        }
         cursor.skip_value()?;
     }
     Ok(ListItem { attributes, delimiter, name })
@@ -478,13 +483,13 @@ fn status(cursor: &mut Cursor<'_>) -> Result<Status, Error> {
             "UNSEEN" => status.unseen = Some(cursor.number32()?),
             "UIDNEXT" => status.uid_next = Some(cursor.number32()?),
             "UIDVALIDITY" => status.uid_validity = Some(cursor.number32()?),
-            "HIGHESTMODSEQ" => status.highest_modseq = Some(cursor.number()?),
+            // A mailbox that keeps none stands at 0 (RFC 7162 §3.1.7).
+            "HIGHESTMODSEQ" => status.highest_modseq = Some(cursor.number()?).filter(|&modseq| modseq > 0),
             "APPENDLIMIT" => status.append_limit = if cursor.eat_word(b"NIL") { None } else { Some(cursor.number()?) },
             _ => cursor.skip_value()?,
         }
         cursor.spaces();
     }
-    cursor.spaces();
     Ok(status)
 }
 
@@ -492,6 +497,7 @@ fn search(cursor: &mut Cursor<'_>) -> Result<Data, Error> {
     let mut numbers = Vec::new();
     let mut modseq = None;
     while cursor.eat(b' ') {
+        cursor.spaces();
         if cursor.at_end() {
             break;
         }
@@ -499,6 +505,7 @@ fn search(cursor: &mut Cursor<'_>) -> Result<Data, Error> {
             if !cursor.eat_word(b"MODSEQ ") {
                 return Err(cursor.garbled("MODSEQ"));
             }
+            cursor.spaces();
             modseq = Some(cursor.number()?);
             cursor.expect(b')')?;
         } else {

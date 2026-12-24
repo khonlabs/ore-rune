@@ -30,7 +30,7 @@ sources:
     `NonExistent`/`OverQuota`/`ServerBug`, ของ Gmail เอง `Throttled`; `[LIMIT]` คือที่ Yahoo ตอบเมื่อถามถี่ไป); ที่ไม่รู้จัก หรือรู้จักแต่ค่าข้างในอ่านไม่ออก = `Other(ชื่อ)`
     เพราะ code เป็นแค่คำอธิบาย คำตอบที่ตามมายังใช้ได้ และวงเล็บที่ไม่ได้เปิด code เป็นข้อความธรรมดา;
     list ซ้อนไม่เกิน 32 ชั้น, ค่าใน list ติดกันได้หรือห่างกันหลายช่องว่างได้ (address ใน envelope และ part ของ multipart ติดกัน,
-    บาง server เว้นเกิน); ชื่อ mailbox เก็บเป็น bytes ตามที่ server เขียน (ใช้ส่งกลับ),
+    บาง server เว้นเกิน; ช่องว่างเกินระหว่างเลขของ SEARCH หรือท้ายบรรทัดก็ข้าม); ชื่อ mailbox เก็บเป็น bytes ตามที่ server เขียน (ใช้ส่งกลับ),
     `decode_name` (modified UTF-7) ไว้แสดงเท่านั้น; BODYSTRUCTURE → `Structure` (`structure`: Multipart | Single — ชนิด,
     parameter เป็น bytes ตามที่ส่งมา, Content-ID, transfer encoding, ขนาด, `Disposition`; ซ้อนไม่เกิน 24 ชั้น, ข้ามโครงของเมลที่แนบมา
     และ extension data, ทนช่องว่างระหว่าง part และ encoding เป็น NIL); item ใดก็ตามของ FETCH ที่อ่านไม่ออก = `FetchItem::Unreadable`
@@ -58,10 +58,12 @@ sources:
     รอต่อไหม: ไม่มี IDLE ใน capability → Unsupported; รอ `+` แล้วรอ untagged data ใด ๆ หรือความเงียบจนครบเวลา (ดูด้วย `fill_buf`
     ใต้ read timeout ก่อนกิน byte ไหน จึงไม่ตัด response กลางทาง) → `DONE` → tagged OK; คืน data ที่ได้ยิน (capability ที่มา
     ระหว่างทางเรียนรู้ด้วย); server จบ IDLE เองก็รับ; BYE ระหว่างรอ → `LetGo` พร้อมเหตุผลทันที (server ปล่อยแล้ว ไม่ส่ง DONE)
-  - **mailbox** (`mailbox`) — `list_matching(pattern)`, `select`, `examine` (SELECT แบบดูอย่างเดียว)
-  - **mailbox เป็นอย่างไรโดยไม่เลือก** — `Status` (จำนวน, ยังไม่อ่าน, UIDNEXT, UIDVALIDITY, HIGHESTMODSEQ ถ้ามี CONDSTORE): `status(mailbox)`
+  - **mailbox** (`mailbox`) — `list`, `select`, `examine` (SELECT แบบดูอย่างเดียว)
+  - **mailbox เป็นอย่างไรโดยไม่เลือก** — `Status` (จำนวน, ยังไม่อ่าน, UIDNEXT, UIDVALIDITY, HIGHESTMODSEQ ถ้ามี CONDSTORE;
+    0 = mailbox นั้นไม่เก็บ mod-sequence, RFC 7162 §3.1.7): `status(mailbox)`
     ถามที่เดียวด้วย STATUS, `statuses(mailboxes)` ถามหลายที่: LIST-STATUS (RFC 5819) = command เดียวได้ทุก mailbox, server ที่ไม่มีหรือ
-    ไม่ยอมถูกถาม STATUS ทีละอัน; ที่ไม่ยอมบอกข้ามไป. ข่าวของ mailbox ที่เลือกอยู่ซึ่งมาระหว่างนั้น server บอกครั้งเดียว จึงคืนมาด้วย
+    ไม่ยอมถูกถาม STATUS ทีละอัน และคำตอบใช้ชื่อที่ถามไป เพราะ server อาจสะกดคืนเป็นของมันเอง (`INBOX` เป็นตัวใหญ่เล็กอย่างไรก็ได้ —
+    Yahoo ให้ `Inbox` ใน LIST); ที่ไม่ยอมบอกข้ามไป. ข่าวของ mailbox ที่เลือกอยู่ซึ่งมาระหว่างนั้น server บอกครั้งเดียว จึงคืนมาด้วย
     (`Statuses::meanwhile`); mailbox ที่เลือกอยู่เองถามด้วยการเลือกใหม่ เพราะ RFC 3501 ไม่ให้หวังข่าวจาก STATUS ของมัน
   - **mailbox ใหม่** — `prefix()` ถาม NAMESPACE (RFC 2342) ว่าชื่อของ account ขึ้นต้นด้วยอะไร (Courier และ Dovecot บางเครื่องรับแค่ `INBOX.…`);
     ไม่มี ไม่ยอมบอก หรืออ่านไม่ออก = ไม่มี prefix. `create` = CREATE แล้ว SUBSCRIBE เพราะ client อื่นมักแสดงเฉพาะที่ subscribe ไว้

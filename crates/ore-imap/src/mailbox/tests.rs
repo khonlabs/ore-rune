@@ -159,12 +159,13 @@ fn how_mailboxes_stand_is_asked_of_each_elsewhere() {
     let mut client = client(
         "",
         "* STATUS Junk (MESSAGES 4 UNSEEN 4 UIDNEXT 5 UIDVALIDITY 1)\r\na1 OK\r\na2 NO It’s broken\r\n\
-         * STATUS Sent (MESSAGES 0)\r\na3 OK\r\n",
+         * STATUS Sent (MESSAGES 0)\r\na3 OK\r\n* STATUS INBOX (MESSAGES 2)\r\na4 OK\r\n",
     );
-    let statuses = client.statuses(&[b"Junk", b"Broken", b"Sent"]).unwrap();
+    let statuses = client.statuses(&[b"Junk", b"Broken", b"Sent", b"Inbox"]).unwrap();
     let said: Vec<(&[u8], Option<u32>)> =
         statuses.of.iter().map(|status| (status.name.as_slice(), status.messages)).collect();
-    assert_eq!(said, [(&b"Junk"[..], Some(4)), (&b"Sent"[..], Some(0))], "one it won't say of is left out");
+    let known = [(&b"Junk"[..], Some(4)), (&b"Sent"[..], Some(0)), (&b"Inbox"[..], Some(2))];
+    assert_eq!(said, known, "each by the name it was asked by, and one it won't say of is left out");
     assert!(sent(&client).starts_with("a1 STATUS \"Junk\" (MESSAGES UNSEEN UIDNEXT UIDVALIDITY)\r\na2 STATUS"));
 }
 
