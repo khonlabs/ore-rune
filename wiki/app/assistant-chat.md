@@ -34,7 +34,8 @@ sources:
   ใน field หรือกดปุ่ม `@` (`assistant-add`) → `adding::mention` หา mention ที่ caret (`@` ต้องขึ้นต้นคำ, ไม่เกิน 48 ตัวอักษร) →
   `picks`: คน (`AssistantHost::people_matching`, เฉพาะคนที่มีเมล), conversation ที่คำค้นเจอ (ใหม่สุดก่อน, อันละครั้ง) และ
   "All mail matching …" เมื่อเจอมากกว่าหนึ่ง conversation → `PopupList` เหนือ field (keyboard ยังอยู่ใน field: ↑↓ เลื่อน,
-  Return เพิ่มแทน mention, Escape ปิด list แต่คงข้อความไว้ = `Adding::Dismissed { at }`); `step(&mut Adding, Event)` คืน
+  Return เพิ่มแทน mention, Escape ปิด list แต่คงข้อความไว้ = `Adding::Dismissed { at }`; แถวที่กดเพิ่มสิ่งที่มันบอก ไม่ใช่สิ่งที่อยู่
+  ลำดับเดียวกันตอนนั้น เพราะการกดจบคำที่ IME กำลังประกอบและ list ถูกหาใหม่ก่อน); `step(&mut Adding, Event)` คืน
   source ที่จะเพิ่ม; (3) เมนูคลิกขวาของแถว **Add to Assistant** (`reader-menu-assistant` → `ReaderHost::add_to_assistant` →
   `assistant::add`: ฉบับเดียว = ทั้ง conversation, หลายฉบับ = `Source::Messages`); (4) ลากแถวจาก list มาวางบนแผง (ดู
   ลากเมลมาวาง) ซึ่งจบที่ `assistant::add` เดียวกัน. ชิปของสิ่งที่เพิ่มมีปุ่มเอาออก

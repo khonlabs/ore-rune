@@ -73,8 +73,8 @@ pub(crate) enum Event {
     Move { forward: bool },
     /// The pointer is over the pick at this place.
     Highlight(usize),
-    /// The person chose the pick highlighted.
-    Choose,
+    /// The person chose this, which the list offered.
+    Choose(Source),
     /// The person sent the list away.
     Dismiss,
 }
@@ -90,13 +90,13 @@ pub(crate) fn step(adding: &mut Adding, event: Event) -> Option<(usize, Source)>
         (_, Event::Typed(_)) => *adding = Adding::Idle,
         (Adding::Offering { picks: Some(picks), .. }, Event::Move { forward }) => picks.step(forward),
         (Adding::Offering { picks: Some(picks), .. }, Event::Highlight(at)) => picks.highlight(at),
-        (Adding::Offering { at, picks: Some(picks) }, Event::Choose) => {
-            let added = (*at, picks.active().source.clone());
+        (Adding::Offering { at, .. }, Event::Choose(source)) => {
+            let at = *at;
             *adding = Adding::Idle;
-            return Some(added);
+            return Some((at, source));
         }
         (Adding::Offering { at, .. }, Event::Dismiss) => *adding = Adding::Dismissed { at: *at },
-        (_, Event::Move { .. } | Event::Highlight(_) | Event::Choose | Event::Dismiss) => {}
+        (_, Event::Move { .. } | Event::Highlight(_) | Event::Choose(_) | Event::Dismiss) => {}
     }
     None
 }
@@ -277,18 +277,21 @@ pub(crate) fn key<H: AssistantHost>(host: &mut H, event: &KeyEvent) -> bool {
     let Some(key) = ListKey::of(&chat.field, event) else { return false };
     match key {
         // With nothing to add yet, Return asks, as it does without a mention.
-        ListKey::Choose if picks.is_none() => return false,
-        ListKey::Choose => choose(host),
+        ListKey::Choose => {
+            let Some(picks) = picks else { return false };
+            let source = picks.active().source.clone();
+            choose(host, source);
+        }
         ListKey::Move { forward } => _ = step(&mut chat.adding, Event::Move { forward }),
         ListKey::Dismiss | ListKey::Tab { .. } => _ = step(&mut chat.adding, Event::Dismiss),
     }
     !matches!(key, ListKey::Tab { .. })
 }
 
-/// Adds the pick highlighted to what the shown chat reads, in place of the mention.
-fn choose<H: AssistantHost>(host: &mut H) {
+/// Adds `source`, which the list offered, to what the shown chat reads, in place of the mention.
+fn choose<H: AssistantHost>(host: &mut H, source: Source) {
     let Some(chat) = host.panel_mut().shown_chat_mut() else { return };
-    let Some((at, source)) = step(&mut chat.adding, Event::Choose) else { return };
+    let Some((at, source)) = step(&mut chat.adding, Event::Choose(source)) else { return };
     // The mention goes: its mail is a chip now.
     let caret = chat.field.focus.max(at);
     chat.field.set_selection(at, caret);
@@ -297,20 +300,18 @@ fn choose<H: AssistantHost>(host: &mut H) {
     crate::add_source(host, source);
 }
 
-fn highlight<H: AssistantHost>(host: &mut H, row: usize) {
-    if let Some(chat) = host.panel_mut().shown_chat_mut() {
-        step(&mut chat.adding, Event::Highlight(row));
-    }
-}
-
 /// The list over the field, while a mention offers mail.
 pub(crate) fn view<H: AssistantHost>(chat: &Chat, k: &Kit, layer: &mut Vec<El>) {
     let Adding::Offering { picks, .. } = &chat.adding else { return };
-    let rows = picks.iter().flat_map(Suggestions::found).enumerate().map(|(at, pick)| {
+    let found = picks.as_ref().map_or(&[][..], Suggestions::found);
+    let rows = found.iter().enumerate().map(|(at, pick)| {
         PopupItem::new(at.to_string(), &pick.title)
             .description(&pick.detail)
             .leading(icon(glyph(&pick.source), 16.0).color(k.c.icon_muted))
     });
+    // A row adds what it says: pressing one ends the word being composed, and the list may already
+    // offer something else in its place.
+    let offered: Vec<Source> = found.iter().map(|pick| pick.source.clone()).collect();
     PopupList::new(LIST, panel::FIELD)
         .placement(Placement::TopStart)
         .gutter(space::XS)
@@ -319,11 +320,14 @@ pub(crate) fn view<H: AssistantHost>(chat: &Chat, k: &Kit, layer: &mut Vec<El>) 
         .empty_message("Type a name, a subject or a few words")
         .items(rows)
         .active(picks.as_ref().map(Suggestions::active_at))
-        .on_active(highlight::<H>)
-        .on_choose(|host: &mut H, row: &str, _: &mut Tx| {
-            if let Ok(row) = row.parse() {
-                highlight(host, row);
-                choose(host);
+        .on_active(|host: &mut H, row| {
+            if let Some(chat) = host.panel_mut().shown_chat_mut() {
+                step(&mut chat.adding, Event::Highlight(row));
+            }
+        })
+        .on_choose(move |host: &mut H, row: &str, _: &mut Tx| {
+            if let Some(source) = row.parse().ok().and_then(|row: usize| offered.get(row)) {
+                choose(host, source.clone());
             }
         })
         .on_close(|host: &mut H| {

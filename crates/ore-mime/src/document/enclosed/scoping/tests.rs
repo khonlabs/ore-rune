@@ -18,6 +18,8 @@ fn rules_reach_only_into_the_page() {
         ("p,", ".page p"),
         ("html.ios p, td", ".page td"),
         ("html.ios", ""),
+        ("body + div, body ~ p", ".page > div + div, .page > div ~ p"),
+        ("html + div, :root ~ *, ~ p, + p, html > ~ p", ""),
         (",", ""),
     ] {
         assert_eq!(scoped(selectors, "page"), inside, "{selectors}");
