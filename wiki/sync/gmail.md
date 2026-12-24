@@ -57,8 +57,9 @@ sources:
     `gmail1:` (จากก่อน Ore อ่านหมวดของ Gmail) → sync ครั้งถัดไปถามหมวดของเมลที่มีทั้งหมดครั้งเดียว (`categories::sorted`: list ทีละหมวดด้วย
     `labelIds`, ที่ไม่อยู่ในหมวดไหน = Primary) ไปพร้อม history แล้วเขียน `gmail2:`; cursor ที่ session นี้ไม่ได้เขียน → reset แล้วอ่านใหม่ (ที่เดียว
     ที่ Gmail reset)
-  - อ่าน (`reading`) — scope เดียว `SyncScope::Account`. ครั้งแรกจด history id ของ profile ก่อน แล้ว list ใหม่สุดทีละ 50
-    (`includeSpamTrash`) จนครบ 200 (`Reading::On { more }`); ต่อจากนั้นอ่าน history ทุกหน้าตั้งแต่ cursor แล้วพับรวมเป็นผลสุดท้ายทีเดียว
+  - อ่าน (`reading`) — scope เดียว `SyncScope::Account`. ครั้งแรกจด history id ของ profile ก่อน แล้ว list ใหม่สุดก่อน
+    (`includeSpamTrash`) จนครบ 200 (`Reading::On { more }`): 20 ฉบับแรกเท่าที่ batch เดียวบรรยายได้ เพราะหน้าต่างว่างอยู่จนกว่าจะมา แล้วต่อให้จบทีละ 50
+    (`next_step`) ซึ่งโควตาให้ไปได้ในนาทีเดียว ที่เหลือรอนาทีถัดไป; ต่อจากนั้นอ่าน history ทุกหน้าตั้งแต่ cursor แล้วพับรวมเป็นผลสุดท้ายทีเดียว
     (`history::Fold`) — เมลไม่เคยแสดงสถานะที่ history แค่ผ่านไป ซึ่งจะทิ้งการเปลี่ยนที่ผู้ใช้รอขออยู่หรือจบ snooze
     - `messagesAdded` → `came` และดึงถ้า Ore ต้องการ (`SyncState::wants`), `messagesDeleted` → `vanished`,
       `labelsAdded`/`labelsRemoved` ของเมลที่มี → `ChangeSet::changed` จาก `labelIds` ของ record นั้น (record สุดท้ายของแต่ละ label
