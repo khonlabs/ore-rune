@@ -9,7 +9,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use ore_net::stream::{Private, Wait};
 
 use crate::Error;
-use crate::reply::{self, Reply};
+use crate::reply::{self, Reply, Wanted};
 
 /// How the client names itself: an address literal, which RFC 5321 §4.1.4 lets a client without
 /// a name of its own send. `localhost` would be a name that isn't the client's, which some servers
@@ -31,7 +31,7 @@ impl<S: Read + Write> Client<S> {
     /// Reads the server's greeting off `connection` and says hello, learning what it offers.
     pub fn greet(connection: S) -> Result<Self, Error> {
         let mut client = Self { connection: BufReader::new(connection), extensions: Vec::new() };
-        client.expect(&[220])?;
+        client.expect(Wanted::Done)?;
         client.hello()?;
         Ok(client)
     }
@@ -45,7 +45,7 @@ impl<S: Read + Write> Client<S> {
     }
 
     fn hello(&mut self) -> Result<(), Error> {
-        let reply = self.command(HELLO, &[250])?;
+        let reply = self.command(HELLO, Wanted::Done)?;
         // The first line names the server; each one after names an extension.
         self.extensions = reply.lines.into_iter().skip(1).collect();
         Ok(())
@@ -93,7 +93,7 @@ impl<S: Read + Write> Client<S> {
         if !self.offers("STARTTLS") {
             return Err(Error::Unsupported("The server doesn’t offer to make the connection private.".to_owned()));
         }
-        self.command("STARTTLS", &[220])?;
+        self.command("STARTTLS", Wanted::Done)?;
         // Anything already read came before privacy, and may be a stranger's.
         if !self.connection.buffer().is_empty() {
             return Err(Error::Garbled("The server said more than it should before going private.".to_owned()));
@@ -101,16 +101,15 @@ impl<S: Read + Write> Client<S> {
         Ok(self.connection.into_inner())
     }
 
-    /// Sends `line` and reads its reply, which must have one of the `expected` codes.
-    pub(crate) fn command(&mut self, line: &str, expected: &[u16]) -> Result<Reply, Error> {
+    /// Sends `line` and reads its reply, which must be the one `wanted`.
+    pub(crate) fn command(&mut self, line: &str, wanted: Wanted) -> Result<Reply, Error> {
         self.write(format!("{line}\r\n").as_bytes())?;
-        self.expect(expected)
+        self.expect(wanted)
     }
 
-    /// Reads a reply, which must have one of the `expected` codes.
-    pub(crate) fn expect(&mut self, expected: &[u16]) -> Result<Reply, Error> {
-        let reply = reply::read(&mut self.connection)?;
-        if expected.contains(&reply.code) { Ok(reply) } else { Err(Error::Refused(reply)) }
+    /// Reads a reply, which must be the one `wanted`.
+    pub(crate) fn expect(&mut self, wanted: Wanted) -> Result<Reply, Error> {
+        reply::read(&mut self.connection)?.wanted(wanted)
     }
 
     pub(crate) fn write(&mut self, bytes: &[u8]) -> Result<(), Error> {
@@ -124,7 +123,7 @@ impl<S: Read + Write + Wait> Client<S> {
     /// neither is waited for longer than [`QUIT_TIMEOUT`].
     pub fn quit(mut self) {
         self.connection().wait_up_to(Some(QUIT_TIMEOUT)).ok();
-        self.command("QUIT", &[221]).ok();
+        self.command("QUIT", Wanted::Done).ok();
     }
 }
 
@@ -135,11 +134,11 @@ impl<S: Private> Client<S> {
         let offers = |wanted: &str| self.mechanisms().any(|mechanism| mechanism.eq_ignore_ascii_case(wanted));
         if offers("PLAIN") {
             let token = BASE64.encode(format!("\0{username}\0{password}"));
-            self.command(&format!("AUTH PLAIN {token}"), &[235]).map(drop)
+            self.command(&format!("AUTH PLAIN {token}"), Wanted::Done).map(drop)
         } else if offers("LOGIN") {
-            self.command("AUTH LOGIN", &[334])?;
-            self.command(&BASE64.encode(username), &[334])?;
-            self.command(&BASE64.encode(password), &[235]).map(drop)
+            self.command("AUTH LOGIN", Wanted::More)?;
+            self.command(&BASE64.encode(username), Wanted::More)?;
+            self.command(&BASE64.encode(password), Wanted::Done).map(drop)
         } else {
             Err(Error::Unsupported("The server doesn’t take a password to sign in with.".to_owned()))
         }

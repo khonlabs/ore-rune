@@ -142,6 +142,38 @@ fn a_message_refused_once_it_went_is_refused() {
     assert!(sent(&client).ends_with(".\r\nRSET\r\n"));
 }
 
+/// A client goes by the first digit of a code it doesn't know (RFC 5321 §4.3.2).
+#[test]
+fn any_yes_after_the_whole_message_is_a_yes() {
+    let mut client = client(&[], "250 OK\r\n252 Will try\r\n354 Go\r\n251 Taken, and on its way\r\n");
+    assert_eq!(client.send("me@example.com", &to(&["a@example.com"]), MESSAGE), Ok(()), "never sent a second time");
+}
+
+#[test]
+fn an_answer_that_asks_for_more_after_the_whole_message_leaves_it_uncertain() {
+    let mut client = client(&[], "250 OK\r\n250 OK\r\n354 Go\r\n354 Go on\r\n");
+    let uncertain = client.send("me@example.com", &to(&["a@example.com"]), MESSAGE);
+    assert!(matches!(uncertain, Err(Error::Uncertain(why)) if why.contains("354 Go on")));
+}
+
+#[test]
+fn a_yes_where_the_message_is_to_be_asked_for_makes_no_sense() {
+    let mut client = client(&[], "250 OK\r\n250 OK\r\n250 OK\r\n");
+    let refused = client.send("me@example.com", &to(&["a@example.com"]), MESSAGE);
+    assert!(matches!(refused, Err(Error::Garbled(_))));
+    assert!(sent(&client).ends_with("DATA\r\n"), "the message never went");
+}
+
+/// RFC 5321 §4.5.3.2: five minutes for a sender or a recipient, ten for a message whole.
+#[test]
+fn a_server_has_the_time_the_standard_gives_it_to_answer() {
+    let mut client = client(&[], "250 OK\r\n250 OK\r\n354 Go\r\n250 OK\r\n");
+    client.send("me@example.com", &to(&["a@example.com"]), MESSAGE).unwrap();
+    let waits: Vec<_> =
+        client.connection().waits.lock().unwrap().iter().map(|wait| wait.map(|wait| wait.as_secs())).collect();
+    assert_eq!(waits, [Some(300), Some(600), None]);
+}
+
 #[test]
 fn silence_after_the_whole_message_leaves_it_uncertain() {
     let mut client = client(&[], "250 OK\r\n250 OK\r\n354 Go\r\n");

@@ -4,12 +4,18 @@
 
 use std::io::{self, BufWriter, Read, Write};
 use std::iter;
+use std::time::Duration;
 
 use ore_net::stream::{MESSAGE_TIMEOUT, Wait};
 
-use crate::{Client, Error, reply};
+use crate::reply::{self, Wanted};
+use crate::{Client, Error};
 
 const CRLF: &[u8] = b"\r\n";
+
+/// The longest a server takes to answer for a sender or a recipient: it may look each up, or ask
+/// another server about them (RFC 5321 §4.5.3.2.2 and §4.5.3.2.3).
+const ENVELOPE_TIMEOUT: Duration = Duration::from_secs(300);
 
 impl<S: Read + Write + Wait> Client<S> {
     /// Sends `message`, its RFC 5322 source, from `from` to each of `recipients` (Bcc included),
@@ -51,11 +57,14 @@ impl<S: Read + Write + Wait> Client<S> {
         if international {
             mail.push_str(" SMTPUTF8");
         }
-        self.command(&mail, &[250])?;
-        let sent = self.transaction(recipients, message);
+        // A connection that won't wait longer waits as long as it did, here and below; one that won't
+        // wait as long as it did afterwards breaks on its next command, and says so then.
+        self.connection().wait_up_to(Some(ENVELOPE_TIMEOUT)).ok();
+        let sent = self.transaction(&mail, recipients, message);
+        self.connection().wait_up_to(None).ok();
         if matches!(sent, Err(Error::Refused(_) | Error::RecipientRefused { .. } | Error::TooManyRecipients { .. })) {
             // The server still talks: clear the half-made transaction for the next message.
-            self.command("RSET", &[250]).ok();
+            self.command("RSET", Wanted::Done).ok();
         }
         sent
     }
@@ -65,10 +74,11 @@ impl<S: Read + Write + Wait> Client<S> {
         self.offers("8BITMIME")
     }
 
-    /// The rest of a transaction the server took the sender of.
-    fn transaction(&mut self, recipients: &[String], message: &[u8]) -> Result<(), Error> {
+    /// The transaction the `mail` command starts.
+    fn transaction(&mut self, mail: &str, recipients: &[String], message: &[u8]) -> Result<(), Error> {
+        self.command(mail, Wanted::Done)?;
         for (taken, recipient) in recipients.iter().enumerate() {
-            match self.command(&format!("RCPT TO:<{recipient}>"), &[250, 251]) {
+            match self.command(&format!("RCPT TO:<{recipient}>"), Wanted::Done) {
                 Ok(_) => {}
                 Err(Error::Refused(reply)) if taken > 0 && reply.is_too_many_recipients() => {
                     return Err(Error::TooManyRecipients { most: taken });
@@ -79,18 +89,13 @@ impl<S: Read + Write + Wait> Client<S> {
                 Err(error) => return Err(error),
             }
         }
-        self.command("DATA", &[354])?;
+        self.command("DATA", Wanted::More)?;
         // Should this break, the message never ended, and the server drops what it had of it.
         write_data(message, self.connection.get_mut()).map_err(reply::broken)?;
-        // From here on the message may be on its way: only what the server answers says otherwise. A
-        // connection that won't wait longer waits as long as it did.
+        // From here on the message may be on its way: only a no from the server says otherwise.
         self.connection().wait_up_to(Some(MESSAGE_TIMEOUT)).ok();
-        let answer = reply::read(&mut self.connection);
-        // One that won't wait as long as it did breaks on its next command, and says so then.
-        self.connection().wait_up_to(None).ok();
-        match answer {
-            Ok(reply) if reply.code == 250 => Ok(()),
-            Ok(reply) => Err(Error::Refused(reply)),
+        match self.expect(Wanted::Done) {
+            Ok(_) => Ok(()),
             Err(Error::Closed(why) | Error::Garbled(why)) => Err(Error::Uncertain(why)),
             Err(error) => Err(error),
         }
