@@ -9,7 +9,9 @@ sources:
 
 ทุกอย่างในชั้นนี้ block และรันบน worker ของ account เท่านั้น; ไม่รู้เรื่องเมลของ Ore — session ใน `ore-sync` เป็นคนแปล
 
-- **`ore_net::stream`** — `connect(host, port)` ลองทุก address (connect ไม่เกิน 15 s, อ่าน/เขียนไม่เกิน 60 s ต่อครั้ง);
+- **`ore_net::stream`** — `connect(host, port)` ใช้ address แรกที่ตอบ (ไม่เกิน 15 s ต่อ address, อ่าน/เขียนไม่เกิน 60 s ต่อครั้ง):
+  ลองตามลำดับที่ระบบให้ address ถัดไปเริ่มเมื่อตัวก่อนล้มหรือเงียบครบ 250 ms (`HEAD_START`, RFC 8305 §5) — IPv6 ที่มีชื่อแต่ไปไม่ถึงจึงไม่
+  ทำให้ทุก connection ช้าไป 15 s;
   `Plain` (ก่อน STARTTLS) → `secure()` จับมือ TLS ทันที (ทุกขั้นรอเท่าการอ่าน: server ที่หยุดกลางทางหรือเงียบไปถูกปล่อยเป็น
   Unreachable พร้อมประโยคจาก `broke`), `connect_secure` (TLS ตั้งแต่ byte แรก); TLS เป็น rustls (aws-lc-rs,
   TLS 1.2+) ตรวจ cert แบบเดียวกับ browser ของ OS (platform verifier); ไม่มี connection ที่ไม่เข้ารหัสไปถึงการ sign in

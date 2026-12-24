@@ -1,9 +1,10 @@
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
+use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use super::{ConnectError, Hang, Wait, broke, connect, too_large};
+use super::{ConnectError, Hang, Wait, broke, connect, first_to_answer, too_large};
 
 /// A server on this computer that runs `serve` on the one connection it takes: its port.
 fn local(serve: impl FnOnce(std::net::TcpStream) + Send + 'static) -> u16 {
@@ -47,6 +48,37 @@ fn a_server_no_one_answers_for_is_unreachable() {
     let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     assert!(matches!(connect("127.0.0.1", port), Err(ConnectError::Unreachable(_))));
     assert!(matches!(connect("no-such-server.invalid", 993), Err(ConnectError::Unreachable(_))));
+}
+
+#[test]
+fn an_address_that_refuses_gives_way_to_the_next_at_once() {
+    let nothing = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let there = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let port = local(|_| {});
+    let answered = first_to_answer(vec![nothing, there, ([127, 0, 0, 1], port).into()]).unwrap().unwrap();
+    assert_eq!(answered.peer_addr().unwrap().port(), port);
+    assert!(first_to_answer(vec![nothing]).unwrap().is_err());
+    assert!(first_to_answer(Vec::new()).is_none());
+}
+
+/// Linux takes no connection where as many wait as a server lets, and says nothing of it: what a
+/// network that swallows what is sent to an address looks like.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_address_nothing_answers_at_doesnt_hold_up_the_next() {
+    use socket2::{Domain, Socket, Type};
+    let full = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+    full.bind(&std::net::SocketAddr::from(([127, 0, 0, 1], 0)).into()).unwrap();
+    full.listen(0).unwrap();
+    let silent = full.local_addr().unwrap().as_socket().unwrap();
+    let _waiting = std::net::TcpStream::connect(silent).unwrap();
+    assert!(std::net::TcpStream::connect_timeout(&silent, Duration::from_millis(100)).is_err(), "it is full");
+
+    let (told, answered) = mpsc::channel();
+    let port = local(|_| {});
+    thread::spawn(move || told.send(first_to_answer(vec![silent, ([127, 0, 0, 1], port).into()]).unwrap().unwrap()));
+    let answered = answered.recv_timeout(Duration::from_secs(5)).expect("long before the first is given up on");
+    assert_eq!(answered.peer_addr().unwrap().port(), port);
 }
 
 #[test]

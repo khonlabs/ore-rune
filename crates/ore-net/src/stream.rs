@@ -6,7 +6,7 @@
 //!
 //! Each read and write gives up after [`TIMEOUT`] of silence, unless the protocol waits longer on
 //! purpose ([`Wait`]); connecting gives up after [`CONNECT_TIMEOUT`] on each of the server's
-//! addresses. A connection that waits long can be hung up from another thread ([`Hang`]), which
+//! addresses, and doesn't wait that long to try the next ([`HEAD_START`]). A connection that waits long can be hung up from another thread ([`Hang`]), which
 //! ends the wait at once. While one is quiet the system asks now and then whether its server is
 //! still there ([`KEEPALIVE`]): a router along the way may forget a quiet connection, and neither
 //! side is told.
@@ -14,7 +14,8 @@
 use std::fmt;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, mpsc};
+use std::thread;
 use std::time::Duration;
 
 use rustls::crypto::{self, CryptoProvider};
@@ -32,6 +33,10 @@ pub const MESSAGE_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// The longest connecting to one of a server's addresses takes.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// How long one of a server's addresses is given to answer before the next is tried beside it (the
+/// Connection Attempt Delay of RFC 8305 §5).
+const HEAD_START: Duration = Duration::from_millis(250);
 
 /// How the system keeps a quiet connection: it asks the server for a sign of life after a minute
 /// without a word, and every ten seconds from then on; four times unanswered, the connection is
@@ -111,25 +116,50 @@ pub enum ConnectError {
     Untrusted(String),
 }
 
-/// Connects to `host` on `port`, trying each of its addresses in turn.
+/// Connects to `host` on `port`, at the first of its addresses that answers.
 pub fn connect(host: &str, port: u16) -> Result<Plain, ConnectError> {
     let unreachable = |error: io::Error| ConnectError::Unreachable(error.to_string());
     let addresses: Vec<SocketAddr> = (host, port).to_socket_addrs().map_err(unreachable)?.collect();
-    let mut last = io::Error::new(io::ErrorKind::NotFound, format!("{host} has no address"));
-    for address in addresses {
-        match TcpStream::connect_timeout(&address, CONNECT_TIMEOUT) {
-            Ok(tcp) => {
-                tcp.set_read_timeout(Some(TIMEOUT)).map_err(unreachable)?;
-                tcp.set_write_timeout(Some(TIMEOUT)).map_err(unreachable)?;
-                tcp.set_nodelay(true).map_err(unreachable)?;
-                // A system that won't ask leaves the connection as good as it was.
-                SockRef::from(&tcp).set_tcp_keepalive(&KEEPALIVE).unwrap_or(());
-                return Ok(Plain { tcp, host: host.to_owned() });
+    let tcp = match first_to_answer(addresses) {
+        Some(answered) => answered.map_err(unreachable)?,
+        None => return Err(ConnectError::Unreachable(format!("{host} has no address"))),
+    };
+    tcp.set_read_timeout(Some(TIMEOUT)).map_err(unreachable)?;
+    tcp.set_write_timeout(Some(TIMEOUT)).map_err(unreachable)?;
+    tcp.set_nodelay(true).map_err(unreachable)?;
+    // A system that won't ask leaves the connection as good as it was.
+    SockRef::from(&tcp).set_tcp_keepalive(&KEEPALIVE).unwrap_or(());
+    Ok(Plain { tcp, host: host.to_owned() })
+}
+
+/// A connection to the first of `addresses` to take one, or why the last to fail didn't; none when
+/// there are none. They are tried in the order the system prefers them, each once the one before
+/// has failed or had its [`HEAD_START`]: one that nothing answers at (a server's IPv6 address, on a
+/// network that only seems to have IPv6) holds up the rest no longer.
+fn first_to_answer(addresses: Vec<SocketAddr>) -> Option<io::Result<TcpStream>> {
+    let (tell, heard) = mpsc::channel();
+    let mut untried = addresses.into_iter();
+    let mut trying = 0;
+    let mut failed = None;
+    loop {
+        if let Some(address) = untried.next() {
+            let tell = tell.clone();
+            // Nobody hears one that answers after another did, and its connection is dropped.
+            thread::spawn(move || tell.send(TcpStream::connect_timeout(&address, CONNECT_TIMEOUT)).ok());
+            trying += 1;
+        } else if trying == 0 {
+            return failed.map(Err);
+        }
+        let said = if untried.len() > 0 { heard.recv_timeout(HEAD_START).ok() } else { heard.recv().ok() };
+        match said {
+            Some(Ok(tcp)) => return Some(Ok(tcp)),
+            Some(Err(error)) => {
+                failed = Some(error);
+                trying -= 1;
             }
-            Err(error) => last = error,
+            None => {}
         }
     }
-    Err(unreachable(last))
 }
 
 /// Connects to `host` on `port` and makes the connection private at once (implicit TLS, as IMAP
