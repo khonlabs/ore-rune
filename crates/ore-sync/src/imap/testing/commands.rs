@@ -522,7 +522,13 @@ fn store(state: &mut State, connection: &Connection, args: &[Token]) -> Done {
         mailbox.kept_flags.is_none_or(|kept| kept.iter().any(|kept| *kept == "\\*" || kept.eq_ignore_ascii_case(flag)))
     };
     if !labels && !names.iter().all(is_kept) {
-        return Err("NO [CANNOT] This mailbox doesn’t keep that flag".to_owned());
+        // Dovecot passes over a system flag the person may not set, and answers OK all the same.
+        let passed_over = names.iter().all(|flag| flag.starts_with('\\'));
+        return if passed_over {
+            Ok(String::new())
+        } else {
+            Err("NO [CANNOT] No such keyword is kept here".to_owned())
+        };
     }
     for (uid, message) in &mut mailbox.messages {
         if !in_set(&ranges, *uid) {

@@ -172,6 +172,25 @@ fn a_flag_the_mailbox_doesnt_keep_isnt_asked_of_it() {
 }
 
 #[test]
+fn a_change_a_mailbox_wont_keep_is_refused_not_taken_as_made() {
+    for server in [notes(1), notes(1).without("MOVE")] {
+        // Shared with the person to read, as Dovecot says it: whatever else is asked, it answers OK.
+        server.keep_flags("INBOX", &["\\Seen"]);
+        let mut session = server.session();
+        let mut perform = |work: Work| session.perform(&call(work, &[named("INBOX", 101, 1)], 1)).renamed();
+        let star = change(Flags::FLAGGED, Flags::empty(), None);
+        let trash = change(Flags::empty(), Flags::empty(), Some(Refile::To(vec![mailbox("Trash")])));
+        for work in [star, trash, Work::DeleteForever] {
+            let done = perform(work.clone());
+            assert!(matches!(done, Err(ServerError::Refused(_))), "{work:?}: {done:?}");
+        }
+        assert_eq!(perform(change(Flags::SEEN, Flags::empty(), None)), Ok(Vec::new()), "what it keeps is done");
+        assert_eq!(flags(&server, "INBOX", 1), ["\\Seen"]);
+        assert!(server.uids("Trash").is_empty(), "a copy is left nowhere");
+    }
+}
+
+#[test]
 fn a_change_in_a_mailbox_the_server_wont_open_is_refused_not_taken_as_made() {
     let server = notes(1);
     server.break_mailbox("INBOX");

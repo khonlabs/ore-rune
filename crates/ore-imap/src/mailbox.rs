@@ -25,12 +25,14 @@ pub struct Selected {
 }
 
 impl Selected {
-    /// Whether the mailbox keeps `flag` on a message for good. One that takes new keywords
-    /// (`\*`) keeps any.
+    /// Whether the mailbox keeps `flag` on a message for good. A system flag (`\Seen`) it names, or
+    /// it doesn't; one that takes new keywords (`\*`) keeps any keyword. One that names `\*` alone
+    /// speaks of keywords, and leaves the system flags unsaid.
     pub fn keeps(&self, flag: &str) -> bool {
-        self.kept_flags
-            .as_ref()
-            .is_none_or(|kept| kept.iter().any(|kept| kept == "\\*" || kept.eq_ignore_ascii_case(flag)))
+        let Some(kept) = &self.kept_flags else { return true };
+        let takes_any = kept.iter().any(|kept| kept == "\\*");
+        let is_named = kept.iter().any(|kept| kept.eq_ignore_ascii_case(flag));
+        is_named || takes_any && (!flag.starts_with('\\') || kept.len() == 1)
     }
 }
 

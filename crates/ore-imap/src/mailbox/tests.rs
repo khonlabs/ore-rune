@@ -70,7 +70,10 @@ fn a_mailbox_says_which_flags_it_keeps() {
     };
     let some = keeping("\\Seen \\Flagged");
     assert!(some.keeps("\\seen") && !some.keeps("$Forwarded"));
-    assert!(keeping("\\Seen \\*").keeps("$Forwarded"), "one that takes new keywords keeps any");
+    let new_ones = keeping("\\Seen \\*");
+    assert!(new_ones.keeps("$Forwarded") && !new_ones.keeps("\\Deleted"), "`\\*` is of keywords");
+    assert!(keeping("\\*").keeps("\\Deleted"), "one that names none of its system flags leaves them unsaid");
+    assert!(!keeping("").keeps("\\Seen"), "a mailbox to be read alone");
     let unsaid = client("", "* OK [UIDVALIDITY 1] ok\r\na1 OK done\r\n").select(b"INBOX").unwrap();
     assert!(unsaid.keeps("$Forwarded"), "RFC 3501 has one that doesn't say keep them all");
 }
