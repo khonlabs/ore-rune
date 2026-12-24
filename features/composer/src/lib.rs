@@ -57,7 +57,7 @@ use ore_core::document::SourceId;
 use ore_core::{AccountId, Address, Document, Draft, DraftId, MailStore, MessageId, OutgoingAttachment, Timestamp};
 use ore_page::Picture;
 use ore_ui::Scheme;
-use ore_ui::keys::ShortcutGroup;
+use ore_ui::keys::{Keyboard, Keymap, ShortcutGroup};
 use rune::{El, Tx};
 
 use autosave::{Effect, Event};
@@ -68,7 +68,7 @@ pub use assist::assisted;
 pub use dock::{ComposerId, Dock, Seat};
 pub use files::{FileBatch, Unattached};
 pub use formatting::Format;
-pub use keys::{Command, offers, run};
+pub use keys::{ASSIST, Command, offers, run};
 pub use quitting::Quit;
 pub use start::{Original, Request};
 pub use writing::Field;
@@ -78,6 +78,8 @@ pub trait ComposerHost: 'static {
     fn store(&self) -> &MailStore;
     fn dock(&self) -> &Dock;
     fn dock_mut(&mut self) -> &mut Dock;
+    /// The keyboard as the person set it up in Settings, with their own keys.
+    fn keyboard(&self) -> Keyboard<'_>;
     /// A draft id no draft has had, here or on any other device.
     fn new_draft_id(&mut self) -> DraftId;
     /// Reads `message`'s text, and its files when `files`, off the UI thread, for composer
@@ -354,9 +356,9 @@ pub fn overlays<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>)
     asking::overlays(host, scheme, layer);
 }
 
-/// The keys of the composer in front, as Settings lists them.
-pub fn shortcuts() -> ShortcutGroup {
-    ShortcutGroup { title: "Writing", shortcuts: keys::shortcuts() }
+/// The keys of the composer in front as `keymap` has them, as Settings lists them.
+pub fn shortcuts(keymap: &Keymap) -> ShortcutGroup {
+    ShortcutGroup { title: "Writing", shortcuts: keys::shortcuts(keymap) }
 }
 
 /// Keeps composer `id`'s draft as it stands, unless there is nothing in it: what was kept before

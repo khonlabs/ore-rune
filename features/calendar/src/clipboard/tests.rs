@@ -141,9 +141,9 @@ fn the_keys_stay_the_texts_while_a_field_is_typed_in() {
     pick(&mut rt, &id(OWN, "Standup"));
     let copy = KeyEvent { key: Key::Command('c'), mods: Mods { cmd: true, ..Mods::default() } };
     let mut command = None;
-    rt.update(|_, tx| command = command_for(Press::new(&copy, None), tx));
+    rt.update(|host, tx| command = command_for(&host.keymap, Press::new(&copy, None), tx));
     assert_eq!(command, Some(Command::Copy));
     click(&mut rt, "calendar-search");
-    rt.update(|_, tx| command = command_for(Press::new(&copy, None), tx));
+    rt.update(|host, tx| command = command_for(&host.keymap, Press::new(&copy, None), tx));
     assert_eq!(command, None, "the search field's to copy from");
 }

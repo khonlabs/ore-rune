@@ -1,6 +1,6 @@
 use rune::{Chord, ChordKey, ChordMod, KeyPlatform};
 
-use super::{Keys, LEAD_WAIT, Lead, Led, mac_or, on_mac, single_chord};
+use super::{Keys, LEAD_WAIT, Lead, Led, Reads, Shortcut, mac_or, on_mac, single_chord};
 
 const REPLY: Chord = Chord::new(ChordKey::Char('r')).with(ChordMod::Primary).with(ChordMod::Alt);
 const TRASH: [Chord; 2] = [Chord::new(ChordKey::Backspace), Chord::new(ChordKey::Delete)];
@@ -113,4 +113,42 @@ fn a_key_after_a_lead_reads_as_both() {
     assert_eq!(Keys::then('g', 'i').hint(true).as_deref(), Some("G I"));
     assert_eq!(Keys::then('*', 'U').hint(true).as_deref(), Some(if mac { "* ⇧U" } else { "* Shift+U" }));
     assert_eq!(Keys::then('g', 'i').hint(false), None);
+}
+
+#[test]
+fn keys_without_anothers_keep_the_rest_of_theirs() {
+    let trash = Keys::single('#').or(&TRASH);
+    assert_eq!(trash.without(&Keys::single('#')), Keys::chords(&TRASH));
+    assert_eq!(trash.without(&Keys::chords(&TRASH[..1])), Keys::single('#').or(&TRASH[1..]));
+    assert_eq!(trash.without(&Keys::single('e')), trash);
+    assert!(trash.without(&trash).is_none());
+    assert!(!Keys::NONE.shares(&Keys::NONE), "no keys are nobody's");
+}
+
+#[test]
+fn a_key_that_leads_others_shares_with_them_as_they_wait_for_each_other() {
+    let go = Keys::then('g', 'i');
+    assert!(Keys::single('g').shares(&go));
+    assert!(go.shares(&Keys::single('g')));
+    assert!(!go.shares(&Keys::then('g', 's')));
+    assert!(!go.shares(&Keys::single('i')), "i alone is i");
+}
+
+#[test]
+fn shortcuts_clash_where_a_press_would_be_both_and_neither_gives_way() {
+    let shortcut =
+        |name, reads, over| Shortcut { name, does: name, keys: Keys::single('c'), built_in: Keys::NONE, reads, over };
+    let clash = |one: Shortcut, other: Shortcut| {
+        let both = (one.clashes(&one.keys, &other), other.clashes(&other.keys, &one));
+        assert_eq!(both.0, both.1, "either way round");
+        both.0
+    };
+    let archive = shortcut("archive", Reads::Mail, None);
+    let new_message = shortcut("new-message", Reads::Window, None);
+    let new_event = shortcut("new-event", Reads::Calendar, Some("new-message"));
+    assert!(!clash(archive, archive), "it is its own");
+    assert!(clash(archive, new_message));
+    assert!(!clash(archive, new_event), "the mail or the calendar shows, never both");
+    assert!(!clash(new_event, new_message), "the one gives way to the other");
+    assert!(clash(shortcut("bold", Reads::Writing, None), new_event), "a composer floats over either");
 }

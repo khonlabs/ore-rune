@@ -5,7 +5,7 @@ sources:
 
 # Menu bar (`shell/menus`)
 
-เกี่ยวข้อง: [Settings และคีย์](settings.md)
+เกี่ยวข้อง: [คีย์ลัด](shortcuts.md)
 
 - **รายการมาจากตารางคีย์** — แต่ละเจ้าของบอกสิ่งที่ตัวเองทำได้ตอนนี้เป็น `Offer<C> { command, title, keys, enabled }`:
   `reader::offers(host)` (สี่กลุ่ม: ตอบ, ย้าย, mark, เปิด/ยุบ; สั่งด้วย `reader::act`), `composer::offers(host)` (Send, Attach,
@@ -17,7 +17,7 @@ sources:
 - **`menus::bar(s) -> Vec<Menu>`** — function ละเมนู หยิบรายการจาก `Offered` (สิ่งที่ทำได้ตอนนี้ แยกตามเจ้าของ) จัดเป็นเมนูตามลำดับของ Mac และตามครึ่งที่แสดง (แบบ `WindowCommands` ของ Swift) คีย์ที่
   มีความหมายต่างกันในสองครึ่ง (⌘+, ⌘R, ⌘N) จึงมีรายการเดียวให้สั่ง: เมนู Ore (ต่อจาก About: Check for Updates… หรือ
   Restart to Update เมื่อมีตัวใหม่ที่ดาวน์โหลดแล้ว เฉพาะ copy ที่อัปเดตตัวเอง, ─, Settings…), File (ครึ่งปฏิทิน:
-  New Event ⌘N, New Message ไม่มีคีย์ — `keys::offer` ทิ้งคีย์ที่ `calendar::keys::takes` บอกว่าเป็นของปฏิทิน — ─, Save Event;
+  New Event ⌘N, New Message ไม่มีคีย์ — `keys::offer` เหลือเฉพาะคีย์ที่ปฏิทินไม่ได้ใช้ (`calendar::keys::left_of`) — ─, Save Event;
   แล้ว Attach / Discard ของ composer), Edit (ต่อจาก
   "selectAll:"), View (Show Mail, Show Calendar, เส้นคั่น, [ครึ่งปฏิทิน: Day…Schedule, เส้นคั่น], sidebar, ผู้ช่วย (เฉพาะครึ่งเมล), เส้นคั่น,
   Bigger/Smaller Text/Actual Size หรือ Zoom In/Zoom Out/Actual Size ของชั่วโมง, เส้นคั่น, Next Tab, Previous Tab), แล้วครึ่งเมล: Mailbox (Get All New Mail) +

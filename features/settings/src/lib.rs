@@ -10,8 +10,9 @@
 //! the sidebar's order and opens each to sign it in again, name it, say how its mail goes out
 //! and remove it; Calendar, where the host's calendar lays out its own choices
 //! ([`SettingsHost::calendar_settings`]); AI, which sets the assistant up with a provider, the
-//! person's own key for it and its model ([`AiPage`]); and Shortcuts, which turns single keys off or on and
-//! lists every key, as the host's features read them ([`SettingsHost::shortcuts`]). The host keeps
+//! person's own key for it and its model ([`AiPage`]); and Shortcuts, which turns single keys off or on,
+//! lists every key, as the host's features read them ([`SettingsHost::shortcuts`]), and changes each
+//! to the keys the person presses for it. The host keeps
 //! each choice and each change to an account, and carries it out where it applies.
 
 #![forbid(unsafe_code)]
@@ -32,7 +33,7 @@ use ore_ai::{AskId, Provider};
 use ore_core::document::Href;
 use ore_core::sync::Status;
 use ore_core::{AccountEdit, AccountId, MailStore, Secret};
-use ore_ui::keys::ShortcutGroup;
+use ore_ui::keys::{Binding, Change, Keyboard, Keys, ShortcutGroup};
 use ore_ui::{Scheme, icons};
 use rune::{Chord, ChordKey, ChordMod, El, Tx};
 use rune_kit::{IconButton, IconButtonVariant, Kit};
@@ -46,7 +47,8 @@ pub use panel::{Page, Settings, Spot, close, open_at, overlay};
 pub use updates::{Last, Offer as UpdatesOffer, Phase as UpdatesPhase, Updates};
 
 /// ⌘, on a Mac, Ctrl+, elsewhere: opens Settings, as in every Mac app.
-pub const OPEN: Chord = Chord::new(ChordKey::Char(',')).with(ChordMod::Primary);
+pub const OPEN: Binding<()> =
+    Binding::new("window.settings", (), Keys::chords(&[Chord::new(ChordKey::Char(',')).with(ChordMod::Primary)]));
 
 /// What Settings needs from the app that embeds it.
 pub trait SettingsHost: 'static {
@@ -59,6 +61,10 @@ pub trait SettingsHost: 'static {
     /// Every key that works, grouped as the Shortcuts page lists them, from the tables the keys
     /// are read by.
     fn shortcuts(&self) -> Vec<ShortcutGroup>;
+    /// The keyboard as the person set it up, with the keys they changed.
+    fn keyboard(&self) -> Keyboard<'_>;
+    /// Takes in `changes` to the shortcuts, together, and keeps them for the next launch.
+    fn change_shortcuts(&mut self, changes: Vec<Change>);
     /// The mail, whose accounts the Accounts page lists and edits.
     fn store(&self) -> &MailStore;
     /// Takes `edit` for account `id`, and keeps it.
@@ -147,15 +153,16 @@ pub fn update_button<H: SettingsHost>(host: &H, scheme: &Scheme) -> Option<El> {
 }
 
 /// The gear at the foot of the sidebar, which opens Settings.
-pub fn button<H: SettingsHost>(scheme: &Scheme) -> El {
-    IconButton::new(&icons::SETTINGS)
+pub fn button<H: SettingsHost>(host: &H, scheme: &Scheme) -> El {
+    let mut button = IconButton::new(&icons::SETTINGS)
         .variant(IconButtonVariant::GhostMuted)
         .label("Settings")
         .help("Settings")
-        .shortcut(OPEN.to_string())
-        .on_press(|host: &mut H| host.settings_mut().open())
-        .build(&scheme.kit)
-        .key("settings-button")
+        .on_press(|host: &mut H| host.settings_mut().open());
+    if let Some(hint) = host.keyboard().hint(&OPEN) {
+        button = button.shortcut(hint);
+    }
+    button.build(&scheme.kit).key("settings-button")
 }
 
 #[cfg(test)]

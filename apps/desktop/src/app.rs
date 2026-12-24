@@ -16,6 +16,7 @@ mod filing;
 mod history;
 mod icon;
 mod invitations;
+mod keymap;
 mod keys;
 mod layout;
 mod links;
@@ -62,7 +63,7 @@ use ore_feature_settings::{Appearance, Choice, Choices, Settings};
 use ore_feature_sidebar::Arrangement;
 use ore_feature_workspace::Workspace;
 use ore_net::{Fetch, Web};
-use ore_ui::keys::Lead;
+use ore_ui::keys::{Keymap, Lead};
 use ore_ui::prose::TextScale;
 use ore_ui::{Theme, format};
 use rune::dirs::AppDirs;
@@ -216,6 +217,8 @@ pub struct App {
     pub(crate) settings: Settings,
     /// What the person chose in Settings.
     pub(crate) choices: Choices,
+    /// The keys they changed there.
+    pub(crate) keymap: Keymap,
     /// The AI provider the person reaches with their own key, as they set it up.
     pub(crate) assistant: Assistant,
     pub(crate) unsubscribing: Unsubscribing,
@@ -371,6 +374,7 @@ impl App {
             account_sheet: Sheet::default(),
             settings: Settings::default(),
             choices: kept.choices,
+            keymap: kept.keymap,
             assistant: Assistant::new(kept.ai, http.clone(), ai_keys, wake.clone()),
             unsubscribing: unsubscribing::through(http, wake.clone()),
             assistant_panel: ore_feature_assistant::Panel::default(),
@@ -406,6 +410,7 @@ impl App {
         }
         app.settings.ai_mut().load(app.assistant.setup());
         app.keep_to_one_tab();
+        app.give_way_to_chosen_keys();
         app
     }
 
@@ -489,7 +494,10 @@ impl App {
             Choice::SenderLogos(false) => {
                 self.avatars.forget(&mut self.disk, format::now());
             }
-            Choice::WindowTabs(_) => self.keep_to_one_tab(),
+            Choice::WindowTabs(_) => {
+                self.keep_to_one_tab();
+                self.give_way_to_chosen_keys();
+            }
             _ => {}
         }
     }

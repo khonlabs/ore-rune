@@ -9,7 +9,8 @@ use ore_core::{Account, AccountId};
 
 use crate::accounts::Accounts;
 use crate::ai::AiPage;
-use crate::{SettingsHost, account, accounts, ai, general, shortcuts};
+use crate::shortcuts::{self, Changing};
+use crate::{SettingsHost, account, accounts, ai, general};
 
 /// The panel's size, in points: room for a setting's words beside its control. The window's
 /// margin caps its height.
@@ -87,6 +88,8 @@ pub struct Settings {
     /// Back at its list each time the person leaves the page.
     accounts: Accounts,
     ai: AiPage,
+    /// Nothing under way each time they leave the page.
+    changing: Changing,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,6 +133,7 @@ impl Settings {
             self.state = State::Closed { last: page };
             self.accounts.back();
             self.ai.close();
+            self.changing = Changing::Idle;
         }
     }
 
@@ -162,6 +166,7 @@ impl Settings {
             *spot = None;
             self.accounts.back();
             self.ai.close();
+            self.changing = Changing::Idle;
         }
     }
 
@@ -196,6 +201,14 @@ impl Settings {
 
     pub fn ai_mut(&mut self) -> &mut AiPage {
         &mut self.ai
+    }
+
+    pub(crate) fn changing(&self) -> &Changing {
+        &self.changing
+    }
+
+    pub(crate) fn changing_mut(&mut self) -> &mut Changing {
+        &mut self.changing
     }
 
     pub(crate) fn accounts(&self) -> &Accounts {
@@ -287,7 +300,9 @@ pub fn overlay<H: SettingsHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) 
         .on_close(close::<H>)
         .build(k, layer);
     layer.extend(over_page);
-    if page == Page::Accounts {
-        accounts::overlay(host, k, layer);
+    match page {
+        Page::Accounts => accounts::overlay(host, k, layer),
+        Page::Shortcuts => shortcuts::overlay(host, k, layer),
+        Page::General | Page::Calendar | Page::Ai => {}
     }
 }

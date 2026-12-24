@@ -4,7 +4,7 @@
 //! two never differ.
 
 use ore_core::Answer;
-use ore_ui::keys::{Keys, Offer, Press};
+use ore_ui::keys::{Binding, Keymap, Offer, Press};
 use rune::Tx;
 
 use crate::triage::{self, Command};
@@ -51,18 +51,12 @@ const MARKING: [Command; 5] = [
     Command::MarkImportant(false),
 ];
 
-/// The act `press` asks for, if any.
-pub(crate) fn act_for(press: Press<'_>, tx: &Tx) -> Option<Act> {
-    if conversation::EXPAND_ALL.matches(press, tx) {
-        return Some(Act::ExpandAll);
-    }
-    if conversation::COLLAPSE_ALL.matches(press, tx) {
-        return Some(Act::CollapseAll);
-    }
-    if conversation::PRINT.matches(press, tx) {
-        return Some(Act::Print);
-    }
-    answer::answer_for(press, tx).map(Act::Answer).or_else(|| triage::command_for(press, tx).map(Act::Run))
+/// The act `press` asks for by `keymap`, if any.
+pub(crate) fn act_for(keymap: &Keymap, press: Press<'_>, tx: &Tx) -> Option<Act> {
+    keymap
+        .find(&conversation::KEYS, press, tx)
+        .or_else(|| keymap.find(&answer::KEYS, press, tx).map(Act::Answer))
+        .or_else(|| keymap.find(&triage::KEYS, press, tx).map(Act::Run))
 }
 
 /// Does `act`. False when it does nothing: no message is chosen, the open one can't be answered,
@@ -86,43 +80,40 @@ pub fn act<H: ReaderHost>(host: &mut H, act: Act, tx: &mut Tx) -> bool {
 /// it.
 pub fn offers<H: ReaderHost>(host: &H) -> [Vec<Offer<Act>>; 4] {
     let store = host.store();
+    let keymap = host.keyboard().keymap;
     let chosen = crate::chosen(host);
     let rows = crate::whole_rows(host, &chosen);
     let run = |command| {
-        let offer = triage::offer(store, command, &chosen, &rows);
+        let offer = triage::offer(store, keymap, command, &chosen, &rows);
         Offer { command: Act::Run(offer.command), title: offer.title, keys: offer.keys, enabled: offer.enabled }
     };
     let answerable = answer::answerable(host).is_some();
     let answering = answer::KEYS
         .iter()
-        .map(|&(answer, keys)| Offer {
-            command: Act::Answer(answer),
-            title: answer::title(answer),
-            keys,
+        .map(|binding| Offer {
+            command: Act::Answer(binding.command),
+            title: answer::title(binding.command),
+            keys: keymap.keys(binding),
             enabled: answerable,
         })
         .collect();
-    let mut conversation = [(Act::ExpandAll, true), (Act::CollapseAll, false)]
-        .map(|(act, opened)| {
-            let (title, keys) = conversation::fold_all(opened);
-            Offer { command: act, title, keys, enabled: !conversation::turning(host, opened).is_empty() }
+    let whole = |binding: &Binding<Act>, title, enabled| Offer {
+        command: binding.command,
+        title,
+        keys: keymap.keys(binding),
+        enabled,
+    };
+    let mut conversation = [true, false]
+        .map(|opened| {
+            let (title, binding) = conversation::fold_all(opened);
+            whole(&binding, title, !conversation::turning(host, opened).is_empty())
         })
         .to_vec();
-    conversation.push(Offer {
-        command: Act::Summarize,
-        title: "Summarize Conversation",
-        keys: Keys::chords(&[]),
-        enabled: summary::offered(host),
-    });
+    conversation.push(whole(&conversation::SUMMARIZE, "Summarize Conversation", summary::offered(host)));
     let (title, enabled) = translation::offer(host);
-    conversation.push(Offer { command: Act::Translate, title, keys: Keys::chords(&[]), enabled });
+    conversation.push(whole(&conversation::TRANSLATE, title, enabled));
     let open = host.selection().open().filter(|&open| store.message(open).is_some());
-    conversation.push(Offer {
-        command: Act::Print,
-        title: "Print All…",
-        keys: conversation::PRINT,
-        enabled: open.is_some(),
-    });
+    conversation.push(whole(&conversation::PRINT, "Print All…", open.is_some()));
     [answering, FILING.map(run).to_vec(), MARKING.map(run).to_vec(), conversation]
 }
 

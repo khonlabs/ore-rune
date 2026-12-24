@@ -14,14 +14,14 @@
 //! is typed or selected), and Escape lets go of it. While the editor is open, what would change the
 //! event picked behind it waits: its details, its answer, its time, deleting it.
 //!
-//! One table: the window runs presses through it while the calendar shows, Settings lists it and
-//! the menu bar offers it. A field being typed in keeps the keys held without ⌘, ⌃ or ⌥, and ⌥ with
+//! One table, read by the person's own keys where they changed them: the window runs presses
+//! through it while the calendar shows, Settings lists it and the menu bar offers it. A field being typed in keeps the keys held without ⌘, ⌃ or ⌥, and ⌥ with
 //! the arrows, which move its caret.
 
 use ore_calendar::event::{EventId, Response};
 use ore_calendar::moving::QUARTER_HOUR;
-use ore_ui::keys::{Keys, Offer, Press, Shortcut, ShortcutGroup, mac_or};
-use rune::{Chord, ChordKey, ChordMod, KeyEvent, Tx};
+use ore_ui::keys::{Binding, Keymap, Keys, Offer, Press, Reads, ShortcutGroup, is_bare, mac_or};
+use rune::{Chord, ChordKey, ChordMod, Tx};
 
 use crate::actions::{self, Actions};
 use crate::header::{go_to_today, move_page, show};
@@ -119,39 +119,43 @@ impl Nudge {
 }
 
 /// c or ⌘N: a new event.
-pub const NEW_EVENT: Keys = Keys::single('c').or(&[command('n')]);
+pub const NEW_EVENT: Binding<Command> =
+    Binding::new("calendar.new-event", Command::NewEvent, Keys::single('c').or(&[command('n')]));
 
 /// ⌥⌘N: Quick Event, a new event in a sentence.
-pub(crate) const QUICK_EVENT: Keys = Keys::chords(&[command_option(ChordKey::Char('n'))]);
+pub(crate) const QUICK_EVENT: Binding<Command> =
+    Binding::new("calendar.quick-event", Command::QuickEvent, Keys::chords(&[command_option(ChordKey::Char('n'))]));
 
 /// ⌘S: saves the event in the editor, whose Save button names it.
-pub(crate) const SAVE: Keys = Keys::chords(&[command('s')]);
+pub(crate) const SAVE: Binding<Command> =
+    Binding::new("calendar.save-event", Command::Save, Keys::chords(&[command('s')]));
 
 /// The editor, in the order the File menu offers it.
-const EDITING: [(Command, Keys); 3] =
-    [(Command::NewEvent, NEW_EVENT), (Command::QuickEvent, QUICK_EVENT), (Command::Save, SAVE)];
+const EDITING: [Binding<Command>; 3] = [NEW_EVENT, QUICK_EVENT, SAVE];
 
 /// The views, in the order the header and the View menu offer them.
-const VIEWS: [(Command, Keys); 5] = [
-    (Command::Show(Kind::Day), Keys::single('d').or(&[command('1')])),
-    (Command::Show(Kind::Week), Keys::single('w').or(&[command('2')])),
-    (Command::Show(Kind::Month), Keys::single('m').or(&[command('3')])),
-    (Command::Show(Kind::Year), Keys::single('y').or(&[command('4')])),
-    (Command::Show(Kind::Schedule), Keys::single('a').or(&[command('5')])),
+const VIEWS: [Binding<Command>; 5] = [
+    Binding::new("calendar.day", Command::Show(Kind::Day), Keys::single('d').or(&[command('1')])),
+    Binding::new("calendar.week", Command::Show(Kind::Week), Keys::single('w').or(&[command('2')])),
+    Binding::new("calendar.month", Command::Show(Kind::Month), Keys::single('m').or(&[command('3')])),
+    Binding::new("calendar.year", Command::Show(Kind::Year), Keys::single('y').or(&[command('4')])),
+    Binding::new("calendar.schedule", Command::Show(Kind::Schedule), Keys::single('a').or(&[command('5')])),
 ];
 
 /// Moving through the pages, in the order the Calendar menu offers it.
-const PAGES: [(Command, Keys); 4] = [
-    (Command::Today, Keys::single('t')),
-    (Command::GoToDate, Keys::single('g').or(&[command('t').with(ChordMod::Shift)])),
-    (
+const PAGES: [Binding<Command>; 4] = [
+    Binding::new("calendar.today", Command::Today, Keys::single('t')),
+    Binding::new("calendar.go-to-date", Command::GoToDate, Keys::single('g').or(&[command('t').with(ChordMod::Shift)])),
+    Binding::new(
+        "calendar.previous",
         Command::Previous,
         Keys::single('k').or(mac_or(
             &[command_option(ChordKey::Left), Chord::new(ChordKey::Left)],
             &[ctrl(ChordKey::PageUp), Chord::new(ChordKey::Left)],
         )),
     ),
-    (
+    Binding::new(
+        "calendar.next",
         Command::Next,
         Keys::single('j').or(mac_or(
             &[command_option(ChordKey::Right), Chord::new(ChordKey::Right)],
@@ -161,26 +165,32 @@ const PAGES: [(Command, Keys); 4] = [
 ];
 
 /// ⌘R or ⇧⌘N: asks every calendar service what changed, now, as the mail's Get All New Mail does.
-pub(crate) const REFRESH: Keys = Keys::chords(&[command('r'), command('n').with(ChordMod::Shift)]);
+pub(crate) const REFRESH: Binding<Command> = Binding::new(
+    "calendar.refresh",
+    Command::Refresh,
+    Keys::chords(&[command('r'), command('n').with(ChordMod::Shift)]),
+);
 
 /// Asking the calendar services.
-const SERVICES: [(Command, Keys); 1] = [(Command::Refresh, REFRESH)];
+const SERVICES: [Binding<Command>; 1] = [REFRESH];
 
 /// How tall an hour is, in the order the View menu offers it. ⌘+ is ⌘⇧= on a US keyboard, so ⌘=
 /// zooms in too.
-const ZOOM: [(Command, Keys); 3] = [
-    (Command::ZoomIn, Keys::chords(&[command('+'), command('=')])),
-    (Command::ZoomOut, Keys::chords(&[command('-')])),
-    (Command::ActualZoom, Keys::chords(&[command('0')])),
+const ZOOM: [Binding<Command>; 3] = [
+    Binding::new("calendar.zoom-in", Command::ZoomIn, Keys::chords(&[command('+'), command('=')])),
+    Binding::new("calendar.zoom-out", Command::ZoomOut, Keys::chords(&[command('-')])),
+    Binding::new("calendar.actual-size", Command::ActualZoom, Keys::chords(&[command('0')])),
 ];
 
-/// No keys: offered from the menu bar alone.
-const NONE: Keys = Keys::chords(&[]);
-
 /// Going through the events the page draws: no menu offers it.
-const PICKING: [(Command, Keys); 2] = [
-    (Command::NextEvent, Keys::chords(&[Chord::new(ChordKey::Down), Chord::new(ChordKey::Tab)])),
-    (
+const PICKING: [Binding<Command>; 2] = [
+    Binding::new(
+        "calendar.next-event",
+        Command::NextEvent,
+        Keys::chords(&[Chord::new(ChordKey::Down), Chord::new(ChordKey::Tab)]),
+    ),
+    Binding::new(
+        "calendar.previous-event",
         Command::PreviousEvent,
         Keys::chords(&[Chord::new(ChordKey::Up), Chord::new(ChordKey::Tab).with(ChordMod::Shift)]),
     ),
@@ -188,20 +198,25 @@ const PICKING: [(Command, Keys); 2] = [
 
 /// The event picked, in the order the Event menu offers it. Escape lets go of it once its details
 /// are closed: they hear it first, wherever the keyboard is.
-const EVENTS: [(Command, Keys); 14] = [
-    (Command::OpenEvent, Keys::single('e').or(&[command('o'), Chord::new(ChordKey::Enter)])),
-    (Command::Edit, Keys::chords(&[command('e')])),
-    (Command::Duplicate, Keys::chords(&[command('d')])),
-    (Command::JoinCall, Keys::chords(&[command('j').with(ChordMod::Shift)])),
-    (Command::EmailGuests, NONE),
-    (Command::Accept, NONE),
-    (Command::Maybe, NONE),
-    (Command::Decline, NONE),
-    (Command::Nudge(Nudge::Earlier), Keys::chords(&[option(ChordKey::Up)])),
-    (Command::Nudge(Nudge::Later), Keys::chords(&[option(ChordKey::Down)])),
-    (Command::Nudge(Nudge::DayBefore), Keys::chords(&[option(ChordKey::Left)])),
-    (Command::Nudge(Nudge::DayAfter), Keys::chords(&[option(ChordKey::Right)])),
-    (
+const EVENTS: [Binding<Command>; 14] = [
+    Binding::new(
+        "calendar.open-event",
+        Command::OpenEvent,
+        Keys::single('e').or(&[command('o'), Chord::new(ChordKey::Enter)]),
+    ),
+    Binding::new("calendar.edit-event", Command::Edit, Keys::chords(&[command('e')])),
+    Binding::new("calendar.duplicate-event", Command::Duplicate, Keys::chords(&[command('d')])),
+    Binding::new("calendar.join-call", Command::JoinCall, Keys::chords(&[command('j').with(ChordMod::Shift)])),
+    Binding::new("calendar.email-guests", Command::EmailGuests, Keys::NONE),
+    Binding::new("calendar.accept", Command::Accept, Keys::NONE),
+    Binding::new("calendar.maybe", Command::Maybe, Keys::NONE),
+    Binding::new("calendar.decline", Command::Decline, Keys::NONE),
+    Binding::new("calendar.move-earlier", Command::Nudge(Nudge::Earlier), Keys::chords(&[option(ChordKey::Up)])),
+    Binding::new("calendar.move-later", Command::Nudge(Nudge::Later), Keys::chords(&[option(ChordKey::Down)])),
+    Binding::new("calendar.move-day-before", Command::Nudge(Nudge::DayBefore), Keys::chords(&[option(ChordKey::Left)])),
+    Binding::new("calendar.move-day-after", Command::Nudge(Nudge::DayAfter), Keys::chords(&[option(ChordKey::Right)])),
+    Binding::new(
+        "calendar.delete-event",
         Command::Delete,
         Keys::chords(&[
             Chord::new(ChordKey::Backspace),
@@ -209,7 +224,7 @@ const EVENTS: [(Command, Keys); 14] = [
             Chord::new(ChordKey::Backspace).with(ChordMod::Primary),
         ]),
     ),
-    (Command::Deselect, Keys::chords(&[Chord::new(ChordKey::Escape)])),
+    Binding::new("calendar.deselect-event", Command::Deselect, Keys::chords(&[Chord::new(ChordKey::Escape)])),
 ];
 
 impl Command {
@@ -258,14 +273,14 @@ impl Command {
 
 /// Copy, Cut and Paste of events. A field being typed in, or text selected, keeps these keys: the
 /// menu bar offers them without keys, for its own to stay the text's.
-const CLIPBOARD: [(Command, Keys); 3] = [
-    (Command::Copy, Keys::chords(&[command('c')])),
-    (Command::Cut, Keys::chords(&[command('x')])),
-    (Command::Paste, Keys::chords(&[command('v')])),
+const CLIPBOARD: [Binding<Command>; 3] = [
+    Binding::new("calendar.copy-event", Command::Copy, Keys::chords(&[command('c')])),
+    Binding::new("calendar.cut-event", Command::Cut, Keys::chords(&[command('x')])),
+    Binding::new("calendar.paste-event", Command::Paste, Keys::chords(&[command('v')])),
 ];
 
 /// Every key of the calendar's, table by table.
-fn tables() -> impl Iterator<Item = &'static (Command, Keys)> {
+fn tables() -> impl Iterator<Item = &'static Binding<Command>> {
     EDITING
         .iter()
         .chain(&VIEWS)
@@ -277,37 +292,29 @@ fn tables() -> impl Iterator<Item = &'static (Command, Keys)> {
         .chain(&CLIPBOARD)
 }
 
-/// The command `press` asks for, if any. While the calendar shows, a key it has is its alone,
+/// The command `press` asks for by `keymap`, if any. While the calendar shows, a key it has is its alone,
 /// whether or not the command would do anything: ⌘+ zooms, and never grows the hidden mail's text.
 /// A key held without ⌘, ⌃ or ⌥ is the field's while one is typed in: an arrow moves its caret.
-pub fn command_for(press: Press<'_>, tx: &Tx) -> Option<Command> {
+pub fn command_for(keymap: &Keymap, press: Press<'_>, tx: &Tx) -> Option<Command> {
     if tx.text_focused() && is_bare(press.event) {
         return None;
     }
     let texts = tx.text_focused() || tx.text_selection().is_some();
-    let command = tables().find(|(_, keys)| keys.matches(press, tx)).map(|&(command, _)| command)?;
+    let command = keymap.find(tables(), press, tx)?;
     (!(texts && command.is_clipboard())).then_some(command)
 }
 
-/// Whether `event` is a key held without ⌘, ⌃ or ⌥: Shift alone types a capital.
-fn is_bare(event: &KeyEvent) -> bool {
-    !(event.mods.cmd || event.mods.ctrl || event.mods.alt)
+/// What the calendar leaves of `keys`, the window's, while it shows: a key it has too is its alone,
+/// and the window's item shows it no longer.
+pub fn left_of(keys: Keys, keymap: &Keymap) -> Keys {
+    tables().fold(keys, |left, binding| left.without(&keymap.keys(binding)))
 }
 
-/// Whether the calendar takes any of `keys` while it shows: the window's item with them shows none
-/// then, as the calendar's own has them.
-pub fn takes(keys: &Keys) -> bool {
-    tables().any(|(_, ours)| {
-        ours.single.is_some_and(|single| keys.single == Some(single) && keys.lead == ours.lead)
-            || ours.chords.iter().any(|chord| keys.chords.contains(chord))
-    })
-}
-
-/// The calendar's keys, as Settings lists them: what has none isn't listed.
-pub fn shortcuts() -> ShortcutGroup {
-    let with_keys = tables().filter(|(_, keys)| *keys != NONE);
-    let shortcuts = with_keys.map(|&(command, keys)| Shortcut { does: command.title(), keys }).collect();
-    ShortcutGroup { title: "Calendar", shortcuts }
+/// The calendar's keys as `keymap` has them, as Settings lists them: what has none is there to be
+/// given some.
+pub fn shortcuts(keymap: &Keymap) -> ShortcutGroup {
+    let shortcuts = tables().map(|binding| keymap.shortcut(binding, binding.command.title(), Reads::Calendar));
+    ShortcutGroup { title: "Calendar", shortcuts: shortcuts.collect() }
 }
 
 /// Every command as the menu bar offers it now, in the table's order: what it reads ("Next Week")
@@ -326,7 +333,9 @@ pub fn offers<H: CalendarHost>(host: &H) -> Vec<Offer<Command>> {
     let free = editor.is_none();
     let answers = free && picked.as_ref().is_some_and(|actions| actions.answer.is_some());
     let editing_picked = picked_id.is_some_and(|id| half.editor.edits(id));
-    let offer = |&(command, keys): &(Command, Keys)| {
+    let keymap = host.keyboard().keymap;
+    let offer = |binding: &Binding<Command>| {
+        let command = binding.command;
         let (title, enabled) = match command {
             Command::NewEvent => (command.title(), store.default_calendar().is_some()),
             Command::QuickEvent => (command.title(), store.default_calendar().is_some() && !half.quick_event.is_open()),
@@ -368,7 +377,8 @@ pub fn offers<H: CalendarHost>(host: &H) -> Vec<Offer<Command>> {
             Command::Deselect => (command.title(), picked_id.is_some()),
         };
         // The menu bar's own Copy, Cut and Paste keep these keys for text.
-        let keys = if command.is_clipboard() { NONE } else { keys };
+        let keys = keymap.keys(binding);
+        let keys = if command.is_clipboard() { keys.without(&binding.keys) } else { keys };
         Offer { command, title, keys, enabled }
     };
     tables().map(offer).collect()

@@ -81,7 +81,7 @@ use ore_core::{
     Selection, ServerError, Tabs, Unsubscribe,
 };
 use ore_ui::face::Face;
-use ore_ui::keys::{Press, ShortcutGroup};
+use ore_ui::keys::{Keyboard, Keymap, Press, ShortcutGroup};
 use ore_ui::prose::TextScale;
 use ore_ui::{Scheme, motion, widgets};
 use rune::{Edge, El, Image, Tx, col};
@@ -130,8 +130,9 @@ pub trait ReaderHost: 'static {
     fn whole_rows(&self, chosen: &[MessageId]) -> Vec<Vec<MessageId>>;
     /// Whether pictures on the web load before the person asks, as they chose in Settings.
     fn remote_content(&self) -> RemoteContent;
-    /// Whether single keys act, as the person chose in Settings: tooltips name them only then.
-    fn single_keys(&self) -> bool;
+    /// The keyboard as the person set it up in Settings: their own keys, and whether single keys
+    /// act, which tooltips name only then.
+    fn keyboard(&self) -> Keyboard<'_>;
     /// How large the person reads what messages say.
     fn text_scale(&self) -> TextScale;
     /// How the person reads a conversation: as a thread, or as a chat.
@@ -586,18 +587,24 @@ pub fn view<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> Op
 /// Does what `press` does in the reader, while nothing takes typing: `;` opens up every message
 /// of the conversation and `:` closes them, r, a and f (or ⌥⌘R, ⇧⌘R and ⇧⌘F) answer the open
 /// message, and the rest run a [`Command`] on the chosen messages: e archives, ⌫ moves to Trash.
-/// False when it does nothing.
+/// Each by the person's own keys where they changed them. False when it does nothing.
 pub fn on_key<H: ReaderHost>(host: &mut H, press: Press<'_>, tx: &mut Tx) -> bool {
-    offers::act_for(press, tx).is_some_and(|found| act(host, found, tx))
+    offers::act_for(host.keyboard().keymap, press, tx).is_some_and(|found| act(host, found, tx))
 }
 
-/// The reader's keys, as Settings lists them: filing and marking the chosen messages, answering
-/// the open one, and opening up and closing its conversation.
-pub fn shortcuts() -> [ShortcutGroup; 3] {
+/// Whether `key` waits for another in the reader, the person having given one of its shortcuts two
+/// (g then e).
+pub fn leads(keymap: &Keymap, key: char) -> bool {
+    keymap.leads(&triage::KEYS, key) || keymap.leads(&answer::KEYS, key) || keymap.leads(&conversation::KEYS, key)
+}
+
+/// The reader's keys as `keymap` has them, as Settings lists them: filing and marking the chosen
+/// messages, answering the open one, and what is done with its conversation whole.
+pub fn shortcuts(keymap: &Keymap) -> [ShortcutGroup; 3] {
     [
-        ShortcutGroup { title: "Messages", shortcuts: triage::shortcuts() },
-        ShortcutGroup { title: "Answering", shortcuts: answer::shortcuts() },
-        ShortcutGroup { title: "Conversation", shortcuts: conversation::shortcuts() },
+        ShortcutGroup { title: "Messages", shortcuts: triage::shortcuts(keymap) },
+        ShortcutGroup { title: "Answering", shortcuts: answer::shortcuts(keymap) },
+        ShortcutGroup { title: "Conversation", shortcuts: conversation::shortcuts(keymap) },
     ]
 }
 

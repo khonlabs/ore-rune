@@ -33,7 +33,7 @@ use ore_feature_message_list::{
 use ore_feature_outbox::{Outbox, OutboxHost};
 use ore_feature_reader::{self as reader, FileState, Invited, Picture, Reader, ReaderHost, Reading, WrittenIn};
 use ore_feature_settings::{Choice, Choices, MailApp, NotificationAccess, Removal, Settings, SettingsHost, Updates};
-use ore_ui::keys::ShortcutGroup;
+use ore_ui::keys::{Change, Keyboard, ShortcutGroup};
 use ore_ui::prose::TextScale;
 use ore_ui::{Scheme, format};
 use rune::{El, Image, PointerPress, Tx};
@@ -83,6 +83,10 @@ impl CalendarHost for App {
 
     fn calendar_choices(&self) -> &CalendarChoices {
         &self.calendar.choices
+    }
+
+    fn keyboard(&self) -> Keyboard<'_> {
+        App::keyboard(self)
     }
 
     fn make_calendar_choice(&mut self, choice: CalendarChoice) {
@@ -181,6 +185,14 @@ impl SettingsHost for App {
 
     fn shortcuts(&self) -> Vec<ShortcutGroup> {
         shell::shortcuts(self)
+    }
+
+    fn keyboard(&self) -> Keyboard<'_> {
+        App::keyboard(self)
+    }
+
+    fn change_shortcuts(&mut self, changes: Vec<Change>) {
+        App::change_shortcuts(self, changes);
     }
 
     fn store(&self) -> &MailStore {
@@ -409,8 +421,8 @@ impl ReaderHost for App {
         self.choices.remote_content
     }
 
-    fn single_keys(&self) -> bool {
-        self.choices.single_keys
+    fn keyboard(&self) -> Keyboard<'_> {
+        App::keyboard(self)
     }
 
     fn conversations(&self) -> bool {

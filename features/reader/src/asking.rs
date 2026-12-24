@@ -74,7 +74,7 @@ impl Asking {
 /// Whether `command`, whose menu is open, can still be run on the chosen messages.
 fn offered<H: ReaderHost>(host: &H, command: Command) -> bool {
     let chosen = chosen(host);
-    triage::offer(host.store(), command, &chosen, &whole_rows(host, &chosen)).enabled
+    triage::offer(host.store(), host.keyboard().keymap, command, &chosen, &whole_rows(host, &chosen)).enabled
 }
 
 /// Ends what the reader asks once what it is about is gone, as any change to the store may have

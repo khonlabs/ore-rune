@@ -4,6 +4,7 @@ use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::{Category, fixture};
 use ore_feature_settings::UNDO_SEND_CHOICES;
 use ore_feature_workspace::{Place, Shows, Workspace};
+use ore_ui::keys::{Change as KeyChange, Keys};
 
 use super::*;
 
@@ -105,6 +106,25 @@ fn the_choices_made_in_settings_are_there_the_next_time_ore_starts() {
     let tabs = &file[file.find(r#""inbox.tabs""#).expect("the tabs kept")..];
     let list = &tabs[tabs.find('[').unwrap()..=tabs.find(']').unwrap()];
     assert_eq!(list.split_whitespace().collect::<String>(), r#"["forums"]"#, "the tabs by their names");
+}
+
+#[test]
+fn the_keys_the_person_changed_are_there_the_next_time_ore_starts() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("prefs.json");
+    let (mut preferences, kept) = Preferences::start(Prefs::at(&path), wake());
+    assert_eq!(kept.keymap, Keymap::default());
+    let mut keymap = Keymap::default();
+    let archive = Keys::then('g', 'e').or(&["mod+shift+k".parse().unwrap()]);
+    keymap.change(KeyChange { name: "message.archive", keys: Some(archive) });
+    keymap.change(KeyChange { name: "answer.reply", keys: Some(Keys::NONE) });
+    preferences.keep(Preference::Keymap(keymap.clone()));
+    preferences.close();
+
+    let (_, kept) = Preferences::start(Prefs::at(&path), wake());
+    assert_eq!(kept.keymap, keymap);
+    let written = fs::read_to_string(&path).unwrap();
+    assert!(written.contains("mod+shift+k"), "keys a person can read, and write: {written}");
 }
 
 #[test]

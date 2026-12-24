@@ -15,6 +15,8 @@ pub(crate) struct Host {
     pub(crate) theme: Theme,
     pub(crate) store: MailStore,
     pub(crate) dock: Dock,
+    /// The keys the person changed.
+    pub(crate) keymap: Keymap,
     drafts: u32,
     /// Each message a composer asked to have read: for which composer, and whether with its files.
     pub(crate) reads: Vec<(ComposerId, MessageId, bool)>,
@@ -51,6 +53,7 @@ impl Host {
             theme: Theme::ore(),
             store: fixture::demo(),
             dock: Dock::default(),
+            keymap: Keymap::default(),
             drafts: 0,
             reads: Vec::new(),
             file_reads: Vec::new(),
@@ -81,6 +84,10 @@ impl ComposerHost for Host {
 
     fn dock_mut(&mut self) -> &mut Dock {
         &mut self.dock
+    }
+
+    fn keyboard(&self) -> Keyboard<'_> {
+        Keyboard { keymap: &self.keymap, single_keys: true }
     }
 
     fn new_draft_id(&mut self) -> DraftId {
@@ -649,7 +656,7 @@ fn start_of(rt: &Runtime<Host>, path: &str) -> (f32, f32) {
 
 #[test]
 fn settings_lists_the_composers_keys_in_the_order_it_reads_them() {
-    let writing = shortcuts();
+    let writing = shortcuts(&Keymap::default());
     assert_eq!(writing.title, "Writing");
     let does: Vec<&str> = writing.shortcuts.iter().map(|shortcut| shortcut.does).collect();
     let listed = [
@@ -674,7 +681,7 @@ fn settings_lists_the_composers_keys_in_the_order_it_reads_them() {
         "Insert Link…",
     ];
     assert_eq!(does, listed);
-    assert_eq!(writing.shortcuts[0].keys.chords[0], keys::SEND, "Gmail's ⌘Return first");
+    assert_eq!(writing.shortcuts[0].keys.chords[0].to_string(), "mod+enter", "Gmail's ⌘Return first");
     assert!(writing.shortcuts.iter().all(|shortcut| shortcut.keys.single.is_none()), "keys go into the fields");
 }
 
