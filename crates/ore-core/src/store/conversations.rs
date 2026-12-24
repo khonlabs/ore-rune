@@ -64,6 +64,10 @@ impl Gathering {
         let mut seen = HashSet::default();
         let mut whole = Vec::new();
         for id in chosen {
+            // One of a row already gathered goes by that row.
+            if seen.contains(&id) {
+                continue;
+            }
             let mut shown = match self.each {
                 Row::Message(_) => self.stood_for(store, [id]),
                 Row::Conversation(_) => store.conversation_at(self.lying_with(store, id)),

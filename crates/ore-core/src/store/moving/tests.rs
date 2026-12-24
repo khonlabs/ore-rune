@@ -83,6 +83,22 @@ fn mail_is_offered_no_mailbox_that_would_leave_it_where_it_is() {
 }
 
 #[test]
+fn mail_can_be_moved_while_any_mailbox_would_take_it() {
+    let store = fixture::demo();
+    let can = |ids: &[MessageId]| {
+        let messages: Vec<&Message> = ids.iter().filter_map(|id| store.message(*id)).collect();
+        let rows: Vec<Vec<&Message>> = messages.iter().map(|&message| vec![message]).collect();
+        let can = store.can_move(&messages, &rows, DAY0);
+        assert_eq!(can, !store.move_targets(&messages, &rows, DAY0).is_empty(), "{ids:?}");
+        can
+    };
+    let (home, work) = (newest(&store, PERSONAL_INBOX), newest(&store, WORK_INBOX));
+    assert!(can(&[home]) && can(&[work]) && can(&[newest(&store, PERSONAL_SENT)]));
+    assert!(!can(&[home, work]), "each is moved among its own account's mailboxes");
+    assert!(!can(&[]));
+}
+
+#[test]
 fn where_mail_has_labels_a_label_takes_the_open_mailboxs_place() {
     let store = fixture::demo();
     let message = newest(&store, DESIGN);

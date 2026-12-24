@@ -174,7 +174,7 @@ pub(crate) fn offer(
         Command::MarkRead(true) => rows.iter().flatten().any(|m| !m.is_read()),
         // A row reads unread while any message of it is: only one read whole can be marked.
         Command::MarkRead(false) => rows.iter().any(|row| row.iter().all(|m| m.is_read())),
-        Command::MoveTo => !store.move_targets(messages, rows, format::now()).is_empty(),
+        Command::MoveTo => store.can_move(messages, rows, format::now()),
         Command::LabelAs => !store.labels_for(rows).is_empty(),
         Command::Snooze => !messages.is_empty() && lie().is_none(),
         Command::Mute => muting(store, messages).is_some(),
@@ -268,7 +268,7 @@ fn outcome(store: &MailStore, command: Command, messages: &[&Message], marked: &
         Command::ToggleFlag => Action::Flag(!all_flagged(marked)),
         Command::MarkImportant(important) if marks_importance(store, messages) => Action::MarkImportant(important),
         Command::MarkImportant(_) => return Outcome::Nothing,
-        Command::MoveTo if store.move_targets(messages, marked, format::now()).is_empty() => return Outcome::Nothing,
+        Command::MoveTo if !store.can_move(messages, marked, format::now()) => return Outcome::Nothing,
         Command::MoveTo => return Outcome::Ask(Asking::MoveTo),
         Command::LabelAs if !store.labels_for(marked).is_empty() => return Outcome::Ask(Asking::LabelAs),
         Command::LabelAs => return Outcome::Nothing,

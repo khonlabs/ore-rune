@@ -148,7 +148,7 @@ fn offered<H: ReaderHost>(host: &H, chosen: &[&Message], rows: &[Vec<&Message>])
     let marks = triage::importance(store, &rows.concat()).is_some() || triage::muting(store, chosen).is_some();
     Offered {
         filing: triage::filing(discarded).len(),
-        move_to: !store.move_targets(chosen, rows, format::now()).is_empty(),
+        move_to: store.can_move(chosen, rows, format::now()),
         label_as: !store.labels_for(rows).is_empty(),
         snooze: discarded.is_none(),
         view: open.is_some(),

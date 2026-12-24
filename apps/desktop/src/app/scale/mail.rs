@@ -12,6 +12,7 @@ use rune::{Key, Mods};
 use super::{now, once, rest, tell, times};
 use crate::app::App;
 use crate::app::outside::Outside;
+use crate::shell;
 use crate::testing::{arriving, press, settle, type_text, window};
 
 /// How many messages, unless `ORE_SCALE` says.
@@ -46,6 +47,7 @@ fn scale_of_mail() {
     times(rt, "a poll", |rt, _| {
         rt.update(|app, tx| _ = app.poll(0.0, tx));
     });
+    times(rt, "the menu bar", |rt, _| drop(shell::menu_bar(&rt.state)));
     times(rt, "what a pass starts from", |rt, _| {
         rt.update(|app, _| {
             for mailbox in app.store.mailboxes().iter().filter(|mailbox| mailbox.account == fixture::PERSONAL) {
@@ -68,6 +70,7 @@ fn scale_of_mail() {
     rt.update(|app, _| app.open_message(first));
     settle(rt, &woken);
     times(rt, "next message (down)", |rt, _| press(rt, Key::Down, Mods::default()));
+    times(rt, "the menu bar on it", |rt, _| drop(shell::menu_bar(&rt.state)));
     times(rt, "flag the open message", |rt, nth| {
         rt.update(|app, _| {
             let open = app.selection.open().unwrap();
@@ -128,6 +131,7 @@ fn scale_of_mail() {
     times(rt, "a poll with all chosen", |rt, _| {
         rt.update(|app, tx| _ = app.poll(0.0, tx));
     });
+    times(rt, "the menu bar then", |rt, _| drop(shell::menu_bar(&rt.state)));
     rt.update(|app, _| app.choose(Event::Close));
     rt.update(|app, _| message_list::focus_search(app));
     rt.frame(1.0 / 60.0);

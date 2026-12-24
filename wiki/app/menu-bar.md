@@ -27,7 +27,8 @@ sources:
   Window เป็นของระบบ; รายการ `Does { Window | Reader | Calendar | Composer }` สั่งผ่าน `menus::run`;
   ระหว่าง `keys::asking` เปิดเฉพาะของ sidebar เหมือนคีย์
 - **`MenuBar`** — `App::poll` ให้ `menus::follow` คำนวณ bar ทุกครั้งที่มี handle (รายการอ่านแทบทุก state ของ app จึงไม่มี revision ไหนบอกว่าไม่ต้อง)
-  แล้ว `set_menu` เฉพาะเมื่อเปลี่ยน; ไม่มี handle = ไม่คำนวณเลย; `Unsupported` (Linux) เลิกถือ handle,
+  แล้ว `set_menu` เฉพาะเมื่อเปลี่ยน. บน Mac มันจึงเป็นงานก้อนใหญ่สุดของ poll และการวัดบน Linux ไม่เห็นมันใน frame: บรรทัด "the menu bar"
+  ใน[ชุดวัดความเร็ว](../tooling/speed.md)วัดแยก; รายการใหม่ที่ไล่ดูเมลที่เลือกจ่ายราคานี้ทุก frame. ไม่มี handle = ไม่คำนวณเลย; `Unsupported` (Linux) เลิกถือ handle,
   `NotRunning` ลองใหม่ครั้งหน้า; ไม่ attach บน Windows ที่จะกลายเป็นแถบเมนูใต้ title bar
 - **คีย์ของรายการ** — `Keys::menu_key()` คือ chord แรก (ไม่ใช่คีย์เดี่ยว ที่ปิดได้) แปลงด้วย `Chord` → `rune::Shortcut`;
   `MenuItem::keys_first`: หน้าต่างเห็นคีย์ก่อน (field ที่พิมพ์, composer, `shell::on_key`) รายการทำงานเมื่อไม่มีใครรับ หรือเมื่อถูกเลือก
