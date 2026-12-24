@@ -18,7 +18,8 @@ use ore_core::{Address, Prefill};
 use rune::Tx;
 
 use crate::asking::{self, Pending};
-use crate::{CalendarHost, details, editor};
+use crate::editor::{self, Form};
+use crate::{CalendarHost, details};
 
 /// What may be done with an event now.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,14 +135,14 @@ pub(crate) fn new_event<H: CalendarHost>(host: &mut H) -> bool {
     let half = host.calendar_half();
     let day = half.browsing().anchor();
     let draft = Draft::new_on(host.calendars(), day, half.now(), half.zone(), &mut || host.random());
-    open(host, draft)
+    open(host, draft, Form::Beside)
 }
 
 /// Opens a new event at `time` in the quick editor, on the calendar new events go on, as drawing
 /// one does. False when there is no calendar to put one on.
 pub(crate) fn quick_event_at<H: CalendarHost>(host: &mut H, time: EventTime) -> bool {
     let draft = Draft::new_at(host.calendars(), time, &mut || host.random());
-    open_quick(host, draft)
+    open(host, draft, Form::Quick)
 }
 
 /// Opens a new event from `start` in the quick editor, as long as its account's events usually
@@ -149,7 +150,7 @@ pub(crate) fn quick_event_at<H: CalendarHost>(host: &mut H, time: EventTime) -> 
 /// calendar to put one on.
 pub(crate) fn quick_event_from<H: CalendarHost>(host: &mut H, start: Timestamp) -> bool {
     let draft = Draft::new_from(host.calendars(), start, host.calendar_half().zone(), &mut || host.random());
-    open_quick(host, draft)
+    open(host, draft, Form::Quick)
 }
 
 /// Opens event `id` in the editor. False when the person may change nothing about it, or the
@@ -159,7 +160,7 @@ pub(crate) fn edit<H: CalendarHost>(host: &mut H, id: &EventId) -> bool {
     let editing = host.calendar_half().editor.edits(id);
     let may = !editing && Actions::of(store, id).is_some_and(|actions| actions.may_edit);
     let draft = store.occurrence(id).filter(|_| may).map(|occurrence| Draft::of(&occurrence));
-    open(host, draft)
+    open(host, draft, Form::Beside)
 }
 
 /// Opens a copy of event `id` in the editor, to add once the person has looked it over. False when
@@ -168,7 +169,7 @@ pub(crate) fn duplicate<H: CalendarHost>(host: &mut H, id: &EventId) -> bool {
     let store = host.calendars();
     let occurrence = store.occurrence(id).filter(|_| may_copy(id, store));
     let draft = occurrence.and_then(|occurrence| Draft::duplicate(&occurrence, store, &mut || host.random()));
-    open(host, draft)
+    open(host, draft, Form::Beside)
 }
 
 /// Adds a copy of event `id` at `time`, as ⌥-dragging it does, once the person has said whether
@@ -182,17 +183,10 @@ pub(crate) fn copy_to<H: CalendarHost>(host: &mut H, id: &EventId, time: EventTi
     true
 }
 
-/// Opens `draft` in the editor, when there is one.
-fn open<H: CalendarHost>(host: &mut H, draft: Option<Draft>) -> bool {
+/// Opens `draft` in the editor in `form`, when there is one.
+fn open<H: CalendarHost>(host: &mut H, draft: Option<Draft>, form: Form) -> bool {
     let Some(draft) = draft else { return false };
-    editor::open(host, draft);
-    true
-}
-
-/// Opens `draft` in the quick editor, when there is one.
-fn open_quick<H: CalendarHost>(host: &mut H, draft: Option<Draft>) -> bool {
-    let Some(draft) = draft else { return false };
-    editor::open_quick(host, draft);
+    editor::open(host, draft, form);
     true
 }
 

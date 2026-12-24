@@ -78,7 +78,7 @@ fn bound<H: CalendarHost>(sections: &Sections<H>, which: Bound, may: bool, layer
     if let Some(today) = date_value(browsing.today()) {
         day = day.today(today);
     }
-    if let (Bound::End, Some(first)) = (which, editor.fields.starts.day.value()) {
+    if let (Bound::End, Some(first)) = (which, editor.fields.bound(Bound::Start).day.value()) {
         day = day.min(first);
     }
     // The date takes what the time leaves, so both fit the panel.

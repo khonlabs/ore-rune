@@ -38,7 +38,7 @@ fn guests(rt: &rune::Runtime<Host>) -> Vec<String> {
 }
 
 fn field(rt: &rune::Runtime<Host>) -> String {
-    rt.state.half.editor.editor().unwrap().fields.guests.text.clone()
+    rt.state.half.editor.editor().unwrap().fields.edit(Field::Guests).text.clone()
 }
 
 #[test]

@@ -4,6 +4,7 @@ use ore_calendar::store::EventPage;
 use ore_calendar::time::{EventTime, zone_named};
 use rune::{Key, Runtime};
 
+use crate::editor::Bound;
 use crate::editor::tests::{act, draft, key, press, save, type_into};
 use crate::tests::{Host, OWN, all_day, at, click, host, meeting, now, shown, time_of, window};
 use crate::{Kind, actions};
@@ -92,8 +93,8 @@ fn a_new_time_zone_shows_the_events_time_on_its_clocks_and_saving_leaves_the_tim
     type_time(&mut rt, "ends-time", "11");
     act(&mut rt, |host| host.half.keep_time(now(), zone_named("Asia/Bangkok").unwrap()));
     let fields = &rt.state.half.editor.editor().unwrap().fields;
-    assert_eq!(fields.starts.value(false), Some(date(2026, 12, 10).at(16, 0, 0, 0)));
-    assert_eq!(fields.ends.value(false), Some(date(2026, 12, 10).at(18, 0, 0, 0)));
+    assert_eq!(fields.bound(Bound::Start).value(false), Some(date(2026, 12, 10).at(16, 0, 0, 0)));
+    assert_eq!(fields.bound(Bound::End).value(false), Some(date(2026, 12, 10).at(18, 0, 0, 0)));
     save(&mut rt);
     assert_eq!(time_of(&rt, &id), utc("2026-12-10T09:00:00Z", "2026-12-10T11:00:00Z"));
 }

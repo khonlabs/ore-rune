@@ -91,6 +91,24 @@ impl<H: CalendarHost> Sections<'_, H> {
             })
     }
 
+    /// [`Sections::menu`] of `choices`, each its name, its title and what it stands for, the one for
+    /// `chosen` picked; `choose` is handed what the person picks.
+    fn choice<T: Clone + PartialEq + 'static>(
+        &self,
+        which: Menu,
+        choices: Vec<(&'static str, &'static str, T)>,
+        chosen: &T,
+        choose: impl Fn(&mut H, T) + Clone + 'static,
+    ) -> Select {
+        let options: Vec<SelectOption> = choices.iter().map(|&(id, title, _)| SelectOption::new(id, title)).collect();
+        let picked = choices.iter().find(|(_, _, value)| value == chosen).map_or("", |&(id, ..)| id);
+        self.menu(which, &options, picked, move |host: &mut H, id| {
+            if let Some((_, _, value)) = choices.iter().find(|&&(each, ..)| each == id) {
+                choose(host, value.clone());
+            }
+        })
+    }
+
     /// What kind of event a new one is, on a calendar that has kinds of its own: a menu, as four
     /// kinds side by side are wider than the editor.
     fn kind(&self, layer: &mut Vec<El>) -> Option<El> {
@@ -98,16 +116,14 @@ impl<H: CalendarHost> Sections<'_, H> {
         if kinds.is_empty() {
             return None;
         }
-        let options: Vec<SelectOption> =
-            kinds.iter().map(|&choice| SelectOption::new(kind_name(choice), choice.title())).collect();
-        let chosen = KindChoice::of(&self.event().kind).map_or("", kind_name);
-        let menu = self.menu(Menu::Kind, &options, chosen, move |host: &mut H, id| {
-            let Some(&choice) = kinds.iter().find(|&&choice| kind_name(choice) == id) else { return };
+        let choices = kinds.into_iter().map(|kind| (kind_name(kind), kind.title(), Some(kind))).collect();
+        let menu = self.choice(Menu::Kind, choices, &KindChoice::of(&self.event().kind), |host: &mut H, kind| {
+            let Some(kind) = kind else { return };
             edit(host, |editor, host| {
                 let zone = host.calendar_half().zone().clone();
-                editor.change(&zone, |draft| draft.set_kind(choice, &zone));
+                editor.change(&zone, |draft| draft.set_kind(kind, &zone));
                 // Only an ordinary event has guests.
-                super::show(&mut editor.fields.guests, "");
+                super::show(editor.fields.edit_mut(Field::Guests), "");
                 editor.guest_error = None;
             });
         });
@@ -119,7 +135,7 @@ impl<H: CalendarHost> Sections<'_, H> {
         let k = self.kit();
         let may = self.permissions().edit_details;
         let ink = if may { k.c.text_base } else { k.c.text_muted };
-        text_input(&self.editor.fields.title, prose::heading(k, 3, TextScale::ACTUAL))
+        text_input(self.editor.fields.edit(Field::Title), prose::heading(k, 3, TextScale::ACTUAL))
             .key(format!("{KEY}-title"))
             .w_full()
             .wrap_anywhere()
@@ -211,18 +227,7 @@ impl<H: CalendarHost> Sections<'_, H> {
     fn details(&self) -> El {
         let k = self.kit();
         let may = self.permissions().edit_details;
-        let location = TextInput::new(&self.editor.fields.location)
-            .width(None)
-            .label("Location")
-            .placeholder("Location")
-            .reveal_caret_on_focus(true)
-            .disabled(!may)
-            .on_edit(|host: &mut H| host.calendar_half_mut().editor.fields_mut().edit_mut(Field::Location))
-            .on_change(|host: &mut H, _: &mut Tx| take(host, Field::Location))
-            .on_input_paste(|host: &mut H, content, _: &mut Tx| paste(host, Field::Location, content.text()))
-            .build(k)
-            .key(format!("{KEY}-location"));
-        let mut parts = vec![location];
+        let mut parts = vec![self.words(Field::Location, "location", "Location", may)];
         if self.editor.draft.can_have_call(self.host.calendars()) {
             let on = self.event().conference.is_some();
             let name = self.event().conference.as_ref().and_then(|call| call.solution_name.clone());
@@ -236,7 +241,7 @@ impl<H: CalendarHost> Sections<'_, H> {
                 .key(format!("{KEY}-call"));
             parts.push(call);
         }
-        let notes = TextArea::new(&self.editor.fields.notes)
+        let notes = TextArea::new(self.editor.fields.edit(Field::Notes))
             .width(None)
             .rows(NOTE_ROWS)
             .label("Notes")
@@ -256,16 +261,11 @@ impl<H: CalendarHost> Sections<'_, H> {
         let k = self.kit();
         let may = self.permissions().edit_details;
         let event = self.event();
-        let busy = [SelectOption::new("busy", "Busy"), SelectOption::new("free", "Free")];
-        let chosen = match event.availability {
-            Availability::Busy => "busy",
-            Availability::Free => "free",
-        };
-        let show_as = self.menu(Menu::ShowAs, &busy, chosen, |host: &mut H, id| {
-            let availability = if id == "free" { Availability::Free } else { Availability::Busy };
+        let busy = vec![("busy", "Busy", Availability::Busy), ("free", "Free", Availability::Free)];
+        let show_as = self.choice(Menu::ShowAs, busy, &event.availability, |host: &mut H, availability| {
             change(host, |draft, _| draft.set_availability(availability));
         });
-        let mut seen: Vec<(&str, &str, Visibility)> = vec![
+        let mut seen = vec![
             ("default", "Calendar’s default", Visibility::Default),
             ("public", "Public", Visibility::Public),
             ("private", "Private", Visibility::Private),
@@ -274,13 +274,7 @@ impl<H: CalendarHost> Sections<'_, H> {
         if event.visibility == Visibility::Confidential {
             seen.push(("confidential", "Confidential", Visibility::Confidential));
         }
-        let options: Vec<SelectOption> = seen.iter().map(|&(id, title, _)| SelectOption::new(id, title)).collect();
-        let chosen =
-            seen.iter().find(|(_, _, visibility)| *visibility == event.visibility).map_or("default", |seen| seen.0);
-        let choices: Vec<(String, Visibility)> =
-            seen.iter().map(|&(id, _, visibility)| (id.to_owned(), visibility)).collect();
-        let visibility = self.menu(Menu::Visibility, &options, chosen, move |host: &mut H, id| {
-            let Some(&(_, visibility)) = choices.iter().find(|(each, _)| each == id) else { return };
+        let visibility = self.choice(Menu::Visibility, seen, &event.visibility, |host: &mut H, visibility| {
             change(host, |draft, _| draft.set_visibility(visibility));
         });
         let rows = vec![
@@ -297,20 +291,17 @@ impl<H: CalendarHost> Sections<'_, H> {
         let may = self.permissions().edit_details;
         match &self.event().kind {
             Kind::OutOfOffice(details) | Kind::FocusTime(details) => {
-                let declines = [
+                let declines = vec![
                     ("none", "Don’t decline", AutoDecline::None),
                     ("new", "Decline new invitations", AutoDecline::NewOnly),
                     ("all", "Decline new and existing ones", AutoDecline::All),
                 ];
-                let options = declines.map(|(id, title, _)| SelectOption::new(id, title));
-                let chosen = declines.iter().find(|each| each.2 == details.auto_decline).map_or("none", |each| each.0);
-                let menu = self.menu(Menu::AutoDecline, &options, chosen, move |host: &mut H, id| {
-                    let Some(&(_, _, auto_decline)) = declines.iter().find(|each| each.0 == id) else { return };
-                    change(host, |draft, _| draft.set_auto_decline(auto_decline));
+                let menu = self.choice(Menu::AutoDecline, declines, &details.auto_decline, |host: &mut H, declines| {
+                    change(host, |draft, _| draft.set_auto_decline(declines));
                 });
                 let mut parts = vec![menu.disabled(!may).build(k, layer)];
                 if details.auto_decline != AutoDecline::None {
-                    parts.push(self.words(Field::Decline, "Message", may));
+                    parts.push(self.words(Field::Decline, "message", "Message", may));
                 }
                 if matches!(self.event().kind, Kind::FocusTime(_)) {
                     let on = details.chat_status == Some(ChatStatus::DoNotDisturb);
@@ -325,26 +316,18 @@ impl<H: CalendarHost> Sections<'_, H> {
                 Some(section(k, "While It’s On", "while-on", parts))
             }
             Kind::WorkingLocation(place) => {
-                let places = [("home", "Home"), ("office", "Office"), ("elsewhere", "Somewhere else")];
-                let options = places.map(|(id, title)| SelectOption::new(id, title));
-                let chosen = match place {
-                    WorkPlace::Home => "home",
-                    WorkPlace::Office { .. } => "office",
-                    WorkPlace::Elsewhere { .. } => "elsewhere",
-                };
                 let label = place_label(self.event()).map(str::to_owned);
-                let menu = self.menu(Menu::WorkPlace, &options, chosen, move |host: &mut H, id| {
-                    let label = label.clone();
-                    let place = match id {
-                        "office" => WorkPlace::Office { label },
-                        "elsewhere" => WorkPlace::Elsewhere { label },
-                        _ => WorkPlace::Home,
-                    };
+                let places = vec![
+                    ("home", "Home", WorkPlace::Home),
+                    ("office", "Office", WorkPlace::Office { label: label.clone() }),
+                    ("elsewhere", "Somewhere else", WorkPlace::Elsewhere { label }),
+                ];
+                let menu = self.choice(Menu::WorkPlace, places, place, |host: &mut H, place| {
                     change(host, |draft, _| draft.set_work_place(place));
                 });
                 let mut parts = vec![menu.disabled(!may).build(k, layer)];
                 if *place != WorkPlace::Home {
-                    parts.push(self.words(Field::Place, "Name of the place", may));
+                    parts.push(self.words(Field::Place, "place", "Name of the place", may));
                 }
                 Some(section(k, "Where", "where", parts))
             }
@@ -352,15 +335,10 @@ impl<H: CalendarHost> Sections<'_, H> {
         }
     }
 
-    /// A field of words for a kind of event: the message declined invitations are answered with,
-    /// or the name of the place the person works.
-    fn words(&self, field: Field, placeholder: &str, may: bool) -> El {
-        let edit = match field {
-            Field::Decline => &self.editor.fields.decline,
-            _ => &self.editor.fields.place,
-        };
-        let name = if field == Field::Decline { "message" } else { "place" };
-        TextInput::new(edit)
+    /// The field of words `field` on one line, keyed `name` under the editor: where the event is, the
+    /// message declined invitations are answered with, the name of the place the person works.
+    fn words(&self, field: Field, name: &str, placeholder: &str, may: bool) -> El {
+        TextInput::new(self.editor.fields.edit(field))
             .width(None)
             .label(placeholder)
             .placeholder(placeholder)

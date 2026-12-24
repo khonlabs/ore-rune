@@ -164,7 +164,7 @@ fn escape_closes_it_wherever_the_keyboard_is() {
     assert!(shown(&rt, &key("keep")), "a change made: it asks first");
     // A field that never hears the keyboard left it is drawn from an empty one: its hint over
     // what was typed.
-    assert!(!rt.state.half.editor.editor().unwrap().fields.title.focused);
+    assert!(!rt.state.half.editor.editor().unwrap().fields.edit(Field::Title).focused);
     press(&mut rt, Key::Enter);
     press(&mut rt, Key::Text("nastics".to_owned()));
     assert_eq!(draft(&rt).unwrap().event().title, "Gymnastics", "kept, and typed on");
@@ -407,7 +407,7 @@ fn a_time_typed_counts_once_saved_even_before_its_field_is_left() {
             Editing::Open(editor) => editor,
             _ => panic!("the editor is open"),
         };
-        editor.fields.starts.time.set_value(values::time_value(time(10, 0, 0, 0)));
+        editor.fields.bound_mut(Bound::Start).time.set_value(values::time_value(time(10, 0, 0, 0)));
     });
     save(&mut rt);
     let moved = event(&rt, &standup);
