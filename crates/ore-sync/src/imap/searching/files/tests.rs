@@ -62,7 +62,7 @@ fn what_is_asked_of_files_is_looked_for_in_what_the_rest_of_a_search_finds() {
         let mut asked = server.take_commands();
         asked.retain(|command| command.starts_with("UID SEARCH"));
         assert_eq!(asked.len(), 1, "{input:?}: {asked:?}");
-        assert!(asked[0].starts_with("UID SEARCH TEXT \"invoice\""), "the rest of {input:?}: {asked:?}");
+        assert!(asked[0].starts_with("UID SEARCH OR SUBJECT \"invoice\""), "the rest of {input:?}: {asked:?}");
     }
 }
 

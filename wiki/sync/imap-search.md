@@ -13,8 +13,11 @@ IMAP ค้นได้ทีละ mailbox ด้วย key ของมัน�
 
 ## คำค้นเป็น key
 
-- กลุ่มคำละ key (OR ระหว่างคำในกลุ่ม): คำ → `TEXT`/`FROM`/`TO`/`CC`/`BCC`/`SUBJECT`, `list:` → `HEADER LIST-ID`, คำที่เอาออก → `NOT`; และ `UNSEEN`/`SEEN`,
+- กลุ่มคำละ key (OR ระหว่างคำในกลุ่ม): `FROM`/`CC`/`BCC`/`SUBJECT`, `list:` → `HEADER LIST-ID`, คำที่เอาออก → `NOT`; และ `UNSEEN`/`SEEN`,
   `FLAGGED`/`UNFLAGGED`, `LARGER`/`SMALLER`. ทุกครั้งมี `UNDELETED`
+- **หาในที่เดียวกับที่ store หา** — คำที่ไม่บอกที่ = OR ของ `SUBJECT FROM TO CC BCC BODY`, `to:` = ผู้รับทุกแบบ (`TO CC BCC`). ไม่ใช้ `TEXT`: มันดูทั้ง header รวม `Received`
+  และลายเซ็น DKIM ที่ server ระหว่างทางเขียน ค้น "google" จึงได้ทุกฉบับที่ผ่าน Google และชื่อธนาคารสามตัวอักษรได้เมลที่ลายเซ็นบังเอิญมีสามตัวนั้น (และ `-คำ` ก็ซ่อนมันไป).
+  ชื่อไฟล์เจอจากคำธรรมดาเฉพาะบน server ที่นับ header ของ part เป็น body (Cyrus นับ, Dovecot ไม่); `filename:` เจอทุกที่
 - **คำ** — RFC ว่าเป็นข้อความย่อยไม่สนตัวพิมพ์ แต่ server ที่ค้นจาก index (Dovecot กับ Cyrus ที่เปิด full-text search) เจอเป็นคำ. คำของ server ไม่ถูกตัดสินซ้ำ: มันดูใน body
   ที่ Ore ยังไม่มี
 - **ตัวอักษรนอก ASCII** ส่งเป็น `CHARSET UTF-8`. Exchange รับแค่ US-ASCII ([`NO [BADCHARSET (US-ASCII)]`](https://github.com/barbushin/php-imap/issues/128)) → บอกผู้ใช้ว่า

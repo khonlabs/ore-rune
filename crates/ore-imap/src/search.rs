@@ -17,8 +17,8 @@ use crate::{Client, Error, Searched};
 pub enum SearchKey {
     /// Every message.
     All,
-    /// Text anywhere in the header or the body.
-    Text(String),
+    /// Text in the body, the header aside.
+    Body(String),
     From(String),
     /// Text in To.
     To(String),
@@ -68,7 +68,7 @@ impl SearchKey {
     /// Whether any word it holds needs more than ASCII.
     fn needs_utf8(&self) -> bool {
         match self {
-            Self::Text(text)
+            Self::Body(text)
             | Self::From(text)
             | Self::To(text)
             | Self::Cc(text)
@@ -98,7 +98,7 @@ impl SearchKey {
     fn write<'a>(&self, command: Command<'a>) -> Command<'a> {
         match self {
             Self::All => command.arg("ALL"),
-            Self::Text(text) => command.arg("TEXT").string(text.as_bytes()),
+            Self::Body(text) => command.arg("BODY").string(text.as_bytes()),
             Self::From(text) => command.arg("FROM").string(text.as_bytes()),
             Self::To(text) => command.arg("TO").string(text.as_bytes()),
             Self::Cc(text) => command.arg("CC").string(text.as_bytes()),

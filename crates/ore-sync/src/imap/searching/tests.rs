@@ -21,7 +21,7 @@ pub(super) fn mail(subject: &str, says: &str) -> String {
 
 /// The page of a search for `input` in `area` that starts `after`, given what `held` holds of
 /// each mailbox it names, the server listing what it lists.
-pub(super) fn asking(
+pub(in crate::imap) fn asking(
     session: &mut impl Session,
     input: &str,
     area: SearchArea,
@@ -46,13 +46,13 @@ pub(super) fn asking(
 }
 
 /// One page of `search`: each part found, and where the page ended.
-pub(super) fn search(session: &mut impl Session, search: &ServerSearch) -> (Vec<SearchHits>, SearchPage) {
+pub(in crate::imap) fn search(session: &mut impl Session, search: &ServerSearch) -> (Vec<SearchHits>, SearchPage) {
     let mut parts = Vec::new();
     let page = session.search(search, &mut |part| parts.push(part)).expect("the server answers");
     (parts, page)
 }
 
-pub(super) fn listed(part: &SearchHits) -> Vec<String> {
+pub(in crate::imap) fn listed(part: &SearchHits) -> Vec<String> {
     part.changes.iter().flat_map(|changes| changes.upserts.iter().map(|header| header.subject.clone())).collect()
 }
 
@@ -168,11 +168,16 @@ fn what_the_person_typed_reaches_the_server_as_its_keys() {
     search(&mut session, &asked);
 
     let searches: Vec<String> = server.take_commands().into_iter().filter(|c| c.starts_with("UID SEARCH")).collect();
-    assert_eq!(
-        searches[0],
-        "UID SEARCH FROM \"ploy\" OR TEXT \"invoice\" TEXT \"receipt\" NOT TEXT \"lunch\" UNSEEN FLAGGED UNDELETED"
-    );
-    assert_eq!(searches[1], "UID SEARCH CHARSET UTF-8 TEXT \"ใบแจ้งหนี้\" SINCE 31-Aug-2026 BEFORE 2-Oct-2026 UNDELETED");
+    let anywhere = |word: &str| {
+        let look_in = |place: &str| format!("{place} \"{word}\"");
+        let [subject, from, to, cc, bcc, body] = ["SUBJECT", "FROM", "TO", "CC", "BCC", "BODY"].map(look_in);
+        format!("OR {subject} OR {from} OR {to} OR {cc} OR {bcc} {body}")
+    };
+    let (invoice, receipt, lunch) = (anywhere("invoice"), anywhere("receipt"), anywhere("lunch"));
+    let asked = format!("UID SEARCH FROM \"ploy\" OR {invoice} {receipt} NOT {lunch} UNSEEN FLAGGED UNDELETED");
+    assert_eq!(searches[0], asked);
+    let thai = anywhere("ใบแจ้งหนี้");
+    assert_eq!(searches[1], format!("UID SEARCH CHARSET UTF-8 {thai} SINCE 31-Aug-2026 BEFORE 2-Oct-2026 UNDELETED"));
     assert_eq!(listed(&parts[0]), ["ใบแจ้งหนี้"], "found as written");
     assert_eq!(searches[2], "UID SEARCH BCC \"tao\" LARGER 1024 UNDELETED");
     assert_eq!(searches[3], "UID SEARCH SMALLER 1048576 UNDELETED");
@@ -181,6 +186,24 @@ fn what_the_person_typed_reaches_the_server_as_its_keys() {
         searches[4], "UID SEARCH HEADER LIST-ID \"rust-users.lists.example\" UNDELETED",
         "as the header writes it"
     );
+}
+
+#[test]
+fn a_word_is_looked_for_where_the_store_looks_and_nowhere_else_in_the_header() {
+    let server = TestServer::new();
+    let sent_by =
+        "Received: from mail.google.example by mx\r\nDKIM-Signature: v=1; b=x9SCBq\r\nCc: Ann <ann@example.com>\r\n";
+    server.deliver("INBOX", &format!("{sent_by}{}", mail("Lunch", "Noodles?")), &[]);
+    server.deliver("INBOX", &mail("Your statement", "From SCB, for September."), &[]);
+    let mut session = server.session();
+    let mut found = |input: &str| -> Vec<String> {
+        let asked = asking(&mut session, input, SearchArea::AllMail, &[], None, 25);
+        search(&mut session, &asked).0.iter().flat_map(listed).collect()
+    };
+    assert_eq!(found("scb"), ["Your statement"]);
+    assert_eq!(found("-scb"), ["Lunch"]);
+    assert_eq!(found("google"), [""; 0]);
+    assert_eq!(found("to:ann"), ["Lunch"], "whoever a message went to");
 }
 
 /// The server's days are those of UTC, which it doesn't say.

@@ -4,7 +4,7 @@ use super::SearchKey::{self, *};
 use crate::testing::{client, sent};
 
 fn text(words: &str) -> Box<SearchKey> {
-    Box::new(Text(words.to_owned()))
+    Box::new(Body(words.to_owned()))
 }
 
 #[test]
@@ -21,7 +21,7 @@ fn keys_side_by_side_must_all_match_and_words_go_as_strings() {
     let found = client.uid_search_keys(&keys).unwrap();
     assert_eq!(
         sent(&client),
-        "a1 UID SEARCH OR TEXT \"invoice\" NOT FROM \"ploy@example.com\" SUBJECT \"say \\\"hi\\\"\" \
+        "a1 UID SEARCH OR BODY \"invoice\" NOT FROM \"ploy@example.com\" SUBJECT \"say \\\"hi\\\"\" \
          SINCE 1-Feb-2026 BEFORE 31-Dec-2026 UNSEEN FLAGGED\r\n"
     );
     assert_eq!(found.uids, [3, 8]);
@@ -30,9 +30,9 @@ fn keys_side_by_side_must_all_match_and_words_go_as_strings() {
 #[test]
 fn words_beyond_ascii_go_in_utf8_as_literals() {
     let mut client = client("LITERAL+", "* SEARCH 5\r\na1 OK\r\n");
-    client.uid_search_keys(&[Text("ใบแจ้งหนี้".to_owned()), Seen]).unwrap();
+    client.uid_search_keys(&[Body("ใบแจ้งหนี้".to_owned()), Seen]).unwrap();
     let thai = "ใบแจ้งหนี้";
-    assert_eq!(sent(&client), format!("a1 UID SEARCH CHARSET UTF-8 TEXT {{{}+}}\r\n{thai} SEEN\r\n", thai.len()));
+    assert_eq!(sent(&client), format!("a1 UID SEARCH CHARSET UTF-8 BODY {{{}+}}\r\n{thai} SEEN\r\n", thai.len()));
 }
 
 #[test]

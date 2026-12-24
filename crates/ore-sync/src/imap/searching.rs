@@ -291,9 +291,9 @@ fn keys(query: &SearchQuery, now: Timestamp, tz: &ore_core::TimeZone) -> Result<
         let mut terms = group.iter().rev().map(|term| {
             let value = term.value.clone();
             let key = match term.field {
-                Field::Any => SearchKey::Text(value),
+                Field::Any => either(ANYWHERE, &value),
                 Field::From => SearchKey::From(value),
-                Field::To => SearchKey::To(value),
+                Field::To => either(RECIPIENTS, &value),
                 Field::Cc => SearchKey::Cc(value),
                 Field::Bcc => SearchKey::Bcc(value),
                 Field::Subject => SearchKey::Subject(value),
@@ -316,6 +316,25 @@ fn keys(query: &SearchQuery, now: Timestamp, tz: &ore_core::TimeZone) -> Result<
     Ok(keys)
 }
 
+/// The key that looks for a word in one place.
+type LookIn = fn(String) -> SearchKey;
+
+/// Where the store looks for a word that says no place, but for the names of files, which some
+/// servers find in the body and some don't. TEXT looks through all of the header, where every server
+/// on a message's way wrote its own name and a signature of letters at random: `google`, or a bank's
+/// three letters, would find mail that has nothing to do with them.
+const ANYWHERE: [LookIn; 6] =
+    [SearchKey::Subject, SearchKey::From, SearchKey::To, SearchKey::Cc, SearchKey::Bcc, SearchKey::Body];
+
+/// Who the store takes a message to be to.
+const RECIPIENTS: [LookIn; 3] = [SearchKey::To, SearchKey::Cc, SearchKey::Bcc];
+
+/// `word` in any of `places`.
+fn either<const N: usize>(places: [LookIn; N], word: &str) -> SearchKey {
+    let keys = places.into_iter().map(|place| place(word.to_owned()));
+    keys.rev().reduce(|later, key| SearchKey::Or(Box::new(key), Box::new(later))).unwrap_or(SearchKey::All)
+}
+
 /// The time zones farthest behind UTC and ahead of it.
 const WESTERNMOST: Offset = jiff::tz::offset(-12);
 const EASTERNMOST: Offset = jiff::tz::offset(14);
@@ -329,4 +348,4 @@ fn day(at: Timestamp, zone: Offset) -> Date {
 const EITHER: &str = "IMAP servers can’t look for a file’s name or something else at once. Search for each alone.";
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

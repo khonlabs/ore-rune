@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
+use ore_core::server_search::SearchArea;
 use ore_core::{Attachments, Flags, Header, MailboxRole, RemoteMailboxId, RemoteRef, Security, Server, SyncScope};
 use ore_imap::{Client, Store, UidSet};
 use ore_mime::message::ParsedMessage;
@@ -15,6 +16,7 @@ use ore_net::stream::Secure;
 
 use super::names::Name;
 use super::outline::flags;
+use super::searching::tests::{asking, listed, search};
 use super::testing::{Held, keeping, named, note, scope};
 use super::{Dial, ImapServer, ImapSession, ImapWatch};
 use crate::{Pace, Session, Unwatched, Watch, WatchHandle};
@@ -173,6 +175,38 @@ fn mail_of_any_kind_is_listed_as_it_reads_whole() {
             let read = comparable(ParsedMessage::parse(&source).listed(reference, listed.received));
             let listed = comparable(listed);
             assert_eq!(listed != read, is_listed_with_less(on, what), "{on:?}: {what}:\n{listed:#?}\n{read:#?}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "it needs the servers of scripts/mail-servers.sh"]
+fn what_a_person_searches_for_is_found_and_nothing_else() {
+    let (electricity, water) = ("ค่าไฟ", "ค่าน้ำ");
+    for on in BOTH {
+        let account = Account::new(on);
+        let mut device = account.device();
+        for source in awkward::mail_to_find() {
+            device.append(b"INBOX", &[], None, &source).expect("it is taken in");
+        }
+        let mut session = account.session();
+        let mut found = |input: &str| -> Vec<String> {
+            let asked = asking(&mut session, input, SearchArea::AllMail, &[], None, 25);
+            let mut found: Vec<String> = search(&mut session, &asked).0.iter().flat_map(listed).collect();
+            found.sort();
+            found
+        };
+        assert_eq!(found("ค่า"), [water, electricity], "{on:?}: in a subject, whatever its charset");
+        assert_eq!(found("ยอดชำระ"), [electricity], "{on:?}: in a body");
+        assert_eq!(found("reservation"), ["Table"], "{on:?}: over the end of a line");
+        assert_eq!(found("from:müller"), ["Table"], "{on:?}");
+        assert_eq!(found("to:ann"), ["Files"], "{on:?}");
+        assert_eq!(found("-ค่า"), ["Files", "Table"], "{on:?}");
+        assert_eq!(found("subject:ค่าไฟ OR reservation"), ["Table", electricity], "{on:?}");
+        assert_eq!(found("ploy has:attachment"), ["Files"], "{on:?}");
+        assert_eq!(found("filename:budget"), ["Files"], "{on:?}");
+        for word in ["scb", "google", "dkim"] {
+            assert_eq!(found(word), [""; 0], "{on:?}: {word} is in every header alone");
         }
     }
 }

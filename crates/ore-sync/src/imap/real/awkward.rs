@@ -160,3 +160,41 @@ pub(in crate::imap) fn mail() -> Vec<(&'static str, Vec<u8>)> {
         ("a closing parenthesis", text("From: \")\" <a@example.com>\nSubject: ) FLAGS (\\Seen)\n\n)\n")),
     ]
 }
+
+/// Messages to search, each by its subject: words in the charsets and encodings mail comes in, a mail
+/// server's name and a signature in the header of each, and files.
+pub(super) fn mail_to_find() -> Vec<Vec<u8>> {
+    let message = |head: &str, body: &[u8]| {
+        let sent_by = "Received: from mail.google.example by mx\r\nDKIM-Signature: v=1; d=google.example; b=x9SCBq\r\n";
+        let mut source = format!("{sent_by}To: Me <me@example.com>\r\n{}\r\n", head.replace('\n', "\r\n")).into_bytes();
+        source.extend(body);
+        source
+    };
+    let encoded = "Content-Transfer-Encoding: base64";
+    vec![
+        // "ค่าไฟ" (electricity), and "ยอดชำระ" (what is to be paid) within.
+        message(
+            &format!(
+                "From: Ploy <ploy@example.com>\nSubject: =?utf-8?B?4LiE4LmI4Liy4LmE4Lif?=\n\
+                 Content-Type: text/plain; charset=utf-8\n{encoded}\n"
+            ),
+            b"4Lii4Lit4LiU4LiK4Liz4Lij4Liw\r\n",
+        ),
+        // "ค่าน้ำ" (water), in the charset of older Thai mail.
+        message(
+            "From: Ploy <ploy@example.com>\nSubject: =?tis-620?B?pOjSuenT?=\nContent-Type: text/plain; charset=tis-620\n",
+            b"\xa2\xcd\xba\xa4\xd8\xb3\r\n",
+        ),
+        message(
+            "From: =?utf-8?Q?Caf=C3=A9_M=C3=BCller?= <cafe@example.com>\nSubject: Table\n\
+             Content-Type: text/plain; charset=utf-8\nContent-Transfer-Encoding: quoted-printable\n",
+            b"Your reserva=\r\ntion for two.\r\n",
+        ),
+        message(
+            "From: Ploy <ploy@example.com>\nCc: Ann <ann@example.com>\nSubject: Files\n\
+             Content-Type: multipart/mixed; boundary=b\n",
+            b"--b\r\nContent-Type: text/plain\r\n\r\nSee them.\r\n--b\r\nContent-Type: application/pdf\r\n\
+              Content-Disposition: attachment; filename=budget.pdf\r\n\r\n%PDF\r\n--b--\r\n",
+        ),
+    ]
+}

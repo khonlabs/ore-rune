@@ -281,8 +281,10 @@ fn search(state: &mut State, connection: &Connection, args: &[Token], out: &mut 
 enum Key {
     All,
     Uids(Vec<(u32, u32)>),
-    /// Text in the named header fields, or anywhere when none are named.
+    /// Text in the named header fields.
     Holds(Vec<String>, String),
+    /// Text in the body.
+    Body(String),
     Since(jiff::civil::Date),
     Before(jiff::civil::Date),
     Flag(&'static str, bool),
@@ -308,10 +310,9 @@ impl Key {
             Self::Uids(ranges) => in_set(ranges, uid),
             Self::Holds(fields, text) => {
                 let names: Vec<&str> = fields.iter().map(String::as_str).collect();
-                let looked_in =
-                    if names.is_empty() { message.source.clone() } else { header_fields(&message.source, &names) };
-                String::from_utf8_lossy(&looked_in).to_lowercase().contains(&text.to_lowercase())
+                is_said_in(&header_fields(&message.source, &names), text)
             }
+            Self::Body(text) => is_said_in(&message.source[part::header_boundary(&message.source).1..], text),
             Self::Since(since) => day() >= *since,
             Self::Before(before) => day() < *before,
             Self::Flag(flag, set) => message.flags.iter().any(|f| f.eq_ignore_ascii_case(flag)) == *set,
@@ -327,6 +328,11 @@ impl Key {
     }
 }
 
+/// Whether `text` is said in `bytes`, any letters in any case.
+fn is_said_in(bytes: &[u8], text: &str) -> bool {
+    String::from_utf8_lossy(bytes).to_lowercase().contains(&text.to_lowercase())
+}
+
 /// The next whole key of a search.
 fn search_key<'t>(tokens: &mut std::iter::Peekable<impl Iterator<Item = &'t Token>>) -> Result<Key, String> {
     let word = tokens.next().map(Token::text).unwrap_or_default().to_ascii_uppercase();
@@ -339,7 +345,7 @@ fn search_key<'t>(tokens: &mut std::iter::Peekable<impl Iterator<Item = &'t Toke
             let field = text()?;
             holds(&[field.as_str()], text()?)
         }
-        "TEXT" => holds(&[], text()?),
+        "BODY" => Key::Body(text()?),
         "FROM" => holds(&["From"], text()?),
         "TO" => holds(&["To"], text()?),
         "CC" => holds(&["Cc"], text()?),
