@@ -1,6 +1,8 @@
 //! What an element's styles say: the cascade of a browser's own defaults, the page's HTML attributes
 //! that style (`bgcolor`, `align`, `<font color>`…), its style sheets and its `style` attribute.
 
+use std::rc::Rc;
+
 use ore_core::document::{Alignment, Clear, Color, Float, Line, Marker, Side, VerticalAlign};
 
 use super::super::css::{
@@ -62,8 +64,14 @@ pub(super) const INDENT: Dimension = Dimension::px(40.0);
 /// What an element's styles come to, before its place in the document is known.
 #[derive(Debug)]
 pub(super) struct Styled {
-    pub declared: Declared,
+    pub declared: Rc<Declared>,
     pub display: Display,
+}
+
+impl Styled {
+    fn of(declared: Declared) -> Self {
+        Self { display: declared.display.unwrap_or(Display::Inline), declared: Rc::new(declared) }
+    }
 }
 
 /// What the attributes of the table around it ask of a cell (`cellpadding`, `border`, `rules`),
@@ -110,8 +118,8 @@ pub(super) fn styled(
     cells: CellHints,
 ) -> Styled {
     let name = tag.name.as_str();
-    let defaults = defaults(name, tag, is_link);
-    let mut declared = defaults.clone();
+    let defaults = || defaults(name, tag, is_link);
+    let mut declared = defaults();
     attributes(name, tag, cells, &mut declared);
     let inline = tag.attribute("style").map(css::declarations).unwrap_or_default();
     variables.extend(matched, &inline);
@@ -121,20 +129,17 @@ pub(super) fn styled(
             declared.apply_all(declarations, important, variables, around);
         }
     }
-    let display = declared.display.unwrap_or(Display::Inline);
-    Styled { declared, display }
+    Styled::of(declared)
 }
 
 /// The cascade for a box a sheet makes in an element (`::before`): `matched` alone, over nothing.
 pub(super) fn generated(matched: &[&[Declaration]], variables: &Variables, parent: (&Declared, Scale)) -> Styled {
-    let defaults = Declared::default();
-    let around = Around { parent: parent.0, by: parent.1, defaults: &defaults };
+    let around = Around { parent: parent.0, by: parent.1, defaults: &Declared::default };
     let mut declared = Declared::default();
     for important in [false, true] {
         matched.iter().for_each(|all| declared.apply_all(all, important, variables, around));
     }
-    let display = declared.display.unwrap_or(Display::Inline);
-    Styled { declared, display }
+    Styled::of(declared)
 }
 
 /// How a browser shows `name` until the page says otherwise.

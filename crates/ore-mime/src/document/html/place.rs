@@ -68,7 +68,7 @@ impl<'s> Builder<'s> {
         // It is open as its boxes open: what they start with is its own.
         self.open.push(Open {
             element,
-            declared: Declared::default(),
+            declared: declared.clone(),
             variables,
             computed,
             closed_children: Default::default(),
@@ -96,7 +96,6 @@ impl<'s> Builder<'s> {
             self.here().flow.keep_unbroken(wraps);
         }
         if let Some(open) = self.open.last_mut() {
-            open.declared = declared;
             (open.ends, open.below) = (ends, below);
             (open.opens_link, open.sets_breaks) = (opens_link && !is_boxed, sets_breaks && !is_boxed);
         }

@@ -6,7 +6,8 @@
 //! once, and each window it is read for looks through a [`View`] of them.
 //!
 //! Reading is linear in the sheet's length. Rules are filed by what the element itself must be
-//! (its id, a class, its name), so an element is tried only against rules that can match it; a
+//! (its id, a class, its name), so an element is tried only against rules that can match it, and
+//! of those only against the ones the elements around it are called right for ([`Called`]); a
 //! selector looks at most [`MAX_ANCESTORS`] elements up; and matching a whole page does at most
 //! [`MATCHING_BUDGET`] tests, and gives its elements at most [`STYLING_BUDGET`] of declarations,
 //! after which its sheets stop applying, so no page can make reading it slow.
@@ -18,7 +19,7 @@ use ore_core::document::{Px, Window};
 
 use super::conditions::{self, Condition, Truth};
 use super::media::Media;
-use super::selectors::{Ancestor, Generated, Selector};
+use super::selectors::{Ancestor, Called, Generated, Selector};
 use super::{Declaration, Declared, closing, split_outside};
 
 /// The most ancestors a selector looks among: deeper than any page's own nesting of boxes.
@@ -49,6 +50,8 @@ pub(crate) struct Element<'t> {
     pub name: &'t str,
     pub id: Option<&'t str>,
     pub classes: Vec<&'t str>,
+    /// These three at a glance ([`Element::named`]).
+    pub called: Called,
     /// Attribute `(name, value)` pairs, names in lowercase.
     pub attributes: &'t [(String, String)],
     /// A link: an `a` with an `href`.
@@ -66,6 +69,11 @@ pub(crate) struct Element<'t> {
 }
 
 impl<'t> Element<'t> {
+    /// An element `name` of `id` and `classes`, with nothing else known of it.
+    pub fn named(name: &'t str, id: Option<&'t str>, classes: Vec<&'t str>) -> Self {
+        Self { called: Called::of(Some(name), id, classes.iter().copied()), name, id, classes, ..Self::default() }
+    }
+
     pub fn attribute(&self, name: &str) -> Option<&'t str> {
         self.attributes.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str())
     }
@@ -286,8 +294,15 @@ impl<'s> View<'s> {
         }
         candidates.sort_unstable();
         candidates.dedup();
+        let around = ancestors.iter().fold(Called::default(), |around, outer| around.and(outer.element.called));
         let mut found: Vec<&'s Rule> = Vec::new();
         for rule in candidates.into_iter().map(|place| &sheet.rules[place]).filter(|rule| self.holds[rule.media]) {
+            if !budget.spend() {
+                return None;
+            }
+            if around.lacks(rule.selector.around) {
+                continue;
+            }
             if rule.selector.matches(element, siblings, ancestors, budget)? {
                 if !budget.give(rule.bytes) {
                     return None;

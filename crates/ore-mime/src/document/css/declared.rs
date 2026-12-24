@@ -192,7 +192,7 @@ pub(crate) struct Around<'a> {
     pub parent: &'a Declared,
     pub by: Scale,
     /// A browser's own styles for the element.
-    pub defaults: &'a Declared,
+    pub defaults: &'a dyn Fn() -> Declared,
 }
 
 impl Declared {
@@ -201,7 +201,7 @@ impl Declared {
         let mut declared = Self::default();
         let all = super::declarations(style);
         let nothing = Self::default();
-        let around = Around { parent: &nothing, by: Scale::ROOT, defaults: &nothing };
+        let around = Around { parent: &nothing, by: Scale::ROOT, defaults: &Self::default };
         for important in [false, true] {
             declared.apply_all(&all, important, &Variables::default(), around);
         }

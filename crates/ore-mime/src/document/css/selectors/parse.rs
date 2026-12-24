@@ -6,7 +6,7 @@
 use std::borrow::Cow;
 
 use super::super::{closing, split_outside};
-use super::{AttrMatcher, AttrOp, Combinator, Compound, Generated, Pseudo, Selector, add_spec};
+use super::{AttrMatcher, AttrOp, Called, Combinator, Compound, Generated, Pseudo, Selector, add_spec};
 
 /// The most compounds kept in one selector: `.a .b > tr + tr > td.c` is five.
 const MAX_COMPOUNDS: usize = 16;
@@ -88,7 +88,10 @@ impl Selector {
         // A box in an element weighs as an element's name does.
         let weight = (0, 0, u16::from(generated.is_some()));
         let specificity = compounds.iter().fold(weight, |acc, (compound, _)| add_spec(acc, compound.specificity()));
-        Some(Self { compounds, specificity, generated })
+        // But for those that `+` or `~` joins to the next, which are beside what is around it, or beside it.
+        let outer = compounds.windows(2).filter(|pair| matches!(pair[1].1, Combinator::Descendant | Combinator::Child));
+        let around = outer.fold(Called::default(), |around, pair| around.and(pair[0].0.called()));
+        Some(Self { compounds, specificity, generated, around })
     }
 }
 
