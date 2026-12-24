@@ -189,6 +189,7 @@ fn make(state: &mut State, folder: &str, content_type: Option<&str>, body: &[u8]
         submitted: false,
         verb: None,
         icon: None,
+        asks_for_receipt: false,
         names_draft: !state.drops.contains(&Dropped::DraftId),
         files: Vec::new(),
     };
@@ -224,18 +225,26 @@ fn flag(state: &mut State, id: &str, body: &[u8]) -> Reply {
         asked["value"].as_str()?.parse::<i64>().ok()
     };
     let (verb, icon) = (property("Integer 0x1081"), property("Integer 0x1080"));
+    let receipt = asked["isReadReceiptRequested"].as_bool();
     let is_draft = state.messages.get(id).is_some_and(|kept| kept.draft);
-    if properties.is_some() && state.only_drafts_properties && !is_draft {
+    if (properties.is_some() || receipt.is_some()) && state.only_drafts_properties && !is_draft {
         return refused(400, "ErrorInvalidPropertySet", "The property can only be set on a draft.");
     }
     let changes = [("isRead", read.is_some()), ("flag", flagged.is_some()), ("properties", properties.is_some())];
     let fields: Vec<&'static str> = changes.iter().filter(|(_, asked)| *asked).map(|(field, _)| *field).collect();
+    let mut is_told_of = false;
     let changed = state.change(id, &fields, |kept| {
+        kept.asks_for_receipt = receipt.unwrap_or(kept.asks_for_receipt);
+        is_told_of = kept.asks_for_receipt && !kept.read && read == Some(true);
+        kept.asks_for_receipt &= !is_told_of;
         kept.read = read.unwrap_or(kept.read);
         kept.flagged = flagged.unwrap_or(kept.flagged);
         kept.verb = verb.or(kept.verb);
         kept.icon = icon.or(kept.icon);
     });
+    if is_told_of {
+        state.receipts.push(id.to_owned());
+    }
     if changed { ok(state.describe(id, &Asked::whole()).unwrap()) } else { not_found() }
 }
 

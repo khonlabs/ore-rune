@@ -70,20 +70,12 @@ impl Steps<'_> {
         if let Some(done) = done_with(change.set) {
             self.note(&done)?;
         }
-        let fields = flag_fields(change.set, change.clear);
-        // Outlook answers a change with the message as it is then, and so with where it is.
-        let mut is_told = fields.is_some();
-        let from = self.from;
-        if let Some(fields) = fields {
-            let patch = |message: &str| Item::patch(message.to_owned(), fields.clone());
-            self.ask(patch, |_, answer| {
-                let Some(message) = answer else { return Some(Fate::Gone) };
-                let lying = to.map(|to| lying(&message, from, to))?;
-                is_told &= lying != Lying::Unsaid;
-                lying.fate()
-            })?;
-        }
+        let is_told = match flag_fields(change.set, change.clear) {
+            Some(fields) => self.flag(&fields, to)?,
+            None => false,
+        };
         if let Some(to) = to {
+            let from = self.from;
             if !is_told {
                 let look = query(&[("$select", "parentFolderId")]);
                 let look = |message: &str| Item::get(format!("{message}{look}"));
@@ -97,6 +89,34 @@ impl Steps<'_> {
             fate.get_or_insert(Fate::DONE);
         }
         Ok(())
+    }
+
+    /// Sets `fields` on each message, for one to go `to` a folder next to stay where it isn't to be moved
+    /// from: whether Outlook, which answers a change with the message as it is then, said where each is.
+    ///
+    /// Exchange tells whoever asked for a receipt that their mail was read as it is marked so, without
+    /// asking; whether they hear of it is for the person to say (RFC 8098, 2.1). So a message is marked read
+    /// with no receipt asked for, which
+    /// <https://learn.microsoft.com/en-us/office/client-developer/outlook/mapi/imessage-setreadflag> has go
+    /// unsent then, and marked read all the same where Outlook won't have that changed.
+    fn flag(&mut self, fields: &Value, to: Option<&RemoteMailboxId>) -> Result<bool, ServerError> {
+        let from = self.from;
+        let mut is_told = true;
+        let mut settle = |_: &RemoteRef, answer: Option<Vec<u8>>| {
+            let Some(message) = answer else { return Some(Fate::Gone) };
+            let lying = to.map(|to| lying(&message, from, to))?;
+            is_told &= lying != Lying::Unsaid;
+            lying.fate()
+        };
+        let mut left = self.open();
+        if fields["isRead"] == true {
+            let mut quietly = fields.clone();
+            quietly["isReadReceiptRequested"] = json!(false);
+            self.ask_of(&left, |message| Item::patch(message.to_owned(), quietly.clone()), &mut settle)?;
+            left.retain(|&at| matches!(self.fates[at], Some(Fate::Refused(ServerError::Refused(_)))));
+        }
+        self.ask_of(&left, |message| Item::patch(message.to_owned(), fields.clone()), settle)?;
+        Ok(is_told)
     }
 
     /// Deletes the copies of drafts the messages are, each as long as it is one Ore knows in version
@@ -159,17 +179,31 @@ impl Steps<'_> {
         self.ask(post, |message, answer| Some(moved(message, &answer?)))
     }
 
+    /// Which of the messages aren't settled yet.
+    fn open(&self) -> Vec<usize> {
+        (0..self.messages.len()).filter(|&at| self.fates[at].is_none()).collect()
+    }
+
     /// Asks what `item` makes of the path of each message not settled yet, and settles it as `settle`
     /// makes of the answer, none when Outlook has nothing there; or as refused, when it was.
     fn ask(
         &mut self,
         item: impl Fn(&str) -> Item,
+        settle: impl FnMut(&RemoteRef, Option<Vec<u8>>) -> Option<Fate>,
+    ) -> Result<(), ServerError> {
+        self.ask_of(&self.open(), item, settle)
+    }
+
+    /// [`ask`](Self::ask), of the messages `which` names.
+    fn ask_of(
+        &mut self,
+        which: &[usize],
+        item: impl Fn(&str) -> Item,
         mut settle: impl FnMut(&RemoteRef, Option<Vec<u8>>) -> Option<Fate>,
     ) -> Result<(), ServerError> {
-        let open: Vec<usize> = (0..self.messages.len()).filter(|&at| self.fates[at].is_none()).collect();
-        let items: Vec<Item> = open.iter().map(|&at| item(&path(&self.messages[at]))).collect();
+        let items: Vec<Item> = which.iter().map(|&at| item(&path(&self.messages[at]))).collect();
         self.api.each(&items, |index, outcome| {
-            let at = open[index];
+            let at = which[index];
             self.fates[at] = match outcome {
                 Ok(answer) => settle(&self.messages[at], answer),
                 Err(why) => Some(Fate::Refused(why)),

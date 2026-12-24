@@ -71,6 +71,8 @@ struct State {
     next: u64,
     uploads: BTreeMap<String, Upload>,
     sent: Vec<Sent>,
+    /// The messages whose senders were told that they were read.
+    receipts: Vec<String>,
     sending: sending::Sending,
     /// Every request to Graph itself, batches whole, and to upload sessions.
     asked: Vec<Request>,
@@ -84,7 +86,7 @@ struct State {
     at_once: Option<usize>,
     /// The most messages a search finds.
     finds: usize,
-    /// MAPI properties can be set on drafts only.
+    /// MAPI properties, and whether a receipt is asked for, can be set on drafts only.
     only_drafts_properties: bool,
     /// What Exchange drops of a draft as it is made.
     drops: Vec<Dropped>,
@@ -129,6 +131,8 @@ struct Kept {
     verb: Option<i64>,
     /// The icon it is shown by (PidTagIconIndex): 261 answered, 262 forwarded.
     icon: Option<i64>,
+    /// Whoever sent it is to hear once it is read.
+    asks_for_receipt: bool,
     /// Outlook kept the `X-Ore-Draft-ID` it was made with.
     names_draft: bool,
     /// The files added to it after it was made.
@@ -136,6 +140,11 @@ struct Kept {
 }
 
 impl Kept {
+    /// Whether `source` asks for a receipt once it is read (RFC 8098).
+    fn asks_for_receipt(source: &[u8]) -> bool {
+        String::from_utf8_lossy(source).contains("\r\nDisposition-Notification-To:")
+    }
+
     fn sent(&self) -> Timestamp {
         self.sent.unwrap_or(self.received)
     }
@@ -212,6 +221,7 @@ impl Graph {
             next: 1,
             uploads: BTreeMap::new(),
             sent: Vec::new(),
+            receipts: Vec::new(),
             sending: sending::Sending::default(),
             asked: Vec::new(),
             failures: Vec::new(),
@@ -277,6 +287,7 @@ impl Graph {
             submitted: false,
             verb: None,
             icon: None,
+            asks_for_receipt: Kept::asks_for_receipt(source),
             names_draft: true,
             files: Vec::new(),
         };
@@ -381,13 +392,18 @@ impl Graph {
         self.lock().messages.get(id).and_then(|kept| kept.verb)
     }
 
+    /// The messages whose senders Outlook told that they were read, in order.
+    pub fn receipts(&self) -> Vec<String> {
+        self.lock().receipts.clone()
+    }
+
     /// The icon message `id` is shown by: 261 answered, 262 forwarded.
     pub fn icon_of(&self, id: &str) -> Option<i64> {
         self.lock().messages.get(id).and_then(|kept| kept.icon)
     }
 
     /// Has MAPI properties be set on drafts only, as one of Microsoft's pages has it and another
-    /// doesn't.
+    /// doesn't; and so with whether a receipt is asked for, which they say nothing of.
     pub fn keep_properties_of_drafts_only(&self) {
         self.lock().only_drafts_properties = true;
     }

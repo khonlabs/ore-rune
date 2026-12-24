@@ -36,6 +36,9 @@ sources:
     `DeleteForever` → `permanentDelete`; ซ้ำได้ไม่เกินครั้งเดียว. `LetGo` อ่านสำเนาทั้งฉบับก่อน: ไม่ใช่ draft แล้วหรือพูดอย่างอื่น → `Elsewhere` ไม่ลบ; ยังเป็นของ Ore → `DELETE`
     ธรรมดา ซึ่งยังกู้ได้จาก Recoverable Items เผื่อมีใครเขียนต่อระหว่างอ่านกับลบ. draft ที่เขียนที่นี่ = สร้างใน folder ของ draft จาก source (MIME เป็น base64; Outlook ทำ draft ให้อ่านแล้วและไม่ flag
     (`Provider::flags_kept`) flag จึงขอทีหลังแบบการเปลี่ยนอื่น); ไม่มีคำตอบ → `Unavailable` (ฉบับที่สร้างไปแล้ว sync เจอตาม [Message-ID ของครั้งนั้น](draft-copies.md))
+  - อ่านแล้วไม่บอกผู้ส่ง — Exchange [ส่ง read receipt เองเมื่อเมลที่ขอไว้ถูกทำเป็นอ่านแล้ว](https://learn.microsoft.com/en-us/exchange/client-developer/web-service-reference/isreadreceiptrequested)
+    โดยไม่ถาม ทั้งที่จะบอกหรือไม่[เป็นเรื่องของผู้ใช้](https://www.rfc-editor.org/rfc/rfc8098#section-2.1). PATCH ที่ทำเป็นอ่านแล้วจึงปิด `isReadReceiptRequested` ไปด้วย:
+    [ไม่มีคำขอก็ไม่ส่ง](https://learn.microsoft.com/en-us/office/client-developer/outlook/mapi/imessage-setreadflag). Outlook ไม่ยอมให้ปิด → ทำเป็นอ่านแล้วอย่างเดียว. account แบบอื่นไม่มีอะไรส่งให้เองอยู่แล้ว
   - ตอบแล้ว/ส่งต่อแล้ว — Outlook ไม่มี field ให้ แต่เก็บสิ่งที่ทำกับเมล *ล่าสุด* อย่างเดียวเป็น `Integer 0x1081`
     ([MS-OXOMSG](https://learn.microsoft.com/en-us/openspecs/exchange_server_protocols/ms-oxomsg/87a8b6b8-59a4-4859-9dcd-8b0f36e3d729): 102 ตอบ,
     103 ตอบทุกคน, 104 ส่งต่อ) กับ icon ที่ `0x1080` (261, 262). อ่านพร้อม property อื่นตอน list และอ่านตาม id; delta ขอไม่ได้ จึงไม่พูดถึง. ที่ไม่ได้บอกไม่ใช่ "ไม่ได้ตอบ"
