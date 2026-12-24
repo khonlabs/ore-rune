@@ -21,7 +21,7 @@ use ore_core::search::SearchQuery;
 use ore_ui::widgets::{empty_state, empty_state_with_actions};
 use ore_ui::{Scheme, icons, space, surface};
 use rune::{El, FocusGroupAxis, Key, KeyEvent, Selector, TextEdit, Tx, col, row, text};
-use rune_kit::TextInput;
+use rune_kit::{Kit, TextInput};
 
 use crate::header::reveal;
 use crate::listing::MEASURE;
@@ -259,6 +259,15 @@ impl listing::Line for Line {
 
     fn is_heading(&self) -> bool {
         matches!(self, Self::Heading(_))
+    }
+
+    fn height(&self, k: &Kit) -> Option<f32> {
+        match self {
+            Self::Heading(_) => Some(k.ty.ui_medium.line_height + 2.0 * space::SM),
+            Self::Day(..) => Some(k.ty.small.line_height + space::SM + space::XS),
+            Self::Event(occurrence, _) => Some(listing::event_height(occurrence, k)),
+            Self::Foot => None,
+        }
     }
 
     fn draw<H: CalendarHost>(&self, host: &H, scheme: &Scheme) -> El {

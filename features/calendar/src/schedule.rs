@@ -9,8 +9,9 @@ use ore_calendar::occurrence::Occurrence;
 use ore_ui::widgets::empty_state;
 use ore_ui::{Scheme, space, surface};
 use rune::{El, Tx, row, text};
+use rune_kit::Kit;
 
-use crate::day::day_number;
+use crate::day::{DAY_NUMBER, day_number};
 use crate::details::Hang;
 use crate::drawn::Drawn;
 use crate::header::show_on;
@@ -62,6 +63,13 @@ impl listing::Line for Line {
 
     fn is_heading(&self) -> bool {
         matches!(self, Self::Heading(_))
+    }
+
+    fn height(&self, k: &Kit) -> Option<f32> {
+        Some(match self {
+            Self::Heading(_) => DAY_NUMBER.max(k.ty.ui_medium.line_height) + 2.0 * space::XS,
+            Self::Event(occurrence, _) => listing::event_height(occurrence, k),
+        })
     }
 
     fn draw<H: CalendarHost>(&self, host: &H, scheme: &Scheme) -> El {
