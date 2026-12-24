@@ -10,7 +10,7 @@
 //! and the host's menu bar.
 
 use ore_ui::icons;
-use ore_ui::settings::setting_with_detail;
+use ore_ui::settings::{caption, setting_with_detail};
 use ore_ui::space;
 use rune::{El, col, icon, text};
 use rune_kit::{Button, ButtonVariant, Kit, Loader, Progress, State as Enabled};
@@ -129,11 +129,7 @@ impl Updates {
 /// one is on its way, and what the person can do.
 pub(crate) fn view<H: SettingsHost>(updates: &Updates, k: &Kit) -> El {
     let (words, warns) = updates.status();
-    let words = text(words)
-        .font(k.ty.caption())
-        .color(if warns { k.c.warning.fg } else { k.c.text_muted })
-        .wrap()
-        .key("settings-updates-words");
+    let words = caption(k, words, warns).key("settings-updates-words");
     let detail = match updates.phase() {
         Phase::Downloading { done, .. } => {
             let bar = Progress::new(*done).height(BAR).color(k.c.bg_accent).build(k).key("settings-updates-progress");

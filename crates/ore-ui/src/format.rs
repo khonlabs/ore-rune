@@ -171,6 +171,11 @@ pub fn quoted(names: &[impl AsRef<str>]) -> String {
     }
 }
 
+/// `count` of something, in the words for `one` of it or for `many`: `1 message`, `3 messages`.
+pub fn counted(count: usize, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
+}
+
 /// A file's size as people read it, in decimal units: `512 bytes`, `88 KB`, `1.5 MB`, `12 MB`.
 /// Under ten of a unit above KB shows one decimal; everything else is whole.
 pub fn file_size(bytes: u64) -> String {

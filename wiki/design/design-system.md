@@ -85,7 +85,8 @@ sources:
   คงเดิม) และบอก `contrast` ไว้ให้ view ที่จางหรือตีเส้นตามกฎของตัวเอง: event ในปฏิทินไม่จาง (จบแล้ว, ปฏิเสธ) และมีเส้นรอบทุกอัน
   (`Look::steps_back`, `Look::paint`)
 - **popover** — `Scheme::new` เปิด `kit.popover_escape`: Escape ปิด popover (เช่น Outbox) แบบเดียวกับ menu และ dialog
-- **format** — `ore_ui::format`: วันที่ในรายการ/header, `time_of_day` ("14:05"), ขนาดไฟล์; อ่านนาฬิกาด้วย `now()` และ zone ด้วย `zone()`
+- **format** — `ore_ui::format`: วันที่ในรายการ/header, `time_of_day` ("14:05"), ขนาดไฟล์, จำนวนพร้อมคำนับ (`counted`: "1 message",
+  "3 messages"); อ่านนาฬิกาด้วย `now()` และ zone ด้วย `zone()`
   (ระบบตอบครั้งหนึ่งแล้วจำไว้หลายนาที; `reread_zone()` ให้ครั้งถัดไปถามใหม่ — `App::focus` เมื่อหน้าต่างกลับมา และการสลับมา
   ครึ่งปฏิทิน เรียกมัน)
   - `short_date` (แถวใน list) นับเป็นวันบนปฏิทินใน zone ของผู้ใช้ ไม่ใช่ช่วง 24 ชั่วโมง: วันนี้ → เวลา ("09:41"), เมื่อวาน →
@@ -107,7 +108,8 @@ sources:
   เป็นคำล้วน: ตัดขึ้นบรรทัดใหม่ในความกว้างของ dialog; `dialog_title` เมื่อชื่อมีคำที่คนอื่นตั้ง: title ของ Dialog ตัดบรรทัดแค่ระหว่างคำ
   ที่อยู่ยาวจึงล้นออกนอก dialog ถ้าไม่ผ่านมัน), `Confirm` (คำถามก่อนทำสิ่งที่เอาคืนไม่ได้หรือที่ควรคิดก่อน: ปุ่มที่ทำกับปุ่มที่คงไว้
   อย่างเดิม ซึ่งเป็นค่าเริ่มต้นเสมอ — Return กดมัน, Space ก็เช่นกันเพราะมันถือ focus, และ Escape ปิดแบบเดียวกัน; `LinkCheckDialog`
-  คือคำถามนั้นของลิงก์ที่อาจหลอก), `note` กับ `loader` (คำและ loader ที่ท้ายรายการบอกว่ายังมีอะไรจะมา) และ `ellipsis_toggle`
+  คือคำถามนั้นของลิงก์ที่อาจหลอก), `note` กับ `loader` (คำและ loader ที่ท้ายรายการบอกว่ายังมีอะไรจะมา),
+  `working` (loader กับคำว่ากำลังทำอะไร ในที่ของสิ่งที่งานนั้นจะให้) และ `ellipsis_toggle`
   (จุดสามจุด `icons::ELLIPSIS` บน pill เงียบ ๆ แบบ "Show trimmed content" ของ Gmail: rune-kit `Button` GhostMuted ขนาด Mini บนพื้น
   `layer_02` รัศมีเดียวกับปุ่ม — hover/press ของปุ่มทาทับพื้นนั้น, `expanded` ค้างพื้นตอนกดตอนแสดงอยู่; ชื่อ "Show {name}"/"Hide {name}")
   และ `working_button` (`IconButton` GhostMuted ที่งานยังทำต่อหลังกด เช่น Get Mail: glyph ค้างที่เดิมจนงานนานถึง

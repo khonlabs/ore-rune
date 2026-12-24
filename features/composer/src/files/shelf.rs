@@ -229,12 +229,8 @@ fn summary<H: ComposerHost>(host: &H, stage: &Stage) -> Option<Summary> {
     if files < 2 && limit.is_none() {
         return None;
     }
-    let count = |count: usize, one: &str| match count {
-        0 => None,
-        1 => Some(format!("1 {one}")),
-        _ => Some(format!("{count} {one}s")),
-    };
-    let what = match (count(files, "file"), count(pictures, "picture")) {
+    let counted = |count, one, many| (count > 0).then(|| format::counted(count, one, many));
+    let what = match (counted(files, "file", "files"), counted(pictures, "picture", "pictures")) {
         (Some(files), Some(pictures)) => format!("{files} and {pictures}"),
         (Some(one), None) | (None, Some(one)) => one,
         // It is what the message it encloses shows.

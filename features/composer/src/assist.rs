@@ -11,11 +11,10 @@
 use std::ops::Range;
 
 use ore_ai::{AskId, Context, Failure, Language, Offer, Rewrite, Task, style, tidy};
-use ore_ui::{icons, space};
+use ore_ui::{icons, space, widgets};
 use rune::{El, TextEdit, Tx, col, icon, row, text};
 use rune_kit::{
-    Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Loader, Menu, MenuEntry, MenuItem, State,
-    TextInput,
+    Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuEntry, MenuItem, State, TextInput,
 };
 
 use crate::dock::{Composer, ComposerId};
@@ -459,8 +458,7 @@ fn working<H: ComposerHost>(id: ComposerId, kind: Kind, k: &Kit) -> El {
         .w_full()
         .gap(space::SM)
         .center_y()
-        .child(Loader::new().size(space::MD).color(k.c.icon_faint).build(k))
-        .child(text(words).font(k.ty.ui).color(k.c.text_muted).grow(1.0))
+        .child(widgets::working(k, words).grow(1.0))
         .child(stop)
 }
 

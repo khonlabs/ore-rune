@@ -12,7 +12,7 @@ use rune_kit::{Button, Kit, SelectState};
 use crate::SettingsHost;
 use crate::account::{self, Editor, Field};
 use crate::filters::{self, Draft};
-use ore_ui::settings::{card, setting};
+use ore_ui::settings::{caption, card, setting};
 
 /// How big a row's handle and chevron are.
 const ICON: f32 = 2.0 * space::GRID;
@@ -159,11 +159,7 @@ fn accounts<H: SettingsHost>(host: &H, k: &Kit) -> El {
         .on_move(moved::<H>)
         .build(k);
     let hint = "Drag an account, or press ⌥↑ or ⌥↓, to change where it sits in the sidebar.";
-    col()
-        .w_full()
-        .gap(space::SM)
-        .child(card(k, list))
-        .child(text(hint).font(k.ty.caption()).color(k.c.text_muted).wrap().px(space::MD))
+    col().w_full().gap(space::SM).child(card(k, list)).child(caption(k, hint, false).px(space::MD))
 }
 
 /// An account's row: the handle it is dragged by, then what Ore calls it and its address (or its

@@ -8,11 +8,11 @@
 //! answers each [`Event`] with the [`Effect`] the host carries out.
 
 use ore_ui::icons;
-use rune::{El, UrlSchemeError, icon, text};
+use rune::{El, UrlSchemeError, icon};
 use rune_kit::{Button, Kit, State};
 
 use crate::SettingsHost;
-use ore_ui::settings::setting_with_detail;
+use ore_ui::settings::{caption, setting_with_detail};
 
 /// The app the system opens email links with.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -171,11 +171,7 @@ pub(crate) fn view<H: SettingsHost>(mail_app: &MailApp, k: &Kit) -> El {
         (Asking::Idle, Some(Handler::Nothing)) => ("No app is set to open email links.".to_owned(), false),
         (Asking::Idle, None) => ("Looking up which app opens email links…".to_owned(), false),
     };
-    let detail = text(words)
-        .font(k.ty.caption())
-        .color(if warns { k.c.warning.fg } else { k.c.text_muted })
-        .wrap()
-        .key("settings-mail-app-detail");
+    let detail = caption(k, words, warns).key("settings-mail-app-detail");
     let control = match (&mail_app.asking, &mail_app.handler) {
         (_, None) => None,
         (_, Some(Handler::Ore)) => Some(

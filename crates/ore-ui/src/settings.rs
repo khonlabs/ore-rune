@@ -71,11 +71,17 @@ impl Setting<'_> {
 
 /// A setting: its name, and what it does, beside the control that changes it.
 pub fn setting(k: &Kit, name: &str, detail: &str, control: El) -> El {
-    setting_with_detail(k, name, text(detail).font(k.ty.caption()).color(k.c.text_muted).wrap(), control)
+    setting_with_detail(k, name, caption(k, detail, false), control)
 }
 
-/// A setting whose words under its name say something of their own, as a warning; one with
-/// nothing to change for now has no control.
+/// Small words under a setting's name, or under the card it lies in: quiet ones, or, where it
+/// `warns`, in the warning's colour.
+pub fn caption(k: &Kit, words: impl Into<String>, warns: bool) -> El {
+    text(words.into()).font(k.ty.caption()).color(if warns { k.c.warning.fg } else { k.c.text_muted }).wrap()
+}
+
+/// A setting with a [`caption`] of its own under its name, as a warning, or more than words there;
+/// one with nothing to change for now has no control.
 pub fn setting_with_detail(k: &Kit, name: &str, detail: El, control: impl Into<Option<El>>) -> El {
     row()
         .w_full()

@@ -5,9 +5,9 @@
 
 use ore_ai::{Block, Exchange, Failure, Part, Reply, Source, Starter, Text, cites};
 use ore_core::{MailStore, MessageId};
-use ore_ui::{Scheme, icons, space, widgets};
+use ore_ui::{Scheme, format, icons, space, widgets};
 use rune::{El, Link, LinkPaint, ScrollSpec, Span, TextStyle, Tx, col, rich, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Loader};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 
 use crate::chat::{Asking, Chat, Phase, Stage};
 use crate::draft::{self, DraftAt};
@@ -106,17 +106,6 @@ fn failed<H: AssistantHost>(why: &Failure, k: &Kit) -> El {
         .child(actions)
 }
 
-/// A line that says the assistant is at work.
-fn working(words: String, k: &Kit) -> El {
-    row()
-        .key("assistant-working")
-        .gap(space::SM)
-        .center_y()
-        .role("status")
-        .child(Loader::new().size(space::MD).color(k.c.icon_faint).build(k))
-        .child(text(words).font(k.ty.ui).color(k.c.text_muted))
-}
-
 /// A chat being shown: what its answers are drawn with.
 struct Shown<'a, H> {
     host: &'a H,
@@ -140,11 +129,7 @@ impl<H: AssistantHost> Shown<'_, H> {
             .key(format!("assistant-answer-{at}-copy"));
         let mut foot = row().w_full().gap(space::SM).center_y().child(copy);
         if exchange.left_out > 0 {
-            let older = if exchange.left_out == 1 {
-                "1 older message".to_owned()
-            } else {
-                format!("{} older messages", exchange.left_out)
-            };
+            let older = format::counted(exchange.left_out, "older message", "older messages");
             foot = foot.child(
                 text(format!("{older} didn’t fit and went unread."))
                     .key(format!("assistant-answer-{at}-left-out"))
@@ -167,19 +152,16 @@ impl<H: AssistantHost> Shown<'_, H> {
     /// so far.
     fn coming(&self, asking: &Asking, layer: &mut Vec<El>) -> El {
         let held = col().key("assistant-coming").w_full().gap(space::SM);
+        let working = |says: &str| widgets::working(self.k, says).key("assistant-working").role("status");
         match &asking.stage {
             Stage::Reading => {
                 let count = self.chat.reading(self.host.store()).messages().count();
-                let words = match count {
-                    0 => "Thinking…".to_owned(),
-                    1 => "Reading 1 message…".to_owned(),
-                    count => format!("Reading {count} messages…"),
-                };
-                held.child(working(words, self.k))
+                held.child(match count {
+                    0 => working("Thinking…"),
+                    _ => working(&format!("Reading {}…", format::counted(count, "message", "messages"))),
+                })
             }
-            Stage::Answering { answer, .. } if answer.reply().is_empty() => {
-                held.child(working("Thinking…".to_owned(), self.k))
-            }
+            Stage::Answering { answer, .. } if answer.reply().is_empty() => held.child(working("Thinking…")),
             Stage::Answering { answer, .. } => held.children(self.parts(None, answer.reply(), layer)),
         }
     }

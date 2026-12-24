@@ -205,15 +205,12 @@ fn picks<H: AssistantHost>(host: &H, chat: &Chat, typed: &str) -> Vec<Pick> {
     let all = Source::Search(typed.to_owned());
     if threads.len() > 1 && is_new(&all) {
         picks.push(Pick {
-            source: all, title: format!("All mail matching “{typed}”"), detail: counted(found.len())
+            source: all,
+            title: format!("All mail matching “{typed}”"),
+            detail: format::counted(found.len(), "message", "messages"),
         });
     }
     picks
-}
-
-/// "1 message", "3 messages".
-fn counted(count: usize) -> String {
-    if count == 1 { "1 message".to_owned() } else { format!("{count} messages") }
 }
 
 impl Pick {
@@ -222,7 +219,7 @@ impl Pick {
         let Source::Person(who) = &person else { return None };
         let found = person.found(store, now, zone).of;
         // How much comes first: a long address is what a narrow row cuts short.
-        let detail = format!("{} · {}", counted(found), who.email);
+        let detail = format!("{} · {}", format::counted(found, "message", "messages"), who.email);
         (found > 0).then(|| Self { title: person.title(store), detail, source: person })
     }
 

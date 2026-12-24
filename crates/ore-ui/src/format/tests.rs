@@ -90,6 +90,12 @@ fn a_day_ends_at_the_next_midnight_where_the_person_is() {
 }
 
 #[test]
+fn a_count_reads_in_the_words_for_one_or_for_many() {
+    let messages = |count| counted(count, "message", "messages");
+    assert_eq!([messages(0), messages(1), messages(12)], ["0 messages", "1 message", "12 messages"]);
+}
+
+#[test]
 fn file_sizes_read_in_decimal_units() {
     for (bytes, shown) in [
         (0, "0 bytes"),

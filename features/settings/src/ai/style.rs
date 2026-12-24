@@ -6,12 +6,11 @@
 
 use ore_ai::{AskId, Change, Failure, Offer, Provider, style};
 use ore_core::{Account, AccountId};
-use ore_ui::settings::{section, setting_with_detail};
+use ore_ui::settings::{caption, section, setting_with_detail};
 use ore_ui::space;
 use rune::{El, TextEdit, Tx, col, row};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Loader, State as Enabled, TextArea};
 
-use super::caption;
 use crate::SettingsHost;
 
 /// How many lines of a guide show at once: about what a model writes.
