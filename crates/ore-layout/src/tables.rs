@@ -8,6 +8,7 @@ mod rows;
 
 use ore_core::document::{Block, Cell, Extent, Length, Table, VerticalAlign};
 
+use crate::along::{span, starts};
 use crate::boxes::{Case, Edges, Size, in_order, outer};
 use crate::engine::{Engine, Laid, NEAR, Room, Setting};
 use crate::thing::Thing;
@@ -144,7 +145,7 @@ impl<'d> Engine<'d, '_> {
     /// The table's own box, its columns `widths` wide.
     fn sheet(&self, sheet: &Sheet<'d>, widths: &[f32], case: &Case, setting: Setting) -> Laid<'d> {
         let [across, down] = sheet.spacing;
-        let mut lefts = starts(widths, across);
+        let mut lefts = starts(across, widths, across);
         let is_reversed = setting.is_right_to_left();
         if is_reversed {
             // Its first column is at the right.
@@ -162,7 +163,7 @@ impl<'d> Engine<'d, '_> {
             .collect();
         let rows = rows::rows(sheet, &contents, case);
         let heights: Vec<f32> = rows.iter().map(|row| row.height).collect();
-        let tops = starts(&heights, down);
+        let tops = starts(down, &heights, down);
 
         let mut content = Laid::default();
         for (placed, (laid, width)) in sheet.cells.iter().zip(contents) {
@@ -233,19 +234,6 @@ impl<'d> Engine<'d, '_> {
     }
 }
 
-/// Where each of `sizes` starts, one after another, with `gap` between them and before the first.
-fn starts(sizes: &[f32], gap: f32) -> Vec<f32> {
-    let mut next = gap;
-    sizes
-        .iter()
-        .map(|size| {
-            let start = next;
-            next += size + gap;
-            start
-        })
-        .collect()
-}
-
 /// Where the lines before each column or row and after the last are, of a table whose cells touch.
 fn lines(starts: &[f32], sizes: &[f32], is_reversed: bool) -> Vec<f32> {
     let mut ends = starts.iter().zip(sizes).map(|(start, size)| start + size);
@@ -254,12 +242,6 @@ fn lines(starts: &[f32], sizes: &[f32], is_reversed: bool) -> Vec<f32> {
     } else {
         starts.iter().copied().chain(ends.next_back()).collect()
     }
-}
-
-/// How far the `sizes` in `range` reach, with `gap` between them.
-fn span(sizes: &[f32], range: std::ops::Range<usize>, gap: f32) -> f32 {
-    let count = range.len();
-    sizes[range].iter().sum::<f32>() + gap * count.saturating_sub(1) as f32
 }
 
 /// The width `cell` is given: pixels from the outer edges of its frame, or a share of its table.

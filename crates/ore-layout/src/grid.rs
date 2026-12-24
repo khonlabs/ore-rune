@@ -6,6 +6,7 @@ mod tracks;
 
 use ore_core::document::{Columns, Cross, Grid, Length, Track, TrackSize};
 
+use crate::along::{before, span, starts};
 use crate::boxes::{Case, Size, Want};
 use crate::engine::{Engine, Laid, NEAR, Room, Setting};
 use crate::placed::Placed;
@@ -29,7 +30,7 @@ impl<'d> Engine<'d, '_> {
                 .iter()
                 .map(|place| {
                     let wide = pick(self.asks_around(Thing::Frame(place.item)));
-                    Ask { from: place.column, span: place.columns, wide: Wide { least: wide, most: wide } }
+                    Ask { over: place.columns.clone(), wide: Wide { least: wide, most: wide } }
                 })
                 .collect();
             reach(&sizes(&columns, &asks, None, gap), gap)
@@ -46,24 +47,20 @@ impl<'d> Engine<'d, '_> {
         let (places, columns) = placed(grid, columns(&grid.columns, Some(inner.width), gap[0]));
         let asks: Vec<Ask> = places
             .iter()
-            .map(|place| Ask {
-                from: place.column,
-                span: place.columns,
-                wide: self.asks_around(Thing::Frame(place.item)),
-            })
+            .map(|place| Ask { over: place.columns.clone(), wide: self.asks_around(Thing::Frame(place.item)) })
             .collect();
         let widths = sizes(&columns, &asks, Some(inner.width), gap[0]);
-        let lefts = starts(&widths, gap[0]);
+        let lefts = starts(0.0, &widths, gap[0]);
 
         // Each box as wide as its columns let it, for how tall its rows are.
         let mut laid: Vec<Laid<'d>> = places
             .iter()
             .map(|place| {
-                let width = span(&widths, place.column, place.columns, gap[0]);
+                let width = span(&widths, place.columns.clone(), gap[0]);
                 self.on_grid(place, grid.across, Room { width, height: None }, None, setting)
             })
             .collect();
-        let count = places.iter().map(|place| place.row + place.rows).max().unwrap_or(0).max(grid.rows.len());
+        let count = places.iter().map(|place| place.rows.end).max().unwrap_or(0).max(grid.rows.len());
         let rows: Vec<Track> = (0..count).map(|row| grid.rows.get(row).copied().unwrap_or_default()).collect();
         let asks: Vec<Ask> = places
             .iter()
@@ -71,20 +68,19 @@ impl<'d> Engine<'d, '_> {
             .map(|(place, laid)| {
                 let margin = place.item.look.margin.map(|margin| margin.of(0.0));
                 let height = laid.size[1] + margin.top + margin.bottom;
-                Ask { from: place.row, span: place.rows, wide: Wide { least: height, most: height } }
+                Ask { over: place.rows.clone(), wide: Wide { least: height, most: height } }
             })
             .collect();
         let whole = inner.height.or((case.least_inside() > 0.0).then_some(case.least_inside()));
         let whole =
             whole.filter(|whole| inner.height.is_some() || reach(&sizes(&rows, &asks, None, gap[1]), gap[1]) < *whole);
         let heights = sizes(&rows, &asks, whole, gap[1]);
-        let tops = starts(&heights, gap[1]);
+        let tops = starts(0.0, &heights, gap[1]);
 
         let mut content = Laid::default();
         for (place, laid) in places.iter().zip(&mut laid) {
             let look = &place.item.look;
-            let area =
-                [span(&widths, place.column, place.columns, gap[0]), span(&heights, place.row, place.rows, gap[1])];
+            let area = [span(&widths, place.columns.clone(), gap[0]), span(&heights, place.rows.clone(), gap[1])];
             let margin = look.margin.map(|margin| margin.of(area[0]));
             let auto = look.margin.map(|margin| margin.is_auto());
             let cross = look.share.cross.unwrap_or(grid.down);
@@ -96,11 +92,11 @@ impl<'d> Engine<'d, '_> {
             }
             let left = area[0] - laid.size[0] - margin.left - margin.right;
             let over = height - laid.size[1];
-            let across = placed_in(left, [auto.left, auto.right], grid.across) + margin.left;
-            let down = placed_in(over, [auto.top, auto.bottom], cross) + margin.top;
-            let from = lefts.get(place.column).copied().unwrap_or(0.0) + across;
+            let across = before(left, [auto.left, auto.right], grid.across) + margin.left;
+            let down = before(over, [auto.top, auto.bottom], cross) + margin.top;
+            let from = lefts[place.columns.start] + across;
             let from = if setting.is_right_to_left() { inner.width - from - laid.size[0] } else { from };
-            let top = tops.get(place.row).copied().unwrap_or(0.0) + down;
+            let top = tops[place.rows.start] + down;
             content.add(std::mem::take(laid), [from, top]);
         }
         for item in grid.items.iter().filter(|item| item.look.is_placed()) {
@@ -121,15 +117,6 @@ impl<'d> Engine<'d, '_> {
         let fills = across == Cross::Stretch && !crate::boxes::takes_rest(&margin);
         let width = self.width(thing, room, free, if fills { Want::Fill } else { Want::Fit });
         self.lay(thing, Size { width, height }, room, setting, None)
-    }
-}
-
-/// How far in a box starts in a place with `left` of its room over.
-fn placed_in(left: f32, auto: [bool; 2], cross: Cross) -> f32 {
-    match (auto, cross) {
-        ([true, true], _) | ([false, false], Cross::Center) => left / 2.0,
-        ([true, false], _) | ([false, false], Cross::End) => left,
-        _ => 0.0,
     }
 }
 
@@ -155,7 +142,7 @@ fn columns(columns: &Columns, width: Option<f32>, gap: f32) -> (Vec<Track>, bool
 /// Where each of the boxes of `grid` is on it, and its columns, those its boxes add included.
 fn placed(grid: &Grid, (mut columns, fits): (Vec<Track>, bool)) -> (Vec<Place<'_>>, Vec<Track>) {
     let places = places(&grid.items, columns.len().max(1));
-    let used = places.iter().map(|place| place.column + place.columns).max().unwrap_or(0);
+    let used = places.iter().map(|place| place.columns.end).max().unwrap_or(0);
     if fits {
         // Those with nothing on them take no room.
         columns.truncate(used.max(1));
@@ -165,25 +152,9 @@ fn placed(grid: &Grid, (mut columns, fits): (Vec<Track>, bool)) -> (Vec<Place<'_
     (places, columns)
 }
 
-fn starts(sizes: &[f32], gap: f32) -> Vec<f32> {
-    let mut next = 0.0;
-    sizes
-        .iter()
-        .map(|size| {
-            let start = next;
-            next += size + gap;
-            start
-        })
-        .collect()
-}
-
-/// How far `count` of `sizes` from `from` on reach.
-fn span(sizes: &[f32], from: usize, count: usize, gap: f32) -> f32 {
-    sizes.iter().skip(from).take(count).sum::<f32>() + gap * count.saturating_sub(1) as f32
-}
-
+/// How far all of `sizes` reach, with `gap` between them.
 fn reach(sizes: &[f32], gap: f32) -> f32 {
-    span(sizes, 0, sizes.len(), gap)
+    span(sizes, 0..sizes.len(), gap)
 }
 
 /// Whether `length` waits for how large its grid is.

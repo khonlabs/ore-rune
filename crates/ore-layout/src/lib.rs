@@ -16,6 +16,7 @@
 
 #![forbid(unsafe_code)]
 
+mod along;
 mod boxes;
 mod engine;
 mod face;
