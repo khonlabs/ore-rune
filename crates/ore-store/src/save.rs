@@ -15,8 +15,8 @@
 use std::collections::BTreeSet;
 
 use ore_core::{
-    AccountId, AccountRecord, Address, Attachments, Body, Changes, Draft, MailboxId, Message, Progress, ServerCopy,
-    SyncScope,
+    AccountId, AccountRecord, Address, Attachments, Body, Changes, Draft, Mailbox, MailboxId, Message, Progress,
+    ServerCopy, SyncScope,
 };
 use rusqlite::types::ValueRef::{self, Integer};
 use rusqlite::{OptionalExtension, Transaction, params};
@@ -146,23 +146,27 @@ fn account(tx: &Transaction<'_>, record: &AccountRecord) -> Result<(), Error> {
         })
         .collect();
     put_list(tx, "account_server", ("account", id), ["protocol", "host", "port", "security", "username"], &servers)?;
+    mailboxes(tx, id, &record.mailboxes)
+}
 
-    // Mailboxes it no longer has go, with their filings; the rest are updated where they are.
-    let kept: Vec<i64> = record.mailboxes.iter().map(|m| key(m.id.0)).collect::<Result<_, _>>()?;
+/// Writes the mailboxes of the account at `account`: those it no longer has go, with their
+/// filings, and the rest are updated where they are.
+fn mailboxes(tx: &Transaction<'_>, account: i64, mailboxes: &[Mailbox]) -> Result<(), Error> {
+    let kept: Vec<i64> = mailboxes.iter().map(|m| key(m.id.0)).collect::<Result<_, _>>()?;
     let held: Vec<i64> = tx
         .prepare_cached("SELECT id FROM mailbox WHERE account = ?1")?
-        .query_map([id], |row| row.get(0))?
+        .query_map([account], |row| row.get(0))?
         .collect::<Result<_, _>>()?;
     for gone in held.iter().filter(|mailbox| !kept.contains(mailbox)) {
         remove(tx, "mailbox", &[("id", gone)])?;
     }
-    for m in &record.mailboxes {
+    for m in mailboxes {
         put(
             tx,
             "mailbox",
             &[("id", &key(m.id.0)?)],
             &[
-                ("account", &id),
+                ("account", &account),
                 ("role", &m.role.tag()),
                 ("name", &m.name),
                 ("path", &list(&m.path)),
