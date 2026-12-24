@@ -1,7 +1,9 @@
 //! A file on its way to Outlook through an upload session, a piece at a time, in order. A piece that
 //! breaks off costs no more than itself: Outlook keeps those before it, and is asked where to go on
 //! from (`nextExpectedRanges`), after a wait, as Microsoft asks of a session that fails. What it is
-//! asked, and what each answer comes to, is [`step`]'s to say.
+//! asked, and what each answer comes to, is [`step`]'s to say. How long Outlook wants to be left alone
+//! once it was handed too much, 150 MB in five minutes, is the account's gate's
+//! (<https://learn.microsoft.com/en-us/graph/throttling-limits#outlook-service-limits>).
 //!
 //! <https://learn.microsoft.com/graph/outlook-large-attachments>, and, for how a session that broke
 //! goes on, which that page leaves out and Microsoft's own SDKs do of Outlook's sessions too:

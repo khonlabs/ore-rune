@@ -24,7 +24,7 @@ sources:
 
 - **`X-Microsoft-Original-Message-ID`** อยู่บนสำเนาใน Sent ไหม เมื่อ Outlook เปลี่ยน Message-ID — ถือว่าอาจอยู่ และใช้จับคู่เมื่อมี
 - **`X-Ore-Draft-ID`** ถูกเก็บไหม — ถือว่าไม่แน่ จึงรู้จักสำเนาจาก Message-ID ของครั้งที่ upload แทน
-- **upload session นับใน 4 request พร้อมกันไหม** — ถือว่านับ
+- **upload session นับใน 4 request พร้อมกันไหม** ทั้งที่ไปอีก host — ถือว่านับ จึงผ่านประตูเดียวกัน
 
 ## draft
 

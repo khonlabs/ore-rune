@@ -259,18 +259,30 @@ impl Api {
     }
 
     /// What an upload session answers `request`, which its link lets in by itself: the account's
-    /// token never goes with it.
+    /// token never goes with it. It is Outlook's all the same, which counts what it is asked and how
+    /// much it is handed with the rest: it goes through the gate, and no more is asked of a session
+    /// that is to be left alone for longer than a request waits.
     fn session(&self, request: Request) -> Taken {
         if !request.url.starts_with("https://") {
             let why = "Outlook pointed Ore somewhere it can’t send a file safely.".to_owned();
             return Taken::Refused(ServerError::Garbled(why));
         }
+        let place = match self.gate.enter(1, self.priority) {
+            Ok(place) => place,
+            Err(error) => return Taken::Refused(error),
+        };
         let answered = self.http.send(&request).map_err(|error| web::unanswered(OUTLOOK, &request, error));
         let response = match answered.and_then(|response| web::answered(OUTLOOK, response)) {
             Ok(response) => response,
             Err(error) => return Taken::Failed(asked_again(error)),
         };
-        match (response.status, judge(&response)) {
+        let verdict = judge(&response);
+        if verdict == Verdict::Throttled {
+            self.gate.throttled(place.sent(), response.retry_after);
+        } else {
+            self.gate.taken(place.sent());
+        }
+        match (response.status, verdict) {
             (201, _) => Taken::Whole,
             (_, Verdict::Done) => Taken::UpTo(expected_next(&response.body)),
             (416, _) => Taken::Elsewhere,

@@ -20,6 +20,8 @@ enum Mishap {
     Unheard,
     /// Outlook answers this in place of doing it.
     Answered(u16, &'static str),
+    /// Outlook turns it away for too much at once, asking to be left alone for this many seconds.
+    TurnedAway(u64),
 }
 
 /// A shaky way to `graph`: each request to an upload session meets the next of `mishaps`, and none
@@ -41,6 +43,11 @@ impl Http for Shaky {
             Mishap::Unheard => self.graph.send(request).and_then(|_| broken()),
             Mishap::Answered(status, body) => {
                 Ok(Response { status, content_type: None, retry_after: None, body: body.as_bytes().to_vec() })
+            }
+            Mishap::TurnedAway(seconds) => {
+                let body = br#"{"error":{"code":"ApplicationThrottled","message":"Too much."}}"#.to_vec();
+                let retry_after = Some(Duration::from_secs(seconds));
+                Ok(Response { status: 429, content_type: None, retry_after, body })
             }
         }
     }
@@ -113,6 +120,18 @@ fn a_session_that_fails_for_a_moment_or_loses_its_place_is_asked_where_to_go_on_
         assert_eq!(sent.asked, [Some(0), Some(PIECE), Some(2 * PIECE), Some(3 * PIECE)], "{status}");
         assert_eq!(sent.waits, [1], "{status}");
     }
+}
+
+#[test]
+fn a_session_that_takes_no_more_for_now_is_left_alone_for_as_long_as_it_says() {
+    let sent = send([Mishap::None, Mishap::TurnedAway(40), Mishap::TurnedAway(50)]);
+    assert_eq!((sent.ended, sent.arrived), (Ok(()), true));
+    assert_eq!(sent.asked, [Some(0), None, Some(PIECE), Some(2 * PIECE), Some(3 * PIECE)]);
+    assert_eq!(sent.waits.iter().sum::<u64>(), 40 + 50, "{:?}", sent.waits);
+
+    let sent = send([Mishap::None, Mishap::TurnedAway(600)]);
+    assert!(matches!(sent.ended, Err(ServerError::RateLimited(_))), "longer than anyone waits: {:?}", sent.ended);
+    assert_eq!((sent.asked, sent.waits.iter().sum::<u64>()), (vec![Some(0)], 1), "and nothing is asked meanwhile");
 }
 
 #[test]
