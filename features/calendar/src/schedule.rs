@@ -2,15 +2,13 @@
 //! tile of its own that stays at the top while its events scroll under it. Days without events are
 //! left out, an event over several days is listed under each of them, and a page with none says so.
 
-use std::borrow::Cow;
-use std::rc::Rc;
-
 use jiff::civil::Date;
 use ore_calendar::describe::long_date;
 use ore_calendar::event::EventId;
+use ore_calendar::occurrence::Occurrence;
 use ore_ui::widgets::empty_state;
 use ore_ui::{Scheme, space, surface};
-use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, row, text};
+use rune::{El, Tx, row, text};
 
 use crate::day::day_number;
 use crate::details::Hang;
@@ -19,13 +17,6 @@ use crate::header::show_on;
 use crate::pen::Pen;
 use crate::shown::Place;
 use crate::{CalendarHost, Kind, Page, listing, when};
-
-/// How wide an event's row grows: room for its time, title, place and answer together, which a
-/// wide window would otherwise pull apart.
-pub(crate) const MEASURE: f32 = 90.0 * space::GRID;
-
-/// About how tall a line is, until it is built: an event without a place, or a heading.
-const USUAL_LINE: f32 = 4.5 * space::GRID;
 
 /// The key of the list of `page`'s days: another for each page, which opens at its top.
 fn list_key(page: &Page) -> String {
@@ -37,86 +28,55 @@ pub(crate) fn show_first_day(page: &Page, tx: &mut Tx) {
     tx.scroll_to_y(list_key(page), 0.0);
 }
 
-/// A line of the schedule: a day's heading, or the `nth` of its events; the day by its place on the
-/// page.
-#[derive(Clone, Copy)]
-enum Line {
-    Heading { place: usize },
-    Event { place: usize, nth: usize },
-}
-
-/// The schedule page. Its lines are built as they come near what shows of it.
-pub(crate) fn view<H: CalendarHost>(host: &H, drawn: &Rc<Drawn>, scheme: &Scheme) -> El {
+/// The schedule page.
+pub(crate) fn view<H: CalendarHost>(host: &H, drawn: &Drawn, scheme: &Scheme) -> El {
     let page = host.calendar_half().browsing().page();
-    let mut headings = Vec::new();
     let mut lines = Vec::new();
-    for place in 0..page.days().len() {
-        let events = drawn.of_day(place).len();
-        if events > 0 {
-            headings.push(lines.len());
-            lines.push(Line::Heading { place });
-            lines.extend((0..events).map(|nth| Line::Event { place, nth }));
+    for (place, &day) in page.days().iter().enumerate() {
+        let events = drawn.of_day(place);
+        if events.len() > 0 {
+            lines.push(Line::Heading(day));
+            lines.extend(events.map(|occurrence| Line::Event(occurrence.clone(), day)));
         }
     }
     if lines.is_empty() {
         let detail = format!("No events until {}.", long_date(page.last()));
         return empty_state(&scheme.kit, "Nothing Scheduled", &detail).key("schedule-empty");
     }
-    let count = lines.len();
-    let listed = Rc::new(Listed { days: page.days().to_vec(), drawn: Rc::clone(drawn), lines });
-    let (keys, scheme) = (Rc::clone(&listed), scheme.clone());
-    let rows = col()
-        .key("schedule-lines")
-        .w_full()
-        .growth(GrowthSpec::default())
-        .virtual_rows(
-            count,
-            USUAL_LINE,
-            move |_: &H, line| Cow::Owned(keys.key(line)),
-            move |host: &H, line| listed.line(host, line, &scheme),
-        )
-        .virtual_sticky_headers(headings);
-    // Inset, so the headings' tiles stay off the page's edge.
-    col().key(list_key(page)).w_full().h_full().px(space::XS).pb(space::LG).scroll(ScrollSpec::default()).child(rows)
+    listing::page::<H>(list_key(page), lines, scheme)
 }
 
-/// The lines of a page.
-struct Listed {
-    days: Vec<Date>,
-    drawn: Rc<Drawn>,
-    lines: Vec<Line>,
+/// A line of the schedule: a day's heading, or an event of the day.
+enum Line {
+    Heading(Date),
+    Event(Occurrence, Date),
 }
 
-impl Listed {
-    fn key(&self, line: usize) -> String {
-        match self.lines[line] {
-            Line::Heading { place } => format!("schedule-day-{}", self.days[place]),
-            Line::Event { place, nth } => match self.drawn.of_day(place).nth(nth) {
-                Some(occurrence) => event_key(&occurrence.id(), self.days[place]),
-                None => String::new(),
-            },
+impl listing::Line for Line {
+    fn key(&self) -> String {
+        match self {
+            Self::Heading(day) => format!("schedule-day-{day}"),
+            Self::Event(occurrence, day) => event_key(&occurrence.id(), *day),
         }
     }
 
-    fn line<H: CalendarHost>(&self, host: &H, line: usize, scheme: &Scheme) -> El {
-        // Its words keep to the line's width as the page makes room for what opens beside it.
-        let line = match self.lines[line] {
-            Line::Heading { place } => {
-                let day = self.days[place];
+    fn is_heading(&self) -> bool {
+        matches!(self, Self::Heading(_))
+    }
+
+    fn draw<H: CalendarHost>(&self, host: &H, scheme: &Scheme) -> El {
+        match self {
+            &Self::Heading(day) => {
                 let today = day == host.calendar_half().browsing().today();
                 let heading = heading(day, today, scheme).on_press(move |host: &mut H| show_on(host, Kind::Day, day));
                 surface::tile(&scheme.kit, row().w_full().px(space::SM).py(space::XS)).child(heading)
             }
-            Line::Event { place, nth } => {
-                let Some(occurrence) = self.drawn.of_day(place).nth(nth) else { return el() };
+            Self::Event(occurrence, day) => {
                 let id = occurrence.id();
-                listing::event(&Pen::new(host, scheme), occurrence, self.days[place])
-                    .max_w(MEASURE)
-                    .mx(space::SM)
+                listing::on_page(&Pen::new(host, scheme), occurrence, *day)
                     .on_press(move |host: &mut H| host.calendar_half_mut().browsing_mut().open(id.clone()))
             }
-        };
-        line.animate_layout()
+        }
     }
 }
 
