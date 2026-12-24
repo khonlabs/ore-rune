@@ -55,6 +55,46 @@ pub(crate) enum Grip {
     Empty(Spot),
 }
 
+impl Grip {
+    /// Whether carrying it `travel` takes it anywhere: an event and its copy go across the days,
+    /// down the hours and into the other lane, an edge and a new event in the hours down the hours
+    /// of their day, and new whole days across the days.
+    fn goes(&self, travel: Travel) -> bool {
+        match self {
+            Self::Event(_) | Self::Copy(_) => travel.days != 0 || travel.quarters() != 0 || travel.crossing.is_some(),
+            Self::Edge(..) | Self::Empty(Spot::Hour { .. }) => travel.quarters() != 0,
+            Self::Empty(Spot::Day(_)) => travel.days != 0,
+        }
+    }
+
+    /// The time letting it go `travel` from where it was pressed gives, in `zone`: the event's, as
+    /// `time_of` reads it now, moved, or made longer or shorter; or the one drawn. None when the
+    /// event is gone.
+    fn time(
+        &self,
+        travel: Travel,
+        time_of: impl FnOnce(&EventId) -> Option<EventTime>,
+        zone: &TimeZone,
+    ) -> Option<EventTime> {
+        let quarters = travel.quarters();
+        Some(match self {
+            // Carried back to where it was.
+            Self::Event(id) | Self::Copy(id) | Self::Edge(id, _) if !self.goes(travel) => time_of(id)?,
+            Self::Event(id) | Self::Copy(id) => match travel.crossing {
+                Some(crossing) => crossing.time(&time_of(id)?, zone),
+                None => moving::moved(&time_of(id)?, travel.days, quarters, zone),
+            },
+            Self::Edge(id, Edge::Start) => moving::started(&time_of(id)?, quarters, zone),
+            Self::Edge(id, Edge::End) => moving::lengthened(&time_of(id)?, quarters, zone),
+            // A new event follows the pointer itself, every quarter hour it touches.
+            Self::Empty(Spot::Hour { day, minute }) => {
+                moving::drawn(*day, *minute, minute + travel.minutes as i32, zone)
+            }
+            Self::Empty(Spot::Day(from)) => moving::drawn_days(*from, add_days(*from, travel.days)),
+        })
+    }
+}
+
 /// The top or the bottom edge of an event in the hours: its start or its end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Edge {
@@ -79,6 +119,15 @@ pub(crate) struct Travel {
     pub days: i32,
     pub minutes: f32,
     pub crossing: Option<Crossing>,
+}
+
+impl Travel {
+    /// The minutes it goes down the hours, to the nearest whole quarter hour: a pointer carried half
+    /// of one or less is still where it was.
+    fn quarters(self) -> i32 {
+        let quarters = self.minutes / QUARTER_HOUR as f32;
+        ((quarters.abs() - 0.5).ceil().max(0.0) * quarters.signum()) as i32 * QUARTER_HOUR
+    }
 }
 
 /// Where the pointer is, carried out of the lane it was pressed in into the other.
@@ -169,7 +218,7 @@ impl Lanes {
 }
 
 /// What is being dragged.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) enum Dragging {
     /// Nothing.
     #[default]
@@ -177,15 +226,8 @@ pub(crate) enum Dragging {
     /// `grip` is pressed but not carried far enough to change anything: so far, a press. `closed`
     /// when pressing it closed what was open over the page.
     Pressed { grip: Grip, closed: bool },
-    /// Event `id`, or a copy of it, carried `days` days and `minutes` minutes on from its time, or
-    /// across into the other lane.
-    Moving { id: EventId, copy: bool, days: i32, minutes: i32, crossing: Option<Crossing> },
-    /// Event `id`'s `edge`, carried `minutes` on.
-    Resizing { id: EventId, edge: Edge, minutes: i32 },
-    /// A new event, drawn across `day`'s hours from minute `from` to minute `to` of the day.
-    Drawing { day: Date, from: i32, to: i32 },
-    /// A new event of whole days, drawn from `from` across `days` days on (back, when negative).
-    DrawingDays { from: Date, days: i32 },
+    /// `grip` was lifted, and is carried `travel` from where it was pressed.
+    Carrying { grip: Grip, travel: Travel },
 }
 
 /// What the pointer did.
@@ -214,191 +256,66 @@ impl Event {
 }
 
 /// What the host does about it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Effect {
     /// The drag lifted what it holds: what is open about the page (an event's details, its menu)
     /// makes way.
     Lifted,
-    /// Let go where it changes something.
-    Drop(Drop),
+    /// `grip` was let go `travel` from where it was pressed, where that changes something.
+    Drop { grip: Grip, travel: Travel },
     /// A press on an empty spot, carried nowhere: a new event there.
     Place(Spot),
 }
 
-/// A change a drag ends in.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Drop {
-    Move {
-        id: EventId,
-        days: i32,
-        minutes: i32,
-        crossing: Option<Crossing>,
-    },
-    /// A copy of event `id`, `days` days and `minutes` minutes on from it, or across into the
-    /// other lane.
-    Copy {
-        id: EventId,
-        days: i32,
-        minutes: i32,
-        crossing: Option<Crossing>,
-    },
-    Resize {
-        id: EventId,
-        edge: Edge,
-        minutes: i32,
-    },
-    Draw {
-        day: Date,
-        from: i32,
-        to: i32,
-    },
-    DrawDays {
-        from: Date,
-        to: Date,
-    },
-}
-
-impl Drop {
-    /// The time it gives, in `zone`: the event's, as `time_of` reads it now, moved or resized; or
-    /// the one drawn. None when the event is gone.
-    fn time(&self, time_of: impl FnOnce(&EventId) -> Option<EventTime>, zone: &TimeZone) -> Option<EventTime> {
-        Some(match self {
-            Self::Move { id, crossing: Some(crossing), .. } | Self::Copy { id, crossing: Some(crossing), .. } => {
-                crossing.time(&time_of(id)?, zone)
-            }
-            Self::Move { id, days, minutes, crossing: None } | Self::Copy { id, days, minutes, crossing: None } => {
-                moving::moved(&time_of(id)?, *days, *minutes, zone)
-            }
-            Self::Resize { id, edge: Edge::Start, minutes } => moving::started(&time_of(id)?, *minutes, zone),
-            Self::Resize { id, edge: Edge::End, minutes } => moving::lengthened(&time_of(id)?, *minutes, zone),
-            Self::Draw { day, from, to } => moving::drawn(*day, *from, *to, zone),
-            Self::DrawDays { from, to } => moving::drawn_days(*from, *to),
-        })
-    }
-}
-
 impl Dragging {
-    /// What letting go here would change: nothing while it is only pressed, nor once an event is
-    /// carried back to where it started.
-    fn drop(&self) -> Option<Drop> {
-        match self {
-            Self::Still | Self::Pressed { .. } => None,
-            Self::Moving { id, copy, days, minutes, crossing } => {
-                let (id, days, minutes, crossing) = (id.clone(), *days, *minutes, *crossing);
-                let drop = match copy {
-                    true => Drop::Copy { id, days, minutes, crossing },
-                    false => Drop::Move { id, days, minutes, crossing },
-                };
-                (days != 0 || minutes != 0 || crossing.is_some()).then_some(drop)
-            }
-            Self::Resizing { id, edge, minutes } => {
-                (*minutes != 0).then(|| Drop::Resize { id: id.clone(), edge: *edge, minutes: *minutes })
-            }
-            Self::Drawing { day, from, to } => Some(Drop::Draw { day: *day, from: *from, to: *to }),
-            Self::DrawingDays { from, days } => Some(Drop::DrawDays { from: *from, to: add_days(*from, *days) }),
-        }
-    }
-
     /// The event `id`, while it is the one being dragged: not when a copy of it is.
     pub(crate) fn holds(&self, id: &EventId) -> bool {
-        match self {
-            Self::Moving { id: held, copy: false, .. } | Self::Resizing { id: held, .. } => held == id,
-            Self::Still
-            | Self::Pressed { .. }
-            | Self::Moving { copy: true, .. }
-            | Self::Drawing { .. }
-            | Self::DrawingDays { .. } => false,
-        }
+        matches!(self, Self::Carrying { grip: Grip::Event(held) | Grip::Edge(held, _), .. } if held == id)
     }
 
     /// Whether something was lifted: carried, or drawn, rather than only pressed.
     pub(crate) fn is_carrying(&self) -> bool {
-        !matches!(self, Self::Still | Self::Pressed { .. })
+        matches!(self, Self::Carrying { .. })
     }
 
     /// What is carried, where it would land if let go now, to show it there: the event dragged or
     /// its copy, at its new time; or the new one drawn, untitled, on the calendar new events go
     /// on. None while nothing is carried, or what is is gone.
     pub(crate) fn ghost(&self, drawn: &Drawn, store: &CalendarStore, zone: &TimeZone) -> Option<Occurrence> {
-        let time_of = |id: &EventId| drawn.find(id).map(|occurrence| occurrence.time.clone());
-        match self {
-            Self::Still | Self::Pressed { .. } => None,
-            Self::Moving { id, .. } | Self::Resizing { id, .. } => {
-                let held = drawn.find(id)?;
-                // Carried back to where it was: shown where it is.
-                let time = match self.drop() {
-                    Some(drop) => drop.time(time_of, zone)?,
-                    None => held.time.clone(),
-                };
-                Some(Occurrence { time, ..held.clone() })
-            }
-            Self::Drawing { .. } | Self::DrawingDays { .. } => {
+        let Self::Carrying { grip, travel } = self else { return None };
+        let time = grip.time(*travel, |id| drawn.find(id).map(|held| held.time.clone()), zone)?;
+        Some(match grip {
+            Grip::Event(id) | Grip::Copy(id) | Grip::Edge(id, _) => Occurrence { time, ..drawn.find(id)?.clone() },
+            Grip::Empty(_) => {
                 let calendar = store.default_calendar()?;
-                let time = self.drop()?.time(time_of, zone)?;
-                Some(Occurrence::new(Arc::new(CalendarEvent::new(calendar.id, "", time.clone())), time, None))
+                Occurrence::new(Arc::new(CalendarEvent::new(calendar.id, "", time.clone())), time, None)
             }
-        }
+        })
     }
 }
 
 /// Steps `dragging` by what the pointer did.
 pub(crate) fn step(dragging: &mut Dragging, event: Event) -> Option<Effect> {
-    match event {
-        Event::Press { grip, closed } => {
-            *dragging = Dragging::Pressed { grip, closed };
-            None
+    let (next, effect) = match (std::mem::take(dragging), event) {
+        (_, Event::Press { grip, closed }) => (Dragging::Pressed { grip, closed }, None),
+        (Dragging::Pressed { grip, .. }, Event::Travel(travel)) if grip.goes(travel) => {
+            (Dragging::Carrying { grip, travel }, Some(Effect::Lifted))
         }
-        Event::Travel(travel) => {
-            let carried = carry(dragging, travel)?;
-            let lifted = matches!(dragging, Dragging::Pressed { .. });
-            *dragging = carried;
-            lifted.then_some(Effect::Lifted)
+        (Dragging::Carrying { grip, .. }, Event::Travel(travel)) => (Dragging::Carrying { grip, travel }, None),
+        (still, Event::Travel(_)) => (still, None),
+        (Dragging::Pressed { grip: Grip::Empty(spot), closed }, Event::Release { clicks }) if !closed || clicks > 1 => {
+            (Dragging::Still, Some(Effect::Place(spot)))
         }
-        Event::Release { clicks } => match std::mem::take(dragging) {
-            Dragging::Pressed { grip: Grip::Empty(spot), closed } if !closed || clicks > 1 => Some(Effect::Place(spot)),
-            released => released.drop().map(Effect::Drop),
-        },
-        Event::Cancel => {
-            *dragging = Dragging::Still;
-            None
+        // An event carried back to where it was stays as it is; a new one is there once drawn.
+        (Dragging::Carrying { grip, travel }, Event::Release { .. })
+            if matches!(grip, Grip::Empty(_)) || grip.goes(travel) =>
+        {
+            (Dragging::Still, Some(Effect::Drop { grip, travel }))
         }
-    }
-}
-
-/// What `dragging` becomes carried `travel` from where it was pressed: None while that is still a
-/// press, or nothing is held. An event and its copy move across days and down the hours, an edge
-/// and a new event in the hours follow the pointer down the hours of their day, and new whole days
-/// follow it across the days.
-fn carry(dragging: &Dragging, travel: Travel) -> Option<Dragging> {
-    let days = travel.days;
-    let minutes = whole(travel.minutes / QUARTER_HOUR as f32) * QUARTER_HOUR;
-    let grip = match dragging {
-        Dragging::Still => return None,
-        Dragging::Pressed { grip, .. } => grip.clone(),
-        Dragging::Moving { id, copy: false, .. } => Grip::Event(id.clone()),
-        Dragging::Moving { id, copy: true, .. } => Grip::Copy(id.clone()),
-        Dragging::Resizing { id, edge, .. } => Grip::Edge(id.clone(), *edge),
-        Dragging::Drawing { day, from, .. } => Grip::Empty(Spot::Hour { day: *day, minute: *from }),
-        Dragging::DrawingDays { from, .. } => Grip::Empty(Spot::Day(*from)),
+        (_, Event::Release { .. } | Event::Cancel) => (Dragging::Still, None),
     };
-    let carried = match grip {
-        Grip::Event(_) | Grip::Copy(_) => days != 0 || minutes != 0 || travel.crossing.is_some(),
-        Grip::Edge(..) | Grip::Empty(Spot::Hour { .. }) => minutes != 0,
-        Grip::Empty(Spot::Day(_)) => days != 0,
-    };
-    if matches!(dragging, Dragging::Pressed { .. }) && !carried {
-        return None;
-    }
-    Some(match grip {
-        Grip::Event(id) => Dragging::Moving { id, copy: false, days, minutes, crossing: travel.crossing },
-        Grip::Copy(id) => Dragging::Moving { id, copy: true, days, minutes, crossing: travel.crossing },
-        Grip::Edge(id, edge) => Dragging::Resizing { id, edge, minutes },
-        // A new event follows the pointer itself, every quarter hour it touches.
-        Grip::Empty(Spot::Hour { day, minute }) => {
-            Dragging::Drawing { day, from: minute, to: minute + travel.minutes as i32 }
-        }
-        Grip::Empty(Spot::Day(from)) => Dragging::DrawingDays { from, days },
-    })
+    *dragging = next;
+    effect
 }
 
 /// `el`, dragged across the page by what `grip` makes of where the pointer went down on it.
@@ -491,7 +408,7 @@ pub(crate) fn act<H: CalendarHost>(host: &mut H, event: Event) {
             half.browsing_mut().close_details();
             half.event_menu = None;
         }
-        Some(Effect::Drop(drop)) => land(host, &drop),
+        Some(Effect::Drop { grip, travel }) => land(host, &grip, travel),
         Some(Effect::Place(Spot::Hour { day, minute })) => {
             let start = moving::quarter_start(day, minute, host.calendar_half().zone());
             actions::quick_event_from(host, start);
@@ -516,41 +433,37 @@ fn close_over_page(half: &mut CalendarHalf) -> bool {
 /// seen.
 fn stays_on_page<H: CalendarHost>(host: &H, travel: Travel) -> bool {
     let half = host.calendar_half();
-    let drop = match carry(&half.dragging, travel).and_then(|carried| carried.drop()) {
-        Some(drop @ (Drop::Move { .. } | Drop::Copy { .. })) => drop,
-        _ => return true,
-    };
+    let (Dragging::Pressed { grip, .. } | Dragging::Carrying { grip, .. }) = &half.dragging else { return true };
+    if !matches!(grip, Grip::Event(_) | Grip::Copy(_)) || !grip.goes(travel) {
+        return true;
+    }
     let store = host.calendars();
-    let Some(time) = drop.time(|id| store.occurrence(id).map(|held| held.time), half.zone()) else { return true };
+    let time_of = |id: &EventId| store.occurrence(id).map(|held| held.time);
+    let Some(time) = grip.time(travel, time_of, half.zone()) else { return true };
     let (first, last) = days_of(&time, half.zone());
     half.browsing().page().days().iter().any(|day| (first..=last).contains(day))
 }
 
-/// Makes the change `drop` lands: its event moved or resized, or a copy of it added, once the
-/// person has said which of a series' events that reaches and whether its guests hear of it; or
-/// the event drawn, opened in the quick editor to be named and added.
-fn land<H: CalendarHost>(host: &mut H, drop: &Drop) {
+/// Makes the change letting `grip` go `travel` from where it was pressed makes: its event moved or
+/// resized, or a copy of it added, once the person has said which of a series' events that reaches
+/// and whether its guests hear of it; or the event drawn, opened in the quick editor to be named
+/// and added.
+fn land<H: CalendarHost>(host: &mut H, grip: &Grip, travel: Travel) {
     let zone = host.calendar_half().zone().clone();
     let store = host.calendars();
-    let Some(time) = drop.time(|id| store.occurrence(id).map(|occurrence| occurrence.time), &zone) else { return };
-    match drop {
-        Drop::Move { id, .. } | Drop::Resize { id, .. } => {
+    let Some(time) = grip.time(travel, |id| store.occurrence(id).map(|held| held.time), &zone) else { return };
+    match grip {
+        Grip::Event(id) | Grip::Edge(id, _) => {
             host.calendar_half_mut().browsing_mut().pick(Some(id.clone()));
             actions::reschedule(host, id, time);
         }
-        Drop::Copy { id, .. } => {
+        Grip::Copy(id) => {
             actions::copy_to(host, id, time);
         }
-        Drop::Draw { .. } | Drop::DrawDays { .. } => {
+        Grip::Empty(_) => {
             actions::quick_event_at(host, time);
         }
     }
-}
-
-/// How many whole steps `steps` comes to, to the nearest: a pointer carried half a quarter hour or
-/// less is still where it was.
-fn whole(steps: f32) -> i32 {
-    ((steps.abs() - 0.5).ceil().max(0.0) * steps.signum()) as i32
 }
 
 #[cfg(test)]
