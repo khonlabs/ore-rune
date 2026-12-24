@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use ore_core::{RemoteMailbox, RemoteMailboxId, ServerError};
 use ore_imap::{Client, Error, Private, Selected, Wait};
 
-use super::failure::failure;
+use super::failure::{failure, is_the_end};
 use super::folders::{self, Naming};
 
 /// How a session reaches its server: what makes a connection, private and signed in.
@@ -176,10 +176,9 @@ impl<D: Dial> Link<D> {
         })
     }
 
-    /// What `error` comes to. A connection that broke, or that said what Ore can't follow, is
-    /// let go: where its next answer starts can't be told.
+    /// What `error` comes to. A connection it is [the end](is_the_end) of is let go.
     fn failed(&mut self, error: Error) -> ServerError {
-        if matches!(error, Error::Closed(_) | Error::LetGo(_) | Error::Garbled(_) | Error::TooLarge) {
+        if is_the_end(&error) {
             self.let_go();
         }
         failure(error)

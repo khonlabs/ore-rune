@@ -31,15 +31,23 @@ SELECT ซ้ำ, sync ใช้ `Afresh` เพื่อได้ HIGHESTMODSEQ
 
 ## error (`failure`)
 
-ที่เดียวที่บอกว่า NO/BAD/BYE แปลว่าอะไร ใช้ทั้งตอน sign in (`sign_in_failure`) และทุก command (`failure`)
-เพราะ `Refused` ย้อนการเปลี่ยนของผู้ใช้ และ `SignInRefused` ขอรหัสผ่านใหม่ จึงห้ามพูดกับ server ที่แค่ไม่ว่าง: ดู code ก่อน
-(`AUTHENTICATIONFAILED`… → `SignInRefused`, `UNAVAILABLE`/`INUSE` → `Unavailable`, `LIMIT`/`THROTTLED` → `RateLimited`)
-ไม่บอก → ดูคำ เพราะ Gmail ตอบ `NO [ALERT] Too many simultaneous connections`/`System Error` (→ `Unavailable`) และ
-`Account exceeded command or bandwidth limits` (→ `RateLimited`) ไม่มี code ที่ตรง; BYE และตอน sign in: `[OVERQUOTA]` =
-`RateLimited`, `[SERVERBUG]` = `Unavailable`; ตอน sign in คำว่าลองใหม่ทีหลัง/connection มากไปก็ `Unavailable` (หลาย server ตอบแค่คำ);
-ที่เหลือ: BYE/หลุด → `Unavailable`, NO ตอน sign in → `SignInRefused`, NO/BAD ของ
-command (รวม `[OVERQUOTA]` ของ APPEND และ `[SERVERBUG]` ของ SELECT) → `Refused`; ไม่มีรหัสผ่าน → `NoCredentials`; อ่านไม่ออก →
-`Garbled`
+ที่เดียวที่บอกว่า NO/BAD/BYE แปลว่าอะไร ใช้ทั้งตอน sign in (`sign_in_failure`) และทุก command (`failure`) เพราะ `Refused` ย้อนการเปลี่ยนของผู้ใช้ และ
+`SignInRefused` ขอรหัสผ่านใหม่ จึงห้ามพูดกับ server ที่แค่ไม่ว่าง. ดู code ก่อน (RFC 5530) ไม่บอกจึงดูคำ:
+
+| server บอก | แปลว่า |
+|---|---|
+| `[AUTHENTICATIONFAILED]` `[AUTHORIZATIONFAILED]` `[EXPIRED]` | `SignInRefused` |
+| `[UNAVAILABLE]` `[INUSE]`; คำ "too many simultaneous connections", "system error" (Gmail), "temporary failure" (Yahoo), "server unavailable" (Exchange) … | `Unavailable` |
+| `[THROTTLED]`; คำ "bandwidth limits" (Gmail), "rate limit" (Yahoo: [`NO [LIMIT] CAPABILITY Rate limit hit.`](https://bugzilla.mozilla.org/show_bug.cgi?id=1727971)), "throttled" (Exchange Online) | `RateLimited` |
+| `[OVERQUOTA]` `[LIMIT]` `[SERVERBUG]` ใน BYE หรือตอน sign in | สองอันแรก `RateLimited`, อันหลัง `Unavailable`: ตอนนั้นยังไม่ได้ขออะไรให้เกินพื้นที่ |
+| BYE อื่น หรือหลุด | `Unavailable` |
+| NO อื่นตอน sign in | `SignInRefused` เว้นแต่คำว่าลองใหม่ทีหลัง หรือคนมากไป (หลาย server ตอบแค่คำ) |
+| NO/BAD อื่นของ command รวม `[OVERQUOTA]` ของ APPEND, `[SERVERBUG]` ของ SELECT และ `[LIMIT]` | `Refused` |
+| อ่านไม่ออก | `Garbled` |
+
+`[LIMIT]` ของ RFC คือขีดจำกัดของสิ่งที่ server เก็บได้ ("At most 32 flags in one mailbox") ถามอีกกี่ครั้งก็เท่าเดิม จึงไม่ใช่ `RateLimited` เว้นแต่คำของมันบอก.
+Exchange ที่ sign in ผ่านแต่ต่อถึงกล่องไม่ได้ตอบทุกอย่างว่า `BAD User is authenticated but not connected`: ไม่ได้ว่าอะไรสิ่งที่ขอ จึงเป็น `Unavailable` และ connection นั้น
+ถูกทิ้ง (`is_the_end`) เหมือนตัวที่หลุด. ไม่มีรหัสผ่านในเครื่อง → `NoCredentials` โดยไม่ต่อ
 
 ## mailbox (`folders`)
 

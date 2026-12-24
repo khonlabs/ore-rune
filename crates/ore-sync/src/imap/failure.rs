@@ -14,14 +14,18 @@ use ore_imap::{Code, Error, State};
 
 /// What servers say when they ask to be asked less: Gmail, Yahoo, Exchange Online.
 const SLOW_DOWN: [&str; 3] = ["bandwidth limits", "rate limit", "throttled"];
-/// What servers say when they can't serve Ore for now: Gmail, Dovecot, Exchange Online.
-const FOR_NOW: [&str; 6] = [
+/// What Exchange says to whatever is asked on a connection it signed in and has no mailbox behind.
+const SERVES_NOTHING: &str = "authenticated but not connected";
+/// What servers say when they can't serve Ore for now: Gmail, Dovecot, Yahoo, Exchange Online.
+const FOR_NOW: [&str; 8] = [
     "simultaneous connections",
     "maximum number of connections",
     "system error",
     "server unavailable",
     "temporarily unavailable",
+    "temporary failure",
     "try again later",
+    SERVES_NOTHING,
 ];
 /// What they say when they can't let anyone in for now, which of anything else asked could be said
 /// for good.
@@ -57,12 +61,22 @@ pub(super) fn sign_in_failure(error: Error) -> ServerError {
     }
 }
 
+/// Whether `error` leaves a connection that no more can be asked on: it broke, it said what Ore
+/// can't follow, so where its next answer starts can't be told, or it says no to everything.
+pub(super) fn is_the_end(error: &Error) -> bool {
+    match error {
+        Error::Closed(_) | Error::LetGo(_) | Error::Garbled(_) | Error::TooLarge => true,
+        Error::Refused(state) | Error::Rejected(state) => says(state, &[SERVES_NOTHING]),
+        Error::Unsupported(_) | Error::MessageTooLarge { .. } => false,
+    }
+}
+
 /// Why `state` turns Ore away whole, letting it go or not letting it in, where it says. No server
-/// does so for a full mailbox or for what was asked, so its quota is what it lets one ask, and a
-/// bug of its own is one that keeps it from serving anyone.
+/// does so for a full mailbox or for what was asked, so its quota or its limit is what it lets one
+/// ask, and a bug of its own is one that keeps it from serving anyone.
 fn turned_away(state: &State) -> Option<Kind> {
     match state.code {
-        Some(Code::OverQuota) => Some(ServerError::RateLimited),
+        Some(Code::OverQuota | Code::Limit) => Some(ServerError::RateLimited),
         _ => reason(state).or_else(|| {
             let for_now = state.code == Some(Code::ServerBug) || says(state, &AT_THE_DOOR);
             for_now.then_some(ServerError::Unavailable)
@@ -75,7 +89,7 @@ fn reason(state: &State) -> Option<Kind> {
     match state.code {
         Some(Code::SignInRefused) => Some(ServerError::SignInRefused),
         Some(Code::Unavailable) => Some(ServerError::Unavailable),
-        Some(Code::Limit | Code::Throttled) => Some(ServerError::RateLimited),
+        Some(Code::Throttled) => Some(ServerError::RateLimited),
         _ if says(state, &SLOW_DOWN) => Some(ServerError::RateLimited),
         _ if says(state, &FOR_NOW) => Some(ServerError::Unavailable),
         _ => None,

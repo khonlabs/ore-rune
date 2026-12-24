@@ -70,7 +70,8 @@ pub enum Code {
     SignInRefused,
     /// The server can't do it now, but may later (UNAVAILABLE, INUSE).
     Unavailable,
-    /// The account asked for more than the server gives it for now (LIMIT).
+    /// What was asked is past a limit of the server's (LIMIT): how much it keeps, or, as Yahoo says
+    /// it, how often it is asked.
     Limit,
     /// What was named doesn't exist (NONEXISTENT, TRYCREATE).
     NonExistent,
