@@ -254,6 +254,34 @@ fn a_pane_added_at_the_end_comes_in_with_its_neighbours_edge() {
 }
 
 #[test]
+fn the_line_between_panes_comes_and_goes_with_the_pane_it_leads() {
+    let mut rt = window_with(Seam::Line(rune::Color::WHITE), &[("list", 1.0)]);
+    assert!(rt.find("list-line").is_none(), "one alone has none");
+    let meets = |rt: &mut Runtime<Desk>| {
+        let mut moving = 0;
+        until_rest(rt, &["page-line", "page"], |drawn| {
+            if let [Some((_, line)), Some((page, _))] = drawn {
+                assert!(near(*line, *page), "the line ends where the page begins: {line} then {page}");
+                moving += u32::from(page + 1.0 < WIDTH && *page > WIDTH / 2.0 + 1.0);
+            }
+        });
+        assert!(moving > 3, "over several frames: {moving}");
+    };
+
+    rt.update(|desk, tx| {
+        tx.animated();
+        desk.panes.push(("page", 1.0));
+    });
+    meets(&mut rt);
+    rt.update(|desk, tx| {
+        tx.animated();
+        desk.panes.pop();
+    });
+    meets(&mut rt);
+    assert!(rt.presented("page-line").is_none());
+}
+
+#[test]
 fn a_pane_closed_at_the_end_never_lies_over_its_neighbour() {
     let mut rt = window(&[("a", 0.5), ("b", 0.5)]);
     rt.update(|desk, tx| {

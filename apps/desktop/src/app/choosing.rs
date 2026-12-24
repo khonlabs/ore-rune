@@ -91,6 +91,7 @@ impl App {
             Effect::None => shown.filter(|_| again)?,
             Effect::Left => {
                 self.reader.leave();
+                self.workspace.follow(&self.selection);
                 return None;
             }
             Effect::Opened(message) => {

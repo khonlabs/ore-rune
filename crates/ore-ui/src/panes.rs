@@ -19,8 +19,8 @@ use crate::surface::LINE;
 /// The gap between two panes, which the person drags: as wide as the panes lie in from the
 /// window's edge, so the window shows evenly round each.
 pub const GAP: f32 = space::SM;
-/// How wide a line between two panes takes the pointer: as wide as a gap, lying half over each
-/// pane, so it is as easy to take hold of as one.
+/// How wide a seam takes the pointer: a gap's width, a line's lying half over each pane, so it is
+/// as easy to take hold of.
 const GRAB: f32 = GAP;
 /// How much of its neighbours' way a pane in the middle waits out before it shows, and shows no
 /// more on its own way out.
@@ -178,6 +178,7 @@ impl Panes {
         let mut lined = row().key(set).w_full().h_full().min_w(0.0).min_h(0.0).transition(Transition::none());
         for (index, (spec, content)) in specs.into_iter().zip(contents).enumerate() {
             let carried = matches!(carry, Carry::Carried { from, .. } if from == index);
+            let line = line(seam, index, &spec.key);
             let slot = el()
                 .key(spec.key)
                 .grow(lane.shares[index])
@@ -187,7 +188,8 @@ impl Panes {
                 .h_full()
                 .offset(carry.offset(index, &lane.widths(), seam.width()), 0.0)
                 .transition(if spec.joined { passage(index, last) } else { departure(passage(index, last)) })
-                .child(content.w_full().h_full().min_w(0.0).min_h(0.0));
+                .child(content.w_full().h_full().min_w(0.0).min_h(0.0))
+                .children(line);
             let slot = if carried { slot.paint_order(CARRIED_ORDER).offset_motion(rune::Anim::INSTANT) } else { slot };
             lined = lined.child(slot);
             if index < last {
@@ -221,7 +223,15 @@ fn departure(passage: Transition) -> Transition {
     Transition { insertion: Effect::IDENTITY, ..passage }
 }
 
-/// The seam after the pane at `index`, which takes the pointer, `handle` showing under it, and
+/// The line `seam` draws before the pane `key` at `index`, in the room the seam takes. It is the
+/// pane's own, so it comes, goes and is carried with the pane it parts from the one before.
+fn line(seam: Seam, index: usize, key: &str) -> Option<El> {
+    let Seam::Line(color) = seam else { return None };
+    let line = el().key(format!("{key}-line")).w(LINE).h_full().fill(color);
+    (index > 0).then(|| line.pin(Some(-LINE), Some(0.0), None, Some(0.0)))
+}
+
+/// What takes the pointer on the seam after the pane at `index`, `handle` showing under it, and
 /// assistive technology. A line takes the pointer as wide as a gap would, half over the pane
 /// either side, painted over both so they leave it the pointer.
 fn divider<S: 'static>(
@@ -244,19 +254,13 @@ fn divider<S: 'static>(
     let set = Rc::new(set);
     let (dragged, stepped) = (Rc::clone(&set), Rc::clone(&set));
     let key = format!("{key}-divider-{index}");
-    let divider = el().key(&key).h_full();
-    // Each part keyed, so that the line coming as the panes join is a line of its own, never the
-    // handle stretched into one.
-    let divider = match seam {
-        Seam::Gap => divider.w(GAP),
-        Seam::Line(color) => {
-            let past = (GRAB - LINE) / 2.0;
-            let line = el().key(format!("{key}-line")).w(LINE).h_full().fill(color);
-            divider.w(GRAB).ml(-past).mr(-past).child(line.pin(Some(past), Some(0.0), None, Some(0.0)))
-        }
-    };
+    let past = (GRAB - seam.width()) / 2.0;
     let mark = el().key(format!("{key}-handle")).size(HANDLE[0], HANDLE[1]).radius(HANDLE[0] / 2.0);
-    divider
+    el().key(key)
+        .w(GRAB)
+        .h_full()
+        .ml(-past)
+        .mr(-past)
         .paint_order(SEAM_ORDER)
         .role("separator")
         .orientation(Orientation::Vertical)

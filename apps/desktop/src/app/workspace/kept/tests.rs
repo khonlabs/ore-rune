@@ -4,7 +4,7 @@ use super::*;
 
 /// What lies in each tab, with whether it is put away.
 fn laid(workspace: &Workspace) -> Vec<Vec<(Shows, Stand)>> {
-    let panes = |tab: &Tab| tab.panes().iter().map(|pane| (pane.shows, pane.stand)).collect();
+    let panes = |tab: &Tab| tab.panes().map(|pane| (pane.shows, pane.stand)).collect();
     workspace.tabs().iter().map(panes).collect()
 }
 
@@ -28,7 +28,7 @@ fn the_tabs_come_back_as_they_were_left() {
 
     let restored = KeptWorkspace::of(&workspace, &reading).restored();
 
-    assert_eq!(laid(&restored), laid(&workspace));
+    assert_eq!(laid(&restored), laid(&workspace), "the page only where a message is open");
     assert_eq!(restored.shown_at(), 1);
     assert_eq!(restored.tab().left(), &reading, "where the person is in the tab that shows");
     assert_eq!(restored.tabs()[0].left(), &flagged, "and where they left the other");
@@ -49,7 +49,7 @@ fn what_another_ore_kept_is_left_out_and_a_tab_of_nothing_else_is_on_the_mail() 
     let unknown = PaneKept { shows: "hologram".to_owned(), share: 2.0, minimized: false };
     let tab = TabKept { panes: vec![unknown], scope: "moon".to_owned(), open: None, met: Vec::new() };
     let restored = KeptWorkspace { tabs: vec![tab], shown: 9 }.restored();
-    assert_eq!(laid(&restored), [[(Shows::List, Stand::Open), (Shows::Page, Stand::Open)]]);
+    assert_eq!(laid(&restored), [[(Shows::List, Stand::Open)]]);
     assert_eq!(restored.tab().left().scope, Scope::AllInboxes);
 }
 

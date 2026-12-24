@@ -49,7 +49,7 @@ sources: cite them by path or URL, don't copy them in. Pages are in Thai, with c
 - UI sends `MailIntent`s; only `MailStore` changes mail. Behaviour keys off `MailboxRole`, never mailbox names.
 - Behaviour with modes or phases is an explicit state machine: one `enum State` whose variants carry only valid data, and `step(&mut State, Event) -> Effects` returning effects for the caller to run. No clusters of `bool`/`Option`/timestamps encoding a mode.
 - Spacing comes from `ore_ui::space` (8 pt grid, 4 pt half step); colours from the `Scheme` (`kit.c.*`; `signal` only for
-  unread, flags and the calendar's now and today; `tints` only for a person, in their face and their own card, and for kinds of file).
+  unread, flags and the calendar's now and today; `tints` only for a person, in their face, and for kinds of file).
   A control that is on is ink (`bg_accent`, with `knob_on` on it), or the accent the person chose for their system.
 - Depth is lightness, not shadow: window, pane, card, raised field, each from `ore_ui::surface`; glass only for controls that
   float, and `surface::lift` the one soft shadow under what floats. The window stays opaque: a transparent one loses Rune's

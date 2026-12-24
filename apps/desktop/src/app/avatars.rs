@@ -18,7 +18,6 @@ use std::sync::Arc;
 use ore_core::Timestamp;
 use ore_core::avatar::{self, Answer, Effect, Event, Kept, LEGIBLE_PIXELS, Logos};
 use ore_feature_message_list as message_list;
-use ore_feature_overview as overview;
 use ore_feature_reader as reader;
 use ore_feature_workspace::Shows;
 use ore_ui::format;
@@ -192,9 +191,8 @@ impl App {
         self.avatars.logo(&self.store.logo_domain(email)?)
     }
 
-    /// Has the logos of the faces the window shows come, while the person shows logos: the list's,
-    /// and the page's, the reader's or, while nothing is chosen, the overview's. True when one the
-    /// window draws came or changed.
+    /// Has the logos of the faces the window shows come, while the person shows logos: the list's and
+    /// the reader's. True when one the window draws came or changed.
     pub(super) fn refresh_faces(&mut self) -> bool {
         let mut faces: Vec<&str> = Vec::new();
         if self.choices.sender_logos {
@@ -202,7 +200,7 @@ impl App {
                 faces.extend(message_list::faces(self));
             }
             if self.shows_pane(Shows::Page) {
-                faces.extend(if self.selection.is_empty() { overview::faces(self) } else { reader::faces(self) });
+                faces.extend(reader::faces(self));
             }
         }
         let domains = faces.into_iter().filter_map(|email| self.store.logo_domain(email)).collect();

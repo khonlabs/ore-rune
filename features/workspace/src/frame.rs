@@ -3,7 +3,8 @@
 //! neighbours, what it is, what its content puts there, and the buttons that put it away and close
 //! it. Set apart, each is in a frame of its own; joined, they are of one surface with the window, a
 //! line between every two. One alone has those two buttons as well while others of its tab are
-//! away, as it is one of several still.
+//! away, as it is one of several still. The list stands in its frame by itself too, for a message
+//! to open beside it ([`Fit::alone`]).
 
 use ore_ui::panes::{Panes, Spec};
 use ore_ui::surface::{self, LINE};
@@ -24,14 +25,14 @@ pub fn panes<H: WorkspaceHost>(host: &H, fit: &Fit, scheme: &Scheme, layer: &mut
     let shown: Vec<&Pane> = fit.shown.iter().filter_map(|&id| tab.pane(id)).collect();
     let specs = shown.iter().map(|pane| Spec {
         key: pane.id.key("slot"),
-        share: pane.share,
+        share: tab.span(pane),
         least: pane.shows.least(),
         joined: pane.joined,
     });
     let row = Panes::new(ROW, tab.id.name(), specs.collect(), scheme.panes.seam(&scheme.kit));
-    let alone = shown.len() == 1;
+    let several = shown.len() > 1;
     let contents = shown.iter().enumerate().map(|(index, pane)| {
-        let grip = (!alone).then(|| {
+        let grip = several.then(|| {
             let ids = fit.shown.clone();
             let handle = handle(pane.id, scheme);
             row.grip(
@@ -46,10 +47,10 @@ pub fn panes<H: WorkspaceHost>(host: &H, fit: &Fit, scheme: &Scheme, layer: &mut
         // What it showed before goes at once, never lying over what comes in its place.
         let body = el().key(pane.id.key("body")).w_full().grow(1.0).min_h(0.0).child_exit(Transition::none());
         let body = body.child(host.body(pane.shows, scheme, layer));
-        let filled = col().children(bar(host, pane, grip, scheme, layer)).child(body);
+        let filled = col().children(bar(host, pane, grip, fit.alone, scheme, layer)).child(body);
         let filled = filled.key(pane.id.key("pane")).role("region").label(host.face(pane.shows, scheme).title);
         let framed = match scheme.panes {
-            PaneStyle::Separate if !alone => surface::pane(&scheme.kit, filled),
+            PaneStyle::Separate if !fit.alone => surface::pane(&scheme.kit, filled),
             PaneStyle::Separate | PaneStyle::Joined => filled,
         };
         in_use(host, pane.id, framed)
@@ -62,19 +63,25 @@ pub fn panes<H: WorkspaceHost>(host: &H, fit: &Fit, scheme: &Scheme, layer: &mut
     })
 }
 
-/// The bar over `pane`: with no `grip`, it stands alone, and has a bar only for its name, what its
-/// content puts there, or the way past it to the others of its tab. Its buttons keep their width;
-/// where there isn't room for all of it, its name is cut short.
-fn bar<H: WorkspaceHost>(host: &H, pane: &Pane, grip: Option<El>, scheme: &Scheme, layer: &mut Vec<El>) -> Option<El> {
+/// The bar over `pane`, led by its `grip` where it has neighbours. One `alone` has a bar only for its
+/// name, what its content puts there, or the way past it to the others of its tab, and no line under
+/// it. Its buttons keep their width; where there isn't room for all of it, its name is cut short.
+fn bar<H: WorkspaceHost>(
+    host: &H,
+    pane: &Pane,
+    grip: Option<El>,
+    alone: bool,
+    scheme: &Scheme,
+    layer: &mut Vec<El>,
+) -> Option<El> {
     let k = &scheme.kit;
     let (id, shows) = (pane.id, pane.shows);
     let tools = host.tools(shows, scheme, layer);
     let face = host.face(shows, scheme);
-    let one_of_several = host.workspace().tab().panes().len() > 1;
+    let one_of_several = host.workspace().tab().panes().count() > 1;
     if !one_of_several && tools.is_none() && !face.named {
         return None;
     }
-    let framed = grip.is_some();
     let name = face.named.then(|| {
         let title = text(face.title).key(id.key("title")).font(k.ty.ui_medium).color(k.c.text_base);
         let title = title.role("heading").truncate().shrink().min_w(0.0);
@@ -90,8 +97,9 @@ fn bar<H: WorkspaceHost>(host: &H, pane: &Pane, grip: Option<El>, scheme: &Schem
     });
     let tools = row().key(id.key("tools")).center_y().justify_end().children(tools);
     let tools = if name.is_some() { tools } else { tools.grow(1.0).min_w(0.0) };
-    // Alone, it stands as far in as what is under it; its own buttons at the pane's edge.
-    let start = if framed { space::XS } else { space::MD };
+    // With no grip before it, its name stands as far in as what is under it; its own buttons at the
+    // pane's edge.
+    let start = if grip.is_some() { space::XS } else { space::MD };
     let end = if one_of_several { space::XS } else { space::MD };
     let mut bar = row()
         .key(id.key("bar"))
@@ -104,12 +112,12 @@ fn bar<H: WorkspaceHost>(host: &H, pane: &Pane, grip: Option<El>, scheme: &Schem
         .children(grip)
         .children(name)
         .child(tools);
-    if framed {
+    if !alone {
         bar = bar.border_sides([0.0, 0.0, LINE, 0.0], surface::hairline(k));
     }
     if one_of_several {
         // The last one open stays: there is nothing to see in its place.
-        let others = host.workspace().tab().panes().iter().any(|other| other.id != id && other.stand == Stand::Open);
+        let others = host.workspace().tab().panes().any(|other| other.id != id && other.stand == Stand::Open);
         let away = small(&icons::MINIMIZE, "Minimize", None)
             .on_press(move |host: &mut H| host.workspace_mut().minimize(id))
             .build(k)
