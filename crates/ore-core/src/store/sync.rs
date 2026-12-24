@@ -681,8 +681,8 @@ fn arriving(account: AccountId, header: Header, mailboxes: Vec<MailboxId>) -> Ne
         preview: header.preview,
         received: header.received,
         flags: header.flags,
-        message_id: header.message_id.map(Arc::from),
-        in_reply_to: header.in_reply_to.map(Arc::from),
+        message_id: message_id(header.message_id.map(Arc::from)),
+        in_reply_to: message_id(header.in_reply_to.map(Arc::from)),
         references: ids(&header.references),
         thread_hint: header.thread_hint.map(Arc::from),
         size: header.size,
@@ -701,7 +701,7 @@ struct Vanishing<'c> {
     here: HashMap<Timestamp, Vec<MessageId>>,
 }
 
-/// Whether `message` is the message `new` describes: all it says is the same. Its filing, flags,
+/// Whether `message` is the message `new` describes, one [`arriving`]: all it says is the same. Its filing, flags,
 /// preview and size (said by one server, not another) may differ, as they change on a server while
 /// the message stays itself, and so may its files, which are what Ore made of what it was told.
 fn says_the_same(message: &Message, new: &NewMessage) -> bool {
@@ -712,9 +712,9 @@ fn says_the_same(message: &Message, new: &NewMessage) -> bool {
         && message.reply_to == new.reply_to
         && message.subject == new.subject
         && message.received == new.received
-        && match (&message.message_id, message_id(new.message_id.clone())) {
-            (Some(id), Some(said)) => same_message_id(id, &said),
-            (id, said) => *id == said,
+        && match (&message.message_id, &new.message_id) {
+            (Some(id), Some(said)) => same_message_id(id, said),
+            (id, said) => id == said,
         }
         && message.in_reply_to == new.in_reply_to
         && message.references == new.references

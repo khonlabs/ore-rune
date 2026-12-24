@@ -65,8 +65,8 @@ use deeds::Deeds;
 use index::{Index, Listing, Shelf};
 use journal::Journal;
 use servers::Servers;
-pub(crate) use threading::same_message_id;
-use threading::{Named, Threads, bare_message_id, read_out_of};
+use threading::{Named, Threads, read_out_of};
+pub(crate) use threading::{bare_message_id, same_message_id};
 
 /// Why the store refused a change. The store is unchanged after an error.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -174,7 +174,7 @@ pub struct MailStore {
     mailboxes: Vec<Mailbox>,
     /// Shared with whatever is saving it, and changed as a copy of it while it is.
     messages: HashMap<MessageId, Arc<Message>>,
-    /// What many of them say alike, each kept once.
+    /// The people many of them name, each kept once.
     alike: Alike,
     /// The drafts written here, by the message each is filed as.
     drafts: HashMap<MessageId, Draft>,
@@ -267,6 +267,7 @@ impl MailStore {
     /// [`insert`](Self::insert), once its account and mailboxes are known to take it.
     fn insert_checked(&mut self, id: MessageId, mut new: NewMessage) {
         new.message_id = message_id(new.message_id);
+        self.threads.share_names(&mut new);
         self.alike.share(&mut new);
         let mailboxes = filing(new.mailboxes);
         self.last_message = self.last_message.max(id.0);

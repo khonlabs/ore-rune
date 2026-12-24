@@ -1,7 +1,6 @@
-//! What one message after another says alike, kept once. Years of mail come from a few thousand
-//! people and go to the same few lists of them, and every answer names the whole conversation
-//! before it by `Message-ID`: kept with each message, those would take more room than all the rest
-//! of it.
+//! The people one message after another names, kept once: years of mail come from a few thousand of
+//! them and go to the same few lists. What messages name each other by is kept once with the
+//! conversations ([`Threads::share_names`](super::threading::Threads::share_names)).
 
 use std::hash::Hash;
 use std::sync::Arc;
@@ -15,9 +14,8 @@ use crate::{Address, NewMessage};
 pub(super) struct Alike {
     senders: HashSet<Arc<Address>>,
     /// Whom messages go to, a header's whole list at a time.
-    lists: HashSet<Arc<[Address]>>,
-    /// `Message-ID`s, the providers' conversation ids and mailing lists.
-    names: HashSet<Arc<str>>,
+    recipients: HashSet<Arc<[Address]>>,
+    mailing_lists: HashSet<Arc<str>>,
 }
 
 impl Alike {
@@ -26,20 +24,16 @@ impl Alike {
     pub fn share(&mut self, message: &mut NewMessage) {
         once(&mut self.senders, &mut message.from);
         for list in [&mut message.to, &mut message.cc, &mut message.bcc, &mut message.reply_to] {
-            once(&mut self.lists, list);
+            once(&mut self.recipients, list);
         }
-        let named = [&mut message.message_id, &mut message.in_reply_to, &mut message.thread_hint, &mut message.list_id];
-        named.into_iter().flatten().for_each(|name| once(&mut self.names, name));
-        if let Some(references) = Arc::get_mut(&mut message.references) {
-            references.iter_mut().for_each(|name| once(&mut self.names, name));
-        }
+        message.list_id.iter_mut().for_each(|list| once(&mut self.mailing_lists, list));
     }
 
     /// Forgets what no message says any more.
     pub fn forget_unsaid(&mut self) {
         self.senders.retain(|sender| Arc::strong_count(sender) > 1);
-        self.lists.retain(|list| Arc::strong_count(list) > 1);
-        self.names.retain(|name| Arc::strong_count(name) > 1);
+        self.recipients.retain(|list| Arc::strong_count(list) > 1);
+        self.mailing_lists.retain(|list| Arc::strong_count(list) > 1);
     }
 }
 

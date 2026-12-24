@@ -3,6 +3,7 @@ use std::sync::Arc;
 use jiff::Timestamp;
 
 use crate::document::ImageSource;
+use crate::store::bare_message_id;
 use crate::{AccountId, Address, Category, MailboxId, MessageId, OutgoingMessage, Platform, ThreadId};
 
 /// A message's state flags, as IMAP and every other provider keep them.
@@ -313,9 +314,9 @@ impl From<OutgoingMessage> for NewMessage {
     }
 }
 
-/// `Message-ID`s as a message names them.
+/// `Message-ID`s as the store keeps those a message names: without angle brackets.
 pub(crate) fn ids(named: &[String]) -> Arc<[Arc<str>]> {
-    named.iter().map(|id| Arc::from(id.as_str())).collect()
+    named.iter().map(|id| Arc::from(bare_message_id(id))).collect()
 }
 
 impl From<Message> for NewMessage {
