@@ -3,6 +3,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use ore_core::outbox::COPY_WAIT;
 use ore_core::request::HOLD;
 use ore_core::sync::Status;
 use ore_core::{
@@ -382,6 +383,7 @@ fn a_message_the_person_says_arrived_is_filed_in_sent_here_and_on_its_server() {
     settle(&mut rt, &woken);
     assert_eq!(rt.state.store.outbox().count(), 0);
     assert!(server.taken().is_empty(), "it isn't sent again");
+    file_copies(&mut rt, &woken);
     let filed = server.filed();
     let [(_, copy)] = &filed[..] else { panic!("one copy filed: {filed:?}") };
     let sent = rt.state.store.mailbox_with_role(fixture::PERSONAL, MailboxRole::Sent).unwrap().id;
@@ -794,6 +796,17 @@ fn send_from_personal(rt: &mut Runtime<App>, woken: &Receiver<()>, subject: &str
     settle(rt, woken);
 }
 
+/// Lets the time pass that a server has to file its own copy of what it sent, and Ore file its own.
+fn file_copies(rt: &mut Runtime<App>, woken: &Receiver<()>) {
+    rt.update(|app, _| {
+        let at = format::now() + COPY_WAIT;
+        for id in app.store.file_due(at) {
+            app.ask_for(id, at);
+        }
+    });
+    settle(rt, woken);
+}
+
 /// Where each copy yet to be filed in Sent on its server stands.
 fn copies(app: &App) -> Vec<Stage> {
     app.store.sent_copies().map(|copy| copy.stage).collect()
@@ -807,6 +820,9 @@ fn a_message_whose_server_keeps_no_copy_has_its_copy_filed_in_sent_there() {
 
     let taken = server.taken();
     let [went] = &taken[..] else { panic!("one message went: {taken:?}") };
+    assert!(server.filed().is_empty(), "a server that files its own has the time to");
+    assert!(rt.state.store.outbox_due().is_some(), "the window wakes for it");
+    file_copies(&mut rt, &woken);
     let filed = server.filed();
     let [(sent, copy)] = &filed[..] else { panic!("one copy filed: {filed:?}") };
     assert_eq!(sent.as_str(), "Sent Messages", "in Sent, as the server names it");
@@ -837,6 +853,7 @@ fn a_copy_that_cant_be_filed_for_now_is_filed_later_quietly() {
     server.refuse_next_copy(ServerError::Unavailable("No connection.".to_owned()));
     let (mut rt, woken) = sending_from_personal(&server);
     send_from_personal(&mut rt, &woken, "Filed later");
+    file_copies(&mut rt, &woken);
 
     assert_eq!(server.taken().len(), 1, "it went");
     assert!(server.filed().is_empty());
@@ -855,6 +872,7 @@ fn a_copy_the_server_wont_take_is_given_up_after_a_few_tries_with_a_word() {
     }
     let (mut rt, woken) = sending_from_personal(&server);
     send_from_personal(&mut rt, &woken, "Given up");
+    file_copies(&mut rt, &woken);
     for tries in 1..5 {
         let stages = copies(&rt.state);
         assert!(matches!(stages[..], [Stage::Due { tries: tried, .. }] if tried == tries), "{tries}: {stages:?}");
@@ -871,7 +889,6 @@ fn a_copy_the_server_wont_take_is_given_up_after_a_few_tries_with_a_word() {
 #[test]
 fn a_copy_filed_later_is_of_the_message_that_went_though_its_address_went_since() {
     let server = Server::default();
-    server.refuse_next_copy(ServerError::Unavailable("No connection.".to_owned()));
     let (mut rt, woken) = sending_from_personal(&server);
     let aliases = |emails: &[&str]| AccountEdit::Aliases(emails.iter().copied().map(SenderAlias::new).collect());
     rt.update(|app, _| {
@@ -883,14 +900,8 @@ fn a_copy_filed_later_is_of_the_message_that_went_though_its_address_went_since(
     settle(&mut rt, &woken);
     assert_eq!(copies(&rt.state).len(), 1, "its copy is to be filed");
 
-    rt.update(|app, _| {
-        app.store.edit_account(fixture::PERSONAL, aliases(&[])).unwrap();
-        let later = format::now() + Duration::from_secs(3600);
-        for id in app.store.file_due(later) {
-            app.ask_for(id, later);
-        }
-    });
-    settle(&mut rt, &woken);
+    rt.update(|app, _| app.store.edit_account(fixture::PERSONAL, aliases(&[])).unwrap());
+    file_copies(&mut rt, &woken);
     let filed = server.filed();
     let [(_, copy)] = &filed[..] else { panic!("one copy filed: {filed:?}, {:?}", told(&rt)) };
     let from = copy.lines().find(|line| line.starts_with("From:")).expect("a From");

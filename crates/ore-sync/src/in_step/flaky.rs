@@ -10,7 +10,7 @@ use ore_net::stream::{Private, Wait};
 
 /// When the connections that share it break.
 #[derive(Clone, Debug, Default)]
-pub(super) struct Fuse {
+pub(crate) struct Fuse {
     /// How many more times something is written before they do.
     left: Arc<Mutex<Option<usize>>>,
     /// How many connections it broke.
@@ -27,6 +27,20 @@ enum Fate {
 }
 
 impl Fuse {
+    /// One that burns once, after `words` more words: the last is lost on its way there, or else on its
+    /// way back.
+    pub fn set_to(words: usize, lost_first: bool) -> Self {
+        let fuse = Self::default();
+        fuse.set(Some(words));
+        fuse.broken.store(usize::from(lost_first), Ordering::Relaxed);
+        fuse
+    }
+
+    /// Whether it broke what it was last set to break.
+    pub fn has_burnt(&self) -> bool {
+        self.left.lock().unwrap_or_else(PoisonError::into_inner).is_none()
+    }
+
     pub fn set(&self, words: Option<usize>) {
         *self.left.lock().unwrap_or_else(PoisonError::into_inner) = words;
     }
@@ -54,7 +68,7 @@ impl Fuse {
 }
 
 /// `connection`, until its fuse burns down.
-pub(super) struct Flaky<C> {
+pub(crate) struct Flaky<C> {
     connection: C,
     fuse: Fuse,
     is_broken: bool,

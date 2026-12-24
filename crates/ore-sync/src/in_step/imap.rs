@@ -58,6 +58,11 @@ impl<R: Reach> Dial for FlakyDial<R> {
     }
 }
 
+/// What reaches `server` over connections that break as `fuse` says.
+pub(crate) fn flaky_dial(server: &TestServer, fuse: &Fuse) -> impl Dial + use<> {
+    FlakyDial { server: server.clone(), fuse: fuse.clone(), way: Way::default() }
+}
+
 /// A client signed in to `server`, over a connection that breaks as `fuse` says.
 fn signed_in<R: Reach>(server: &R, fuse: &Fuse) -> Result<Client<Flaky<R::Connection>>, ServerError> {
     let unavailable = |error: ore_imap::Error| ServerError::Unavailable(error.to_string());

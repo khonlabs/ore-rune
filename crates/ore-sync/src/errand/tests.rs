@@ -2,6 +2,8 @@
 //! memory on the other, and between them the errands, run in turn as the account's worker would.
 //! Whatever fails on the way, and wherever Ore ends, a message goes once.
 
+mod smtp;
+
 use std::sync::Arc;
 
 use ore_core::{

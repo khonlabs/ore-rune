@@ -79,7 +79,9 @@ Schedule Send ([ถามก่อนส่ง](drafts.md)): ไฟล์ที�
       (`store/renaming.rs`: `known_before_as` จาก `inherit`) ไม่งั้นคำตอบอ้างเมลที่ไม่มีใครเคยเห็น และหลุดจาก conversation ของทุกคนที่ได้รับ;
       draft ย้ายเข้า conversation ของสำเนา. composer ที่เปิดค้างถือ draft เดิม จึงแปลงชื่อเมื่อมัน save หรือส่ง (`named_anew`; จำไว้เท่าที่ Ore เปิดอยู่).
       ฉบับที่ออกไปก่อนสำเนามาถึงแก้ไม่ได้แล้ว
-  - สำเนา: `delivered` เก็บ `SentCopy` (ถึงเวลาทันที); `file_due(now)` เริ่มทุกสำเนาที่ถึงเวลา; `copy_filed` จบ; `copy_not_filed(id,
+  - สำเนา: `delivered` เก็บ `SentCopy` ให้ file อีก `COPY_WAIT` (10 s): บาง server file สำเนาของ SMTP ใน Sent เองหลังรับเมลครู่หนึ่ง
+    ([Zoho](https://www.zoho.com/mail/help/zoho-smtp.html), Exchange) ถ้า Ore หาแล้ว file ทันที Sent จะมีสองฉบับ. sync ที่เห็นสำเนานั้นก่อนก็จบเลย. ที่ยังไม่เคยลอง
+    `Hurry` ไม่เร่ง; ปิด Ore ไม่รอ (อุปกรณ์อื่นต้องเห็นเมลที่ส่งไปแล้ว ไม่ใช่เมื่อเปิด Ore ครั้งหน้า). `file_due(now)` เริ่มทุกสำเนาที่ถึงเวลา; `copy_filed` จบ; `copy_not_filed(id,
     error, now)` — `stops_all` (ไม่มีเน็ต, server ยุ่ง, sign in) → รอแล้วลองใหม่ไม่จำกัด; ปฏิเสธ (เช่นใหญ่กว่าที่ server รับ) → ลองใหม่จนครบ `FILING_TRIES` (5) เพราะ
     NO ของ IMAP มักเป็นเรื่องชั่วคราวที่ server ไม่บอก code แล้วจึงทิ้งและคืนสำเนาให้บอกผู้ใช้ (ฉบับที่ file ไว้ที่นี่อยู่ที่นี่อย่างเดียว); เปิด Ore ใหม่ สำเนาที่กำลัง file ตอนปิดลองใหม่ทันที (`Stage::reopened`: หา Message-ID ก่อนอยู่แล้ว);
     ลบ account เอาสำเนาไปด้วย และ `pending_work.changes` นับมัน; ผู้ใช้ลบฉบับใน Sent ที่นี่ถาวรก่อน (`SentCopy::filed_as`) →

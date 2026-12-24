@@ -26,6 +26,9 @@ use ore_core::{
     Placement, Provider, RemoteMailboxId, Timestamp, Undo,
 };
 
+pub(crate) use flaky::{Flaky, Fuse};
+pub(crate) use imap::flaky_dial;
+
 use crate::dice::Dice;
 use crate::{Done, Job, Kept, Session, Syncing, run};
 

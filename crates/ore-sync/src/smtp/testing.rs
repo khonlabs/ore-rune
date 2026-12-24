@@ -14,6 +14,7 @@ use ore_smtp::{Client, Private, Wait};
 
 use super::{Submission, sign_in};
 use crate::Credentials;
+use crate::in_step::{Flaky, Fuse};
 
 pub(crate) const USERNAME: &str = "me@example.com";
 
@@ -71,6 +72,11 @@ impl TestSmtp {
         TestSubmission { server: self.clone(), username: username.to_owned(), credentials }
     }
 
+    /// What reaches it over connections that break as `fuse` says.
+    pub(crate) fn flaky_submission(&self, credentials: Credentials, fuse: &Fuse) -> FlakySubmission {
+        FlakySubmission { reaches: self.submission(credentials), fuse: fuse.clone() }
+    }
+
     /// Signs in no one but `username` from now on.
     pub(crate) fn take_username(&self, username: &str) {
         self.lock().username = username.to_owned();
@@ -123,6 +129,23 @@ impl Submission for TestSubmission {
     }
 }
 
+/// How a test transport reaches a [`TestSmtp`] over a connection that may break.
+pub(crate) struct FlakySubmission {
+    reaches: TestSubmission,
+    fuse: Fuse,
+}
+
+impl Submission for FlakySubmission {
+    type Connection = Flaky<Connection>;
+
+    fn dial(&mut self) -> Result<Client<Self::Connection>, ServerError> {
+        let password = self.reaches.credentials.password()?;
+        let connection = Flaky::new(Connection::new(self.reaches.server.state.clone()), &self.fuse);
+        let client = Client::greet(connection).map_err(super::failure)?;
+        sign_in(client, &self.reaches.username, &password)
+    }
+}
+
 /// One connection: what the client sent that isn't a whole line yet, the transaction under way,
 /// and the answers waiting to be read.
 pub(crate) struct Connection {
@@ -160,6 +183,8 @@ impl Connection {
             } else {
                 self.command(&String::from_utf8_lossy(&line))
             };
+            // It says that it goes, and goes (RFC 5321 §3.8).
+            self.closed |= answer.starts_with("421");
             self.answers.extend(answer.into_bytes());
         }
     }
@@ -196,7 +221,7 @@ impl Connection {
         }
         match verb.as_str() {
             "EHLO" => {
-                "250-smtp.example.com\r\n250-AUTH PLAIN LOGIN\r\n250-SIZE 10000000\r\n250 8BITMIME\r\n".to_owned()
+                "250-smtp.example.com\r\n250-PIPELINING\r\n250-AUTH PLAIN LOGIN\r\n250-SIZE 10000000\r\n250 8BITMIME\r\n".to_owned()
             }
             "AUTH" => {
                 let expected = BASE64.encode(format!("\0{}\0{}", state.username, state.password));

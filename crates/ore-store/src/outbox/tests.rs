@@ -260,17 +260,17 @@ fn a_copy_for_sent_keeps_its_row_and_files_until_it_is_filed() {
     assert_eq!(loaded.sent_copies, [store.sent_copy(id).unwrap().clone()], "files and all");
     assert_eq!(count(&db, "SELECT COUNT(*) FROM outbox_file"), 1);
 
-    store.file_due(at(1));
+    store.file_due(at(11));
     db.save(&store.take_changes()).unwrap();
-    assert_eq!(db.kept().unwrap().sent_copies[0].stage, Stage::Asked { since: at(1), tries: 1 });
+    assert_eq!(db.kept().unwrap().sent_copies[0].stage, Stage::Asked { since: at(11), tries: 1 });
     let restored = db.load().unwrap();
-    assert_eq!(restored.sent_copy(id).unwrap().stage, Stage::Due { at: at(1), tries: 1 }, "asked again");
+    assert_eq!(restored.sent_copy(id).unwrap().stage, Stage::Due { at: at(11), tries: 1 }, "asked again");
 
-    store.copy_not_filed(id, &ServerError::Unavailable("No connection.".to_owned()), at(2));
+    store.copy_not_filed(id, &ServerError::Unavailable("No connection.".to_owned()), at(12));
     db.save(&store.take_changes()).unwrap();
-    assert_eq!(db.kept().unwrap().sent_copies[0].stage, Stage::Due { at: at(17), tries: 1 });
+    assert_eq!(db.kept().unwrap().sent_copies[0].stage, Stage::Due { at: at(27), tries: 1 });
 
-    store.file_due(at(17));
+    store.file_due(at(27));
     store.copy_filed(id);
     db.save(&store.take_changes()).unwrap();
     assert_eq!(count(&db, "SELECT COUNT(*) FROM outbox"), 0);
