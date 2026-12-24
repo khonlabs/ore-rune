@@ -24,13 +24,6 @@ id!(
     /// One message, wherever it is filed.
     MessageId
 );
-/// Each of `ids` once, where it first comes: however many a change names, as when the person chose all the
-/// mail there is.
-pub(crate) fn each_once(ids: impl IntoIterator<Item = MessageId>) -> impl Iterator<Item = MessageId> {
-    let mut seen = HashSet::new();
-    ids.into_iter().filter(move |id| seen.insert(*id))
-}
-
 id!(
     /// One conversation: the messages of one account that answer each other.
     ThreadId
@@ -39,3 +32,10 @@ id!(
     /// One message in the outbox, from the moment it is sent until it has gone.
     OutboxId
 );
+
+/// Each of `ids` once, where it first comes: however many a change names, as when the person chose all the
+/// mail there is.
+pub(crate) fn each_once(ids: impl IntoIterator<Item = MessageId>) -> impl Iterator<Item = MessageId> {
+    let mut seen = HashSet::new();
+    ids.into_iter().filter(move |id| seen.insert(*id))
+}
