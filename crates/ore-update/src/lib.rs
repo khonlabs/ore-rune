@@ -11,9 +11,10 @@
 //!   doesn't keep itself current: the updater says so ([`View::Disabled`]).
 //! - **The work** runs on the updater's worker; the window drives [`UpdaterService`] from its poll
 //!   and draws its [`Snapshot`].
-//! - **The helper**: putting a newer Ore in place happens in a copy of Ore started for it after Ore
-//!   quits (`--apply-update`), and on Windows uninstalling is Ore's too (`--uninstall`):
-//!   [`run_if_asked`] takes them, first thing in `main`.
+//! - **What Ore does when started for it**: a newer Ore says which it is before the updater puts it in
+//!   place (`--version`), putting it there happens in a copy of Ore started for it after Ore quits
+//!   (`--apply-update`), and on Windows uninstalling is Ore's too (`--uninstall`): [`run_if_asked`]
+//!   takes them, first thing in `main`.
 
 #![forbid(unsafe_code)]
 
@@ -84,6 +85,12 @@ pub struct Copy {
 }
 
 impl Copy {
+    /// What this copy says of itself on `--version`, word for word as the updater that downloaded it
+    /// expects it: `ore 0.33.0 (stable)`.
+    pub fn banner(&self) -> String {
+        format!("{APP} {} ({CHANNEL})", self.version)
+    }
+
     /// The updater's configuration for this copy: Khon Labs' signed stable feed, looked at
     /// [`FIRST_LOOK`] after Ore opens and every [`INTERVAL`], a newer Ore downloaded unasked and put
     /// in place as Ore quits, or at once on Restart to Update.
@@ -135,11 +142,16 @@ pub fn start_with(copy: &Copy, make: MakePlatform, quit: QuitRequester, waker: W
     UpdaterService::start(&copy.config(), make, None, None, Some(quit), Some(waker))
 }
 
-/// Takes over this process when it was started as the updater's helper or, on Windows, as Ore's
-/// uninstaller, and exits once that is done; returns at once otherwise. First thing
-/// in `main`, before any window. `data` is where Ore keeps the person's data, which an uninstall
-/// asked to purge removes.
+/// Takes over this process when it was started to say which Ore it is, as the updater's helper or, on
+/// Windows, as Ore's uninstaller, and exits once that is done; returns at once otherwise. First thing
+/// in `main`, before any window: the updater asks an Ore it downloaded its version with no display and
+/// while the older one runs, and turns the download away unless it answers and exits. `data` is where
+/// Ore keeps the person's data, which an uninstall asked to purge removes.
 pub fn run_if_asked(copy: &Copy, data: impl FnOnce() -> Option<PathBuf>) {
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--version") {
+        println!("{}", copy.banner());
+        std::process::exit(0);
+    }
     platform::run_if_asked(copy, data);
 }
 

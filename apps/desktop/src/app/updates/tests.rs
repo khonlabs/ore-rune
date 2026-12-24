@@ -31,13 +31,15 @@ fn the_row_draws_where_the_updater_stands() {
 #[test]
 fn a_download_shows_how_far_it_has_come_once_its_size_is_known() {
     let downloading = View::Downloading("0.9.0".into());
-    let step = StageStep::Downloading { delta: false };
-    let half = Progress { step, downloaded: 50, total: 100 };
-    let unknown = Progress { step, downloaded: 50, total: 0 };
-    assert_eq!(
-        phase(&snapshot(downloading.clone(), Some(half)), &Last::Unknown),
-        Some(Phase::Downloading { version: "0.9.0".into(), done: Some(0.5) })
-    );
+    // The whole of a newer Ore, or a patch in place of it, each by its own size.
+    for step in [StageStep::Downloading { delta: false }, StageStep::Downloading { delta: true }] {
+        let half = Progress { step, downloaded: 50, total: 100 };
+        assert_eq!(
+            phase(&snapshot(downloading.clone(), Some(half)), &Last::Unknown),
+            Some(Phase::Downloading { version: "0.9.0".into(), done: Some(0.5) })
+        );
+    }
+    let unknown = Progress { step: StageStep::Downloading { delta: false }, downloaded: 50, total: 0 };
     assert_eq!(
         phase(&snapshot(downloading, Some(unknown)), &Last::Unknown),
         Some(Phase::Downloading { version: "0.9.0".into(), done: None })

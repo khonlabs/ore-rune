@@ -2,7 +2,8 @@
 # DMG and the Mac updater's zip (signed and notarized once the signing secrets are set, ad hoc until
 # then); scripts/release/windows.sh builds the Windows updater's zip, and the installer that carries it
 # (apps/setup); scripts/release/linux.sh builds the AppImage, which is Linux's updater
-# download as well; they go up as the assets of ore-rune's GitHub release v<version>, and
+# download as well; scripts/release/patches.sh makes what the updater downloads in place of a zip, from
+# each of the last few releases; they go up as the assets of ore-rune's GitHub release v<version>, and
 # scripts/release/publish.sh points the release feeds in khonlabs/updates at them, which this pushes, and
 # the self-hosted site (Dokploy) then serves: https://updates.khonlabs.com/ore/stable/latest.json, the
 # manifest rune-update-sign builds and signs with Khon Labs' update key, which Ore reads, and
@@ -51,6 +52,7 @@ on:
       - scripts/release/**
       - apps/desktop/bundle/**
       - apps/desktop/build.rs
+      - apps/patch/**
       - apps/setup/**
       - crates/ore-update/**
 
@@ -238,11 +240,10 @@ jobs:
       # What a person does with the DMG, and what the updater does with the zip.
       - name: Install check
         run: |
-          fail() { echo "::error::$*"; exit 1; }
-          version="$(scripts/release/version.sh)"
-          dmg="$RUNNER_TEMP/dist/Ore-$version.dmg"
-          zip="$RUNNER_TEMP/dist/Ore-$version-macos-arm64.zip"
-          mount="$(hdiutil attach -nobrowse -readonly "$dmg" | awk -F'\t' '/\/Volumes\// { print $NF }')"
+          source scripts/release/common.sh
+          release "$(scripts/release/version.sh)"
+          dist="$RUNNER_TEMP/dist"
+          mount="$(hdiutil attach -nobrowse -readonly "$dist/$DMG" | awk -F'\t' '/\/Volumes\// { print $NF }')"
           [[ -d "$mount/Ore.app" ]] || fail "the DMG holds no Ore.app"
           [[ -L "$mount/Applications" ]] || fail "the DMG has no link to Applications"
           apps="$RUNNER_TEMP/Applications"
@@ -251,7 +252,7 @@ jobs:
           hdiutil detach "$mount"
           app="$apps/Ore.app"
           codesign --verify --deep --strict "$app" || fail "Ore.app's signature doesn't hold"
-          [[ "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" == "$version" ]] || fail "Ore.app isn't $version"
+          [[ "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" == "$VERSION" ]] || fail "Ore.app isn't $VERSION"
           [[ "$(lipo -archs "$app/Contents/MacOS/ore")" == arm64 ]] || fail "ore isn't built for Apple silicon"
           [[ -s "$app/Contents/Resources/ThirdPartyNotices.txt" ]] || fail "Ore.app has no third-party notices"
           if otool -L "$app/Contents/MacOS/ore" | tail -n +2 | grep -vE '^[[:space:]]+(/usr/lib/|/System/Library/)'; then
@@ -261,12 +262,12 @@ jobs:
             spctl --assess --type execute -vv "$app" || fail "Gatekeeper turns Ore.app away"
           fi
           unzipped="$RUNNER_TEMP/unzipped"
-          ditto -x -k "$zip" "$unzipped"
+          ditto -x -k "$dist/$MAC_ZIP" "$unzipped"
           [[ "$(ls "$unzipped")" == Ore.app ]] || fail "the updater's zip should hold Ore.app alone"
-          [[ "$(plutil -extract CFBundleShortVersionString raw "$unzipped/Ore.app/Contents/Info.plist")" == "$version" ]] \
-            || fail "the updater's Ore.app isn't $version"
+          [[ "$(plutil -extract CFBundleShortVersionString raw "$unzipped/Ore.app/Contents/Info.plist")" == "$VERSION" ]] \
+            || fail "the updater's Ore.app isn't $VERSION"
           [[ -s "$unzipped/Ore.app/Contents/Resources/ThirdPartyNotices.txt" ]] || fail "the updater's Ore.app has no third-party notices"
-          echo "Ore $version installs from the DMG and the updater's zip"
+          echo "Ore $VERSION installs from the DMG and the updater's zip"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -327,11 +328,11 @@ jobs:
       # %TEMP% once ore.exe has closed.
       - name: Install, open and uninstall
         run: |
-          fail() { echo "::error::$*"; exit 1; }
-          version="$(scripts/release/version.sh)"
+          source scripts/release/common.sh
+          release "$(scripts/release/version.sh)"
           dist="$(cygpath -u "$RUNNER_TEMP")/dist"
-          zip="$dist/Ore-$version-windows-x64.zip"
-          setup="$dist/Ore-$version-windows-x64-setup.exe"
+          zip="$dist/$WIN_ZIP"
+          setup="$dist/$SETUP"
           app="$(cygpath -u "$LOCALAPPDATA")/Programs/Ore"
           start="$(cygpath -u "$APPDATA")/Microsoft/Windows/Start Menu/Programs/Ore.lnk"
           entry='HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\com.khonlabs.ore'
@@ -346,8 +347,11 @@ jobs:
           [[ -f "$app/install.json" ]] || fail "no install.json beside ore.exe, by which Ore's updater knows the installer put it there"
           7z e -so "$zip" ore.exe | cmp -s - "$app/ore.exe" || fail "the installed ore.exe isn't the one the updater's zip holds"
           [[ -f "$start" ]] || fail "no Ore in the Start menu"
+          # What Ore's updater asks a newer Ore it patched together before it puts it in place.
+          said="$("$app/ore.exe" --version)" || fail "ore.exe --version failed (exit $?)"
+          [[ "$said" == "ore $VERSION (stable)" ]] || fail "ore.exe --version says '$said', which the updater turns away"
           MSYS_NO_PATHCONV=1 reg query "$entry" /v UninstallString || fail "Ore isn't in Settings › Apps"
-          MSYS_NO_PATHCONV=1 reg query "$entry" /v DisplayVersion | grep -qF "$version" || fail "Settings › Apps doesn't list Ore as $version"
+          MSYS_NO_PATHCONV=1 reg query "$entry" /v DisplayVersion | grep -F "$VERSION" >/dev/null || fail "Settings › Apps doesn't list Ore as $VERSION"
           for program in "$setup" "$app/ore.exe"; do
             if grep -aqi 'vcruntime140' "$program"; then
               fail "$(basename "$program") needs VCRUNTIME140.dll, which a fresh Windows may not have"
@@ -362,14 +366,14 @@ jobs:
             echo "Ore was still open after 15 s"
           else
             wait "$pid" && code=0 || code=$?
-            echo "::warning::Ore closed within 15 s of opening on the runner (exit $code)"
+            warn "Ore closed within 15 s of opening on the runner (exit $code)"
           fi
           taskkill //F //IM ore.exe >/dev/null 2>&1 || true
           sleep 2
           # Ore offers itself for mailto: links as it opens, not the installer; on a runner it may not
           # have got that far, so this only warns.
           MSYS_NO_PATHCONV=1 reg query 'HKCU\Software\RegisteredApplications' /v Ore >/dev/null 2>&1 \
-            || echo "::warning::Ore isn't among Default apps after opening on the runner"
+            || warn "Ore isn't among Default apps after opening on the runner"
 
           "$app/ore.exe" --uninstall --quiet || fail "the uninstaller failed (exit $?)"
           for _ in $(seq 60); do [[ -e "$app/ore.exe" ]] || break; sleep 1; done
@@ -382,7 +386,7 @@ jobs:
           if MSYS_NO_PATHCONV=1 reg query 'HKCU\Software\RegisteredApplications' /v Ore >/dev/null 2>&1; then
             fail "the uninstaller left Ore among Default apps"
           fi
-          echo "Ore $version installs, opens and uninstalls"
+          echo "Ore $VERSION installs, opens and uninstalls"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -430,11 +434,11 @@ jobs:
       # What a person does with the AppImage, and what the updater takes from it (rune-update's linux).
       - name: Install check
         run: |
-          fail() { echo "::error::$*"; exit 1; }
-          version="$(scripts/release/version.sh)"
-          appimage="$RUNNER_TEMP/dist/Ore-$version-linux-x64.AppImage"
+          source scripts/release/common.sh
+          release "$(scripts/release/version.sh)"
+          appimage="$RUNNER_TEMP/dist/$APPIMAGE"
           # The AppImage alone, and on a trial build the mark publish.sh turns it away by.
-          [[ "$(ls "$RUNNER_TEMP/dist" | grep -vx QUICK-linux)" == "$(basename "$appimage")" ]] \
+          [[ "$(ls "$RUNNER_TEMP/dist" | grep -vx QUICK-linux)" == "$APPIMAGE" ]] \
             || fail "the Linux build should be its AppImage alone"
           [[ -x "$appimage" ]] || fail "the AppImage isn't marked as a program"
           python3 - "$appimage" <<'PY'
@@ -456,6 +460,10 @@ jobs:
             || fail "ore needs $newest, newer than Ubuntu 22.04's glibc"
           ldd "$ore"
           if ldd "$ore" | grep 'not found'; then fail "ore links libraries this system doesn't have"; fi
+          # What Ore's updater asks every newer Ore it downloads, with no display, before it puts it in place.
+          said="$(env -u DISPLAY -u WAYLAND_DISPLAY RUNE_STAGE_WARM=1 APPIMAGE_EXTRACT_AND_RUN=1 "$appimage" --version)" \
+            || fail "the AppImage's --version failed (exit $?)"
+          [[ "$said" == "ore $VERSION (stable)" ]] || fail "the AppImage's --version says '$said', which the updater turns away"
           # Opened as from a desktop, on the virtual display: a release has none of Rune's tooling, so
           # it takes --snap or --list-scenes for no more than arguments and opens. As on the Windows
           # runner, Ore not staying open only warns. The inner timeout kills Ore after 15 s, 137 saying
@@ -466,11 +474,11 @@ jobs:
             || code=$?
           case $code in
             137) echo "Ore was still open after 15 s" ;;
-            124) echo "::warning::the runner's virtual display didn't end within 2 minutes" ;;
-            *) echo "::warning::Ore closed within 15 s of opening on the runner's virtual display (exit $code)" ;;
+            124) warn "the runner's virtual display didn't end within 2 minutes" ;;
+            *) warn "Ore closed within 15 s of opening on the runner's virtual display (exit $code)" ;;
           esac
           [[ $code == 137 ]] || tail -n 20 "$log"
-          echo "Ore $version opens from its AppImage, which the updater takes as it is"
+          echo "Ore $VERSION opens from its AppImage, which the updater takes as it is"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -479,10 +487,53 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+  # What copies of Ore download in place of a whole zip. A release goes out without them when there are
+  # none to be had, or when this fails.
+  patches:
+    name: Patches
+    needs: [plan, macos, windows]
+    # For a release, or to try them: a push that releases nothing needs none.
+    if: needs.plan.outputs.publish == 'true' || github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: ore-*
+          merge-multiple: true
+          path: dist
+
+      - name: Make and prove the patches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # As the builds were made: a release's version, or the workspace's when only trying them, where
+          # one release back is enough.
+          VERSION: ${{ needs.plan.outputs.publish == 'true' && needs.plan.outputs.version || '' }}
+          BACK: ${{ needs.plan.outputs.publish == 'true' && '4' || '1' }}
+        run: scripts/release/patches.sh dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ore-patches
+          path: dist/*.rnpatch
+          retention-days: 14
+          # None is worth it, or there is no release before this one.
+          if-no-files-found: ignore
+
   publish:
     name: Publish
-    needs: [plan, macos, windows, linux]
-    if: needs.plan.outputs.publish == 'true'
+    needs: [plan, macos, windows, linux, patches]
+    # Never without a system's build; without the patches, if it comes to that.
+    if: >-
+      !cancelled() && needs.plan.outputs.publish == 'true' && needs.macos.result == 'success'
+      && needs.windows.result == 'success' && needs.linux.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
@@ -566,15 +617,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          source scripts/release/common.sh
+          release "$VERSION"
+          cd ../dist
+          shopt -s nullglob
           gh release create "v$VERSION" \
+            --repo "$REPO" \
             --target "$GITHUB_SHA" \
             --title "Ore $VERSION" \
-            --notes-file "ReleaseNotes/$VERSION.html" \
-            ../dist/Ore-"$VERSION".dmg \
-            ../dist/Ore-"$VERSION"-macos-arm64.zip \
-            ../dist/Ore-"$VERSION"-windows-x64-setup.exe \
-            ../dist/Ore-"$VERSION"-windows-x64.zip \
-            ../dist/Ore-"$VERSION"-linux-x64.AppImage
+            --notes-file "$ROOT/ReleaseNotes/$VERSION.html" \
+            "${TARGETS[@]#*=}" *.rnpatch
 
       # latest.json signed with the update key (the Plan job saw it set), and release.json beside it.
       - name: Add to the feed

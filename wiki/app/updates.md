@@ -18,11 +18,24 @@ machine ของ `rune_update::machine` ทำงานบน worker ของ�
   เมื่อไม่มี copy ที่เชื่อแค่ key เดิมเหลือแล้ว. targets: `darwin-aarch64` (zip ของ Ore.app, แตกด้วย
   ditto), `macos-arm64-dmg` (ดาวน์โหลดเองเมื่อ app แทนตัวเองไม่ได้), `windows-x64` (zip: `ore.exe` + notices), `windows-x64-setup`,
   `linux-x64-appimage`. `release.json` เดิมยังเขียนต่อเป็นสะพานให้ copy ก่อนย้ายมา `rune-update`
+- **ดาวน์โหลดเฉพาะที่เปลี่ยน** — target ของ Mac และ Windows มี `patches` จาก release ก่อนหน้าไม่กี่ตัว แต่ละอัน sign ด้วย key เดียวกัน. updater
+  ของ Rune เลือกอันที่เริ่มจากตัวที่รันอยู่ ประกอบตัวใหม่จากไฟล์ที่ติดตั้งอยู่แล้ว (Ore.app หรือ folder ของ `ore.exe`) และเช็ก SHA-256 ของทุกไฟล์ที่ได้.
+  ไม่มีอันที่ตรง, ไฟล์ในเครื่องไม่เหมือนตอน release หรือประกอบไม่สำเร็จ = ดาวน์โหลด zip ทั้งไฟล์เหมือนเดิม โดยผู้ใช้ไม่ต้องทำอะไร (แถบความคืบหน้า
+  เริ่มนับใหม่ เพราะนับตามไฟล์ที่กำลังดาวน์โหลดจริง)
+  - รู้ว่าตัวที่รันอยู่คือตัวไหนได้สองทาง: SHA-256 ของ zip ที่ updater เคยใส่เอง (จำไว้ใน `updater.json`) หรือ `from_version`. copy ที่ติดตั้งจาก DMG หรือ
+    `setup.exe` แล้วยังไม่เคยอัปเดตมีแต่ทางหลัง. `from_version` ไม่อยู่ในสิ่งที่ sign แต่ผิดแล้วเสียแค่ดาวน์โหลดทั้งไฟล์ เพราะ patch บอกในตัวว่าใช้กับอะไร
+  - Linux ดาวน์โหลด AppImage ทั้งไฟล์ทุกครั้ง: ทำไม และตัวเลขของทุกระบบอยู่ที่ [ขนาดของแอป](../tooling/size.md); patch ทำขึ้นอย่างไรอยู่ที่ [Release](../tooling/release.md)
 - **`ore-update`** — แค่ config ของ Ore: `BUNDLE_ID`, `Copy` (version, folder `Updates/` ใน cache) → `UpdaterConfig` (ดูครั้งแรก 10 s
-  แล้วทุก 1 ชม., ใส่ตอน quit, ไม่ใส่เองตอนพร้อม), `TrustPolicy` (Apple/Windows publisher ยัง `Disabled` เพราะ release ยังไม่ sign),
+  แล้วทุก 1 ชม., ใส่ตอน quit, ไม่ใส่เองตอนพร้อม), `TrustPolicy` (Apple/Windows publisher ยัง `Disabled`: ของ Windows ยังไม่ sign; ของ Mac sign แล้ว แต่ updater ยังไม่เช็กว่าเป็นทีม Khon Labs),
   store ไฟล์ `Updates/updater.json`; `platform` สร้างตาม OS บน worker: `MacPlatform` (สลับ Ore.app ทั้ง bundle หลังเช็ก
   codesign + bundle id + version), `Linux` (AppImage), `windows::platform`; `run_if_asked` ต้นสุดของ `run()` ส่ง process ให้ helper
   ของ Rune (`--apply-update`, Windows: `--uninstall` ด้วย)
+- **ตัวใหม่ต้องบอกชื่อตัวเองก่อนเข้าที่** — updater ของตัวเก่าเปิดตัวที่เพิ่งดาวน์โหลดขึ้นมาถาม ขณะตัวเก่ายังเปิดอยู่และโดยไม่มีหน้าจอให้
+  (Linux ถอด `DISPLAY` และ `WAYLAND_DISPLAY` ออก): `--version` ต้องได้ `ore <version> (stable)` ตรงทุกตัวอักษรแล้วจบด้วย 0. Linux
+  ถามทุกครั้ง, Windows ถามเมื่อมาจาก patch; ไม่ได้คำตอบนี้ = ทิ้งที่ดาวน์โหลดมา แล้วดาวน์โหลดใหม่ทุกชั่วโมง. Mac เปิดด้วย `--stage-warm`
+  ไม่ถามอะไร แต่ฆ่าทิ้งถ้าไม่จบเอง. จึงต้องตอบก่อน `only_instance()` และก่อนแตะเมล: `Copy::banner` คือคำตอบ,
+  `app::warm_if_asked` ให้ Rune เตรียม font กับ shader ให้การเปิดครั้งแรกไปด้วย (ไม่เกิน 3 วินาที). **ตัวที่ตอบคือตัวใหม่** คำตอบที่ผิดใน
+  release หนึ่งจึงปิดทางอัปเดตของทุก copy ที่ออกไปก่อนหน้า workflow จึงถามแบบเดียวกันก่อน publish
 - **Windows** — ติดตั้งด้วย installer ของ Rune เอง (feature `win-install`) ใน `setup.exe` ซึ่งเป็นโปรแกรมเล็กของมันเอง (`apps/setup`)
   ที่มี zip ของ release ต่อท้าย (overlay `RNWINSETUP_V1`) — zip เดียวกับที่ updater ดาวน์โหลด. ชื่อ, id และผู้ผลิตอยู่ที่เดียวคือ
   `ore_update::setup::product` ที่ทั้งการติดตั้ง อัปเดต และถอนใช้: `%LOCALAPPDATA%\Programs\Ore`, `install.json`, entry
