@@ -9,7 +9,7 @@ use rune::TextEdit;
 use rune_kit::DateTimeFieldState;
 
 use crate::answering::Carrying;
-use crate::asking::{Asking, Questions};
+use crate::asking::{Asking, InMenu, Questions};
 use crate::dropping::Held;
 use crate::files::FileBatch;
 use crate::preparing::Preparing;
@@ -200,11 +200,11 @@ pub struct Dock {
     composers: Vec<Composer>,
     shown: Shown,
     /// How wide the corner is, in points, as it was last laid out: none before it first was.
-    room: Option<f32>,
+    pub(crate) room: Option<f32>,
     /// Whether the menu of the minimized composers that don't fit in the corner is open.
-    listing_more: bool,
+    pub(crate) listing_more: bool,
     /// The composer whose answer quitting waits for, while it does.
-    quit_waits_on: Option<ComposerId>,
+    pub(crate) quit_waits_on: Option<ComposerId>,
     next: u64,
     /// A time picked for a composer that has just closed, or stopped asking for it, lands here,
     /// and goes no further: the kit's field always has one to edit.
@@ -334,36 +334,6 @@ impl Dock {
         self.composers.iter().find(|c| c.writing().is_some_and(|w| w.draft.id == *id)).map(|c| c.id)
     }
 
-    /// How wide the corner is, in points, as it was last laid out: none before it first was.
-    pub(crate) fn room(&self) -> Option<f32> {
-        self.room
-    }
-
-    /// The corner was laid out `room` points wide.
-    pub(crate) fn laid_out(&mut self, room: f32) {
-        self.room = Some(room);
-    }
-
-    /// Whether the menu of the minimized composers that don't fit in the corner is open.
-    pub(crate) fn is_listing_more(&self) -> bool {
-        self.listing_more
-    }
-
-    /// Opens or closes the menu of the minimized composers that don't fit in the corner.
-    pub(crate) fn list_more(&mut self, open: bool) {
-        self.listing_more = open;
-    }
-
-    /// The composer whose answer quitting waits for, if it waits for one.
-    pub(crate) fn quit_waiting_on(&self) -> Option<ComposerId> {
-        self.quit_waits_on
-    }
-
-    /// Quitting waits for the answer of composer `id`, or for none.
-    pub(crate) fn quit_waits_on(&mut self, id: Option<ComposerId>) {
-        self.quit_waits_on = id;
-    }
-
     /// Opens a composer for `opened_for` at `stage`, written at `seat`, in front.
     pub(crate) fn add(&mut self, opened_for: Opened, seat: Seat, stage: Stage) -> ComposerId {
         self.next += 1;
@@ -469,7 +439,7 @@ impl Dock {
         if let Some(writing) = composer.writing_mut() {
             writing.comes_up = false;
         }
-        if matches!(composer.questions.asked(), Some(Asking::Answering)) {
+        if matches!(composer.questions.asked(), Some(Asking::InMenu(InMenu::Answering))) {
             composer.questions.settle();
         }
         if self.shown == Shown::Inline(id) {

@@ -61,7 +61,7 @@ pub(crate) fn dock<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut Vec<E
             .items_end()
             .gap(GAP)
             .children(corner)
-            .on_layout(|host: &mut H, [_, _, width, _]: [f32; 4]| host.dock_mut().laid_out(width))
+            .on_layout(|host: &mut H, [_, _, width, _]: [f32; 4]| host.dock_mut().room = Some(width))
     });
     let mut full_size = Vec::new();
     if let Some(composer) = full.and_then(|id| dock.composer(id)) {
@@ -92,7 +92,7 @@ pub(crate) fn footprint(dock: &Dock) -> f32 {
         return 0.0;
     }
     let wanted = widths.iter().sum::<f32>() + GAP * (widths.len() - 1) as f32;
-    EDGE + dock.room().map_or(wanted, |room| wanted.min(room))
+    EDGE + dock.room.map_or(wanted, |room| wanted.min(room))
 }
 
 /// The composers in the corner, as they fit in its room.
@@ -113,7 +113,7 @@ fn fit(dock: &Dock) -> Fit<'_> {
     let corner: Vec<&Composer> =
         dock.composers().iter().filter(|composer| composer.seat == Seat::Corner && Some(composer.id) != full).collect();
     let minimized = corner.iter().filter(|composer| Some(composer.id) != expanded).count();
-    let mut giving_way = dock.room().map_or(0, |room| giving_way(minimized, expanded.is_some(), room));
+    let mut giving_way = dock.room.map_or(0, |room| giving_way(minimized, expanded.is_some(), room));
     let (mut shown, mut more) = (Vec::new(), Vec::new());
     for composer in corner {
         if giving_way > 0 && Some(composer.id) != expanded {
@@ -147,13 +147,13 @@ fn giving_way(minimized: usize, expanded: bool, room: f32) -> usize {
 /// fit, oldest first: picking one expands it.
 fn more<H: ComposerHost>(dock: &Dock, more: &[&Composer], k: &Kit, layer: &mut Vec<El>) -> El {
     let c = &k.c;
-    let open = dock.is_listing_more();
+    let open = dock.listing_more;
     let button = Button::new(format!("{} More", more.len()))
         .variant(ButtonVariant::GhostMuted)
         .control_size(ControlSize::Large)
         .trailing(icon(k.glyph.chevron_up, 16.0).color(c.icon_muted))
         .help("Messages That Don’t Fit")
-        .on_press(move |host: &mut H| host.dock_mut().list_more(!open))
+        .on_press(move |host: &mut H| host.dock_mut().listing_more = !open)
         .build(k)
         .w_full()
         .key("composer-more");
@@ -168,7 +168,7 @@ fn more<H: ComposerHost>(dock: &Dock, more: &[&Composer], k: &Kit, layer: &mut V
         .label("Messages That Don’t Fit")
         .trigger(k.elevate(panel, &k.elevation.floating))
         .open(open)
-        .on_close(|host: &mut H| host.dock_mut().list_more(false));
+        .on_close(|host: &mut H| host.dock_mut().listing_more = false);
     let items = more.iter().map(|composer| {
         let id = composer.id;
         MenuItem::new(composer.title())

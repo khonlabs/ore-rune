@@ -2,7 +2,7 @@ use ore_core::{Account, Directory, DraftId, OutgoingAttachment, Provider};
 use rune::{Key, Runtime};
 
 use super::*;
-use crate::tests::{Host, click, command, only, settle, texts, type_text, writing_new};
+use crate::tests::{Host, added, click, command, only, settle, texts, type_text, writing_new};
 
 fn alert(title: &str) -> Alert {
     Alert::new(title, "Something to know.")
@@ -113,4 +113,27 @@ fn a_limit_an_administrator_sets_is_said_as_one() {
 fn files_the_account_takes_go_without_a_word() {
     let rt = sending(Provider::Gmail, &[12_000_000, 12_000_000]);
     assert_eq!(rt.state.sent.iter().map(|draft| draft.id.clone()).collect::<Vec<_>>(), [DraftId::new("D-1")]);
+}
+
+#[test]
+fn a_menus_button_pressed_again_closes_it() {
+    let mut rt = writing_new();
+    // From offers more than one address to write from.
+    rt.update(|host, _| _ = added(host, 9, true));
+    type_text(&mut rt, "ploy@ore.example");
+    let open = |rt: &Runtime<Host>| match rt.state.dock.composers()[0].questions.asked() {
+        Some(Asking::InMenu(menu)) => Some(*menu),
+        Some(other) => panic!("a menu, not {other:?}"),
+        None => None,
+    };
+    for (button, menu) in [
+        ("composer-1-from-trigger", InMenu::From),
+        ("composer-1-schedule", InMenu::Schedule),
+        ("composer-1-format-color", InMenu::Colour),
+    ] {
+        click(&mut rt, button);
+        assert_eq!(open(&rt), Some(menu), "{button}");
+        click(&mut rt, button);
+        assert_eq!(open(&rt), None, "{button}");
+    }
 }

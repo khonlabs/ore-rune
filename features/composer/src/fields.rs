@@ -9,7 +9,7 @@ use rune_kit::{
     Button, ButtonVariant, ControlSize, Kit, Select, SelectOption, State, TextArea, TextAreaMetrics, TextInput,
 };
 
-use crate::asking::{Asking, ask, stop_asking};
+use crate::asking::{InMenu, has_open, stop_asking, toggle};
 use crate::dock::ComposerId;
 use crate::files::Place;
 use crate::writing::{Field, Writing};
@@ -349,12 +349,11 @@ fn from<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Kit, l
         .iter()
         .find(|account| account.id == writing.draft.account)
         .map(|account| choice(account.id, &account.sender(&writing.draft.from).email));
-    let open = matches!(host.dock().composer(id).and_then(|c| c.questions.asked()), Some(Asking::From));
     let select = Select::options(id.key("from"), &options)
         .current(current.as_deref())
         .label("From")
-        .open(open)
-        .on_toggle(move |host: &mut H| toggle_from(host, id))
+        .open(has_open(host, id, InMenu::From))
+        .on_toggle(move |host: &mut H| toggle(host, id, InMenu::From))
         .on_close(move |host: &mut H| stop_asking(host, id))
         .on_choose(move |host: &mut H, chosen: &str, tx: &mut Tx| choose_from(host, id, chosen, tx.clock()))
         .build(k, layer);
@@ -381,11 +380,6 @@ fn choose_from<H: ComposerHost>(host: &mut H, id: ComposerId, choice: &str, now:
     if let Some(writing) = host.dock_mut().writing_mut(id) {
         writing.send_from(&account, &email, now);
     }
-}
-
-fn toggle_from<H: ComposerHost>(host: &mut H, id: ComposerId) {
-    let open = matches!(host.dock().composer(id).and_then(|c| c.questions.asked()), Some(Asking::From));
-    if open { stop_asking(host, id) } else { ask(host, id, Asking::From) }
 }
 
 fn toggle_bcc<H: ComposerHost>(host: &mut H, id: ComposerId) {

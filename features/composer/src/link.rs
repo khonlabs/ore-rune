@@ -17,7 +17,7 @@ use crate::formatting::change;
 use crate::writing::Field;
 
 /// The bar's link button: pressed on a link.
-pub(crate) fn button<H: ComposerHost>(_host: &H, id: ComposerId, body: &TextEdit, k: &Kit) -> El {
+pub(crate) fn button<H: ComposerHost>(id: ComposerId, body: &TextEdit, k: &Kit) -> El {
     IconButton::new(&icons::LINK)
         .variant(IconButtonVariant::GhostMuted)
         .label("Insert Link")
