@@ -7,7 +7,7 @@ sources:
 
 # ลองกับ mail server จริง และรอบที่สุ่ม (`scripts/mail-servers.sh`, `ore_sync::in_step`)
 
-เกี่ยวข้อง: [IMAP](../sync/imap.md), [คุยกับ mail server](../accounts/connections.md), [สิ่งที่ขอ server](../sync/requests.md)
+เกี่ยวข้อง: [IMAP](../sync/imap.md), [อ่านเมลจาก IMAP](../sync/imap-reading.md), [คุยกับ mail server](../accounts/connections.md), [สิ่งที่ขอ server](../sync/requests.md)
 
 server ใน memory ที่เทสต์ใช้พูดอย่างที่เรา*คิด*ว่า server พูด จึงพิสูจน์ได้แค่ว่าโค้ดตรงกับความเข้าใจของเรา. ที่พิสูจน์ความเข้าใจนั้นมีสองอย่าง
 

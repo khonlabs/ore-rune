@@ -206,3 +206,7 @@ release มี patch จากสี่ release ก่อนหน้า บน 
 ## [2026-12-24] decision | ยังไม่ขยับ Rune
 
 ลอง `fe9b5cfd5` ซึ่งเป็นล่าสุดของ `dev`: bug ของ EG2 ยังอยู่ และ Ore ช้าลง 8 ถึง 20 % ในเกือบทุกอย่างที่วาดหน้าใหม่ ([Bump Rune](tooling/rune.md))
+
+## [2026-12-24] decision | หน้า IMAP แยกเป็นห้า
+
+`sync/imap.md` ชนเพดาน 30 KB จึงแยกตามสิ่งที่ session ทำ: อ่าน เปลี่ยน ค้น เฝ้าดู ส่วนหน้าเดิมเหลือสิ่งที่ทุกอย่างใช้ร่วม (connection, error, mailbox)

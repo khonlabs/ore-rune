@@ -1,0 +1,73 @@
+---
+sources:
+  - crates/ore-sync/src/imap/reading.rs
+  - crates/ore-sync/src/imap/pass.rs
+  - crates/ore-sync/src/imap/names.rs
+  - crates/ore-sync/src/imap/outline.rs
+  - crates/ore-sync/src/imap/surveying.rs
+---
+
+# อ่านเมลจาก IMAP (`imap::reading`, `imap::pass`)
+
+เกี่ยวข้อง: [Session IMAP](imap.md), [เปลี่ยนและเก็บเมลบน IMAP](imap-changing.md), [เมลที่อาจไม่ตรงกับ server](in-doubt.md), [สิ่งที่ server มี](server-copy.md)
+
+แต่ละ mailbox อ่านด้วย UID ที่เมลมีอยู่ที่นั่น ตั้งแต่ที่ cursor บอกว่าอ่านถึง แล้วเทียบรายชื่อทั้งสองทางกับที่ Ore มี
+
+## cursor (`names::Cursor`)
+
+`imap1 <validity> <next> <modseq> <oldest> <unlisted|->`: UIDVALIDITY ที่อ่าน, UID ถัดจากเมล
+ใหม่สุดที่เจอ, mod-sequence (`ModSeqs`), UID เก่าสุดที่อ่านย้อนถึง, UID ที่เจอแล้วแต่ยังไม่ list (เขียนเป็น range); cursor ที่อ่าน
+ไม่ออกหรือ UIDVALIDITY เปลี่ยน → `reset` แล้วอ่านใหม่. cursor ไปไม่เกินสิ่งที่อ่านมาจริง ไม่ใช่เลขที่ SELECT บอก: Gmail นับการเปลี่ยน
+ใน UIDNEXT/HIGHESTMODSEQ ก่อนที่ SEARCH/FETCH จะเห็น ตั้งตามเลขนั้นคือข้ามเมลหรือ flag นั้นไปตลอด. `next` จึงไม่ดู UIDNEXT และ
+mod-sequence ตามหลังหนึ่ง pass: `<read>/<said>` = อ่านครบถึงไหน / mailbox บอกว่าอยู่ไหนเมื่อ pass ก่อน (เท่ากันเขียนเลขเดียว,
+ไม่มี = `-`) การเปลี่ยนหนึ่งจึงถูกอ่านสอง pass แล้ว mailbox ที่บอกเลขเดิมสองครั้งไม่ถูกอ่านอีก
+
+## `\Deleted` = ไม่มีแล้ว
+
+client จำนวนมาก (Thunderbird, Outlook, script) ลบด้วยการติด `\Deleted` แล้ว EXPUNGE ทีหลังหรือไม่เลย และ
+iCloud เองย้ายแบบ COPY + `\Deleted`: ทุก SEARCH จึงมี `UNDELETED` และ FETCH ที่ติดมาถูกข้าม; เอา `\Deleted` ออก = เมลกลับมา
+
+## pass หนึ่ง (`reading`, `pass`)
+
+ครั้งแรก `UID SEARCH UNDELETED` เอา 200 ฉบับใหม่สุด (ที่เก่ากว่ารอ Load Older; `reached_end` เมื่ออ่านถึง UID 1);
+อ่านย้อน (`older`): `UID SEARCH UID 1:<oldest−1> UNDELETED` เอา 50 ฉบับใหม่สุด, `oldest` ลงไปที่ UID ต่ำสุดที่ list (หรือ 1 เมื่อไม่เหลือ
+ข้างล่าง); UIDVALIDITY เปลี่ยนหรือ cursor อ่านไม่ออก → ชุดว่าง;
+ครั้งต่อไปถามครั้งเดียวว่า mailbox มีอะไร (`Pass::begin`: `UID SEARCH UID <ที่มีซึ่งเก่ากว่า oldest>,<oldest>:4294967295 UNDELETED`) แล้วใช้คำตอบ
+เดียวนั้นสองทาง: ที่ใหม่ตั้งแต่ `next` list ใหม่สุดก่อนครั้งละ 50 (`more` จนหมด) และเมื่อจบ pass เทียบกับที่ Ore มี (`Pass::recheck`): ที่ Ore มีแต่ไม่อยู่ใน
+คำตอบ หรือชื่ออยู่ใต้ mailbox/UIDVALIDITY อื่น → vanished, ที่อยู่แต่ Ore ไม่มี → list 50 ฉบับใหม่สุดใน pass นั้นเอง (ที่เหลือ pass ถัดไป).
+ทางหลังจำเป็นเพราะ cursor เดินหน้าผ่าน UID ไปแล้ว: เมลที่ตอนนั้น server ยังไม่แสดง,
+ไม่ยอมบอก, หรือติด `\Deleted` อยู่ จะไม่มีวันถูกถามอีก. ฉบับที่เจอทางนี้ UID ไม่ใหม่ จึงไม่ใช่ทุกฉบับที่เพิ่งมา: `came` ระบุเฉพาะที่ server ได้รับหลัง
+`new_since` (`add_missing`) เมลเก่าที่ถูกเอา `\Deleted` ออกจึงไม่ถูกแจ้งเป็นเมลใหม่; flag:
+CONDSTORE อ่านเฉพาะที่เปลี่ยนตั้งแต่ `ModSeqs::read` (`CHANGEDSINCE`; mailbox ไม่เปลี่ยน = ไม่อ่าน; ยังไม่มี หรือเลขถอยหลังอย่าง server
+ที่กู้จาก backup = อ่านทั้งหมด), ไม่มี CONDSTORE อ่านทั้งหมด; mailbox ที่ถูกลบหลัง LIST → ชุดว่าง ให้ LIST ครั้งถัดไปบอก
+
+## mailbox ที่ไม่มีอะไรเปลี่ยน (`pass::Settled`)
+
+mailbox ที่ pass ก่อนไม่เหลืออะไรให้อ่าน (mod-sequence เดิมสองครั้ง, ไม่ขาดฉบับไหน, UIDNEXT ไม่เลย
+`next`) และ SELECT ครั้งนี้ตอบเหมือนเดิมทุกข้อ ถูกข้ามโดยไม่ค้น: pass ที่เงียบจึงเป็น LIST หนึ่งกับ SELECT mailbox ละหนึ่ง ไม่ว่ามีเมลเท่าไร. UIDNEXT ที่เลย
+`next` คือเมลใหม่ที่ server นับแล้วแต่ยังไม่แสดง หรือฉบับใหม่สุดที่ถูกลบก่อน Ore เห็น ซึ่งแยกกันไม่ออก → ค้นทุก pass จนเจอฉบับที่ใหม่กว่า. ไม่มี CONDSTORE →
+ไม่ข้าม เพราะไม่มีอะไรบอกว่า flag เปลี่ยน. มีเมลที่ Ore ย้ายเข้ามาโดยไม่ได้ชื่อใหม่ (ชื่อยังเป็นของ mailbox เดิม) → ไม่ข้าม: ถ้ามันถูกลบหรือย้ายมาจากที่อื่นก่อนแล้ว
+server ไม่ได้ย้ายอะไร SELECT จึงตอบเหมือนเดิม และมีแต่การอ่านที่บอกว่าไม่มีฉบับนั้นหรือมีอยู่แล้วใต้ชื่ออื่น. server ที่ลบเมลโดยไม่นับเป็นการเปลี่ยนยังบอกด้วยจำนวนเมล
+(EXISTS); ที่นับผิด หรือแสดงการเปลี่ยนอย่างอื่นช้ากว่าที่นับเกินสอง pass ไม่มีเลขไหนบอก → ข้ามติดกันได้ไม่เกิน `PASSED_OVER` (11 pass ราวหนึ่งชั่วโมง) และจำไว้แค่ใน
+session: เปิด Ore ใหม่หรือ worker เริ่มใหม่ = อ่านเต็มทุก mailbox. Gmail ผ่าน IMAP ไม่ข้าม: ที่นั่นนับก่อนแสดงเป็นเรื่องปกติ และมีแค่สาม folder
+
+## อ่านใหม่ (`refetch`)
+
+mailbox ที่หายไป → เมลของมัน vanished; ที่ server ไม่ยอมเปิด → `Refused` ให้เมลที่นี่คงไว้; ฉบับที่ FETCH ไม่บอก
+ถูกถามด้วย `UID SEARCH` ก่อนว่ายังอยู่ไหม (`gone`): ไม่บอก ≠ ไม่มี — server ที่อ่านฉบับหนึ่งไม่ออกเคยทำให้ฉบับนั้นหายจาก Ore
+
+## list โดยไม่อ่านทั้งฉบับ
+
+FETCH `UID FLAGS INTERNALDATE BODYSTRUCTURE` + header field ที่แถวใช้ (รวม `LIST-ID LIST-POST
+LIST-UNSUBSCRIBE PRECEDENCE AUTO-SUBMITTED` ที่บอกหมวดของเมล) → `ore_mime::listing::listed`
+(ไฟล์แนบจาก BODYSTRUCTURE, ขนาด base64 นับแบบที่ decode แล้ว); preview จาก `BODY.PEEK[<part>]<0.4096>` (HTML 16384)
+command เดียวต่อ part ที่อยู่ตำแหน่งเดียวกัน (server ไม่ยอม → ไม่มี preview); received = INTERNALDATE (ไม่มี → Date → epoch);
+FETCH ที่ถูกปฏิเสธทั้ง command ถามใหม่ทีละครึ่งจนเหลือฉบับที่ server อ่านไม่ได้จริง ซึ่งข้ามไป (`fetch_each`; ปฏิเสธทุกฉบับ = `Refused`); เมลที่ BODYSTRUCTURE อ่านไม่ออก → FETCH
+ซ้ำเฉพาะฉบับที่ยังไม่ได้อ่านโดยไม่ขอโครง แล้ว list จาก header: ไม่มี preview, `Attachments::Unlisted` (มีไฟล์ไหมดูจาก Content-Type)
+จนอ่านทั้งฉบับ — ฉบับอื่นใน batch ไม่เสียอะไร
+
+## ทั้ง account เป็นอย่างไร (`surveying`)
+
+ต่อ mailbox: `UNSEEN UNDELETED`, `FLAGGED UNDELETED`, `UNDELETED` → `Standing` ของทุกฉบับ
+(IMAP ไม่จัดหมวด: `category: None`); ให้ flag ที่ server เปลี่ยนแต่ไม่เคยบอกผ่าน mod-sequence ไม่ผิดค้าง; `lacking` = ที่ติด flag แต่
+Ore ไม่มี (เก่ากว่าที่อ่านย้อนถึง) เว้น Junk/Trash ให้ Flagged ครบ; mailbox ที่ server ไม่ยอมเปิด → เมลของมันอยู่ใน `unsaid`
