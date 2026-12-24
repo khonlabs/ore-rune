@@ -468,6 +468,29 @@ fn a_link_graph_wont_go_on_from_starts_the_first_round_again() {
     assert!(held.cursor().has_caught_up());
 }
 
+/// A mailbox with no room left may have none for what Outlook keeps of a round, and is read all the same.
+#[test]
+fn a_folder_outlook_starts_no_round_of_is_told_of_once_what_came_to_it_is_in() {
+    let (graph, ids) = filled(2);
+    let mut held = Held::read(&graph, INBOX, 1);
+    let read_up_to = held.cursor();
+
+    let came = graph.put(&message("ploy@example.com", "New", "new@x"), INBOX, at(10));
+    graph.set_read(&ids[1], true);
+    graph.fail(Failure::refusing(403, "ErrorQuotaExceeded").at("/messages/delta"));
+
+    let brought = held.step(&graph).unwrap();
+    assert!(brought.more() && brought.came.unwrap().iter().any(|new| new.as_str() == came));
+    assert!(held.holds(&came));
+    for _ in 0..2 {
+        assert!(matches!(held.step(&graph), Err(ServerError::Refused(why)) if why.contains("full")));
+    }
+
+    graph.heal();
+    assert_eq!(held.cursor(), read_up_to, "and it goes on from where it was once there is room");
+    assert_eq!(flags_said(&held.sync(&graph), &ids[1]), [(Flags::SEEN, Flags::empty())]);
+}
+
 /// Graph names a message as one of the fields its rounds were started for changes: what was started for
 /// flags alone never names a draft written on.
 #[test]
