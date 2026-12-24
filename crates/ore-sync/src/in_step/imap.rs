@@ -229,6 +229,15 @@ fn an_imap_account_other_devices_change_too_ends_in_step() {
 }
 
 #[test]
+fn an_imap_account_on_a_server_with_words_of_its_own_ends_in_step() {
+    ends_in_step(200, Weather { others: true, ..FAIR }, || {
+        let server = TestServer::new().speaking_freely();
+        server.add_mailbox("Projects", &[]);
+        ImapElsewhere::new(server)
+    });
+}
+
+#[test]
 fn an_imap_account_whose_connections_break_ends_in_step() {
     ends_in_step(400, Weather { others: true, breaks: true, ..FAIR }, || in_memory(&[]));
 }

@@ -10,6 +10,7 @@
 mod commands;
 mod connection;
 pub(crate) mod gmail;
+mod manner;
 mod structure;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -78,6 +79,8 @@ struct State {
     arriving: Option<Arriving>,
     /// What the names of the account's own mailboxes start with.
     prefix: &'static str,
+    /// It says what it says as another server might ([`manner`]).
+    speaks_freely: bool,
 }
 
 /// Mail that arrives in the Inbox as a command is answered.
@@ -246,6 +249,7 @@ impl TestServer {
             way: Way::default(),
             arriving: None,
             prefix: "",
+            speaks_freely: false,
         };
         Self { state: Arc::new(Mutex::new(state)) }
     }
@@ -266,6 +270,12 @@ impl TestServer {
     /// does that hasn't told the connection yet (RFC 2180).
     pub(crate) fn refusing_the_gone(self) -> Self {
         self.lock().refuses_gone = true;
+        self
+    }
+
+    /// The same server, saying all it says as another server might ([`manner`]).
+    pub(crate) fn speaking_freely(self) -> Self {
+        self.lock().speaks_freely = true;
         self
     }
 

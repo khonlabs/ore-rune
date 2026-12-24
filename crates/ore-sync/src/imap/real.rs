@@ -1,7 +1,7 @@
 //! Sessions with the real IMAP servers of `scripts/mail-servers.sh`: mailboxes and mail as awkward as
 //! people and programs make them, read as they are.
 
-mod awkward;
+pub(super) mod awkward;
 
 use std::sync::atomic::{AtomicU32, Ordering};
 

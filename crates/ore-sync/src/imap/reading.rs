@@ -270,9 +270,11 @@ fn described<D: Dial>(link: &mut Link<D>, uids: &[u32], extra: &str) -> Result<V
     };
     let set = UidSet::of(uids.iter().copied());
     let mut fetched = fetch_each(link, &set, &items(" BODYSTRUCTURE", ""))?;
-    let asked = fetched.len();
+    // An answer cut short may have had more to say of a message told of in another.
+    let is_cut_short = fetched.iter().any(Fetch::is_cut_short);
     fetched.retain(|fetch| !fetch.is_cut_short());
-    if fetched.len() < asked {
+    if is_cut_short {
+        fetched.retain(|fetch| header_block(fetch).is_some());
         let read: HashSet<u32> = fetched.iter().filter_map(Fetch::uid).collect();
         let unread = UidSet::of(set.uids().filter(|uid| !read.contains(uid)));
         // The type its header gives stands in for the tree: whether it carries files.

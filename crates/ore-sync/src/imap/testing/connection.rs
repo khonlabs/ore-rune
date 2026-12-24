@@ -11,8 +11,7 @@ use std::time::Duration;
 use ore_imap::Private;
 use ore_net::stream::{self, Hang, Wait};
 
-use super::commands;
-use super::{HangUp, State, TurnDown};
+use super::{HangUp, State, TurnDown, commands, manner};
 
 /// The longest line of a command the server reads, its literals aside: what RFC 7162 §4 has every
 /// server read, and many read no more than.
@@ -90,7 +89,12 @@ impl Connection {
             } else if let Some(TurnDown { said, .. }) = turned_down {
                 self.turn_down(&tag(), said)
             } else {
-                commands::answer(&mut state, self, &tokens)
+                let answer = commands::answer(&mut state, self, &tokens);
+                if state.speaks_freely && self.idling.is_none() {
+                    manner::freely(&answer, &self.news(&state))
+                } else {
+                    answer
+                }
             };
             if hang_up.is_some() {
                 self.close();
@@ -98,6 +102,20 @@ impl Connection {
             }
             self.answers.extend(answer);
         }
+    }
+
+    /// What the server may tell at any time, as after a change made elsewhere: how the first and the
+    /// last message of the mailbox chosen are flagged, naming one of them by its number alone.
+    fn news(&self, state: &State) -> Vec<String> {
+        let chosen = self.selected.as_deref().and_then(|name| state.mailbox(name));
+        let messages = || chosen.into_iter().flat_map(|mailbox| mailbox.shown().iter().enumerate());
+        let first = messages()
+            .next()
+            .map(|(at, (_, message))| format!("* {} FETCH (FLAGS ({}))", at + 1, message.flags.join(" ")));
+        let last = messages().last().map(|(at, (uid, message))| {
+            format!("* {} FETCH (UID {uid} FLAGS ({}) MODSEQ ({}))", at + 1, message.flags.join(" "), message.modseq)
+        });
+        first.into_iter().chain(last).collect()
     }
 
     /// The answer that turns the command under `tag` down saying `said`, its last line the
@@ -180,8 +198,7 @@ fn command(sent: &[u8], answers: &mut VecDeque<u8>) -> Option<Sent> {
         let line = &sent[at..end];
         longest_line = longest_line.max(line.len());
         let Some(open) = line.iter().rposition(|&byte| byte == b'{').filter(|_| line.ends_with(b"}")) else {
-            let mut cursor = Tokens { bytes: &sent[..end], at: 0 };
-            return Some(Sent { tokens: cursor.all(), length: end + 2, longest_line });
+            return Some(Sent { tokens: tokens(&sent[..end]), length: end + 2, longest_line });
         };
         let length = String::from_utf8_lossy(&line[open + 1..line.len() - 1]);
         let waits = !length.ends_with('+');
@@ -275,6 +292,11 @@ impl Tokens<'_> {
         }
         String::from_utf8_lossy(&self.bytes[start..self.at]).into_owned()
     }
+}
+
+/// The tokens of `line`, a command or a response whole without its line end.
+pub(super) fn tokens(line: &[u8]) -> Vec<Token> {
+    Tokens { bytes: line, at: 0 }.all()
 }
 
 /// `tokens` written out again, for a test to read.

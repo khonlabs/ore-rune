@@ -75,8 +75,9 @@ Archive, Drafts, Junk, Sent, Trash ที่ไม่มีมาด้วย (`
 ที่ระบุเสร็จ (`hang_up_after`), ปฏิเสธ command ที่ระบุด้วยคำที่ให้ รวม BYE (`turn_down`), ให้ mailbox นับการเปลี่ยนก่อนที่จะแสดง
 (`fall_behind`/`catch_up`) หรือลบเมลโดยไม่นับ (`expunge_uncounted`), ไม่ยอมเปิด mailbox, ปฏิเสธบรรทัดที่ยาวเกิน 8 KB, เขียน BODYSTRUCTURE ซ้อนจริงรวมเมลที่แนบมาหรือแบบที่
 อ่านไม่ออก (`garble_structure`), มีปัญหากับเมลฉบับเดียว (`trouble`), นับ mod-sequence ถอยหลัง (`count_from`), เปลี่ยนรหัสผ่าน,
-ให้เลขใหม่, เป็นของ Gmail (`TestServer::gmail()`));
-สิ่งที่เกิดระหว่าง IDLE ตาม script: `while_idle([Idle::Deliver/Flag/Expunge/Label/Move/Quiet/Bye])` ทีละ IDLE, หมด script = วางสาย);
+ให้เลขใหม่, เป็นของ Gmail (`TestServer::gmail()`)). คำตอบเดียวกันพูดเป็นคำของ server อื่นได้ (`speaking_freely`, `testing/manner.rs`): ตัวพิมพ์เล็ก, string เป็น literal,
+FETCH ฉบับเดียวแบ่งเป็นสอง response, item, เมล และ mailbox สลับลำดับ, ข่าวที่ไม่ได้ถามแทรก — ทั้งหมดที่ RFC 3501 §7 และ §9 ให้ทำได้; รอบสุ่มและเมลพิลึกทั้งชุดต้องจบเหมือนกันทั้งสองแบบ.
+สิ่งที่เกิดระหว่าง IDLE ตาม script: `while_idle([Idle::Deliver/Flag/Expunge/Label/Move/Quiet/Bye])` ทีละ IDLE, หมด script = วางสาย;
 มี test รอบเต็มกับ `MailStore` จริง (archive ที่นี่ → call → ชื่อใหม่ → sync: เมลเดิมอยู่ใน Archive ฉบับเดียว);
 `smtp::testing::TestSmtp`: SMTP server ใน memory (AUTH PLAIN, MAIL/RCPT/DATA, เก็บสิ่งที่รับ, ตอบขั้นไหนก็ได้แทนครั้งเดียว,
 วางสายหลังข้อความ) พูดกับ `ore_smtp::Client` ตัวจริง

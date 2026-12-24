@@ -63,7 +63,7 @@ LIST-UNSUBSCRIBE PRECEDENCE AUTO-SUBMITTED` ที่บอกหมวดขอ
 (ไฟล์แนบจาก BODYSTRUCTURE, ขนาด base64 นับแบบที่ decode แล้ว); preview จาก `BODY.PEEK[<part>]<0.4096>` (HTML 16384)
 command เดียวต่อ part ที่อยู่ตำแหน่งเดียวกัน (server ไม่ยอม → ไม่มี preview); received = INTERNALDATE (ไม่มี → Date → epoch);
 FETCH ที่ถูกปฏิเสธทั้ง command ถามใหม่ทีละครึ่งจนเหลือฉบับที่ server อ่านไม่ได้จริง ซึ่งข้ามไป (`fetch_each`; ปฏิเสธทุกฉบับ = `Refused`); เมลที่ BODYSTRUCTURE อ่านไม่ออก → FETCH
-ซ้ำเฉพาะฉบับที่ยังไม่ได้อ่านโดยไม่ขอโครง แล้ว list จาก header: ไม่มี preview, `Attachments::Unlisted` (มีไฟล์ไหมดูจาก Content-Type)
+ซ้ำเฉพาะฉบับที่ยังไม่มี header (คำตอบที่ขาดอาจเป็นครึ่งหนึ่งของฉบับที่อีก response พูดถึงแล้ว) โดยไม่ขอโครง แล้ว list จาก header: ไม่มี preview, `Attachments::Unlisted` (มีไฟล์ไหมดูจาก Content-Type)
 จนอ่านทั้งฉบับ — ฉบับอื่นใน batch ไม่เสียอะไร
 
 ## ทั้ง account เป็นอย่างไร (`surveying`)

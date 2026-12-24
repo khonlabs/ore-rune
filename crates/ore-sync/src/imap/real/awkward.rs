@@ -31,7 +31,7 @@ pub(super) const NAMES: &[(&[&str], &[&str])] = &[
 ];
 
 /// Messages, each with what is awkward in it.
-pub(super) fn mail() -> Vec<(&'static str, Vec<u8>)> {
+pub(in crate::imap) fn mail() -> Vec<(&'static str, Vec<u8>)> {
     let text = |source: &str| source.replace('\n', "\r\n").into_bytes();
     let mut long = String::from("From: Ann <ann@example.com>\nSubject: A long header\n");
     for n in 0..20_000 {
