@@ -21,11 +21,12 @@ use ore_calendar::event::{Reminder, Reminders};
 use ore_calendar::intent::{Change, Scope, new_event};
 use ore_calendar::request::RequestId;
 use ore_calendar::store::Listing;
-use ore_calendar::sync::{Event as SyncEvent, Last, State};
+use ore_calendar::sync::{Event as SyncEvent, State};
 use ore_calendar::{
     AccessRole, Attendee, Calendar, CalendarIntent, CalendarStore, Event, EventId, EventTime, Occurrence, Recurrence,
     Response, Series, Window,
 };
+use ore_core::sync::Last;
 use ore_net::{FetchError, Http, Request};
 use serde_json::json;
 
@@ -35,6 +36,7 @@ use crate::demo::DemoCalendar;
 use crate::dice::Dice;
 use crate::google::testing::refusing;
 use crate::google_calendar::testing::{GoogleCalendar, session_through};
+use crate::kept::Kept;
 
 /// The zones events are made in: one that never changes its clocks, one that does.
 const ZONES: [&str; 2] = ["Asia/Bangkok", "America/New_York"];
@@ -174,7 +176,7 @@ impl Device {
             Worker::Asked(job) => (Worker::Answered(run(&mut *self.session, job)), Vec::new()),
             Worker::Answered(done) => {
                 let turn = self.syncing.finished(&mut self.store, done, now);
-                let setbacks = turn.setbacks.iter().map(|setback| format!("{setback:?}")).collect();
+                let setbacks = turn.news.iter().map(|setback| format!("{setback:?}")).collect();
                 (turn.job.map_or(Worker::Idle, Worker::Asked), setbacks)
             }
         };

@@ -13,7 +13,7 @@ use ore_store::Database;
 
 use super::*;
 use crate::graph::testing::{Copy, Failure, Graph, Pace, UPLOADS, account, message};
-use crate::{Syncing, run};
+use crate::{Kept, Syncing, run};
 
 const ACCOUNT: AccountId = AccountId(1);
 /// The Message-ID of the message in the Inbox, which what is sent answers.

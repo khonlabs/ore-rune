@@ -1,15 +1,16 @@
 use jiff::Timestamp;
 use ore_core::ServerError;
-use ore_core::sync::Status;
+use ore_core::sync::{Status, step};
 
 use super::{Search, Searched};
 use crate::CalendarId;
 use crate::sync::tests::{DONE, HOME, WORK, at, offline, paused, read, reading_work, refused, synced};
-use crate::sync::{Effect, Event, EventRead, Page, State, step};
+use crate::sync::{Ask, CalendarTask, Effect, Event, EventRead, Page, State, searching};
 
 /// Searching `calendar`'s service for `words`, from the first page.
 fn read_matching(calendar: CalendarId, words: &str) -> Effect {
-    Effect::Read { calendar, page: Some(Page { read: EventRead::Matching(words.to_owned()), token: None }) }
+    let page = Page { read: EventRead::Matching(words.to_owned()), token: None };
+    Effect::Do(CalendarTask::Read { calendar, page: Some(page) })
 }
 
 /// Asks for `words` on each of `calendars` in `state` at `now`: the search that follows it, and
@@ -17,7 +18,7 @@ fn read_matching(calendar: CalendarId, words: &str) -> Effect {
 fn ask(state: &mut State, calendars: &[CalendarId], words: &str, now: Timestamp) -> (Search, Effect) {
     let mut search = Search::new(vec![words.to_owned()]);
     let searches = calendars.iter().map(|calendar| (*calendar, words.to_owned())).collect();
-    let effect = step(state, Event::Search(searches), now);
+    let effect = step(state, Event::Asked(Ask::Search(searches)), now);
     search.settle(state);
     (search, effect)
 }
@@ -28,7 +29,7 @@ fn a_search_between_passes_reads_each_calendar_quietly_and_rests_as_before() {
     let (mut search, effect) = ask(&mut state, &[WORK, HOME], "lunch", at(10));
     assert_eq!(effect, read_matching(WORK, "lunch"));
     assert_eq!(state.status(), Status::Updated(Some(at(0))), "the person isn't shown a check");
-    assert_eq!(state.searching().collect::<Vec<_>>(), vec![(WORK, "lunch"), (HOME, "lunch")]);
+    assert_eq!(searching(&state).collect::<Vec<_>>(), vec![(WORK, "lunch"), (HOME, "lunch")]);
     assert_eq!(search.searched(), Searched::Searching);
 
     assert_eq!(step(&mut state, DONE, at(11)), read_matching(HOME, "lunch"));
@@ -48,7 +49,7 @@ fn a_search_during_a_pass_reads_after_its_jobs_in_place_of_one_yet_to_start() {
     assert_eq!(effect, Effect::None);
     let (mut search, effect) = ask(&mut state, &[HOME], "dinner", at(3));
     assert_eq!(effect, Effect::None);
-    assert_eq!(state.searching().collect::<Vec<_>>(), vec![(HOME, "dinner")]);
+    assert_eq!(searching(&state).collect::<Vec<_>>(), vec![(HOME, "dinner")]);
     assert_eq!(step(&mut state, DONE, at(4)), read(HOME, None));
     assert_eq!(step(&mut state, DONE, at(5)), read_matching(HOME, "dinner"));
     assert_eq!(step(&mut state, DONE, at(6)), Effect::Changed);

@@ -7,8 +7,8 @@ use ore_mime::message::HeaderSummary;
 use ore_mime::part::header_boundary;
 use serde_json::{Map, Value, json};
 
-use super::routes::Query;
 use super::{Folder, Kept, State, conversation};
+use crate::web::testing::Query;
 
 /// `X-Ore-Draft-ID` as Exchange names it.
 const DRAFT_ID: &str = "String {00020386-0000-0000-C000-000000000046} Name X-Ore-Draft-ID";

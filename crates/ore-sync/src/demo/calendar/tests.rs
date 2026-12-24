@@ -6,15 +6,17 @@ use ore_calendar::event::{Availability, Conference, ConferenceStatus};
 use ore_calendar::intent::new_event;
 use ore_calendar::request::{HOLD, RequestId, Setback, Work};
 use ore_calendar::store::{Call, Listing};
-use ore_calendar::sync::{FULL_PASS_EVERY, State};
+use ore_calendar::sync::State;
 use ore_calendar::{
     AccessRole, Calendar, CalendarId, CalendarIntent, CalendarStore, Event, EventId, EventTime, Recurrence, Rule,
     Scope, Series, Status, Window,
 };
+use ore_core::sync::FULL_PASS_EVERY;
 use ore_core::{AccountId, ServerError};
 
 use super::{DemoCalendar, NO_CALENDAR, meet};
-use crate::calendar::{CalendarSession, Job, Syncing, Turn, run};
+use crate::calendar::{CalendarSession, Job, Syncing, run};
+use crate::{Kept, Turn};
 
 const ACCOUNT: AccountId = AccountId(1);
 const MINE: &str = "nok@demo.example";
@@ -66,7 +68,7 @@ fn drive(
     let mut session = service.session();
     let (mut job, mut setbacks) = (job, Vec::new());
     while let Some(next) = job {
-        let Turn { job: after, setbacks: more } = syncing.finished(store, run(&mut session, next), now);
+        let Turn { job: after, news: more } = syncing.finished(store, run(&mut session, next), now);
         setbacks.extend(more);
         job = after;
     }

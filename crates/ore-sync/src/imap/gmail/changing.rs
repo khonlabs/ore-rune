@@ -14,15 +14,13 @@
 //! A draft is filed in Gmail's Drafts ([`filing`](super::filing)), which files it in All Mail too,
 //! where it is named.
 
-use std::collections::BTreeMap;
-
 use ore_core::{Call, DraftSave, Flags, Refile, RemoteMailboxId, RemoteRef, ServerError, Work};
 use ore_imap::{Store, UidSet};
 use ore_mime::builder::Built;
 
 use super::super::changing::{Copies, move_to, store};
 use super::super::link::{Choose, Dial, Link};
-use super::super::names::Name;
+use super::super::names::{Name, by_mailbox};
 use super::moving::{Astray, Carried, Held, LOOKS, Underway};
 use super::places::{Folder, Places, Said};
 
@@ -97,14 +95,10 @@ pub(super) fn perform<D: Dial>(
     retried: bool,
 ) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
     let steps = Steps::of(&call.work, places);
-    let mut by_mailbox: BTreeMap<RemoteMailboxId, Vec<Name>> = BTreeMap::new();
-    for name in call.references.iter().filter_map(Name::of) {
-        by_mailbox.entry(name.mailbox.clone()).or_default().push(name);
-    }
     let mut copies = Copies::of(retried);
     let mut renamed = Vec::new();
     let mut astray = Vec::new();
-    for (mailbox, names) in by_mailbox {
+    for (mailbox, names) in by_mailbox(&call.references).0 {
         let Some(folder) = places.folder(&mailbox) else { continue };
         let Some(selected) = link.open(&mailbox, Choose::AsItWas)? else { continue };
         let validity = selected.uid_validity;

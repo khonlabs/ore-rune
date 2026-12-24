@@ -26,6 +26,7 @@ mod gmail;
 mod link;
 mod names;
 mod outline;
+mod pass;
 mod reading;
 mod searching;
 mod surveying;
@@ -44,6 +45,7 @@ pub use dial::ImapServer;
 pub use gmail::{GmailImapSession, GmailImapTransport, GmailImapWatch};
 use link::Link;
 pub use link::{Dial, Way};
+use pass::Settled;
 pub use watch::ImapWatch;
 
 use crate::session::mailbox_scopes;
@@ -53,12 +55,13 @@ use crate::{Answered, SendError, Session, Transport};
 /// A session with an IMAP server, reached through `D`.
 pub struct ImapSession<D: Dial> {
     link: Link<D>,
+    settled: Settled,
 }
 
 impl<D: Dial> ImapSession<D> {
     /// A session that connects with its first call.
     pub fn new(dial: D) -> Self {
-        Self { link: Link::new(dial) }
+        Self { link: Link::new(dial), settled: Settled::default() }
     }
 }
 
@@ -79,7 +82,7 @@ impl<D: Dial> Session for ImapSession<D> {
         let SyncScope::Mailbox(mailbox) = scope else {
             return Err(ServerError::Refused("An IMAP server is read a mailbox at a time.".to_owned()));
         };
-        self.link.call(|link, _| reading::sync(link, mailbox, state))
+        self.link.call(|link, _| reading::sync(link, &mut self.settled, mailbox, state))
     }
 
     fn older(&mut self, scope: &SyncScope, state: &SyncState) -> Result<ChangeSet, ServerError> {

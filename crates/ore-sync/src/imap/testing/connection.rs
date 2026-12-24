@@ -128,14 +128,7 @@ impl Read for Connection {
         if self.answers.is_empty() && self.idling.is_some() {
             return Err(io::ErrorKind::WouldBlock.into());
         }
-        let mut read = 0;
-        while read < buf.len()
-            && let Some(byte) = self.answers.pop_front()
-        {
-            buf[read] = byte;
-            read += 1;
-        }
-        Ok(read)
+        self.answers.read(buf)
     }
 }
 

@@ -1,11 +1,11 @@
 //! A search of an account's calendar service that the person asked for, and how it went. Its reads
-//! are jobs of the account's passes like any other ([`Event::Search`](super::Event::Search)); it
+//! are jobs of the account's passes like any other ([`Ask::Search`](super::Ask::Search)); it
 //! follows them until none is left: done when each calendar answered, failed when one couldn't be
 //! read, or the account stopped before they all were.
 
 use ore_core::ServerError;
 
-use super::{EventRead, State};
+use super::{EventRead, State, searching};
 
 /// A search of an account's calendar service: the words asked for, and how it stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,7 +69,7 @@ impl Search {
     /// when the account stopped before they all were made; done otherwise.
     pub fn settle(&mut self, state: &State) {
         let Stage::Reading { missed } = &mut self.stage else { return };
-        if state.searching().any(|(_, words)| self.words.iter().any(|asked| asked == words)) {
+        if searching(state).any(|(_, words)| self.words.iter().any(|asked| asked == words)) {
             return;
         }
         self.stage = Stage::Ended(match missed.take().or_else(|| state.stopped_for()) {

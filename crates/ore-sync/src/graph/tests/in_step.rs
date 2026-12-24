@@ -10,7 +10,8 @@ use std::mem;
 use std::sync::Arc;
 
 use jiff::SignedDuration;
-use ore_core::sync::{Event, Last, State};
+use ore_core::sync::Last;
+use ore_core::sync::mail::{Ask, Event, State};
 use ore_core::{
     Account, AccountId, Action, Call, ChangeSet, Cursors, Directory, Flags, MailIntent, MailStore, MailboxId,
     MailboxRole, Message, MessageId, Placement, Provider, RemoteMailboxId, RemoteRef, Scope, ServerError, Survey,
@@ -21,7 +22,7 @@ use ore_net::{FetchError, Method};
 use crate::dice::Dice;
 use crate::graph::GraphSession;
 use crate::graph::testing::{Failure, Graph, account, message};
-use crate::{Done, Job, Session, Syncing, run};
+use crate::{Done, Job, Kept, Session, Syncing, run};
 
 const ACCOUNT: AccountId = AccountId(1);
 
@@ -497,10 +498,10 @@ impl Run {
                     self.came.remove(name.as_str());
                 }
                 let is_unforeseen = |(call, _): &&(Call, ServerError)| !matches!(&call.work, Work::Change(change) if change.mailboxes().any(|to| self.archives_gone.contains(to)));
-                let refused = turn.refused.iter().filter(is_unforeseen);
+                let refused = turn.news.refused.iter().filter(is_unforeseen);
                 self.refused.extend(refused.map(|(call, why)| format!("{call:?} refused: {why}")));
                 // One gone since it came is told of by no one.
-                for copy in turn.arrived.iter().filter_map(|message| self.store.server_copy(*message)) {
+                for copy in turn.news.arrived.iter().filter_map(|message| self.store.server_copy(*message)) {
                     *self.came.entry(copy.reference.to_string()).or_insert(100) += 1;
                 }
                 turn.job.map_or(Worker::Idle, Worker::Asked)
@@ -692,7 +693,7 @@ fn play(runs: u64, count: usize, besides: Besides) {
                 5 => run.now += SignedDuration::from_secs(1 + i64::try_from(dice.below(6)).unwrap()),
                 6 => {
                     let folder = run.called_there(dice.one_of(&FOLDERS)).unwrap_or_else(|| "archive".to_owned());
-                    run.refresh(Event::Pushed(SyncScope::Mailbox(RemoteMailboxId::new(folder))));
+                    run.refresh(Event::Asked(Ask::Pushed(SyncScope::Mailbox(RemoteMailboxId::new(folder)))));
                 }
                 7 if besides == Besides::Threads => run.look_up(&mut dice),
                 7 if besides == Besides::Unsaid => run.survey(),

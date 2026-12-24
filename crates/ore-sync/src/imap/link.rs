@@ -140,6 +140,10 @@ impl<D: Dial> Link<D> {
     /// Those an account is to have beside `listed`, its mailboxes on the server, that are yet to be
     /// made there ([`filing_in`](Self::filing_in)).
     pub fn missing(&mut self, listed: &[RemoteMailbox]) -> Result<Vec<RemoteMailbox>, ServerError> {
+        // Asked at the start of every pass: most accounts miss none.
+        if folders::has_each(listed) {
+            return Ok(Vec::new());
+        }
         let (prefix, naming) = self.run(|client| Ok((client.prefix()?, Naming::of(client))))?;
         Ok(folders::missing(listed, naming, &String::from_utf8_lossy(&prefix)))
     }

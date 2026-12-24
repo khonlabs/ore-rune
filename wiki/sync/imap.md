@@ -36,7 +36,7 @@ Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (
   Flagged ไม่อ่าน: เป็นสำเนาของที่อื่น)
 - **mailbox ที่ account ยังไม่มี** — เซิร์ฟเวอร์จำนวนมากให้ account ใหม่มาแค่ Inbox แล้วรอให้ client สร้างที่เหลือ. `Session::mailboxes` จึงคืน
   Archive, Drafts, Junk, Sent, Trash ที่ไม่มีมาด้วย (`folders::missing`: ชื่อแบบ iCloud เมื่อเป็น iCloud, นำหน้าด้วย prefix ที่ NAMESPACE บอก
-  เช่น `INBOX.`; ชื่อที่ mailbox อื่นใช้อยู่ไม่เสนอ) แล้ว server ได้มันจริงตอนมีเมลจะไปอยู่: `Link::filing_in` ทำก่อนแล้วค่อยสร้างเมื่อถูกปฏิเสธ
+  เช่น `INBOX.` ซึ่งถามเฉพาะ account ที่ขาด; ชื่อที่ mailbox อื่นใช้อยู่ไม่เสนอ) แล้ว server ได้มันจริงตอนมีเมลจะไปอยู่: `Link::filing_in` ทำก่อนแล้วค่อยสร้างเมื่อถูกปฏิเสธ
   เพราะไม่ใช่ทุก server ที่ตอบ `[TRYCREATE]`. **สร้างเฉพาะที่เสนอไว้เท่านั้น**: folder ของผู้ใช้ที่หายไปถูกลบจากที่อื่น สร้างใหม่ = ขัดสิ่งที่ผู้ใช้สั่ง
 - **cursor (`names::Cursor`)** — `imap1 <validity> <next> <modseq> <oldest> <unlisted|->`: UIDVALIDITY ที่อ่าน, UID ถัดจากเมล
   ใหม่สุดที่เจอ, mod-sequence (`ModSeqs`), UID เก่าสุดที่อ่านย้อนถึง, UID ที่เจอแล้วแต่ยังไม่ list (เขียนเป็น range); cursor ที่อ่าน
@@ -46,16 +46,22 @@ Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (
   ไม่มี = `-`) การเปลี่ยนหนึ่งจึงถูกอ่านสอง pass แล้ว mailbox ที่บอกเลขเดิมสองครั้งไม่ถูกอ่านอีก
 - **`\Deleted` = ไม่มีแล้ว** — client จำนวนมาก (Thunderbird, Outlook, script) ลบด้วยการติด `\Deleted` แล้ว EXPUNGE ทีหลังหรือไม่เลย และ
   iCloud เองย้ายแบบ COPY + `\Deleted`: ทุก SEARCH จึงมี `UNDELETED` และ FETCH ที่ติดมาถูกข้าม; เอา `\Deleted` ออก = เมลกลับมา
-- **sync (`reading`)** — ครั้งแรก `UID SEARCH UNDELETED` เอา 200 ฉบับใหม่สุด (ที่เก่ากว่ารอ Load Older; `reached_end` เมื่ออ่านถึง UID 1);
+- **sync (`reading`, `pass`)** — ครั้งแรก `UID SEARCH UNDELETED` เอา 200 ฉบับใหม่สุด (ที่เก่ากว่ารอ Load Older; `reached_end` เมื่ออ่านถึง UID 1);
   อ่านย้อน (`older`): `UID SEARCH UID 1:<oldest−1> UNDELETED` เอา 50 ฉบับใหม่สุด, `oldest` ลงไปที่ UID ต่ำสุดที่ list (หรือ 1 เมื่อไม่เหลือ
   ข้างล่าง); UIDVALIDITY เปลี่ยนหรือ cursor อ่านไม่ออก → ชุดว่าง;
-  ครั้งต่อไป `UID SEARCH UID <next>:4294967295`; ที่เจอ list ใหม่สุดก่อนครั้งละ 50 (`more` จนหมด); จบ pass เทียบสองทาง (`compare`): ชื่อที่ store มีแต่อยู่
-  mailbox/UIDVALIDITY อื่น → vanished, `UID SEARCH UID <ที่มีซึ่งเก่ากว่า oldest>,<oldest>:*` อันที่ไม่อยู่ → vanished, ที่อยู่แต่ Ore ไม่มี →
-  list 50 ฉบับใหม่สุดใน pass นั้นเอง (ที่เหลือ pass ถัดไป). ทางที่สองจำเป็นเพราะ cursor เดินหน้าผ่าน UID ไปแล้ว: เมลที่ตอนนั้น server ยังไม่แสดง,
+  ครั้งต่อไปถามครั้งเดียวว่า mailbox มีอะไร (`Pass::begin`: `UID SEARCH UID <ที่มีซึ่งเก่ากว่า oldest>,<oldest>:4294967295 UNDELETED`) แล้วใช้คำตอบ
+  เดียวนั้นสองทาง: ที่ใหม่ตั้งแต่ `next` list ใหม่สุดก่อนครั้งละ 50 (`more` จนหมด) และเมื่อจบ pass เทียบกับที่ Ore มี (`Pass::recheck`): ที่ Ore มีแต่ไม่อยู่ใน
+  คำตอบ หรือชื่ออยู่ใต้ mailbox/UIDVALIDITY อื่น → vanished, ที่อยู่แต่ Ore ไม่มี → list 50 ฉบับใหม่สุดใน pass นั้นเอง (ที่เหลือ pass ถัดไป).
+  ทางหลังจำเป็นเพราะ cursor เดินหน้าผ่าน UID ไปแล้ว: เมลที่ตอนนั้น server ยังไม่แสดง,
   ไม่ยอมบอก, หรือติด `\Deleted` อยู่ จะไม่มีวันถูกถามอีก. ฉบับที่เจอทางนี้ UID ไม่ใหม่ จึงไม่ใช่ทุกฉบับที่เพิ่งมา: `came` ระบุเฉพาะที่ server ได้รับหลัง
   `new_since` (`add_missing`) เมลเก่าที่ถูกเอา `\Deleted` ออกจึงไม่ถูกแจ้งเป็นเมลใหม่; flag:
   CONDSTORE อ่านเฉพาะที่เปลี่ยนตั้งแต่ `ModSeqs::read` (`CHANGEDSINCE`; mailbox ไม่เปลี่ยน = ไม่อ่าน; ยังไม่มี หรือเลขถอยหลังอย่าง server
   ที่กู้จาก backup = อ่านทั้งหมด), ไม่มี CONDSTORE อ่านทั้งหมด; mailbox ที่ถูกลบหลัง LIST → ชุดว่าง ให้ LIST ครั้งถัดไปบอก
+- **mailbox ที่ไม่มีอะไรเปลี่ยน (`pass::Settled`)** — mailbox ที่ pass ก่อนไม่เหลืออะไรให้อ่าน (mod-sequence เดิมสองครั้ง, ไม่ขาดฉบับไหน) และ SELECT
+  ครั้งนี้ตอบเหมือนเดิมทุกข้อ ถูกข้ามโดยไม่ค้น: pass ที่เงียบจึงเป็น LIST หนึ่งกับ SELECT mailbox ละหนึ่ง ไม่ว่ามีเมลเท่าไร. ไม่มี CONDSTORE → ไม่ข้าม เพราะ
+  ไม่มีอะไรบอกว่า flag เปลี่ยน. server ที่ลบเมลโดยไม่นับเป็นการเปลี่ยนยังบอกด้วยจำนวนเมล (EXISTS); ที่นับผิด หรือแสดงการเปลี่ยนช้ากว่าที่นับเกินสอง pass
+  ไม่มีเลขไหนบอก → ข้ามติดกันได้ไม่เกิน `PASSED_OVER` (11 pass ราวหนึ่งชั่วโมง) และจำไว้แค่ใน session: เปิด Ore ใหม่หรือ worker เริ่มใหม่ = อ่านเต็มทุก
+  mailbox. Gmail ผ่าน IMAP ไม่ข้าม: ที่นั่นนับก่อนแสดงเป็นเรื่องปกติ และมีแค่สาม folder
 - **อ่านใหม่ (`refetch`)** — mailbox ที่หายไป → เมลของมัน vanished; ที่ server ไม่ยอมเปิด → `Refused` ให้เมลที่นี่คงไว้; ฉบับที่ FETCH ไม่บอก
   ถูกถามด้วย `UID SEARCH` ก่อนว่ายังอยู่ไหม (`gone`): ไม่บอก ≠ ไม่มี — server ที่อ่านฉบับหนึ่งไม่ออกเคยทำให้ฉบับนั้นหายจาก Ore
 - **list โดยไม่อ่านทั้งฉบับ** — FETCH `UID FLAGS INTERNALDATE BODYSTRUCTURE` + header field ที่แถวใช้ (รวม `LIST-ID LIST-POST
@@ -115,7 +121,7 @@ Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (
 - **test** — `testing::TestServer` (`bare(prefix)` = account ใหม่ที่มีแค่ Inbox): IMAP server ใน memory ที่เก็บ mailbox, UID, flag, mod-sequence จริง และพูดกับ `Client`
   ตัวเดียวกับของจริงผ่าน connection ใน memory (เอา capability ออกได้ทีละตัว, ตัด connection ที่ command ถัดไปหรือหลังทำ command
   ที่ระบุเสร็จ (`hang_up_after`), ปฏิเสธ command ที่ระบุด้วยคำที่ให้ รวม BYE (`turn_down`), ให้ mailbox นับการเปลี่ยนก่อนที่จะแสดง
-  (`fall_behind`/`catch_up`), ไม่ยอมเปิด mailbox, ปฏิเสธบรรทัดที่ยาวเกิน 8 KB, เขียน BODYSTRUCTURE ซ้อนจริงรวมเมลที่แนบมาหรือแบบที่
+  (`fall_behind`/`catch_up`) หรือลบเมลโดยไม่นับ (`expunge_uncounted`), ไม่ยอมเปิด mailbox, ปฏิเสธบรรทัดที่ยาวเกิน 8 KB, เขียน BODYSTRUCTURE ซ้อนจริงรวมเมลที่แนบมาหรือแบบที่
   อ่านไม่ออก (`garble_structure`), มีปัญหากับเมลฉบับเดียว (`trouble`), นับ mod-sequence ถอยหลัง (`count_from`), เปลี่ยนรหัสผ่าน,
   ให้เลขใหม่, เป็นของ Gmail (`TestServer::gmail()`));
   สิ่งที่เกิดระหว่าง IDLE ตาม script: `while_idle([Idle::Deliver/Flag/Expunge/Label/Move/Quiet/Bye])` ทีละ IDLE, หมด script = วางสาย);

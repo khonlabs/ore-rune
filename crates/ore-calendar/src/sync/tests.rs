@@ -1,11 +1,10 @@
 use jiff::{SignedDuration, Timestamp};
 use ore_core::ServerError;
-use ore_core::sync::Status;
+use ore_core::sync::{FULL_PASS_EVERY, Last, Order, READ_AGAIN_AFTER, Status, TRY_AGAIN_AFTER, step};
 
-use super::pass::{Pass, Standing};
 use super::{
-    Effect, Event, EventRead, FULL_PASS_EVERY, GLIMPSE, HORIZON, LOOKED_AFTER, Last, Order, Page, Progress, State,
-    TRY_AGAIN_AFTER, step,
+    Answer, Ask, CalendarTask, Effect, Event, EventRead, GLIMPSE, HORIZON, LOOKED_AFTER, Page, Progress, State,
+    looking_back,
 };
 use crate::store::Listing;
 use crate::{CalendarId, Window};
@@ -55,18 +54,18 @@ fn old_month(months: i64) -> Window {
 /// its first.
 fn read_past(calendar: CalendarId, window: Window, token: Option<&str>) -> Effect {
     let page = Page { read: EventRead::Past(window), token: token.map(str::to_owned) };
-    Effect::Read { calendar, page: Some(page) }
+    Effect::Do(CalendarTask::Read { calendar, page: Some(page) })
 }
 
 pub(super) fn read(calendar: CalendarId, token: Option<&str>) -> Effect {
-    Effect::Read { calendar, page: token.map(page) }
+    Effect::Do(CalendarTask::Read { calendar, page: token.map(page) })
 }
 
 fn more(token: Option<&str>) -> Event {
-    Event::Read(Progress::More { page: token.map(page) })
+    Event::Did(Answer::Read(Progress::More { page: token.map(page) }))
 }
 
-pub(super) const DONE: Event = Event::Read(Progress::Done);
+pub(super) const DONE: Event = Event::Did(Answer::Read(Progress::Done));
 
 /// An account whose full pass, started at 0, has listed Work and Home and is reading Work.
 pub(super) fn reading_work() -> State {
@@ -106,8 +105,8 @@ fn a_full_pass_reads_the_list_then_each_calendar_page_by_page_and_rests() {
 fn a_calendar_first_looked_at_is_read_whole_once_the_others_have_been() {
     let mut state = reading_work();
     // Work's weeks around today are read; Home's next, then the rest of each in turn.
-    assert_eq!(step(&mut state, Event::Read(Progress::Later), at(2)), read(HOME, None));
-    assert_eq!(step(&mut state, Event::Read(Progress::Later), at(3)), read(WORK, None));
+    assert_eq!(step(&mut state, Event::Did(Answer::Read(Progress::Later)), at(2)), read(HOME, None));
+    assert_eq!(step(&mut state, Event::Did(Answer::Read(Progress::Later)), at(3)), read(WORK, None));
     assert_eq!(step(&mut state, more(Some("page-2")), at(4)), read(WORK, Some("page-2")));
     assert_eq!(step(&mut state, DONE, at(5)), read(HOME, None));
     assert_eq!(step(&mut state, DONE, at(6)), Effect::Changed);
@@ -161,7 +160,7 @@ fn requests_due_between_passes_go_in_a_pass_of_their_own_that_rests_as_before() 
     let resting = state.clone();
 
     assert_eq!(step(&mut state, Event::Due, at(20)), Effect::Perform);
-    assert!(matches!(&state, State::Working(pass) if !pass.is_full()));
+    assert!(matches!(&state, State::Working { pass, .. } if !pass.is_full()));
     assert_eq!(state.status(), Status::Updated(Some(at(10))), "shown as the last full pass left it");
     assert_eq!(state.next_tick(), Some(at(10) + FULL_PASS_EVERY));
     assert_eq!(step(&mut state, Event::Performed, at(21)), Effect::Changed);
@@ -192,19 +191,22 @@ fn a_full_pass_come_due_during_requests_starts_once_they_are_handed_over() {
 fn looking_at_the_calendars_brings_a_full_pass_when_the_last_is_old() {
     let mut state = reading_work();
     finish(&mut state, at(10));
-    assert_eq!(step(&mut state, Event::Look, at(10) + LOOKED_AFTER - SignedDuration::from_secs(1)), Effect::None);
-    assert_eq!(step(&mut state, Event::Look, at(10) + LOOKED_AFTER), Effect::List { hurry: true });
+    assert_eq!(
+        step(&mut state, Event::Asked(Ask::Look), at(10) + LOOKED_AFTER - SignedDuration::from_secs(1)),
+        Effect::None
+    );
+    assert_eq!(step(&mut state, Event::Asked(Ask::Look), at(10) + LOOKED_AFTER), Effect::List { hurry: true });
 
     // Handing over requests, a look notes a full pass for after them.
     let mut state = reading_work();
     finish(&mut state, at(10));
     step(&mut state, Event::Due, at(100));
-    assert_eq!(step(&mut state, Event::Look, at(101)), Effect::None);
+    assert_eq!(step(&mut state, Event::Asked(Ask::Look), at(101)), Effect::None);
     assert_eq!(step(&mut state, Event::Performed, at(102)), Effect::List { hurry: true });
 
     // A full pass under way needs no other.
     let mut state = reading_work();
-    assert_eq!(step(&mut state, Event::Look, at(500)), Effect::None);
+    assert_eq!(step(&mut state, Event::Asked(Ask::Look), at(500)), Effect::None);
     finish(&mut state, at(501));
     assert_eq!(state, synced(at(501)));
 }
@@ -215,7 +217,7 @@ fn asking_during_a_pass_that_listed_already_makes_another_after_it() {
     assert_eq!(step(&mut state, Event::Refresh, at(2)), Effect::None);
     assert_eq!(step(&mut state, DONE, at(3)), read(HOME, None));
     assert_eq!(step(&mut state, DONE, at(4)), Effect::List { hurry: true });
-    assert_eq!(state, State::Working(Pass::full(Standing::Answered)));
+    assert!(matches!(&state, State::Working { pass, .. } if pass.is_full()));
 
     // One that has yet to read the list is the pass asked for.
     let mut state = State::new(at(0));
@@ -228,17 +230,21 @@ fn asking_during_a_pass_that_listed_already_makes_another_after_it() {
 #[test]
 fn an_invitation_not_on_the_calendars_yet_reads_them_now_unless_the_account_waits() {
     let mut state = synced(at(1));
-    assert_eq!(step(&mut state, Event::Invited, at(2)), Effect::List { hurry: true }, "however lately it read them");
+    assert_eq!(
+        step(&mut state, Event::Asked(Ask::Invited), at(2)),
+        Effect::List { hurry: true },
+        "however lately it read them"
+    );
 
     let mut state = reading_work();
-    assert_eq!(step(&mut state, Event::Invited, at(2)), Effect::None);
+    assert_eq!(step(&mut state, Event::Asked(Ask::Invited), at(2)), Effect::None);
     step(&mut state, DONE, at(3));
     assert_eq!(step(&mut state, DONE, at(4)), Effect::List { hurry: true }, "after the pass that listed already");
 
     let mut waiting = paused(32, offline(), 1);
-    assert_eq!(step(&mut waiting, Event::Invited, at(10)), Effect::None, "waits out its pause");
+    assert_eq!(step(&mut waiting, Event::Asked(Ask::Invited), at(10)), Effect::None, "waits out its pause");
     let mut signed_out = State::SignedOut;
-    assert_eq!(step(&mut signed_out, Event::Invited, at(10)), Effect::None);
+    assert_eq!(step(&mut signed_out, Event::Asked(Ask::Invited), at(10)), Effect::None);
     assert_eq!(signed_out, State::SignedOut);
 }
 
@@ -249,7 +255,7 @@ fn a_failure_that_stops_everything_pauses_longer_each_time_in_a_row() {
     assert_eq!(state, paused_reading(&[WORK], 32, offline(), 1));
     assert_eq!(state.status(), Status::Paused { why: offline(), until: at(32) });
     assert!(!state.heeds_due());
-    assert_eq!(step(&mut state, Event::Look, at(40)), Effect::None, "a look asks nothing while paused");
+    assert_eq!(step(&mut state, Event::Asked(Ask::Look), at(40)), Effect::None, "a look asks nothing while paused");
 
     assert_eq!(step(&mut state, Event::Tick, at(32)), Effect::List { hurry: true });
     assert_eq!(step(&mut state, Event::Failed(offline()), at(33)), Effect::Changed);
@@ -326,7 +332,7 @@ fn a_change_the_service_keeps_failing_at_never_keeps_the_calendars_from_being_re
 
 #[test]
 fn an_account_whose_worker_stopped_reads_first_and_hands_over_last() {
-    let mut state = State::restarted(at(0));
+    let mut state = State::restarted(offline(), at(0));
     assert_eq!(state.next_tick(), Some(at(0)));
     assert_eq!(step(&mut state, Event::Refresh, at(0)), Effect::List { hurry: true }, "what waits is due with it");
     step(&mut state, Event::Due, at(1));
@@ -445,52 +451,61 @@ fn a_calendars_listing_says_how_it_is_read_and_how_far_once_it_is() {
 #[test]
 fn a_calendar_shown_for_the_first_time_is_read_next_unless_the_pass_reads_it() {
     let mut state = synced(at(0));
-    assert_eq!(step(&mut state, Event::Shown(vec![WORK]), at(10)), read(WORK, None));
+    assert_eq!(step(&mut state, Event::Asked(Ask::Shown(vec![WORK])), at(10)), read(WORK, None));
     assert_eq!(state.status(), Status::Updated(Some(at(0))), "the person isn't shown a check");
-    assert_eq!(step(&mut state, Event::Read(Progress::Later), at(11)), read(WORK, None), "the rest of it");
+    assert_eq!(step(&mut state, Event::Did(Answer::Read(Progress::Later)), at(11)), read(WORK, None), "the rest of it");
     assert_eq!(step(&mut state, DONE, at(12)), Effect::Changed);
     assert_eq!(state, synced(at(0)));
 
     let other = CalendarId(3);
     let mut state = reading_work();
-    assert_eq!(step(&mut state, Event::Shown(vec![WORK, HOME, other]), at(2)), Effect::None);
+    assert_eq!(step(&mut state, Event::Asked(Ask::Shown(vec![WORK, HOME, other])), at(2)), Effect::None);
     assert_eq!(step(&mut state, DONE, at(3)), read(other, None), "before what was read before");
     assert_eq!(step(&mut state, DONE, at(4)), read(HOME, None));
     assert_eq!(step(&mut state, DONE, at(5)), Effect::Changed, "each once");
 
     let mut state = State::new(at(0));
     step(&mut state, Event::Tick, at(0));
-    step(&mut state, Event::Shown(vec![WORK]), at(1));
+    step(&mut state, Event::Asked(Ask::Shown(vec![WORK])), at(1));
     assert_eq!(step(&mut state, Event::Listed(vec![WORK]), at(2)), read(WORK, None), "as the list gives it");
     assert_eq!(step(&mut state, DONE, at(3)), Effect::Changed);
+}
+
+#[test]
+fn a_calendar_shown_that_cant_be_read_is_told_and_read_again_soon() {
+    let mut state = synced(at(0));
+    assert_eq!(step(&mut state, Event::Asked(Ask::Shown(vec![HOME])), at(10)), read(HOME, None));
+    assert_eq!(step(&mut state, Event::Failed(refused()), at(11)), Effect::Changed);
+    assert_eq!(state.unread(), [(HOME, refused())]);
+    assert_eq!(state.next_tick(), Some(at(11) + READ_AGAIN_AFTER));
 }
 
 #[test]
 fn looking_back_between_passes_reads_each_stretch_quietly_and_rests_as_before() {
     let (work, home) = (old_month(2), old_month(5));
     let mut state = synced(at(0));
-    let effect = step(&mut state, Event::LookBack(vec![(WORK, work), (HOME, home)]), at(10));
+    let effect = step(&mut state, Event::Asked(Ask::LookBack(vec![(WORK, work), (HOME, home)])), at(10));
     assert_eq!(effect, read_past(WORK, work, None));
     assert_eq!(state.status(), Status::Updated(Some(at(0))), "the person isn't shown a check");
-    assert_eq!(state.looking_back().collect::<Vec<_>>(), vec![(WORK, work), (HOME, home)]);
+    assert_eq!(looking_back(&state).collect::<Vec<_>>(), vec![(WORK, work), (HOME, home)]);
 
     let next = Page { read: EventRead::Past(work), token: Some("p2".to_owned()) };
     assert_eq!(
-        step(&mut state, Event::Read(Progress::More { page: Some(next) }), at(11)),
+        step(&mut state, Event::Did(Answer::Read(Progress::More { page: Some(next) })), at(11)),
         read_past(WORK, work, Some("p2"))
     );
     assert_eq!(step(&mut state, DONE, at(12)), read_past(HOME, home, None));
-    assert_eq!(state.looking_back().collect::<Vec<_>>(), vec![(HOME, home)]);
+    assert_eq!(looking_back(&state).collect::<Vec<_>>(), vec![(HOME, home)]);
     assert_eq!(step(&mut state, DONE, at(13)), Effect::Changed);
     assert_eq!(state, synced(at(0)));
-    assert_eq!(state.looking_back().count(), 0);
+    assert_eq!(looking_back(&state).count(), 0);
 }
 
 #[test]
 fn looking_back_during_a_pass_reads_after_its_jobs() {
     let stretch = old_month(1);
     let mut state = reading_work();
-    assert_eq!(step(&mut state, Event::LookBack(vec![(HOME, stretch)]), at(2)), Effect::None);
+    assert_eq!(step(&mut state, Event::Asked(Ask::LookBack(vec![(HOME, stretch)])), at(2)), Effect::None);
     assert_eq!(step(&mut state, DONE, at(3)), read(HOME, None));
     assert_eq!(step(&mut state, DONE, at(4)), read_past(HOME, stretch, None));
     assert_eq!(step(&mut state, DONE, at(5)), Effect::Changed);
@@ -501,7 +516,7 @@ fn looking_back_during_a_pass_reads_after_its_jobs() {
 fn a_stretch_that_cant_be_read_leaves_the_calendar_in_step() {
     let stretch = old_month(3);
     let mut state = reading_work();
-    step(&mut state, Event::LookBack(vec![(WORK, stretch)]), at(2));
+    step(&mut state, Event::Asked(Ask::LookBack(vec![(WORK, stretch)])), at(2));
     assert_eq!(step(&mut state, DONE, at(3)), read(HOME, None));
     assert_eq!(step(&mut state, DONE, at(4)), read_past(WORK, stretch, None));
     assert_eq!(step(&mut state, Event::Failed(refused()), at(5)), Effect::Changed);
@@ -514,11 +529,11 @@ fn nothing_is_looked_back_on_while_paused_or_signed_out_or_asked_for() {
     let stretch = vec![(WORK, old_month(1))];
     for before in [paused(100, offline(), 1), State::SignedOut] {
         let mut state = before.clone();
-        assert_eq!(step(&mut state, Event::LookBack(stretch.clone()), at(10)), Effect::None);
+        assert_eq!(step(&mut state, Event::Asked(Ask::LookBack(stretch.clone())), at(10)), Effect::None);
         assert_eq!(state, before);
-        assert_eq!(state.looking_back().count(), 0);
+        assert_eq!(looking_back(&state).count(), 0);
     }
     let mut resting = synced(at(0));
-    assert_eq!(step(&mut resting, Event::LookBack(Vec::new()), at(10)), Effect::None);
+    assert_eq!(step(&mut resting, Event::Asked(Ask::LookBack(Vec::new())), at(10)), Effect::None);
     assert_eq!(resting, synced(at(0)));
 }

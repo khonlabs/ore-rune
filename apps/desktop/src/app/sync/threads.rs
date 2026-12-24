@@ -31,6 +31,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::mem;
 
 use ore_core::{AccountId, Action, DeedId, MailStore, MessageId, Scope, ThreadId, Timestamp, Undo, retry};
+use ore_sync::Kept;
 use ore_ui::format;
 
 use super::searching::Job;
@@ -476,9 +477,9 @@ impl Syncs {
     /// the server, one that failed before. A full pass under way ends with its own wake.
     pub(crate) fn next_lookup(&self, now: f64) -> Option<f64> {
         let at = format::now();
-        let asked = self.lines.iter().filter(|(_, line)| line.syncing.state().waits_for_sign_in().is_none());
-        let due = asked.flat_map(|(&account, line)| {
-            let again = line.syncing.state().synced_at().and_then(|_| self.threads.due_again(account));
+        let asked = self.mail.kept().filter(|(_, syncing)| syncing.state().waits_for_sign_in().is_none());
+        let due = asked.flat_map(|(account, syncing)| {
+            let again = syncing.state().synced_at().and_then(|_| self.threads.due_again(account));
             let again = again.map(|again| now + at.duration_until(again).as_secs_f64().max(0.0));
             self.threads.due(account).into_iter().chain(again)
         });
@@ -493,7 +494,7 @@ impl Syncs {
         if let Some(message) = self.threads.moved(open) {
             self.threads.want(store, &[message], opened, None);
         }
-        let states = self.lines.iter().map(|(&account, line)| (account, line.syncing.state()));
+        let states = self.mail.kept().map(|(account, syncing)| (account, syncing.state()));
         let reached = states.filter(|(_, state)| state.waits_for_sign_in().is_none());
         for (account, synced) in reached.map(|(account, state)| (account, state.synced_at())).collect::<Vec<_>>() {
             if let Some(at) = synced {

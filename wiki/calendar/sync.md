@@ -8,11 +8,11 @@ sources:
 
 # ปฏิทินบน service (`ore_sync::calendar`)
 
-เกี่ยวข้อง: [รอบของ sync](sync-passes.md), [Google Calendar API](google-calendar.md), [แก้ปฏิทิน](changing-events.md),
-[Sync ต่อ account](../sync/account-sync.md)
+เกี่ยวข้อง: [รอบของ sync ปฏิทิน](sync-passes.md), [Google Calendar API](google-calendar.md), [แก้ปฏิทิน](changing-events.md),
+[รอบของ sync](../sync/passes.md)
 
 หน้านี้คือสิ่งที่ถาม service, สิ่งที่คำตอบทำกับ store และใครเดินมันใน app. เมื่อไรถามอะไรตามลำดับไหน เป็นเรื่องของ state machine ใน
-[รอบของ sync](sync-passes.md).
+[รอบของ sync ปฏิทิน](sync-passes.md).
 
 ## ชั้นต่าง ๆ
 
@@ -51,7 +51,7 @@ token ของรายชื่อไม่บอกเมื่อเจ้�
 - ปฏิทินที่เพิ่มเข้ามาทิ้งคำขอเอาออกจากรายชื่อของมันที่ยังรออยู่: ผู้ใช้อยากได้มันแล้ว
 
 **สิ่งที่มีคนรอคำตอบอยู่** (เพิ่มปฏิทิน, ถามเวลาว่าง) ได้คำตอบเสมอ. account หยุดพักหรือ signed out → จบด้วยเหตุผลนั้น; worker หยุด →
-`give_up`; account ที่ Ore ไม่ได้เก็บปฏิทินอยู่ → ตอบทันที. sheet จึงไม่ค้างรอ. คำถามใหม่เรื่องเวลาว่างและการค้นใหม่แทนอันก่อน.
+จบด้วยเหตุผลนั้นเหมือนกัน; account ที่ Ore ไม่ได้เก็บปฏิทินอยู่ → ตอบทันที. sheet จึงไม่ค้างรอ. คำถามใหม่เรื่องเวลาว่างและการค้นใหม่แทนอันก่อน.
 
 ## Service ใน demo และ test (`DemoCalendar`)
 
@@ -66,7 +66,8 @@ token ของรายชื่อไม่บอกเมื่อเจ้�
 
 ## ใน app (`app/sync/calendars`)
 
-แต่ละ account ใน `MailStore` ที่ `Servers::calendar` ให้ session ได้ worker ปฏิทินของตัวเอง แยกจากของเมล. Outlook, iCloud, IMAP และ Gmail
+แต่ละ account ใน `MailStore` ที่ `Servers::calendar` ให้ session ได้ worker ปฏิทินของตัวเอง แยกจากของเมลแต่เดินแบบเดียวกัน (`Lines`,
+[Sync ในหน้าต่าง](../sync/in-the-app.md)). Outlook, iCloud, IMAP และ Gmail
 ด้วย app password ไปไม่ถึงปฏิทิน จึงไม่มี. Gmail ใช้ token และ quota ร่วมกับเมลของ account เดียวกัน. account ที่หายไปจากเมลพาปฏิทินของมันออกจาก
 store ด้วย.
 
@@ -81,9 +82,6 @@ store ด้วย.
 
 **อะไรที่ผู้ใช้ได้ยิน** — `Setback` ของการแก้ที่ไม่ผ่านเป็น notice ต่อ account หนึ่งประโยคต่อชนิด: ถูกลบที่อื่น, ไม่ถูกบันทึก (บอกชื่อ event ให้เปิดไป Try
 Again หรือ Discard), ชนิดที่ account เก็บไม่ได้ และถูกปฏิเสธ (สิ่งที่แก้กลับเป็นเหมือนเดิม).
-
-**Worker ที่หยุดเอง** — ผู้ใช้ได้ยิน และ Get Mail เริ่มตัวใหม่. คำขอที่ถามค้างอยู่กลับไปรอ (`lose_answers`) ไม่งั้นมันค้าง `Asked` จนปิด Ore.
-ตัวใหม่อ่านก่อนแล้วค่อยส่งการแก้ เพราะการแก้นั้นอาจเป็นสิ่งที่หยุดตัวก่อน.
 
 **สิ่งที่เปิดอยู่ตามปฏิทินไป** — เมื่ออะไรเปลี่ยน app เรียก `ore_feature_calendar::follow`: sheet ที่ปฏิทินหรือ account ของมันหายไปปิดตาม และ event
 ที่เลือกถูกปล่อยเมื่อไม่มีหน้าไหนวาดมันแล้ว. ปุ่มและเมนู Event จึงไม่ทำกับ event ที่มองไม่เห็น.

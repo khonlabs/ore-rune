@@ -94,3 +94,6 @@ pub(crate) fn asked_again(error: SendError) -> ServerError {
         SendError::Uncertain(why) => ServerError::Unavailable(why),
     }
 }
+
+#[cfg(test)]
+pub(crate) mod testing;

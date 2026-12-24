@@ -10,14 +10,13 @@
 //! waits for it. Get Mail has it asked again, as someone who sees mail stand wrong here would.
 
 use std::collections::BTreeMap;
-use std::sync::mpsc::{Receiver, TryRecvError};
 
 use jiff::SignedDuration;
-use ore_core::sync::State;
-use ore_core::{AccountId, MailStore, ServerError, Survey, SyncScope, Timestamp};
+use ore_core::{AccountId, MailStore, ServerError, Survey, SyncScope, SyncState, Timestamp};
+use ore_sync::Kept;
 
 use super::Syncs;
-use crate::app::serving::serve;
+use crate::app::serving::{Stopped, Worker, serve};
 
 /// How long after a server was asked it is asked again.
 const EVERY: SignedDuration = SignedDuration::from_hours(24);
@@ -27,14 +26,13 @@ const SOONEST: SignedDuration = SignedDuration::from_mins(10);
 
 /// Where asking each account's server how its mail stands is; an account not in it wasn't asked
 /// since Ore opened.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(super) struct Surveys(BTreeMap<AccountId, Surveying>);
 
 /// Where asking a server how its mail stands is.
-#[derive(Debug)]
 enum Surveying {
     /// It is being asked, and its answer comes here.
-    Asking(Receiver<Result<Option<Survey>, ServerError>>),
+    Asking(Worker<SyncState, Result<Option<Survey>, ServerError>>),
     /// It was asked at `since`, and is again `after` that.
     Asked { since: Timestamp, after: SignedDuration },
     /// It doesn't say: it isn't asked again.
@@ -78,24 +76,23 @@ impl Syncs {
     /// is due to be read again at once.
     pub(super) fn take_surveys(&mut self, store: &mut MailStore, now: Timestamp) {
         for (&account, surveying) in &mut self.surveys.0 {
-            let Surveying::Asking(answer) = surveying else { continue };
-            *surveying = match answer.try_recv() {
-                Err(TryRecvError::Empty) => continue,
-                Ok(Ok(Some(survey))) => {
+            let Surveying::Asking(worker) = surveying else { continue };
+            *surveying = match worker.take() {
+                Ok(None) => continue,
+                Ok(Some(Ok(Some(survey)))) => {
                     store.doubt_unlike(account, &survey, now);
                     Surveying::Asked { since: now, after: EVERY }
                 }
-                Ok(Ok(None)) => Surveying::Unsaid,
-                Ok(Err(_)) | Err(TryRecvError::Disconnected) => Surveying::Asked { since: now, after: SOONEST },
+                Ok(Some(Ok(None))) => Surveying::Unsaid,
+                Ok(Some(Err(_))) | Err(Stopped) => Surveying::Asked { since: now, after: SOONEST },
             };
         }
     }
 
     /// Asks the servers whose turn it is by `now` how their mail stands.
     pub(super) fn ask_surveys(&mut self, store: &MailStore, now: Timestamp) {
-        for (&account, line) in &self.lines {
-            let caught_up =
-                matches!(line.syncing.state(), State::Resting { .. }) && line.syncing.state().synced_at().is_some();
+        for (account, syncing) in self.mail.kept() {
+            let caught_up = !syncing.state().is_at_work() && syncing.state().synced_at().is_some();
             let due = self.surveys.0.get(&account).is_none_or(|surveying| surveying.is_due(now));
             if !caught_up || !due {
                 continue;
@@ -103,12 +100,13 @@ impl Syncs {
             let Some(session) = store.account(account).and_then(|account| self.servers.session(account)) else {
                 continue;
             };
-            // The worker's one job: with nowhere for more to come from, it ends once that is done.
+            // Its one job: it is let go of with its answer.
             let started = serve("ore-survey", session, &self.wake, |session, state| session.survey(&state));
             let state = store.sync_state(account, &SyncScope::Account);
-            let asking =
-                started.ok().and_then(|(jobs, answer)| jobs.send(state).ok().map(|()| Surveying::Asking(answer)));
-            self.surveys.0.insert(account, asking.unwrap_or(Surveying::Asked { since: now, after: SOONEST }));
+            let asked = started.ok().filter(|worker| worker.hand(state).is_ok());
+            self.surveys
+                .0
+                .insert(account, asked.map_or(Surveying::Asked { since: now, after: SOONEST }, Surveying::Asking));
         }
     }
 }

@@ -6,7 +6,7 @@ sources:
 
 # Sync ในหน้าต่าง (`app/sync`)
 
-เกี่ยวข้อง: [Sync ต่อ account](account-sync.md), [Sync ปฏิทิน](../calendar/sync.md), [เมลเก่า: Load Older](older-mail.md), [ค้นบน server](server-search.md), [ดาวน์โหลดเมลทั้งฉบับ](downloads.md), [Conversation ที่เหลือจาก server](rest-of-conversation.md)
+เกี่ยวข้อง: [รอบของ sync](passes.md), [Sync ต่อ account](account-sync.md), [Sync ปฏิทิน](../calendar/sync.md), [เมลเก่า: Load Older](older-mail.md), [ค้นบน server](server-search.md), [ดาวน์โหลดเมลทั้งฉบับ](downloads.md), [Conversation ที่เหลือจาก server](rest-of-conversation.md)
 
 - **app (`app/sync`)** — `Servers::session(account)` ให้ session ที่ยังไม่ทำงานจน worker ส่ง job ให้ (`None` = Ore ยังไปถึง
   server แบบนั้นไม่ได้ → account นั้นอยู่ที่นี่อย่างเดียว: `unreached`), `Servers::transport(account)` ให้ transport ที่ยังไม่
@@ -27,22 +27,24 @@ sources:
     (`widgets::working_button`)
   - ทางไป server อาจเปิดอีกครั้ง (`app/sync/reconnecting`): เครื่องตื่นจาก sleep (`on_power`), network กลับมาหรือเปลี่ยน
     (`on_network_change` ขณะ online) → connection จากก่อนนั้นอาจตายแล้วโดยไม่มีอะไรบอก: `Servers::let_go` ทิ้งที่เก็บไว้ใช้ซ้ำ (HTTP ของ API และ IMAP ของทุก session: `Way::reopened`),
-    ทุก watch ถูกปล่อย (`Watcher::let_go`) แล้ว `Reconnect` ทุก account และปฏิทิน
-  - สิ่งที่ server ปฏิเสธ → notice ต่อ account (`sync/refused.rs`, `Refused::told`): call ("… refused your change to a message, so it’s
+    ทุก watch ถูกปล่อย (`Watchers::let_go`) แล้ว `Reconnect` ทุก account และปฏิทิน
+  - สิ่งที่ server ปฏิเสธ → notice ต่อ account (`sync/refused.rs`, `refused::told`): call ("… refused your change to a message, so it’s
     undone. …") และ draft ("… refused to keep your draft “…”, so it waits in the Outbox. …"); ที่เลิกเพราะไม่เคยได้คำตอบที่อ่านออกบอกแยกกัน
     ("Ore couldn’t tell whether … took your change …"): server อาจทำไปแล้ว ไม่ได้ปฏิเสธ; หยุดพักเงียบ ๆ (สถานะของ account บอกเอง)
-  - worker ที่หยุดเอง (panic = bug ของ Ore) ปลุกหน้าต่างตอนจบ (`Waking` drop หลัง channel) → บอกผู้ใช้, account อยู่ใน
-    `stopped` จน Get Mail เริ่ม worker ใหม่; job ที่ส่งไม่ถึง worker → `Job::failed` (call ที่ claim ไว้กลับเป็น `Later`), สิ่งที่
-    ถามไปแล้วไม่มีคำตอบ → `store.lose_answers`; worker ใหม่เริ่มจาก `Syncing::restarted` (อ่านก่อน ส่ง request ทีหลัง): การเปลี่ยนที่
-    ทำ worker หยุดทุกครั้งจึงไม่กันเมลใหม่
+  - สิ่งที่เก็บให้ตรงต่อ account (`app/sync/lines`) — เมลเป็น `Kind` หนึ่ง ปฏิทินเป็นอีกอัน แต่ละอันมี `Lines` ของมันเอง: `Syncing` (`ore_sync::Kept`) บน UI thread กับ worker
+    ที่ถือ session. ที่ต่างกันใน app มีแค่ session มาจากไหน, ชื่อ worker และคำที่บอกผู้ใช้. account ที่ไปไม่ถึง server ไม่มี line
+  - worker ที่หยุดเอง (panic = bug ของ Ore) ปลุกหน้าต่างตอนจบ (`Waking` drop หลัง channel) → บอกผู้ใช้; line ของมันไม่มี worker จน Get Mail หรือ sign in ใหม่ให้
+    ตัวใหม่. `Syncing` เดิมไปต่อ (`Kept::lost_worker`): สิ่งที่ถามไปแล้วไม่มีคำตอบกลับไปรอ (`store.lose_answers`), สิ่งที่ผู้ใช้รอจบ, เมลที่เข้ามาแล้วยังไม่ได้บอกถูกบอกทีหลัง และ
+    ตัวใหม่อ่านก่อน ส่ง request ทีหลัง: การเปลี่ยนที่ทำ worker หยุดทุกครั้งจึงไม่กันเมลใหม่
+  - สิ่งที่ต้องบอกผู้ใช้เรื่อง worker จดไว้ใน `Lines` แล้วปลุกหน้าต่าง; `poll` เป็นที่เดียวที่บอก
   - `is_settled` รอจนไม่มี account ไหนอยู่ระหว่าง pass หรือมีเมลกำลังดาวน์โหลด
   - เมลเก่า (`app/sync/older`) — `MessageListHost::older_mail()` รวมของทุก account ที่ Ore sync อยู่ซึ่ง server มีเมลเก่าของ
     scope ที่เปิด (`store.older_mail(scope)`): กำลังอ่านถ้ามีที่อ่านอยู่, รอ (`Waiting`) ถ้ามีที่ยังไม่ได้ขอ (server อื่นยังให้ได้ต่อ
     แม้ที่หนึ่งล้ม), ล้มถ้าที่ขอแล้วอ่านไม่ได้, `None` ถ้าไม่มี server ไหนมี; `load_older(again)` ขอทุก server ที่ยังไม่ได้อ่านอยู่
     (`again` = ผู้ใช้กด Try Again: ขอที่ล้มด้วย ผ่าน `retry_older`); เปลี่ยน scope (`open_scope`) → `forget_failed_older`
-  - `SidebarHost::sync_status(account)` ← `Syncs::status` (`stopped` เป็น `Failed`; `unreached` ไม่มีสถานะ)
-  - worker ทุกชนิด (`app/serving`) เริ่มด้วย `stream(name, session, wake, work)` (`Worker`: งานหนึ่งส่งผลกี่ชิ้นก็ได้
-    แต่ละชิ้นปลุกหน้าต่าง, `Waking` ตอนจบ) generic ตาม session ที่ถือ (server เมลหรือ service ปฏิทิน); sync และดาวน์โหลดใช้
+  - `SidebarHost::sync_status(account)` ← `Syncs::status` (worker หยุดเป็น `Failed`; server ที่ไปไม่ถึงไม่มีสถานะ)
+  - worker ทุกชนิด (`app/serving`) เริ่มด้วย `stream(name, session, wake, work)` (งานหนึ่งส่งผลกี่ชิ้นก็ได้
+    แต่ละชิ้นปลุกหน้าต่าง, `Waking` ตอนจบ) ได้ `Worker` ที่หน้าต่างส่งงาน (`hand`) และรับผล (`take`) โดยรู้ว่ามันหยุดไปหรือยัง (`Stopped`), generic ตาม session ที่ถือ (server เมลหรือ service ปฏิทิน); sync และดาวน์โหลดใช้
     `serve` (ผลเดียวต่องาน) บน `stream`, ค้นบน server ส่งทีละ part
 - **demo provider (`app/sync/demo`)** — demo account แต่ละ account (`Provider::Demo`) ได้ `DemoServer` ของมันเองตั้งแต่ session
   แรก (sync และดาวน์โหลดใช้ server เดียวกัน); เมลตัวอย่างเป็นข้อมูลล้วน (`Sample`: ใคร, ถึงใคร, หัวเรื่อง, text/HTML, ไฟล์,
@@ -69,7 +71,7 @@ sources:
   - เริ่มเมื่อ full pass ที่จบหลัง `after` ไปถึง server แล้ว (`State::synced_at() > after`) — ไม่เริ่มคู่กับ pass แรก (รหัสผิดจะได้
     ไม่ถูกปฏิเสธสองครั้ง); รันบน `rune::task::spawn` ("ore-watch"), ทุกข่าว/การจบส่งเข้า channel แล้วปลุกหน้าต่าง (`Teller`:
     channel drop ก่อน wake หน้าต่างจึงเห็นว่า watch ที่ panic หายไป)
-  - ทุก poll: ข่าว → `Event::Pushed(scope)` (เมลใหม่มาทันทีโดย full pass ถัดไปยังถึงเวลาเดิม); account หยุดพักหรือ `SignedOut`
+  - ทุก poll: ข่าว → `Ask::Pushed(scope)` (เมลใหม่มาทันทีโดย full pass ถัดไปยังถึงเวลาเดิม); account หยุดพักหรือ `SignedOut`
     → หยุด watch (`Off { after: None }`: ระหว่างนั้น Ore ไม่ถาม server อะไร); watch ล้ม/panic หรือถูกปล่อยเพราะ connection อาจตายแล้ว
     (`let_go`) → `Off { after: synced_at }` เริ่มใหม่หลัง full pass *ถัดไป* (`synced_at` ที่เป็นอันอื่น ไม่ใช่ที่มากกว่า: นาฬิกาอาจถูกตั้งถอย) — server ที่ตัด watch ซ้ำ ๆ ถูกลองครั้งละ pass ไม่วน; `Unsupported` / ไม่มี watch → `Never`
   - `Watching` drop (account ถูกลบ, worker หยุด, หยุดพัก) → `WatchHandle::stop` วางสายทันที; watch ที่ถูกหยุดไม่บอกอะไรอีก (channel ปิดแล้ว);
@@ -78,13 +80,13 @@ sources:
   สิ่งที่เพิ่งทำบนมือถือหรือหน้า Gmail เห็นที่นี่เลย) และ account ที่หยุดพักได้ `Reconnect`; หันไป → `Pace::EASY` และ `end_hold`:
   สิ่งที่เปลี่ยนและ draft ที่เขียนไปถึง server เลย เพราะผู้ใช้อาจไปดูมันที่อื่น (draft ที่มีไฟล์ใหญ่รอจนปิด composer: [Drafts](../writing/drafts.md)).
   การเปลี่ยนในปฏิทินไม่ถูกเร่งตอนหันไป: hold ของมันกันเมลถึงแขก และหมดเองในไม่กี่วินาที
-  - ปิด Ore (`App::close` → `finish_changes`, หลัง `finish_under_way`) — `end_hold` ทั้งเมลและปฏิทิน (`CalendarSyncs::finish_changes`: ประชุมที่เพิ่ง
+  - ปิด Ore (`App::close` → `finish_changes`, หลัง `finish_under_way`) — `end_hold` ทั้งเมลและปฏิทิน (ประชุมที่เพิ่ง
     นัดแล้วปิดเลยต้องถึงแขก ไม่ใช่รอเปิดครั้งหน้า), เริ่ม request และ upload ของทุก account แล้วรอทุก account
     พร้อมกัน (`Wake::wait_past`: worker ไหนเสร็จก่อนได้งานถัดไปก่อน server ที่เงียบจึงไม่กันของ account อื่น) ไม่เกิน `CLOSE_WAIT` (3 s) จนไม่มีอะไรค้าง
     (`has_unsent`) และไม่ได้กำลังส่งอะไรให้ server (`Syncing::is_handing_over`: upload ของ draft ที่ส่งหรือทิ้งไปแล้วทิ้งสำเนาไว้บน server ซึ่งต้องลบ;
     การอ่านเมลที่สงสัยใหม่ไม่นับ); ที่ยังไม่ถูกรับอยู่ใน database และไปเมื่อเปิดครั้งหน้า. สิ่งที่ server ปฏิเสธตอนนี้ไม่มีใครให้บอกแล้ว: คืนที่นี่และ save
     ตามปกติ, draft รอใน Outbox พร้อมเหตุผล, การแก้ event ถูกถามใหม่เมื่อเปิดครั้งหน้าแล้วบอกตอนนั้น
-- **เทียบทั้ง account (`app/sync/surveys`)** — `Surveys` ต่อ account: `Asking(Receiver)` | `Asked { since, after }` | `Unsaid`; เมื่อ full
+- **เทียบทั้ง account (`app/sync/surveys`)** — `Surveys` ต่อ account: `Asking(Worker)` | `Asked { since, after }` | `Unsaid`; เมื่อ full
   pass ของ account ไปถึง server แล้ว (พัก และ `synced_at`) ถาม `Session::survey` บน worker ของมันเอง ("ore-survey", session ใหม่, งานเดียว
   แล้วจบ) ครั้งแรกหลังเปิด Ore แล้ววันละครั้ง (`EVERY`); ถามไม่ได้ → อีก 10 นาที (`SOONEST`); Get Mail (`hurry`) ถามใหม่ถ้าถามไปเกิน 10 นาที
   แล้ว. คำตอบ (`take_surveys`, รับก่อน syncing ของแต่ละ account ขยับในรอบเดียวกัน จึงอ่านใหม่ทันที) → `store.doubt_unlike`: สถานะที่ผิดอยู่ใน database แล้ว ไม่ว่าเพราะอะไร จึงหายเองโดยไม่ต้อง sync ใหม่ทั้ง account

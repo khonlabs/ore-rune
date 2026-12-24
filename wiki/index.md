@@ -34,7 +34,8 @@
 - [สำเนาของ draft บน server](sync/draft-copies.md) — สำเนาไหนเป็นของ draft ไหน, ใครแก้หรือส่งจากที่อื่น และที่ upload ทิ้งไว้
 - [เมลที่อาจไม่ตรงกับ server](sync/in-doubt.md) — สิ่งที่ sync อาจพลาด: survey ของทั้ง account, เมลที่การค้นนำมา และการอ่านใหม่ทีละชุด
 - [สิ่งที่ขอ server](sync/requests.md) — การเปลี่ยนแบบ local-first: แสดงทันที ขอทีหลัง ถูกปฏิเสธแล้วย้อน
-- [Sync ต่อ account](sync/account-sync.md) — state machine ของ pass, การล้มและหยุดพัก, `Session`, `Transport`, `Watch`, demo server
+- [รอบของ sync](sync/passes.md) — state machine ที่เมลและปฏิทินใช้ร่วม: ถามเมื่อไร ส่งก่อนอ่าน การล้มและหยุดพัก
+- [Sync ต่อ account](sync/account-sync.md) — สิ่งที่รอบของเมลทำเอง, `Session`, `Transport`, `Watch`, demo server
 - [Gmail API](sync/gmail.md) — session ของ Gmail: history, label, quota, batch, draft, ส่ง, ค้น และ send-as
 - [Microsoft Graph](sync/outlook.md) — session ของ Outlook: เมลกับ draft เป็นอย่างไรที่นั่น และการเปลี่ยนสถานะ ย้าย ลบ
 - [อ่านเมลจาก Outlook](sync/outlook-reading.md) — delta พูดแค่ไหน, folder, รู้ว่าอะไรเปลี่ยน, survey และค้นด้วย KQL
@@ -83,7 +84,7 @@
 - [Event ที่กำลังเขียน](calendar/drafts.md) — `Draft`, การซ้ำแบบของผู้ใช้, หาเวลา และคนที่แขกอาจเป็น
 - [แก้ทั้ง series](calendar/series-changes.md) — สิ่งที่เกิดกับ instance ที่แก้หรือลบแยกเมื่อ series เปลี่ยน ที่ Google และใน Ore
 - [Sync ปฏิทิน](calendar/sync.md) — `CalendarSession`, สิ่งที่คำตอบของ service ทำกับ store, demo และ worker ใน app
-- [รอบของ sync ปฏิทิน](calendar/sync-passes.md) — state machine ต่อ account: อะไรถูกถามเมื่อไร ก่อนหลังอะไร และการหยุดพัก
+- [รอบของ sync ปฏิทิน](calendar/sync-passes.md) — ปฏิทินไหนถูกอ่านเมื่อไร และสิ่งที่ผู้ใช้ขอระหว่างทางอยู่ตรงไหนของรอบ
 - [Google Calendar API](calendar/google-calendar.md) — การแปล event และคำขอไปมาระหว่าง Ore กับ Google Calendar
 - [หน้าของปฏิทิน](calendar/views.md) — Day, Week, Month, Year, Schedule, สีของ event และ header
 - [ค้น คีย์ และตั้งค่าของปฏิทิน](calendar/finding-and-settings.md) — ค้นที่นี่และที่ service, กฎของคีย์, Calendar Settings, Add Calendar และ Go to Date

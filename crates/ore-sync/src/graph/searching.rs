@@ -113,11 +113,34 @@ fn is_hit(entry: &Message, wanted: &Wanted, search: &ServerSearch) -> bool {
 }
 
 /// What `query` asks of Outlook, its dates the moments they stand for in `tz`; none for a query
-/// that asks nothing. Refused for a mailing list, and when the words it asks for are all left out:
-/// KQL finds mail by what it holds.
+/// that asks nothing.
 fn wanted(query: &SearchQuery, now: Timestamp, tz: &TimeZone) -> Result<Option<Wanted>, ServerError> {
     let after = query.after.and_then(|bound: DateBound| bound.resolve(now, tz));
     let before = query.before.and_then(|bound: DateBound| bound.resolve(now, tz));
+    let (unread, flagged) = (query.unread, query.flagged);
+    let pairs = match kql(query, after, before)? {
+        Some(kql) => vec![("$search", format!("\"{kql}\""))],
+        None if unread.is_some() || flagged.is_some() => {
+            // Outlook lists by a field only when the filter names it first.
+            let mut filter = vec!["receivedDateTime ge 1900-01-01T00:00:00Z".to_owned()];
+            filter.extend(unread.map(|unread| format!("isRead eq {}", !unread)));
+            filter.extend(
+                flagged.map(|flagged| format!("flag/flagStatus {} 'flagged'", if flagged { "eq" } else { "ne" })),
+            );
+            vec![("$filter", filter.join(" and ")), ("$orderby", "receivedDateTime desc".to_owned())]
+        }
+        None => return Ok(None),
+    };
+    Ok(Some(Wanted { pairs, after, before, unread, flagged, attachment: query.attachment }))
+}
+
+/// What of `query` KQL can ask, its dates from `after` to `before`; none for nothing. Refused for a
+/// mailing list, and when the words it asks for are all left out: KQL finds mail by what it holds.
+fn kql(
+    query: &SearchQuery,
+    after: Option<Timestamp>,
+    before: Option<Timestamp>,
+) -> Result<Option<String>, ServerError> {
     let mut held: Vec<String> = Vec::new();
     let mut left_out: Vec<String> = Vec::new();
     for group in &query.clauses {
@@ -142,31 +165,13 @@ fn wanted(query: &SearchQuery, now: Timestamp, tz: &TimeZone) -> Result<Option<W
         let most = query.smaller.map_or(u64::from(u32::MAX), |smaller| smaller.saturating_sub(1));
         held.push(format!("size:{least}..{most}"));
     }
-    let pairs = if !held.is_empty() {
-        let mut kql = held.join(" AND ");
-        left_out.iter().for_each(|term| kql = format!("({kql}) NOT {term}"));
-        vec![("$search", format!("\"{kql}\""))]
-    } else if !left_out.is_empty() {
-        return Err(ServerError::Refused("Outlook can’t search for mail by words it leaves out alone.".to_owned()));
-    } else if query.unread.is_some() || query.flagged.is_some() {
-        // Outlook lists by a field only when the filter names it first.
-        let mut filter = vec!["receivedDateTime ge 1900-01-01T00:00:00Z".to_owned()];
-        filter.extend(query.unread.map(|unread| format!("isRead eq {}", !unread)));
-        filter.extend(
-            query.flagged.map(|flagged| format!("flag/flagStatus {} 'flagged'", if flagged { "eq" } else { "ne" })),
-        );
-        vec![("$filter", filter.join(" and ")), ("$orderby", "receivedDateTime desc".to_owned())]
-    } else {
-        return Ok(None);
-    };
-    Ok(Some(Wanted {
-        pairs,
-        after,
-        before,
-        unread: query.unread,
-        flagged: query.flagged,
-        attachment: query.attachment,
-    }))
+    match (held.is_empty(), left_out.is_empty()) {
+        (true, true) => Ok(None),
+        (true, false) => {
+            Err(ServerError::Refused("Outlook can’t search for mail by words it leaves out alone.".to_owned()))
+        }
+        (false, _) => Ok(Some(left_out.iter().fold(held.join(" AND "), |kql, term| format!("({kql}) NOT {term}")))),
+    }
 }
 
 /// `term` in KQL, any of these finding what it does, without its sign: one excluded is said so by

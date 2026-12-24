@@ -136,7 +136,7 @@ fn read_on_first(
     mut changes: ChangeSet,
 ) -> Result<ChangeSet, ServerError> {
     let span = Span { since: None, until: cursor.back };
-    let step = read_back(&api.in_background(), labels, state, &cursor, span, BATCH.min(left))?;
+    let step = read_back(&api.in_background(), labels, state, &cursor, span, next_step(left))?;
     let left = match left.saturating_sub(step.asked) {
         left if left > 0 && !step.exhausted => Left::First(left),
         _ => Left::Nothing,
@@ -148,6 +148,13 @@ fn read_on_first(
     changes.cursor = Some(cursor.write());
     changes.upserts = step.listed.headers;
     Ok(changes)
+}
+
+/// How many messages the first read lists next, `left` of them still to be listed. It begins with as
+/// many as one request describes, since the person looks at an empty window until they are here, and
+/// goes on to the end of a batch: the quota lets Ore read that many within a minute, and no batch more.
+fn next_step(left: usize) -> usize {
+    if left == FIRST_READ { batch::MOST } else { (left - 1) % BATCH + 1 }
 }
 
 /// The history since `cursor`, all of it, folded into one change set, which lists a batch of the

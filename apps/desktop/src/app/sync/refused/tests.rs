@@ -23,8 +23,8 @@ fn calls(calls: &[(&Work, &str, ServerError)]) -> Vec<String> {
         from: None,
         tries: 1,
     };
-    let calls = calls.iter().map(|(work, name, why)| (call(work, name), why.clone())).collect();
-    Refused { calls, drafts: Vec::new() }.told("Home").collect()
+    let refused = calls.iter().map(|(work, name, why)| (call(work, name), why.clone())).collect();
+    told("Home", &News { refused, ..News::default() }).collect()
 }
 
 /// What the person is told of drafts about `subjects`, all kept from the server for `why`.
@@ -38,8 +38,8 @@ fn drafts(subjects: &[&str], why: &ServerError) -> Vec<String> {
         flags: Flags::DRAFT,
         tries: 1,
     };
-    let drafts = subjects.iter().map(|subject| (save(subject), why.clone())).collect();
-    Refused { calls: Vec::new(), drafts }.told("Home").collect()
+    let unsaved = subjects.iter().map(|subject| (save(subject), why.clone())).collect();
+    told("Home", &News { unsaved, ..News::default() }).collect()
 }
 
 fn read() -> Work {

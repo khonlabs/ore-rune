@@ -27,6 +27,7 @@ pub mod google_calendar;
 pub mod graph;
 pub mod imap;
 mod job;
+mod kept;
 pub mod quota;
 mod reach;
 mod searching;
@@ -45,10 +46,11 @@ pub use errand::{Errand, Report, Upshot};
 pub use job::{
     Answer, Done, DoubtAnswer, DoubtReply, Job, Listing, Performed, ReadBack, Reply, Reread, SaveAnswer, SaveReply, run,
 };
+pub use kept::{Kept, Turn};
 pub use quota::Timer;
 pub use session::{Answered, Fate, Session};
 pub use sign_in::sign_in;
-pub use syncing::{Older, Syncing, Turn};
+pub use syncing::{News, Older, Syncing};
 pub use transport::{Prepared, SendError, Settled, Transport, Unfinished};
 pub use watch::{Pace, Unwatched, Watch, WatchHandle};
 

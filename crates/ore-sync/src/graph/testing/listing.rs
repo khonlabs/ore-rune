@@ -16,9 +16,10 @@ use serde_json::{Value, json};
 
 use super::describing::Asked;
 use super::finding::finds;
-use super::routes::{Query, Reply, not_found, ok, refused};
+use super::routes::{Reply, not_found, ok, refused};
 use super::{Kept, State, What, conversation};
 use crate::graph::api::ROOT;
+use crate::web::testing::Query;
 
 /// How many messages a page holds when the request doesn't say.
 pub(super) const PAGE: usize = 10;
@@ -151,7 +152,7 @@ pub(super) fn delta(state: &State, folder: &str, query: &Query, page: Option<usi
         None => Place { since: 0, upto: state.seq, after: None, fields: query.get("$select").map(str::to_owned) },
     };
     let Place { since, upto, after, fields } = place;
-    let selected = fields.clone().map(|fields| Query::selecting(&fields)).unwrap_or_default();
+    let selected = fields.clone().map(|fields| Query::of("$select", &fields)).unwrap_or_default();
     let asked = Asked::by(&selected);
     let said = |id: &str| {
         if since == 0 { state.describe(id, &asked) } else { entry(state, &folder, id, since, upto, &asked) }

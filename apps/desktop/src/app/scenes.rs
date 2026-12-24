@@ -17,8 +17,8 @@ use ore_feature_outbox::{Outbox, Question};
 use ore_feature_reader as reader;
 use ore_feature_settings::{self as settings, Page};
 use ore_feature_sidebar::Arrangement;
-use ore_sync::Syncing;
 use ore_sync::demo::DemoServer;
+use ore_sync::{Kept, Syncing};
 use ore_ui::format;
 use ore_ui::prose::TextScale;
 use rune::PointerPress;
@@ -546,9 +546,7 @@ const ALL: &[Scene] = &[
     // keeps, found there.
     ("calendar-search-older", |s: &mut App| {
         scene_calendar(s, CalendarView::Week);
-        for problem in s.syncs.follow_calendars_now(&s.store, &mut s.calendars, format::now()) {
-            s.tell(problem);
-        }
+        s.syncs.follow_calendars(&s.store, &mut s.calendars, format::now());
         s.calendar.half.search_for("kickoff");
         s.search_calendar_services(&["kickoff".to_owned()]);
     }),
@@ -765,9 +763,7 @@ fn scene_demo_account_on(s: &mut App, server: &DemoServer, failure: Option<Serve
 /// which answers each call with `failure` when there is one.
 fn scene_server_search(s: &mut App, failure: Option<ServerError>) {
     scene_demo_account(s, failure, Here::Newest);
-    for problem in s.syncs.follow_now(&s.store, format::now()) {
-        s.tell(problem);
-    }
+    s.syncs.follow(&s.store, format::now());
     message_list::search_for(s, "lease");
 }
 
