@@ -1,4 +1,4 @@
-//! A chat with the assistant as it is kept from one run to the next ([`KeptChat`]): the mail it
+//! What is kept of a chat with the assistant from one run to the next ([`KeptChat`]): the mail it
 //! reads, the numbers its messages are cited by, and what was asked and answered in it. A chat
 //! nothing was answered in is never kept.
 //!
@@ -7,9 +7,9 @@
 
 use ore_core::{AccountId, Timestamp};
 
-use crate::{Numbers, Source};
+use crate::{Answer, Numbers, Source};
 
-/// A chat as it is kept.
+/// What is kept of a chat.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeptChat {
     /// The chat's number, its own for as long as it is kept.
@@ -24,15 +24,14 @@ pub struct KeptChat {
     /// forgotten with any of them.
     pub accounts: Vec<AccountId>,
     /// What was asked and answered, oldest first.
-    pub exchanges: Vec<KeptExchange>,
+    pub exchanges: Vec<Exchange>,
 }
 
-/// A question and the model's answer to it, as they are kept.
+/// A question and the model's answer to it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct KeptExchange {
+pub struct Exchange {
     pub question: String,
-    /// The answer as the model wrote it.
-    pub answer: String,
+    pub answer: Answer,
     /// How many messages the model wasn't given, the mail being more than it reads at once.
     pub left_out: usize,
     /// When the answer came.

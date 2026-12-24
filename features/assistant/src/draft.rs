@@ -80,7 +80,7 @@ fn use_draft<H: AssistantHost>(host: &mut H, at: DraftAt, how: Drafted, now: f64
     let draft = panel
         .shown_chat()
         .and_then(|chat| chat.exchanges().get(at.exchange))
-        .and_then(|exchange| exchange.reply.parts().get(at.part));
+        .and_then(|exchange| exchange.answer.reply().parts().get(at.part));
     if let Some(Part::Draft(body)) = draft {
         let body = body.clone();
         host.write(how, body, now);

@@ -24,9 +24,14 @@ fn answering(question: &str, left_out: usize) -> Phase {
 
 fn written(phase: &Phase) -> &str {
     match phase {
-        Phase::Asking(Asking { stage: Stage::Answering { written, .. }, .. }) => written,
+        Phase::Asking(Asking { stage: Stage::Answering { answer, .. }, .. }) => answer.written(),
         other => panic!("an answer being written, not {other:?}"),
     }
+}
+
+/// `question` answered with `answer`, [`NOW`].
+fn exchange(question: &str, answer: &str, left_out: usize) -> Exchange {
+    Exchange { question: question.to_owned(), answer: Answer::new(answer.to_owned()), left_out, at: NOW }
 }
 
 #[test]
@@ -52,7 +57,7 @@ fn an_answer_shows_as_it_is_written_and_is_kept_once_whole() {
     let whole = "On Friday at ten [2].".to_owned();
     let (effect, changed) = step(&mut phase, Event::Came { ask: ASK, answer: Ok(whole.clone()) });
     assert!(changed);
-    assert_eq!(effect, Effect::Keep(Exchange::new("When do we meet?".to_owned(), whole, 3, NOW)));
+    assert_eq!(effect, Effect::Keep(exchange("When do we meet?", &whole, 3)));
     assert_eq!(phase, Phase::Idle);
 }
 
@@ -91,10 +96,7 @@ fn stopping_keeps_what_was_written_or_puts_the_question_back() {
     step(&mut phase, Event::Wrote { ask: ASK, more: "On Friday".to_owned() });
     let (effect, changed) = step(&mut phase, Event::Stop);
     assert!(changed);
-    assert_eq!(
-        effect,
-        Effect::StopAndKeep { ask: ASK, exchange: Exchange::new("When?".to_owned(), "On Friday".to_owned(), 1, NOW) }
-    );
+    assert_eq!(effect, Effect::StopAndKeep { ask: ASK, exchange: exchange("When?", "On Friday", 1) });
     assert_eq!(phase, Phase::Idle);
 
     for mut unwritten in [asked("When?"), answering("When?", 0)] {
@@ -110,7 +112,7 @@ fn a_chat_keeps_its_exchanges_and_tells_the_model_what_was_said() {
     let mut chat = Chat::new(ChatId(1), None);
     assert!(chat.is_untouched());
     chat.step(Event::Asked { ask: ASK, question: "When?".to_owned() }, NOW);
-    assert!(chat.waits_for(ASK) && chat.is_asking() && !chat.is_untouched());
+    assert!(chat.waiting() == Some(ASK) && !chat.is_untouched());
     chat.step(Event::Sent { ask: ASK, left_out: 0 }, NOW);
     assert_eq!(chat.step(Event::Came { ask: ASK, answer: Ok("On Friday.".to_owned()) }, NOW), (None, true));
     assert!(!chat.is_asking());
@@ -121,7 +123,7 @@ fn a_chat_keeps_its_exchanges_and_tells_the_model_what_was_said() {
     );
     let again = chat.begun_again(ChatId(2));
     assert!(again.is_untouched());
-    assert_eq!((again.id, again.about()), (ChatId(2), chat.about()));
+    assert_eq!((again.id(), again.about()), (ChatId(2), chat.about()));
 }
 
 #[test]

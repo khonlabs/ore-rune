@@ -3,13 +3,13 @@
 //! cites a press away. A chat nothing was asked in offers what to ask first; a question on its
 //! way says how far it has come, and one that came to nothing says why.
 
-use ore_ai::{Block, Failure, Part, Reply, Source, Starter, Text, cites};
+use ore_ai::{Block, Exchange, Failure, Part, Reply, Source, Starter, Text, cites};
 use ore_core::{MailStore, MessageId};
 use ore_ui::{Scheme, icons, space, widgets};
 use rune::{El, Link, LinkPaint, ScrollSpec, Span, TextStyle, Tx, col, rich, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Loader};
 
-use crate::chat::{Asking, Chat, Exchange, Phase, Stage};
+use crate::chat::{Asking, Chat, Phase, Stage};
 use crate::draft::{self, DraftAt};
 use crate::panel::MEASURE;
 use crate::{AssistantHost, ask_again, start};
@@ -29,7 +29,7 @@ pub(crate) fn view<H: AssistantHost>(host: &H, chat: &Chat, scheme: &Scheme, lay
         Phase::Failed { question: asked, why } => said.child(question(next, asked, k)).child(failed::<H>(why, k)),
     };
     col()
-        .key(format!("assistant-chat-{}", chat.id.0))
+        .key(format!("assistant-chat-{}", chat.id().0))
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -129,7 +129,7 @@ impl<H: AssistantHost> Shown<'_, H> {
     /// it, and a word on the mail it wasn't given where there was too much.
     fn answer(&self, at: usize, exchange: &Exchange, layer: &mut Vec<El>) -> El {
         let k = self.k;
-        let plain = exchange.reply.plain();
+        let plain = exchange.answer.reply().plain();
         let copy = IconButton::new(&icons::DUPLICATE)
             .variant(IconButtonVariant::GhostMuted)
             .control_size(ControlSize::Small)
@@ -159,7 +159,7 @@ impl<H: AssistantHost> Shown<'_, H> {
             .key(format!("assistant-answer-{at}"))
             .w_full()
             .gap(space::SM)
-            .children(self.parts(Some(at), &exchange.reply, layer))
+            .children(self.parts(Some(at), exchange.answer.reply(), layer))
             .child(foot)
     }
 
@@ -177,8 +177,10 @@ impl<H: AssistantHost> Shown<'_, H> {
                 };
                 held.child(working(words, self.k))
             }
-            Stage::Answering { reply, .. } if reply.is_empty() => held.child(working("Thinking…".to_owned(), self.k)),
-            Stage::Answering { reply, .. } => held.children(self.parts(None, reply, layer)),
+            Stage::Answering { answer, .. } if answer.reply().is_empty() => {
+                held.child(working("Thinking…".to_owned(), self.k))
+            }
+            Stage::Answering { answer, .. } => held.children(self.parts(None, answer.reply(), layer)),
         }
     }
 
@@ -248,7 +250,7 @@ impl<H: AssistantHost> Shown<'_, H> {
         shown.on_link(|host: &mut H, id: &str, _: &mut Tx| {
             let cited = id.parse().ok().and_then(|number| {
                 let chat = host.panel().shown_chat()?;
-                chat.numbers().message(number).filter(|&message| host.store().message(message).is_some())
+                chat.kept().numbers.message(number).filter(|&message| host.store().message(message).is_some())
             });
             if let Some(message) = cited {
                 crate::visit(host, message);
@@ -258,6 +260,6 @@ impl<H: AssistantHost> Shown<'_, H> {
 
     /// The message the chat cites as `number`, while it is still in `store`.
     fn cited(&self, store: &MailStore, number: u32) -> Option<MessageId> {
-        self.chat.numbers().message(number).filter(|&message| store.message(message).is_some())
+        self.chat.kept().numbers.message(number).filter(|&message| store.message(message).is_some())
     }
 }

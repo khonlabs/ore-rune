@@ -21,7 +21,7 @@ impl Panel {
     /// The chats something was answered in, the one last asked in first.
     fn kept(&self) -> Vec<&Chat> {
         let mut kept: Vec<&Chat> = self.chats.iter().filter(|chat| !chat.exchanges().is_empty()).collect();
-        kept.sort_by_key(|chat| std::cmp::Reverse((chat.used(), chat.id.0)));
+        kept.sort_by_key(|chat| std::cmp::Reverse((chat.kept().used(), chat.id().0)));
         kept
     }
 }
@@ -31,7 +31,7 @@ impl Panel {
 fn row_of(chat: &Chat, store: &MailStore, now: Timestamp) -> (String, String) {
     let asked = chat.exchanges().first().map(|first| first.question.as_str()).unwrap_or_default();
     let asked = asked.split_whitespace().collect::<Vec<_>>().join(" ");
-    let when = chat.used().map(|used| format::short_date(used, now)).unwrap_or_default();
+    let when = chat.kept().used().map(|used| format::short_date(used, now)).unwrap_or_default();
     match chat.about() {
         Some(about) => (about.title(store), format!("{asked} · {when}")),
         None => (asked, when),
@@ -64,7 +64,7 @@ pub(crate) fn button<H: AssistantHost>(host: &H, k: &Kit, layer: &mut Vec<El>) -
         .on_close(|host: &mut H| host.panel_mut().aside = Aside::Nothing)
         .group_label("Chats");
     for chat in kept.iter().take(LISTED) {
-        let (id, (title, detail)) = (chat.id, row_of(chat, store, now));
+        let (id, (title, detail)) = (chat.id(), row_of(chat, store, now));
         menu = menu.item(
             MenuItem::new(title)
                 .key(format!("assistant-history-{}", id.0))
@@ -137,7 +137,7 @@ pub(crate) fn deleting_all<H: AssistantHost>(host: &H, k: &Kit) -> Option<El> {
 /// Goes back to the chat `id`: it shows, the keyboard in its field, and stays until the person
 /// chooses other mail. One about a conversation opens it in the reader.
 fn resume<H: AssistantHost>(host: &mut H, id: ChatId) {
-    let Some(at) = host.panel().chats.iter().position(|chat| chat.id == id) else { return };
+    let Some(at) = host.panel().chats.iter().position(|chat| chat.id() == id) else { return };
     let about = host.panel().chats[at].about().cloned();
     let staying = match about {
         Some(Source::Conversation(open)) => {
@@ -162,8 +162,8 @@ fn delete<H: AssistantHost>(host: &mut H) {
     let panel = host.panel_mut();
     let shown = panel.shown.take();
     let asking: Vec<AskId> =
-        panel.chats.iter().filter(|chat| Some(chat.id) == shown).filter_map(Chat::waiting).collect();
-    panel.chats.retain(|chat| Some(chat.id) != shown);
+        panel.chats.iter().filter(|chat| Some(chat.id()) == shown).filter_map(Chat::waiting).collect();
+    panel.chats.retain(|chat| Some(chat.id()) != shown);
     go_on(host, asking);
 }
 

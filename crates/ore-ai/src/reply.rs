@@ -1,5 +1,5 @@
-//! What a model answered in a chat, read for Ore to show: what it says, and the emails it wrote,
-//! which Ore offers as drafts.
+//! What a model answered in a chat ([`Answer`]), and that read for Ore to show ([`Reply`]): what
+//! it says, and the emails it wrote, which Ore offers as drafts.
 //!
 //! An answer is read the same while it is still coming as once it is whole, so the chat shows it
 //! as it is written: an email the model hasn't finished is a draft already, and a tag half
@@ -8,6 +8,39 @@
 use std::ops::Range;
 
 use crate::text::{Text, tidy};
+
+/// A model's answer to a question in a chat, whole or still coming.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Answer {
+    written: String,
+    reply: Reply,
+}
+
+impl Answer {
+    pub fn new(written: String) -> Self {
+        let reply = Reply::parse(&written);
+        Self { written, reply }
+    }
+
+    /// Takes in what the model wrote next. True when that changes what shows.
+    pub fn wrote(&mut self, more: &str) -> bool {
+        self.written.push_str(more);
+        let reply = Reply::parse(&self.written);
+        let changed = reply != self.reply;
+        self.reply = reply;
+        changed
+    }
+
+    /// It as the model wrote it, which is how it is kept, and told back to the model.
+    pub fn written(&self) -> &str {
+        &self.written
+    }
+
+    /// It read for showing.
+    pub fn reply(&self) -> &Reply {
+        &self.reply
+    }
+}
 
 /// A chat answer, in the parts Ore shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -52,14 +85,6 @@ impl Reply {
 
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
-    }
-
-    /// The emails it wrote, in order.
-    pub fn drafts(&self) -> impl Iterator<Item = &str> {
-        self.0.iter().filter_map(|part| match part {
-            Part::Draft(draft) => Some(draft.as_str()),
-            Part::Said(_) => None,
-        })
     }
 
     /// The answer as plain text, for the clipboard.

@@ -17,14 +17,15 @@ sources:
   เหล่านั้น (`Source::Messages`); เลือกเมลอื่น `follow` สลับไปแชตของเมลนั้น (ใหม่ถ้ายังไม่มี) กลับมาได้แชตที่ใช้ล่าสุดของ
   เมลนั้น, เก็บไว้ข้ามการเปิดแอป (ดูประวัติแชต; ไม่เกิน `MOST_CHATS` = 100, แชตที่ยังไม่ถามอะไรทิ้งเมื่อออก). ชิปเหนือ field บอกทุกอย่างที่จะส่งให้ model พร้อมจำนวนเมล;
   แชตว่างมี starter สี่ปุ่ม (`Starter::ALL`: Summarize, What do I need to do?, Draft a reply, Translate). state machine
-  `chat::Phase`: Idle → Asking(`Stage::Reading` → `Stage::Answering { written, .. }`) → Idle (เก็บ `Exchange`) |
+  `chat::Phase`: Idle → Asking(`Stage::Reading` → `Stage::Answering { answer, .. }`) → Idle (เก็บ `Exchange`) |
   `Failed { question, why }` (Try Again, Open Settings); `step(Event) -> Effect`. Stop ระหว่างอ่านเมล = คำถามกลับเข้า field,
-  ระหว่างเขียน = เก็บส่วนที่เขียนแล้ว; Escape = Stop แล้วจึงปิดแผง. คำตอบวาดจาก `Reply::parse`: `Part::Said` (ย่อหน้า, รายการ,
+  ระหว่างเขียน = เก็บส่วนที่เขียนแล้ว; Escape = Stop แล้วจึงปิดแผง. คำตอบที่กำลังมาและที่เก็บแล้วเป็น type เดียว `ore_ai::Answer` = ข้อความที่ model
+  เขียน (ที่เก็บลง disk และเล่ากลับให้ model) + `Reply` ที่อ่านจากมันไว้วาด: `Part::Said` (ย่อหน้า, รายการ,
   `[n]` เป็นลิงก์ → `AssistantHost::show` เปิดเมลนั้นใน reader) และ `Part::Draft` (`<email>…</email>`) เป็นการ์ด Draft: ปุ่มหลัก
   Insert เมื่อมี composer เขียนอยู่ (`can_insert`) ไม่งั้น Reply, เมนู ⋯ มี Reply All / New Message, Copy. ไม่มีอะไรถูกส่งจากแชต:
   draft ไปที่ composer (`AssistantHost::write` → `composer::open_drafted` / `composer::insert`) แล้วผู้ใช้ส่งเอง.
   การ์ดสรุปของ reader มี Ask a Follow-Up (`ReaderHost::follow_up` → `assistant::follow_up`): สรุปนั้นกลายเป็นคำตอบแรกของแชต
-- **เมลอื่นเป็น context (`assistant/adding`, `Chat::added`)** — แชตอ่าน `Chat::sources()` = สิ่งที่มันถามถึง + สิ่งที่ผู้ใช้เพิ่ม
+- **เมลอื่นเป็น context (`assistant/adding`, `KeptChat::added`)** — แชตอ่าน `Chat::sources()` = สิ่งที่มันถามถึง + สิ่งที่ผู้ใช้เพิ่ม
   (`Source::Conversation` / `Messages` / `Person` = เมลที่คุยกับคนนั้น / `Search` = ทุกฉบับที่คำค้นเจอ / `File` = ไฟล์แนบ
   หนึ่งไฟล์ ดูไฟล์แนบเป็น context); เมลเดียวกันไม่ถูกเพิ่มซ้ำ
   (`Source::is_same`) และฉบับที่สอง source ให้ซ้ำกันถูกอ่านครั้งเดียว (`ore_ai::read`; `Group::given` = source ให้กี่ฉบับ รวมที่
@@ -81,9 +82,9 @@ sources:
   pointer เป็นของ pointer จริง จึงไม่มีใน snapshot — ดูได้ด้วย `--script` ชนิด `drag`)
 - **ประวัติแชต (`assistant/history`, `ore_ai::KeptChat`, `store/chats.rs`)** — แชตที่มีคำตอบแล้วอย่างน้อยหนึ่งข้อถูกเก็บข้าม
   การเปิดแอป: สิ่งที่มันถามถึง, เมลที่เพิ่ม, เลขอ้างอิง (`Numbers`), account ของเมลที่มันเคยอ่าน และทุก `Exchange` พร้อมเวลาที่
-  คำตอบมา (`Exchange::at`). ส่วนที่ถูกเก็บของ `Chat` เปลี่ยนผ่าน method ของมันเท่านั้น (`be_about`, `add`, `take_out`,
-  `numbered`, `keep`) ซึ่งนับ `revision`; `Panel::take_changes()` (app เรียกทุก poll) เทียบกับ revision ที่ส่งไปล่าสุด
-  (`Panel::saved`) แล้วคืน `ChatChange::Keep(KeptChat)` / `Forget(id)` → `Disk::keep_chats` → `Database::save_chats`
+  คำตอบมา (`Exchange::at`). ส่วนที่ถูกเก็บของ `Chat` คือ `KeptChat` ตัวเดียวกับที่ disk อ่านเขียน (`Chat::kept`) และเปลี่ยนผ่าน method
+  ของมันเท่านั้น (`be_about`, `add`, `take_out`, `numbered`, `keep`) ซึ่งนับ `revision`; `Panel::take_changes()` (app เรียกทุก poll)
+  เทียบกับ revision ที่ส่งไปล่าสุด (`Panel::saved`) แล้วคืน `ChatChange::Keep(KeptChat)` / `Forget(id)` → `Disk::keep_chats` → `Database::save_chats`
   (ตาราง `chat` = JSON ต่อแชต, `chat_account` = account ที่อ่าน; migration V16). ตอนไฟล์เปิด `Loaded::chats` →
   `assistant::restore` (เรียงตามเวลาที่ถามล่าสุด, `made` = id สูงสุด); อ่านไม่ได้ → ปล่อยทิ้งแล้วบอกผู้ใช้ เมลเปิดตามปกติ
   (`Loaded::chats_unread`, แบบเดียวกับปฏิทิน). แชตหายไปพร้อมเมลของมัน: `follow` เรียก `let_go` เมื่อ `MailStore::revision`
