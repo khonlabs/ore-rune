@@ -4,6 +4,7 @@ sources:
   - crates/ore-core/src/fixture/plenty.rs
   - crates/ore-core/src/store/index.rs
   - crates/ore-core/src/store/alike.rs
+  - crates/ore-core/src/store/conversations.rs
   - features/message-list/src/lines.rs
   - Cargo.toml
 ---
@@ -38,6 +39,8 @@ frame หนึ่งมี 16 ms และ `App::poll` ทำงานทุก
   เมลเข้าออกทีละฉบับ. ตัวเลขใน sidebar, "ฉบับนี้อยู่ใน list นี้ไหม" (`is_listed`) และจำนวน (`count`) จึงตอบได้โดยไม่ไล่ดูเมล; ถามได้ทุก frame
 - **`MailStore::listing_revision`** — แถวของ list ประกอบใหม่เมื่อสิ่งที่ list *แสดง* เปลี่ยน. การอ่านและติดธงเปลี่ยนแค่หน้าตาของแถว จึงขยับแค่ `revision`
   (ยกเว้น Flagged ซึ่งธงคือสิ่งที่มันแสดง): เลื่อนอ่านทีละฉบับไม่ต้องประกอบ 50,000 แถวใหม่ทุกฉบับ. สิ่งใหม่ที่ derive จาก list ให้ cache ต่อเลขนี้
+- **แถวของ list (`store/conversations.rs`, `Gathering`)** — ต้องประกอบใหม่ทั้ง list เมื่อเมลใหม่มา เปลี่ยน mailbox หรือพิมพ์คำค้น จึงเก็บข้อความของทุกแถวเรียงต่อกันใน `Vec` เดียว
+  (แต่ละแถวจำแค่ว่าของมันจบตรงไหน) ไม่ใช่ `Vec` ละแถว: การจองทีละแถวเคยแพงกว่าการอ่านเมลเอง
 - **หัวช่วงเวลา (`lines.rs`)** — Today, Yesterday, … หาด้วยการแบ่งครึ่งบนแถวที่เรียงแล้ว เก็บแค่ว่าช่วงไหนเริ่มที่แถวไหน ไม่ใช่บรรทัดของทุกแถว
 - **แถวของสิ่งที่เลือก (`chosen_rows`)** — เริ่มจากข้อความที่เลือก (หนึ่งฉบับเกือบเสมอ) ไปหาแถวของมัน ไม่ใช่เดินทุกแถวหาว่าถูกเลือกไหม
 - **สำเนา (`Threads::may_hold_copies`)** — conversation จำไว้ว่าเคยมีข้อความที่ใช้ Message-ID ซ้ำกันเข้ามาไหม แทบทุกอันไม่เคย จึงไม่ต้องเทียบ Message-ID ของทุกข้อความเพื่อหา[สำเนา](../mail/message-copies.md)

@@ -297,8 +297,8 @@ fn lines<H: MessageListHost>(host: &H) -> Rc<Lines> {
     let (list, store) = (host.message_list(), host.store());
     list.lines.get_or_compute((list.rows.revision(), list.dates_until), || {
         let now = format::now();
-        let newest = |members: &Vec<MessageId>| members.last().and_then(|id| store.message(*id));
-        Lines::of(rows.members(), |members| newest(members).map_or(Period::Today, |m| Period::of(m.received, now)))
+        let newest: Vec<MessageId> = rows.members().filter_map(|members| members.last().copied()).collect();
+        Lines::of(&newest, |id| store.message(*id).map_or(Period::Today, |m| Period::of(m.received, now)))
     })
 }
 

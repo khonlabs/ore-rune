@@ -207,7 +207,7 @@ fn a_message_opened_from_elsewhere_leaves_a_tab_that_shows_its_conversation() {
         choose_tab(&mut host, Some(shown));
         reveal(&mut host, elsewhere);
         assert_eq!(host.list.tab, Some(shown), "its conversation's row is there");
-        assert!(rows(&host).members().iter().flatten().any(|id| *id == stays));
+        assert!(rows(&host).members().flatten().any(|id| *id == stays));
     }
 
     choose_tab(&mut host, Some(Category::Social));
