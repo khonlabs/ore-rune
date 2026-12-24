@@ -76,7 +76,7 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
   Rewrite › ห้าแบบกับส่วนที่เลือกหรือส่วนของผู้ใช้ (+ **Sound Like Me** = `Rewrite::MyStyle`, `assist-rewrite-mystyle`, เฉพาะเมื่อ
   account ที่เมลนี้ส่งออกมี style guide: `style_of` = `Setup::style(style::kept_under(store, draft.from))`) แล้วตามด้วย Translate To › (`Rewrite::Translate(Language)`, เมนูย่อยของ
   `Language::ALL`; state ของเมนู = `Rewrites`: Closed / Open / Languages) โดยภาษาของเมลที่กำลังตอบขึ้นเป็นรายการตรง ๆ
-  ("Translate to Japanese") เมื่อข้อความของผู้ใช้ยังไม่ได้อยู่ในภาษานั้น (`likely_language`). body อ่านอย่างเดียวระหว่างรอ; ใส่เป็น undo group เดียว (⌘Z คืนทั้งก้อน) แล้วเลือก
+  ("Translate to Japanese") เมื่อข้อความของผู้ใช้ยังไม่ได้อยู่ในภาษานั้น (`likely_language`: อ่านทั้งฉบับที่ quote ซึ่งแพงในเมลยาว เมนูจึงทำรายการเฉพาะตอนเปิด ไม่ใช่ทุกตัวอักษรที่พิมพ์). body อ่านอย่างเดียวระหว่างรอ; ใส่เป็น undo group เดียว (⌘Z คืนทั้งก้อน) แล้วเลือก
   ข้อความใหม่ไว้; body เปลี่ยนระหว่างรอ (`before` ≠ ตอนนี้) → `Problem::Changed` ไม่ทับสิ่งที่ผู้ใช้พิมพ์; Stop = ทิ้งคำตอบ.
   คำสั่งที่พิมพ์ไว้อยู่จนคำตอบถูกใส่จริง (ล้มหรือ Stop แล้วลองใหม่ได้โดยไม่ต้องพิมพ์ซ้ำ) และ Return ในช่องคำสั่งทำงานเมื่อปุ่ม Write
   กดได้เท่านั้น (`can_write`)
