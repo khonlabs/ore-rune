@@ -93,6 +93,9 @@ sources:
     นาฬิกา, ย้าย zone) และ `dates_due` บอก app ให้ปลุกหน้าต่างตอนนั้น แถวจึงไม่ค้าง "09:41" ของเมื่อวาน
 - **widgets** — `ore_ui::widgets`: `selectable` (ข้อความที่ลากเลือกและ copy ได้ แถบคลุมเป็น `Kit::selection` ของ Kit ที่วาดมัน —
   แถบของ Rune เองเป็นขาว 20% ซึ่งมองไม่เห็นบนหน้าสว่าง; ทางเดียวที่ทำให้ข้อความเลือกได้ `El::selectable` ตรง ๆ clippy ไม่ให้),
+  `writing_area` (ช่องหลายบรรทัดที่ใช้เขียน: ข้อความ, signature, แนวการเขียน, notes ของ event — Return ขึ้นบรรทัดใหม่. `TextArea` ของ Rune
+  เริ่มมาแบบช่องแชตซึ่ง Return คือส่ง ช่องที่ไม่มีอะไรให้ส่งจึงกด Return แล้วเงียบ; `TextArea::new` ตรง ๆ clippy ไม่ให้ เว้นช่องของ
+  [แชตกับผู้ช่วย](../app/assistant-chat.md) ซึ่ง Return ถาม และ ⇧Return ขึ้นบรรทัดใหม่),
   empty state, unread dot, avatar (initials บนวงกลม `layer_02`, ซ่อนจาก assistive technology เพราะชื่ออยู่ข้าง ๆ),
   `glyph_tile` (glyph สี accent บน tile `layer_02` มุมโค้ง 2/9 ของด้าน: mark ของ welcome และ guide ของ sheet account — ซ่อนจาก
   assistive technology เพราะคำอยู่ข้าง ๆ), `file_tile` (ชนิดของไฟล์: นามสกุลไม่เกินสี่ตัวบนสีของมัน หรือ glyph ไฟล์ — ตัวอักษร

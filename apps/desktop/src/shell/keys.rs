@@ -2,7 +2,7 @@
 //! person is in the calendar, its own come first ([`calendar::keys`]: c or ⌘N for a new event, d, w,
 //! m, y and a or ⌘1 to ⌘5 for its views, t for today, j and k for the pages either side, ⌘+ and ⌘-
 //! for its hours), and a key it has is its alone. Then the window's own ([`WINDOW`], [`VIEW`], [`LIST`],
-//! [`GO`], [`PICK`]): c or ⌘N writes a new message, ⇧⌘N gets new mail, / or ⌘F searches the half
+//! [`GO`], [`PICK`]): c or ⌘N writes a new message, ⌘R gets new mail, / or ⌘F searches the half
 //! that shows, z or ⌘Z takes back the last change, ⌘, opens Settings and ? its list of keys, ⌃⌘1
 //! and ⌃⌘2 (Alt+1 and Alt+2 off a Mac) show the mail and the calendar, ⌘+ (or ⌘=) and ⌘- set what
 //! messages say larger and smaller and ⌘0 back as written. For the list alone: ↓ and ↑ open the
@@ -12,7 +12,7 @@
 //! ones, g then i, s, t, d or a goes to the Inboxes, Flagged, Sent, Drafts or All Mail, and * then
 //! a, n, r, u, s or t checks every row, none, the read, unread, flagged or unflagged ones. g and *
 //! wait for the key after them ([`Lead`]). Then, while the mail shows, the reader's, on the chosen
-//! messages: e archives, ⌫ moves to Trash, r or ⌘R replies, ; opens up the whole conversation (see
+//! messages: e archives, ⌫ moves to Trash, r or ⌥⌘R replies, ; opens up the whole conversation (see
 //! [`reader::on_key`]). ⌘T opens a tab, ⌘W closes the one that shows, and ⌃Tab and ⌃⇧Tab go from
 //! tab to tab, where the window works in tabs; without them ⌘W closes the window. ⇧⌘B shows and
 //! hides the sidebar whatever else is going on. ⌘J shows and hides the assistant beside the mail;
@@ -100,8 +100,10 @@ pub(crate) enum Place {
 
 /// c or ⌘N: a new message. The chord works from wherever the keyboard is, a composer included.
 pub(crate) const NEW_MESSAGE: Keys = Keys::single('c').or(&[command(ChordKey::Char('n'))]);
-/// ⇧⌘N: asks every server what changed, now. The chord works from wherever the keyboard is.
-pub(crate) const GET_MAIL: Keys = Keys::chords(&[command(ChordKey::Char('n')).with(ChordMod::Shift)]);
+/// ⌘R, as a browser reloads its page, or ⇧⌘N, Apple Mail's: asks every server what changed, now.
+/// The chords work from wherever the keyboard is.
+pub(crate) const GET_MAIL: Keys =
+    Keys::chords(&[command(ChordKey::Char('r')), command(ChordKey::Char('n')).with(ChordMod::Shift)]);
 /// ⌘J: shows and hides the assistant beside the mail. A composer the keyboard is in takes the key
 /// first, to write with AI there.
 pub(crate) const ASSISTANT: Keys = Keys::chords(&[command(ChordKey::Char('j'))]);

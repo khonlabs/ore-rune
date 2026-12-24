@@ -247,6 +247,12 @@ pub(crate) fn type_text(rt: &mut Runtime<Host>, text: &str) {
     settle(rt);
 }
 
+/// Return on its own, as a new line is typed.
+pub(crate) fn enter(rt: &mut Runtime<Host>) {
+    rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+    settle(rt);
+}
+
 /// ⌘ and `key` on a Mac, Ctrl and `key` elsewhere, with Shift and Option as asked.
 pub(crate) fn command(rt: &mut Runtime<Host>, key: Key, shift: bool, alt: bool) {
     rt.key(KeyEvent { key, mods: Mods { cmd: true, shift, alt, ..Mods::default() } });
@@ -492,6 +498,28 @@ fn saying_hi() -> Runtime<Host> {
     settle(&mut rt);
     type_text(&mut rt, "Hi ");
     rt
+}
+
+#[test]
+fn return_starts_a_new_line_in_the_message_and_with_command_sends_it() {
+    let mut rt = saying_hi();
+    type_text(&mut rt, "Ploy,");
+    enter(&mut rt);
+    enter(&mut rt);
+    type_text(&mut rt, "Lunch?");
+    assert!(only(&rt).draft.text.starts_with("Hi Ploy,\n\nLunch?"), "{:?}", only(&rt).draft.text);
+    assert!(rt.state.sent.is_empty(), "Return alone sends nothing");
+
+    command(&mut rt, Key::Enter, false, false);
+    assert!(rt.state.sent[0].text.starts_with("Hi Ploy,\n\nLunch?"), "{:?}", rt.state.sent[0].text);
+}
+
+#[test]
+fn return_takes_the_word_still_being_composed_not_a_new_line() {
+    let mut rt = saying_hi();
+    compose(&mut rt, "にほん");
+    enter(&mut rt);
+    assert_eq!(only(&rt).edit(Field::Body).text, "Hi ");
 }
 
 #[test]

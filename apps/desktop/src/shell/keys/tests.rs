@@ -440,6 +440,7 @@ fn settings_lists_every_key_once_in_the_order_ore_reads_them() {
     // while a message is being written, the assistant's beside the mail otherwise.
     let key_of = |does: &str| listed.iter().find(|shortcut| shortcut.does == does).unwrap().keys;
     assert_eq!(key_of("Show or Hide Assistant"), key_of("Write with AI…"));
+    assert_eq!(key_of("Get All New Mail"), key_of("Refresh Calendars"), "one key brings either half up to date");
     one_thing_each(&keys_of(&mail[..mail.len() - 1]), "the mail");
     let mut written = keys_of(&mail);
     written.retain(|keys| *keys != ASSISTANT);

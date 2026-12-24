@@ -193,7 +193,7 @@ impl Host {
     }
 }
 
-const REPLY: Chord = Chord::new(ChordKey::Char('r')).with(ChordMod::Primary);
+const REPLY: Chord = Chord::new(ChordKey::Char('r')).with(ChordMod::Primary).with(ChordMod::Alt);
 const UNDO: Chord = Chord::new(ChordKey::Char('z')).with(ChordMod::Primary);
 
 fn view(host: &Host, _: &mut Cx<Host>) -> El {

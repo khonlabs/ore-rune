@@ -8,8 +8,9 @@ use ore_ai::{AskId, Change, Failure, Offer, Provider, style};
 use ore_core::{Account, AccountId};
 use ore_ui::settings::{section, setting_with_detail};
 use ore_ui::space;
+use ore_ui::widgets::writing_area;
 use rune::{El, TextEdit, Tx, col, row};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Loader, State as Enabled, TextArea};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Loader, State as Enabled};
 
 use super::caption;
 use crate::SettingsHost;
@@ -250,7 +251,7 @@ fn account_rows<H: SettingsHost>(host: &H, account: &Account, k: &Kit) -> El {
 /// The guide open: its lines to change, and the way to keep none.
 fn editor<H: SettingsHost>(editing: &Editing, k: &Kit) -> El {
     let id = editing.account;
-    let area = TextArea::new(&editing.guide)
+    let area = writing_area(&editing.guide)
         .width(None)
         .rows(GUIDE_ROWS)
         .label("Writing style")

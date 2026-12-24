@@ -3,8 +3,8 @@
 //! it shows), Quick Event (⌥⌘N) and Save Event (⌘S) in the editor, the views (d, w, m, y and a,
 //! Google Calendar's, or ⌘1 to ⌘5, Apple Calendar's), Today (t), Go to Date… (g, ⇧⌘T), the pages
 //! either side (j and k, or ⌥⌘→ and ⌥⌘← on a Mac and Ctrl+PgDn and Ctrl+PgUp elsewhere, where ⌃⌥
-//! with an arrow changes workspace, and ← and →), Refresh Calendars (⇧⌘N, the mail's Get All New
-//! Mail), how tall an hour of the day and the week is (⌘+ or ⌘=, ⌘- and ⌘0, the chords of the
+//! with an arrow changes workspace, and ← and →), Refresh Calendars (⌘R or ⇧⌘N, the mail's Get All
+//! New Mail), how tall an hour of the day and the week is (⌘+ or ⌘=, ⌘- and ⌘0, the chords of the
 //! mail's text size), picking the next or the previous of the events the page draws (↓ or Tab, ↑ or
 //! ⇧Tab; past either end Tab moves on through the window's controls), and the event picked: Open
 //! Event (e, ⌘O or Return) shows its details, Edit Event (⌘E), Duplicate Event (⌘D), Join Video
@@ -160,8 +160,8 @@ const PAGES: [(Command, Keys); 4] = [
     ),
 ];
 
-/// ⇧⌘N: asks every calendar service what changed, now, as the mail's Get All New Mail does.
-pub(crate) const REFRESH: Keys = Keys::chords(&[command('n').with(ChordMod::Shift)]);
+/// ⌘R or ⇧⌘N: asks every calendar service what changed, now, as the mail's Get All New Mail does.
+pub(crate) const REFRESH: Keys = Keys::chords(&[command('r'), command('n').with(ChordMod::Shift)]);
 
 /// Asking the calendar services.
 const SERVICES: [(Command, Keys); 1] = [(Command::Refresh, REFRESH)];
