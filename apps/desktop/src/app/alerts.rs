@@ -7,10 +7,11 @@
 //! Each look at the calendars tells what went off since the one before and says when the next
 //! goes off; the window wakes then, or looks again once the calendars change. An event the
 //! calendars show only once its reminder has gone off (just made, moved or shared) is told of late
-//! ([`LATE`]), while it hasn't started. A reminder that went off while Ore wasn't running isn't told
-//! later: by then the calendar's other devices have.
+//! ([`LATE`]), while it hasn't started. Opened again, Ore goes on from where it left off ([`kept`]): a
+//! look then is one that comes late, as after a sleep.
 
 mod content;
+mod kept;
 
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
@@ -20,8 +21,11 @@ use ore_ui::format;
 use rune::Tx;
 use rune_notify::Notification;
 
+use super::mail::Mail;
+use super::prefs::Preference;
 use super::{App, Half};
 pub(crate) use content::{Act, alert_of};
+pub(crate) use kept::KeptAlerts;
 
 /// How far ahead each look reads for the next reminder. The calendars are looked at again by then
 /// whatever goes off, should the clock or the zone have been set meanwhile.
@@ -49,6 +53,8 @@ enum Following {
     /// The person turned alerts off.
     #[default]
     Off,
+    /// The calendars were last looked at at `looked`, before Ore closed, and not since.
+    Left { looked: Timestamp },
     /// The calendars are followed since `began`, and were last looked at at `looked`, at `revision`
     /// and in `zone`. The next look is due at `due`, or as soon as any of those is another.
     On { began: Timestamp, looked: Timestamp, due: Timestamp, revision: u64, zone: TimeZone },
@@ -97,6 +103,7 @@ impl Alerts {
             Following::On { looked, due, revision, zone: seen, .. }
                 if (*looked..*due).contains(&now) && *revision == calendars.revision() && seen == zone => {}
             &Following::On { began, looked, .. } => self.look(calendars, began, looked, now, zone, &mut followed),
+            &Following::Left { looked } => self.look(calendars, looked, looked, now, zone, &mut followed),
             Following::Off => self.look(calendars, now, now, now, zone, &mut followed),
         }
         self.show_put_off(calendars, now, zone, &mut followed);
@@ -205,14 +212,29 @@ impl Alerts {
 }
 
 impl App {
-    /// Posts the alerts gone off by the clock, and takes back those that no longer stand.
+    /// Posts the alerts gone off by the clock, and takes back those that no longer stand; none before
+    /// the calendars there are have loaded.
     pub(super) fn poll_alerts(&mut self) {
+        if self.mail != Mail::Open {
+            return;
+        }
         let followed = self.alerts.follow(&self.calendars, self.choices.event_alerts, format::now(), &format::zone());
+        if !followed.post.is_empty() {
+            self.keep_alerts();
+        }
         for notification in followed.post {
             self.notifications.alert(notification);
         }
         if !followed.take_back.is_empty() {
             self.notifications.remove(followed.take_back);
+        }
+    }
+
+    /// Keeps how far the alerts have come for the next launch: as one is told or put off, for an Ore
+    /// that never gets to close, and as Ore closes.
+    pub(super) fn keep_alerts(&mut self) {
+        if let Some(kept) = self.alerts.kept() {
+            self.preferences.keep(Preference::Alerts(kept));
         }
     }
 
@@ -230,6 +252,7 @@ impl App {
             Some(Act::Snooze) => {
                 if let Some(occurrence) = self.calendars.alerting(&id, &format::zone()) {
                     self.alerts.snooze(&occurrence, format::now());
+                    self.keep_alerts();
                 }
             }
         }

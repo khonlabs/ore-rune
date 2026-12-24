@@ -9,12 +9,16 @@ use jiff::{SignedDuration, Timestamp};
 use ore_calendar::event::{Conference, EntryKind, EntryPoint, Reminder, Reminders};
 use ore_calendar::store::{CalendarList, EventPage};
 use ore_calendar::{Calendar, CalendarId, CalendarStore, Event, EventId, EventTime};
-use ore_core::AccountId;
+use ore_core::{Account, AccountId, Provider};
+use ore_ui::format;
 use rune::Runtime;
+use rune::prefs::Prefs;
 use rune_notify::Notification;
 
-use super::{AHEAD, Alerts, Followed, SNOOZE, Standing};
+use super::{AHEAD, Alerts, Followed, Following, SNOOZE, Standing};
+use crate::app::fake_web::FakeWeb;
 use crate::app::notify::{Asked, MemoryNotifier};
+use crate::app::outside::Outside;
 use crate::app::{App, Half};
 use crate::testing::{demo, settle, window};
 
@@ -291,6 +295,85 @@ fn alerts_turned_off_forget_what_was_put_off_and_start_over_when_turned_on() {
     assert_eq!(alerts.follow(&calendars, false, at("2026-12-07T09:41:00Z"), &TimeZone::UTC), Followed::default());
     let back = follow(&mut alerts, &calendars, "2026-12-07T09:55:00Z");
     assert_eq!(back.post, [], "neither the snoozed alert nor the reminder that went off while off");
+}
+
+/// The alerts as the next launch has them, `alerts` kept as Ore closed.
+fn reopened(alerts: &Alerts) -> Alerts {
+    let mut prefs = Prefs::memory();
+    prefs.set("alerts", &alerts.kept().unwrap()).unwrap();
+    Alerts::restored(prefs.get("alerts"))
+}
+
+#[test]
+fn a_reminder_that_goes_off_while_ore_is_closed_is_told_as_it_opens_unless_its_event_is_over() {
+    let calendars = calendars(vec![
+        meeting("Told", "2026-12-07T09:35:00Z"),
+        meeting("Over", "2026-12-07T11:00:00Z"),
+        meeting("On", "2026-12-07T13:45:00Z"),
+        meeting("Next", "2026-12-07T14:05:00Z"),
+        meeting("Later", "2026-12-07T18:00:00Z"),
+    ]);
+    let mut alerts = Alerts::default();
+    follow(&mut alerts, &calendars, "2026-12-07T09:20:00Z");
+    assert_eq!(follow(&mut alerts, &calendars, "2026-12-07T09:25:01Z").post.len(), 1);
+
+    let mut alerts = reopened(&alerts);
+    let opened = follow(&mut alerts, &calendars, "2026-12-07T14:00:00Z");
+    let expected = [told("On", "13:45 – 14:15 · Started 15 minutes ago"), told("Next", "14:05 – 14:35 · In 5 minutes")];
+    assert_eq!(opened.post, expected);
+    assert_eq!(follow(&mut alerts, &calendars, "2026-12-07T14:00:10Z").post, [], "once");
+    assert_eq!(follow(&mut reopened(&alerts), &calendars, "2026-12-07T14:01:00Z").post, [], "however often it opens");
+}
+
+#[test]
+fn an_alert_put_off_shows_again_though_ore_was_closed_meanwhile() {
+    let mut calendars = calendars(vec![meeting("Stand-up", "2026-12-07T10:00:00Z")]);
+    let mut alerts = Alerts::default();
+    follow(&mut alerts, &calendars, "2026-12-07T09:30:00Z");
+    follow(&mut alerts, &calendars, "2026-12-07T09:50:01Z");
+    snooze(&mut alerts, &calendars, "Stand-up", "2026-12-07T09:51:00Z");
+
+    let mut soon = reopened(&alerts);
+    assert_eq!(follow(&mut soon, &calendars, "2026-12-07T09:52:00Z").post, []);
+    assert_eq!(soon.next_due(), Some(at("2026-12-07T09:56:00Z")), "still put off");
+    let late = follow(&mut reopened(&alerts), &calendars, "2026-12-07T09:58:00Z");
+    assert_eq!(late.post, [told("Stand-up", "10:00 – 10:30 · In 2 minutes")], "put off till while Ore was closed");
+    assert_eq!(follow(&mut reopened(&alerts), &calendars, "2026-12-07T10:31:00Z").post, [], "over");
+    put(&mut calendars, Vec::new(), vec![id("Stand-up")]);
+    assert_eq!(follow(&mut reopened(&alerts), &calendars, "2026-12-07T09:58:00Z").post, [], "deleted meanwhile");
+}
+
+#[test]
+fn ore_opened_once_an_event_is_under_way_tells_of_it_after_its_calendars_have_loaded() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mail, prefs) = (folder.path().join("Mail.sqlite"), folder.path().join("prefs.json"));
+    let notifier = MemoryNotifier::allowing(rune_notify::Permission::Allowed);
+    let open = || {
+        let outside = Outside::memory(Arc::new(FakeWeb::default()), None);
+        let (prefs, notifier) = (Prefs::at(&prefs), Arc::new(notifier.clone()));
+        window(App::on_file(mail.clone(), Outside { prefs, notifier, ..outside }))
+    };
+    let now = format::now();
+    let (mut rt, woken) = open();
+    settle(&mut rt, &woken);
+    rt.update(|app, _| {
+        // Signed out, as no password of its is kept: its calendars stay as they are.
+        let me = Account::new(ACCOUNT, Provider::Gmail, "me@gmail.example", "Me");
+        app.store.add_account(me, Vec::new()).unwrap();
+        list(&mut app.calendars, true);
+        let workshop = meeting("Workshop", &(now - SignedDuration::from_mins(5)).to_string());
+        put(&mut app.calendars, vec![workshop], Vec::new());
+    });
+    settle(&mut rt, &woken);
+    rt.update(|app, tx| app.close(tx));
+    let posted = |asked: &[Asked]| asked.iter().any(|asked| matches!(asked, Asked::Post(_)));
+    assert!(!posted(&notifier.take_asked()), "its reminder went off before the alerts began");
+
+    let left = Alerts { following: Following::Left { looked: now - SignedDuration::from_mins(20) }, told: Vec::new() };
+    Prefs::at(&prefs).set("notifications.alerts", &left.kept().unwrap()).unwrap();
+    let (mut rt, woken) = open();
+    settle(&mut rt, &woken);
+    notifier.take_asked_once(posted);
 }
 
 /// The demo, alerting through notifications in memory the person lets Ore post, an event on its
