@@ -28,6 +28,7 @@
 //! ([`Progress::is_new`]).
 
 use std::collections::{HashMap, HashSet};
+use std::mem;
 use std::sync::Arc;
 
 use jiff::Timestamp;
@@ -139,73 +140,16 @@ impl MailStore {
     /// Applies what `account`'s server reports changed in one scope. A change set naming a
     /// mailbox the server hasn't listed is refused whole: the mailboxes are to be listed again
     /// ([`replace_mailboxes`](Self::replace_mailboxes)) and the changes asked for again.
-    pub fn apply_changes(&mut self, account: AccountId, changes: ChangeSet) -> Result<Applied, StoreError> {
+    pub fn apply_changes(&mut self, account: AccountId, mut changes: ChangeSet) -> Result<Applied, StoreError> {
         if self.account(account).is_none() {
             return Err(StoreError::UnknownAccount(account));
         }
-        let names = Names::of(self, account);
-        let scope_mailbox = match &changes.scope {
-            SyncScope::Account => None,
-            SyncScope::Mailbox(remote) => Some(names.mailbox(remote)?.0),
-        };
-        let upserts: Vec<(Vec<MailboxId>, Header)> = changes
-            .upserts
-            .into_iter()
-            .map(|header| Ok((names.filing(&header.mailboxes)?, header)))
-            .collect::<Result<_, StoreError>>()?;
-        let placements: Vec<(RemoteRef, Vec<MailboxId>)> = changes
-            .placements
-            .into_iter()
-            .map(|(reference, mailboxes)| Ok((reference, names.filing(&mailboxes)?)))
-            .collect::<Result<_, StoreError>>()?;
-        let changed: Vec<(RemoteRef, Change)> = changes
-            .changed
-            .into_iter()
-            .map(|(reference, change)| Ok((reference, names.changing(change)?)))
-            .collect::<Result<_, StoreError>>()?;
-
-        // Every mailbox named is known: nothing refuses from here on.
-        let arrives = changes.cursor.is_some()
-            && !changes.reset
-            && changes.reading != Reading::Back
-            && self.servers.progress(account, &changes.scope).is_some_and(Progress::has_caught_up);
+        // Every mailbox named is found first: nothing refuses from here on.
+        let Found { scope, upserts, placements, changed } = Names::of(self, account).find(&mut changes)?;
         if changes.reset {
-            self.forget_scope(account, &changes.scope, scope_mailbox);
+            self.forget_scope(account, &changes.scope, scope);
         }
-        let beside = changes.cursor.is_none() && changes.reading != Reading::Back;
-        let came: Option<HashSet<&RemoteRef>> = changes.came.as_ref().map(|came| came.iter().collect());
-        let vanished = self.vanishing(account, &changes.vanished);
-        let mut inserted = Vec::new();
-        let mut arrived = Vec::new();
-        for (mailboxes, header) in upserts {
-            if self.is_outgoing(account, &header, &mailboxes) {
-                continue;
-            }
-            let reference = header.reference.clone();
-            let has_come = match arrives {
-                true => came.as_ref().is_none_or(|came| came.contains(&reference)),
-                false => self.came_unsaid(account, &changes.scope, &header),
-            };
-            self.found_in_sent(account, &header, &mailboxes);
-            if self.stays_deleted(account, &header, &mailboxes) {
-                continue;
-            }
-            let new = self.upsert(account, header, mailboxes, &vanished);
-            inserted.extend(new.as_ref().map(|new| new.id));
-            match new {
-                Some(Inserted { id, named_anew: true }) if has_come => arrived.push(id),
-                Some(Inserted { named_anew: true, .. }) if beside => {
-                    self.servers.beside.insert((account, reference));
-                }
-                None if has_come && !arrives => arrived.extend(self.came_beside(account, &reference)),
-                _ => {}
-            }
-        }
-        if arrives {
-            for reference in changes.came.iter().flatten() {
-                arrived.extend(self.came_beside(account, reference));
-            }
-        }
+        let mut applied = self.bring_in(account, &changes, upserts);
         for (reference, mailboxes) in placements {
             if !self.is_yet_to_be_filed(account, &reference, &mailboxes) {
                 self.restate(account, &reference, |copy| copy.mailboxes = mailboxes.into());
@@ -232,10 +176,53 @@ impl MailStore {
         if changes.cursor.is_some() && changes.reading == (Reading::On { more: false }) {
             self.relieve_stand_ins(account, &changes.scope);
         }
-        self.advance(account, changes.scope, scope_mailbox, changes.cursor, changes.reached_end, changes.reading);
-        inserted.retain(|id| self.messages.contains_key(id));
-        arrived.retain(|id| self.messages.contains_key(id));
-        Ok(Applied { inserted, arrived })
+        self.advance(account, changes.scope, scope, changes.cursor, changes.reached_end, changes.reading);
+        applied.inserted.retain(|id| self.messages.contains_key(id));
+        applied.arrived.retain(|id| self.messages.contains_key(id));
+        Ok(applied)
+    }
+
+    /// Takes in `upserts`, the messages `changes` brings whole, each filed as it says: which are new here,
+    /// and which of `account`'s have arrived.
+    fn bring_in(&mut self, account: AccountId, changes: &ChangeSet, upserts: Vec<(Vec<MailboxId>, Header)>) -> Applied {
+        let arrives = changes.cursor.is_some()
+            && !changes.reset
+            && changes.reading != Reading::Back
+            && self.servers.progress(account, &changes.scope).is_some_and(Progress::has_caught_up);
+        let beside = changes.cursor.is_none() && changes.reading != Reading::Back;
+        let came: Option<HashSet<&RemoteRef>> = changes.came.as_ref().map(|came| came.iter().collect());
+        let vanished = self.vanishing(account, &changes.vanished);
+        let mut applied = Applied::default();
+        for (mailboxes, header) in upserts {
+            if self.is_outgoing(account, &header, &mailboxes) {
+                continue;
+            }
+            let reference = header.reference.clone();
+            let has_come = match arrives {
+                true => came.as_ref().is_none_or(|came| came.contains(&reference)),
+                false => self.came_unsaid(account, &changes.scope, &header),
+            };
+            self.found_in_sent(account, &header, &mailboxes);
+            if self.stays_deleted(account, &header, &mailboxes) {
+                continue;
+            }
+            let new = self.upsert(account, header, mailboxes, &vanished);
+            applied.inserted.extend(new.as_ref().map(|new| new.id));
+            match new {
+                Some(Inserted { id, named_anew: true }) if has_come => applied.arrived.push(id),
+                Some(Inserted { named_anew: true, .. }) if beside => {
+                    self.servers.beside.insert((account, reference));
+                }
+                None if has_come && !arrives => applied.arrived.extend(self.came_beside(account, &reference)),
+                _ => {}
+            }
+        }
+        if arrives {
+            for reference in changes.came.iter().flatten() {
+                applied.arrived.extend(self.came_beside(account, reference));
+            }
+        }
+        applied
     }
 
     /// Whether the message `header` describes, read by its name, came to `account`'s `scope` though
@@ -617,6 +604,15 @@ struct Inserted {
     named_anew: bool,
 }
 
+/// What a change set files, where it says to by the mailboxes' names on the server, found here.
+struct Found {
+    /// The mailbox its scope is, where it is one.
+    scope: Option<MailboxId>,
+    upserts: Vec<(Vec<MailboxId>, Header)>,
+    placements: Vec<(RemoteRef, Vec<MailboxId>)>,
+    changed: Vec<(RemoteRef, Change)>,
+}
+
 /// An account's mailboxes by their names on its server.
 pub(super) struct Names {
     account: AccountId,
@@ -630,6 +626,27 @@ impl Names {
             .filter_map(|m| Some((m.remote.clone()?, (m.id, m.role.is_derived()))))
             .collect();
         Self { account, mailboxes }
+    }
+
+    /// Takes out of `changes` what it files, each mailbox it names found.
+    fn find(&self, changes: &mut ChangeSet) -> Result<Found, StoreError> {
+        let scope = match &changes.scope {
+            SyncScope::Account => None,
+            SyncScope::Mailbox(remote) => Some(self.mailbox(remote)?.0),
+        };
+        let upserts = mem::take(&mut changes.upserts).into_iter();
+        let placements = mem::take(&mut changes.placements).into_iter();
+        let changed = mem::take(&mut changes.changed).into_iter();
+        Ok(Found {
+            scope,
+            upserts: upserts.map(|header| Ok((self.filing(&header.mailboxes)?, header))).collect::<Result<_, _>>()?,
+            placements: placements
+                .map(|(reference, mailboxes)| Ok((reference, self.filing(&mailboxes)?)))
+                .collect::<Result<_, _>>()?,
+            changed: changed
+                .map(|(reference, change)| Ok((reference, self.changing(change)?)))
+                .collect::<Result<_, _>>()?,
+        })
     }
 
     /// The mailbox the server calls `remote`, and whether its contents follow from the rest.
