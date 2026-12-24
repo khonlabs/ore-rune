@@ -175,6 +175,7 @@ pub struct MessageList {
     /// What the search field holds.
     field: TextEdit,
     search: Search,
+    last_search: search::Last,
     /// Where a search looks; back to All Mail when the search ends.
     within: Within,
     excerpts: Excerpts,
@@ -283,8 +284,7 @@ pub fn rows<H: MessageListHost>(host: &H) -> Rc<Gathering> {
             let progress = servers.map(|search| (search.number(), search.hits().len(), search.frontier()));
             let listing = Listing::Search { query: &found.query, found_at: found.found_at, area, servers: progress };
             list.rows.get_or_compute(((listing, grouped), store.revision()), || {
-                let hits = servers.map(server_search::Search::server_hits).unwrap_or_default();
-                rows(store.search(&found.query, area, format::now(), &format::zone(), &*found.hits, hits))
+                rows(list.last_search.find(found, area, store, servers.map(server_search::Search::server_hits)))
             })
         }
     }
@@ -692,6 +692,7 @@ fn run<H: MessageListHost>(host: &mut H, event: Event) {
     let effect = search::step(&mut list.search, event);
     if matches!(list.search, Search::Off) {
         list.within = Within::default();
+        list.last_search = search::Last::default();
         list.excerpts = Excerpts::default();
     }
     match effect {

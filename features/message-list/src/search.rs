@@ -9,11 +9,14 @@
 //! [`text_revision`](ore_core::MailStore::text_revision)). When that changes, new mail or a body
 //! that came, they are found again; the results stand meanwhile.
 
+use std::cell::Cell;
 use std::mem;
 use std::rc::Rc;
 
-use ore_core::SearchQuery;
 use ore_core::search::{BodyHits, Field, Needle};
+use ore_core::server_search::ServerHits;
+use ore_core::{MailStore, MessageId, Scope, SearchQuery};
+use ore_ui::format;
 
 /// What the list searches for, and how far finding its words in bodies has got.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -119,6 +122,51 @@ impl Search {
     /// Whether bodies are being found.
     pub(crate) fn is_finding(&self) -> bool {
         matches!(self, Self::Finding { .. })
+    }
+}
+
+/// What the last search found in the store alone, for one typed on from it to look among
+/// ([`SearchQuery::narrows`]): each letter of a word but its first finds some of what the one before it
+/// did, and years of mail needn't be read again for it.
+#[derive(Default)]
+pub(crate) struct Last(Cell<Option<Results>>);
+
+struct Results {
+    query: Rc<SearchQuery>,
+    found_at: Option<u64>,
+    area: Scope,
+    /// The store's revision they were found at.
+    revision: u64,
+    messages: Vec<MessageId>,
+}
+
+impl Last {
+    /// What `search` finds in `area` of `store`, with what the `servers` found, once they were asked.
+    pub(crate) fn find(
+        &self,
+        search: &Found,
+        area: Scope,
+        store: &MailStore,
+        servers: Option<ServerHits<'_>>,
+    ) -> Vec<MessageId> {
+        let Found { query, hits, found_at, .. } = search;
+        let look_among = |messages: &[MessageId], servers| {
+            store.search_among(messages, query, format::now(), &format::zone(), &**hits, servers)
+        };
+        if let Some(servers) = servers {
+            return look_among(&store.looked_in(query, area), servers);
+        }
+        let holds_all = |last: &Results| {
+            let same_bodies = last.found_at.is_none() || last.found_at == *found_at;
+            (last.area, last.revision) == (area, store.revision()) && same_bodies && query.narrows(&last.query)
+        };
+        let messages = match self.0.take().filter(holds_all) {
+            Some(last) => look_among(&last.messages, ServerHits::default()),
+            None => look_among(&store.looked_in(query, area), ServerHits::default()),
+        };
+        let (query, found_at, revision) = (query.clone(), *found_at, store.revision());
+        self.0.set(Some(Results { query, found_at, area, revision, messages: messages.clone() }));
+        messages
     }
 }
 

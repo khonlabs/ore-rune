@@ -340,6 +340,40 @@ fn a_one_letter_word_beside_longer_ones_is_still_being_typed() {
 }
 
 #[test]
+fn a_query_narrows_the_one_it_was_typed_on_from_where_it_can_find_no_more() {
+    let narrows = |earlier: &str, typed: &str| SearchQuery::parse(typed).narrows(&SearchQuery::parse(earlier));
+    for (earlier, typed) in [
+        ("bu", "budget"),
+        ("budget", "budget rev"),
+        ("budget r", "budget re"),
+        ("budget", "\"budget review\""),
+        ("plan OR budget", "plan"),
+        ("from:pl", "from:ploy"),
+        ("filename:port", "filename:report"),
+        ("ชุม", "ประชุม"),
+        ("budget -plan", "budget review -plan"),
+        ("budget", "budget is:unread has:attachment"),
+        ("budget after:2026/01/31", "budget after:2026/01/31 larger:5M"),
+    ] {
+        assert!(narrows(earlier, typed), "{earlier:?} → {typed:?}");
+    }
+    for (earlier, typed, why) in [
+        ("b", "bu", "a letter alone is a word of its own"),
+        ("bu", "du", "another word"),
+        ("budget -pla", "budget -plan", "less is left out"),
+        ("\"plan\"", "\"plans\"", "in quotes, a word is whole"),
+        ("plan", "plan OR budget", "either will do"),
+        ("plan", "from:plan", "found in another place"),
+        ("budget is:unread", "budget", "read mail too"),
+        ("budget", "budget in:trash", "it looks elsewhere"),
+        ("larger:5", "larger:5M", "another size"),
+        ("plan older_than:1d", "plan older_than:1d budget", "mail grows old meanwhile"),
+    ] {
+        assert!(!narrows(earlier, typed), "{earlier:?} → {typed:?}: {why}");
+    }
+}
+
+#[test]
 fn the_body_is_searched_once_fetched() {
     let m = message();
     assert!(!finds("spreadsheet", &m, None));

@@ -195,6 +195,13 @@ impl SearchQuery {
         Matcher::new(self, now, tz)
     }
 
+    /// Whether the query finds only mail that `earlier` finds, asked from the same place at or after it
+    /// of the same mail, as one typed on from it does: a search among what that found finds it all. False
+    /// where that takes more than reading the two to tell.
+    pub fn narrows(&self, earlier: &Self) -> bool {
+        matcher::narrows(self, earlier)
+    }
+
     /// The words and phrases the query looks for in bodies, each once: for an index to find
     /// ahead of a search, as [`BodyHits`] holds them.
     pub fn body_needles(&self) -> Vec<Needle> {

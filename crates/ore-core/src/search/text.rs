@@ -61,6 +61,15 @@ impl Needle {
         self.reach
     }
 
+    /// Whether every text that holds this holds `other` too: this goes on from it, or is all of it.
+    pub(super) fn implies(&self, other: &Self) -> bool {
+        match other.reach {
+            Reach::Inside => self.text.contains(&other.text),
+            Reach::Prefix => self.reach != Reach::Inside && self.text.starts_with(&other.text),
+            Reach::Whole => self == other,
+        }
+    }
+
     /// `None` for text that folds to nothing, which would match everywhere. Thai always reaches
     /// inside words: it has no spaces to find their edges by.
     pub(crate) fn new(word: &str, reach: Reach) -> Option<Self> {

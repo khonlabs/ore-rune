@@ -315,6 +315,34 @@ fn a_search_shows_what_the_store_finds_once_bodies_are_found() {
 }
 
 #[test]
+fn each_letter_typed_shows_all_it_finds() {
+    let mut host = host(Scope::AllInboxes);
+    for input in
+        ["lunch friday", "budget -plan", "from:ploy \"the plan\"", "plan OR lunch", "ประชุมทีม", "is:unread in:inbox"]
+    {
+        for end in input.char_indices().map(|(at, c)| at + c.len_utf8()) {
+            let typed = &input[..end];
+            search_for(&mut host, typed);
+            host.answer_finds();
+            if !SearchQuery::parse(typed).is_empty() {
+                assert_eq!(rows(&host).rows(), host.expected(typed, Scope::AllMail), "{typed:?}");
+            }
+        }
+    }
+
+    // What came after a letter was typed is found by the next.
+    search_for(&mut host, "budg");
+    host.answer_finds();
+    let subject = "Budget of the week".to_owned();
+    let new =
+        NewMessage { account: fixture::WORK, mailboxes: vec![fixture::WORK_INBOX], subject, ..NewMessage::default() };
+    let came = host.store.ingest(new).unwrap();
+    search_for(&mut host, "budge");
+    host.answer_finds();
+    assert!(rows(&host).contains(&came));
+}
+
+#[test]
 fn a_search_looks_in_all_mail_or_only_the_open_scope() {
     let mut host = host(Scope::AllInboxes);
     search_for(&mut host, "lunch");
