@@ -101,8 +101,6 @@ impl Task for MailTask {
     type Call = Fetch;
     type Answer = Answer;
 
-    const PASSES_OVER_OUTAGES: bool = false;
-
     fn read(scope: SyncScope) -> Self {
         Self::new(scope, Way::On)
     }
