@@ -146,10 +146,22 @@ fn a_move_the_server_doesnt_say_of_is_unknown() {
 }
 
 #[test]
-fn deleting_expunges_the_whole_mailbox_where_the_server_cant_by_uid() {
-    let mut client = client("", "a1 OK\r\na2 OK\r\n");
-    client.uid_expunge(&UidSet::of([5])).unwrap();
-    assert_eq!(sent(&client), "a1 UID STORE 5 +FLAGS.SILENT (\\Deleted)\r\na2 EXPUNGE\r\n");
+fn deleting_where_the_server_expunges_only_a_whole_mailbox_spares_what_others_marked() {
+    let mut client = client("", "* SEARCH 34 5 27\r\na1 OK\r\na2 OK\r\na3 OK\r\na4 OK\r\na5 OK\r\n");
+    client.uid_expunge(&UidSet::of([5, 7])).unwrap();
+    assert_eq!(
+        sent(&client),
+        "a1 UID SEARCH DELETED\r\n\
+         a2 UID STORE 27,34 -FLAGS.SILENT (\\Deleted)\r\n\
+         a3 UID STORE 5,7 +FLAGS.SILENT (\\Deleted)\r\n\
+         a4 EXPUNGE\r\n\
+         a5 UID STORE 27,34 +FLAGS.SILENT (\\Deleted)\r\n"
+    );
+
+    // Nothing of others', and a server that won't expunge.
+    let mut client = crate::testing::client("", "* SEARCH\r\na1 OK\r\na2 OK\r\na3 NO Not now\r\n");
+    assert!(matches!(client.uid_expunge(&UidSet::of([5])), Err(crate::Error::Refused(_))));
+    assert_eq!(sent(&client), "a1 UID SEARCH DELETED\r\na2 UID STORE 5 +FLAGS.SILENT (\\Deleted)\r\na3 EXPUNGE\r\n");
 }
 
 #[test]

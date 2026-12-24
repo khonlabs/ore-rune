@@ -353,6 +353,7 @@ fn search_key<'t>(tokens: &mut std::iter::Peekable<impl Iterator<Item = &'t Toke
         "UNSEEN" => Key::Flag("\\Seen", false),
         "FLAGGED" => Key::Flag("\\Flagged", true),
         "UNFLAGGED" => Key::Flag("\\Flagged", false),
+        "DELETED" => Key::Flag("\\Deleted", true),
         "UNDELETED" => Key::Flag("\\Deleted", false),
         "X-GM-RAW" => Key::GmailWords(text()?),
         "X-GM-LABELS" => Key::GmailLabel(text()?),

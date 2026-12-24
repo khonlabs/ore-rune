@@ -121,12 +121,14 @@ fn without_move_another_message_of_the_same_id_isnt_taken_for_a_copy() {
 
 #[test]
 fn deleting_for_good_takes_only_what_it_names() {
-    let server = notes(3);
-    // Marked deleted by another device, which leaves it to be expunged.
-    server.set_flags("INBOX", 3, &["\\Deleted"]);
-    let renamed = server.session().perform(&call(Work::DeleteForever, &[named("INBOX", 101, 1)], 1)).renamed();
-    assert_eq!(renamed, Ok(Vec::new()));
-    assert_eq!(server.uids("INBOX"), [2, 3]);
+    for server in [notes(3), notes(3).without("UIDPLUS")] {
+        // Marked deleted by another device, which leaves it to be expunged.
+        server.set_flags("INBOX", 3, &["\\Deleted"]);
+        let asked = call(Work::DeleteForever, &[named("INBOX", 101, 1)], 1);
+        assert_eq!(server.session().perform(&asked).renamed(), Ok(Vec::new()));
+        assert_eq!(server.uids("INBOX"), [2, 3]);
+        assert_eq!(flags(&server, "INBOX", 3), ["\\Deleted"]);
+    }
 }
 
 #[test]

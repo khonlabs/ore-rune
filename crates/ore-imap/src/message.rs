@@ -129,20 +129,29 @@ impl<S: Read + Write> Client<S> {
         Ok(went)
     }
 
-    /// Deletes each message `uids` names for good. Where the server can't expunge by UID
-    /// (UIDPLUS), the mailbox is expunged whole, as other clients do, which takes with them
-    /// any other messages already marked deleted.
+    /// Deletes each message `uids` names for good, and no other.
     pub fn uid_expunge(&mut self, uids: &UidSet) -> Result<(), Error> {
         if uids.is_empty() {
             return Ok(());
         }
-        self.uid_store(uids, Store::Add, &["\\Deleted"])?;
         self.capabilities()?;
-        if self.offers("UIDPLUS") {
-            self.run_on(uids, |set| Command::new("UID EXPUNGE").arg(set))
-        } else {
-            self.run(&Command::new("EXPUNGE")).map(drop)
+        if !self.offers("UIDPLUS") {
+            return self.expunge_only(uids);
         }
+        self.uid_store(uids, Store::Add, &["\\Deleted"])?;
+        self.run_on(uids, |set| Command::new("UID EXPUNGE").arg(set))
+    }
+
+    /// [`uid_expunge`](Self::uid_expunge) on a server that expunges only a mailbox whole: what
+    /// others marked deleted, and may still take back, is unmarked meanwhile (RFC 4549 §4.2.4).
+    fn expunge_only(&mut self, uids: &UidSet) -> Result<(), Error> {
+        let marked = self.uid_search("DELETED")?.uids;
+        let others = UidSet::of(marked.into_iter().filter(|&uid| !uids.contains(uid)));
+        self.uid_store(&others, Store::Remove, &["\\Deleted"])?;
+        self.uid_store(uids, Store::Add, &["\\Deleted"])?;
+        let expunged = self.run(&Command::new("EXPUNGE"));
+        self.uid_store(&others, Store::Add, &["\\Deleted"])?;
+        expunged.map(drop)
     }
 
     /// Runs what `command` writes for each part of `uids` one command names, in turn.
