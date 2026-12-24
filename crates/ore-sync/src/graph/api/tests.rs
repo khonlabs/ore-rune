@@ -222,6 +222,17 @@ fn a_message_denied_is_no_account_denied() {
 }
 
 #[test]
+fn an_account_whose_mailbox_is_away_for_now_is_refused_nothing() {
+    let graph = Graph::new();
+    let (api, _) = way_to(&graph);
+    let ids = mail(&graph, 2);
+    graph.fail(Failure::refusing(404, "MailboxNotEnabledForRESTAPI").at("/me/"));
+    for asked in [api.batch(&gets(&ids)).map(drop), api.get::<Value>("/me/messages").map(drop)] {
+        assert!(matches!(&asked, Err(ServerError::Unavailable(why)) if why.contains("no mailbox")), "{asked:?}");
+    }
+}
+
+#[test]
 fn a_page_in_outlooks_place_says_nothing_of_what_was_asked() {
     let graph = Graph::new();
     let (api, _) = way_to(&graph);

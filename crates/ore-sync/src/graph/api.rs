@@ -280,7 +280,9 @@ impl Api {
             }
             (_, Verdict::Failed(status)) => Taken::Failed(not_answering(status)),
             (_, Verdict::Throttled) => Taken::Failed(slow_down()),
-            (_, Verdict::InTheWay(why) | Verdict::Unread(why)) => Taken::Failed(ServerError::Unavailable(why)),
+            (_, Verdict::InTheWay(why) | Verdict::Unread(why) | Verdict::Unserved(why)) => {
+                Taken::Failed(ServerError::Unavailable(why))
+            }
             (_, Verdict::Refused(why) | Verdict::Denied(why)) => Taken::Refused(ServerError::Refused(why)),
         }
     }
@@ -463,7 +465,7 @@ impl Api {
                 ServerError::Garbled(format!("Outlook failed at it, and only at it ({status})."))
             }
             Verdict::InTheWay(why) => ServerError::Garbled(why),
-            Verdict::Unread(why) => ServerError::Unavailable(why),
+            Verdict::Unread(why) | Verdict::Unserved(why) => ServerError::Unavailable(why),
         })
     }
 
@@ -502,7 +504,7 @@ fn serves(verdict: Verdict) -> Result<(), ServerError> {
         Verdict::TokenRefused => turned_out(),
         Verdict::Throttled => slow_down(),
         Verdict::Failed(status) => not_answering(status),
-        Verdict::InTheWay(why) | Verdict::Unread(why) => ServerError::Unavailable(why),
+        Verdict::InTheWay(why) | Verdict::Unread(why) | Verdict::Unserved(why) => ServerError::Unavailable(why),
         Verdict::Refused(why) => ServerError::Refused(why),
         Verdict::Missing | Verdict::Expired => {
             ServerError::Garbled("Outlook has no Inbox for this account.".to_owned())

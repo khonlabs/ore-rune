@@ -40,8 +40,13 @@ request และการแปลคำตอบ. session, transport, watch, �
 | 401 | token หมดก่อนเวลา: แลกใหม่แล้วขออีกครั้งเดียว |
 | 403 อื่น ๆ ทุก code | ของเมลฉบับนั้น หรือของทั้ง account ซึ่งอาจถูกระงับด้วย code ที่ไม่มีเอกสาร (ดูข้างล่าง) |
 | 507, `ErrorQuotaExceeded` | กล่องเต็ม: `Refused` ไม่ใช่ "server ล่ม" แม้เป็น 5xx |
-| `MailboxNotEnabledForRESTAPI` ฯลฯ | account ไม่มีกล่องที่ Graph ไปถึง: `Refused` แม้เป็น 404 |
+| `MailboxNotEnabledForRESTAPI` ฯลฯ | account ไม่มีกล่องให้ Graph เปิดตอนนี้ (ไม่มี licence หรืออยู่ที่ server ขององค์กรเอง): `Unserved` หยุดทั้ง account แม้เป็น 404 |
 
+- **code ตัวในสุดชนะ** — error ของ Graph ซ้อนกันได้ (`innerError`) และ[เอกสาร](https://learn.microsoft.com/en-us/graph/errors)ให้ใช้ตัวที่ละเอียดที่สุดที่รู้จัก
+  Ore จึงไล่จากข้างในออกมา; code ที่ไม่รู้จักไม่บอกอะไรเกินกว่า status ของมัน. code ของ Exchange เอง (`Error…`) มีความหมายอยู่ใน
+  [รายการของ EWS](https://learn.microsoft.com/en-us/exchange/client-developer/web-service-reference/responsecode)
+- **ไม่มีกล่องไม่ใช่การปฏิเสธ** — Graph ตอบเช่นนั้นเมื่อ account [ไม่มี licence ของ Exchange หรือกล่องอยู่ที่ server ขององค์กรเอง](https://learn.microsoft.com/en-us/answers/questions/1803734/getting-mailboxnotenabledforrestapi-error-when-try):
+  เรื่องของ account ไม่ใช่ของเมลที่ขอ และได้ licence คืนก็กลับมา. ถ้านับเป็น `Refused` ทุกอย่างที่ผู้ใช้ทำค้างไว้จะถูกถอนทีละอย่าง
 - **ล้มที่ฉบับเดียวหรือทั้ง account** — Graph ใช้คำเดียวกันทั้งสองอย่าง (403 ของเมลที่ถูกล็อกกับ 403 ของ account ที่ไม่เคยให้สิทธิ์, 500 ของเมลที่เสียกับ 500 ตอนระบบล่ม)
   จึงถามหา Inbox ซึ่งทุก account มี (`Api::stands`) หนึ่งครั้ง: ได้ → ล้มเฉพาะฉบับนั้น ที่เหลือไปต่อ, ไม่ได้ → ทั้ง account ด้วยเหตุผลของคำตอบนั้น.
   เมลเสียฉบับเดียวจึงหยุดทั้ง account ไม่ได้ และผู้ใช้ไม่ถูกขอให้ sign in ใหม่เพราะเมลฉบับเดียว
