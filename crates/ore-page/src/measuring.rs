@@ -1,6 +1,9 @@
 //! How a page's text and pictures measure, as Rune draws them.
 
-use ore_core::document::Image;
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+use ore_core::document::{FamilyId, Image, Weight};
 use ore_layout::{Extents, Font, Measure, Own};
 use ore_ui::space;
 use rune::TextStyle;
@@ -20,19 +23,42 @@ const WIDEST_WORDS: f32 = 40.0 * space::GRID;
 pub(crate) struct Ruler<'p, 'a, H, S> {
     page: &'p Page<'a, H, S>,
     times: f32,
+    fonts: RefCell<HashMap<FontKey, Measured>>,
+}
+
+/// What tells one [`Font`] from another, its lengths by their bits.
+type FontKey = (Option<FamilyId>, bool, u32, Weight, bool, u32);
+
+/// What of one font is measured so far. A page says the same words over and over, each a measure of
+/// its own, and has far more of them than Rune keeps the measures of for the whole window.
+#[derive(Default)]
+struct Measured {
+    extents: Option<Extents>,
+    advances: HashMap<String, f32>,
 }
 
 impl<'p, 'a, H, S> Ruler<'p, 'a, H, S> {
     pub fn new(page: &'p Page<'a, H, S>, times: f32) -> Self {
-        Self { page, times }
+        Self { page, times, fonts: RefCell::default() }
+    }
+
+    /// What is measured of `font` so far, for `measure` to answer from or add to.
+    fn measured<T>(&self, font: &Font, measure: impl FnOnce(&mut Measured) -> T) -> T {
+        let Font { family, code, size, weight, italic, tracking } = *font;
+        let key = (family, code, size.to_bits(), weight, italic, tracking.to_bits());
+        measure(self.fonts.borrow_mut().entry(key).or_default())
     }
 }
 
 impl<H: 'static, S: Source<H>> Measure for Ruler<'_, '_, H, S> {
     fn extents(&self, font: &Font) -> Extents {
-        let style = self.page.typefaces.style(font, self.times);
-        let [ascent, descent, x_height] = reach(style).map(|share| share * font.size);
-        Extents { ascent, descent, gap: 0.0, x_height }
+        self.measured(font, |measured| {
+            *measured.extents.get_or_insert_with(|| {
+                let style = self.page.typefaces.style(font, self.times);
+                let [ascent, descent, x_height] = reach(style).map(|share| share * font.size);
+                Extents { ascent, descent, gap: 0.0, x_height }
+            })
+        })
     }
 
     fn fallbacks(&self, text: &str, font: &Font) -> [f32; 2] {
@@ -40,7 +66,14 @@ impl<H: 'static, S: Source<H>> Measure for Ruler<'_, '_, H, S> {
     }
 
     fn advance(&self, text: &str, font: &Font) -> f32 {
-        rune::text::advance(text, self.page.typefaces.style(font, self.times)) / self.times
+        self.measured(font, |measured| {
+            if let Some(advance) = measured.advances.get(text) {
+                return *advance;
+            }
+            let advance = rune::text::advance(text, self.page.typefaces.style(font, self.times)) / self.times;
+            measured.advances.insert(text.to_owned(), advance);
+            advance
+        })
     }
 
     fn breaks(&self, text: &str) -> Vec<usize> {
