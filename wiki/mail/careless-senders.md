@@ -6,6 +6,8 @@ sources:
   - crates/ore-mime/src/tnef.rs
   - crates/ore-mime/src/cms.rs
   - crates/ore-mime/src/headers.rs
+  - crates/ore-core/src/address/list.rs
+  - crates/ore-core/src/address/comments.rs
   - crates/ore-mime/src/encoded_word.rs
   - crates/ore-mime/src/transfer.rs
   - crates/ore-mime/src/charset.rs
@@ -58,6 +60,15 @@ server ไม่มองเข้าไปข้างใน ก่อนเป
   เพราะเป็นสิ่งเดียวที่บอกว่าเมล sign มา (Ore ไม่ตรวจลายเซ็น). ที่เข้ารหัสไว้ (`enveloped-data`) ต้องมี key จึงเป็นไฟล์เฉย ๆ
 
 ตัวห่อที่อยู่ในตัวห่ออีกทีไม่ถูกเปิด
+
+## Header
+
+- **comment `(…)`** อยู่ได้ทุกที่ที่มีช่องว่างได้ (RFC 5322 §3.2.2) — ใน `Date`, ระหว่าง parameter (`charset=us-ascii (Plain text)`) และในตัว
+  address (`pete(his account)@x.test`) เอาออกก่อนอ่าน (`ore_core::without_comments`). ในชื่อคนเก็บไว้ เพราะคนเขียน `Ploy (Sales) <…>` ให้เห็น;
+  ข้าง address เปล่ามันคือชื่อ. ที่ไม่ปิดไม่ใช่ comment. `filename=report (1).pdf` ที่ลืมคำพูดคือชื่อไฟล์ ไม่ใช่ comment
+- **`To` หรือ `Cc` หลายอัน** — ผิด (RFC 5322 §3.6) แต่อ่านรวมกันตาม §4.5.3: อ่านแค่อันแรก Reply All จะตกคน. `From` ใช้อันแรก:
+  อันที่สองมักเป็นของปลอม
+- **บรรทัดที่พับกลาง id หรือ address** — ช่องว่างใน `<…>` ของ id และข้างจุดกับ `@` ของ address มาจากการพับ จึงเอาออก
 
 ## ชื่อไฟล์
 

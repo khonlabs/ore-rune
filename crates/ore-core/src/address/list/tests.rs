@@ -83,6 +83,18 @@ fn brackets_in_a_quoted_name_or_a_comment_are_no_second_address() {
     assert_eq!(addresses(r#""Ploy <ploy@x.com>"#), [Address::new("\"Ploy", "ploy@x.com")]);
 }
 
+/// RFC 5322 appendix A.5 and A.6.3: comments and spaces stand anywhere between the words of an address.
+#[test]
+fn an_address_reads_whatever_stands_between_its_words() {
+    let pete = [Address::new("Pete(A nice \\) chap)", "pete@silly.test")];
+    assert_eq!(addresses(r"Pete(A nice \) chap) <pete(his account)@silly.test(his host)>"), pete);
+    assert_eq!(addresses("<very.long.name\r\n @example.com>"), [Address::email("very.long.name@example.com")]);
+    assert_eq!(addresses("john . doe @ example . com (John)")[0].name, "John");
+    assert_eq!(addresses("(John) john(x)@example.com"), [Address::new("John", "john@example.com")]);
+    assert_eq!(addresses(r#""a(b)c"@example.com"#), [Address::email(r#""a(b)c"@example.com"#)]);
+    assert_eq!(addresses("<jane doe@x.com>"), [Address::email("jane doe@x.com")], "no address, and not made one");
+}
+
 /// The entries typed in `raw`: each address as it is written, and the words that name none as they
 /// are.
 fn typed(raw: &str) -> Vec<String> {
@@ -138,6 +150,8 @@ fn an_address_is_named_after_brackets_that_hold_none() {
 
 #[test]
 fn a_crafted_field_is_read_in_one_pass() {
+    parse_typed(&"(".repeat(1_000_000));
+    parse_typed(&format!("a@b{}", "(x)(".repeat(250_000)));
     // Read again from its start at each word, any of these would take minutes.
     for word in ["x> ", "<a b@c.d> ", "\"<a> ", "(<a@b.c ", "<x> <a@b.c> ", "< a@b.c > > "] {
         typed_entries(&word.repeat(200_000));

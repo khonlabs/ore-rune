@@ -56,7 +56,7 @@ pub use account::{Account, AccountEdit, Directory, Organization, Provider, Revoc
 pub use address::{
     Address, Typed, addr_spec, ascii_domain, breaks_line, choosing_entry, ends_line, finished_entries,
     is_complete_address, is_envelope_path, joined_lines, parse_typed, pasted_entries, phrase, same_email, single_line,
-    typed_entries, typing_entry, unescape_quoted_pairs,
+    typed_entries, typing_entry, unescape_quoted_pairs, without_comments,
 };
 pub use body::{Body, Content, InlineImage};
 pub use category::{Categories, Category, Tabs, Traits};

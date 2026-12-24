@@ -70,7 +70,8 @@ fn without_idle_switches<'b>(encoding: &'static Encoding, bytes: &'b [u8]) -> Co
 /// or as mojibake. No charset Ore reads spends more than four bytes on a character, so a cut leaves
 /// three of one at most.
 pub fn decode_start(bytes: &[u8], charset: Option<&str>) -> String {
-    let encoding = legacy_of(bytes, charset);
+    // Text said to be Latin-1 may be UTF-8, and any byte of it is a letter of its own when it isn't.
+    let encoding = legacy_of(bytes, charset).filter(|encoding| *encoding != WINDOWS_1252);
     let reads_whole = |start: &[u8]| match encoding {
         Some(encoding) => !encoding.decode_without_bom_handling(&without_idle_switches(encoding, start)).1,
         None => std::str::from_utf8(start).is_ok(),

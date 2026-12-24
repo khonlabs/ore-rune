@@ -42,6 +42,7 @@ fn names_round_trip_through_format_and_parse() {
 #[test]
 fn reads_message_ids() {
     assert_eq!(message_ids("<a@b> <c@d>"), ["a@b", "c@d"]);
+    assert_eq!(message_ids("< long.id\r\n .folded@x > (a comment) <c@d>"), ["long.id.folded@x", "c@d"]);
     assert_eq!(message_ids(" bare-id@x "), ["bare-id@x"]);
     assert!(message_ids("").is_empty());
     assert!(message_ids("<unclosed@x").is_empty());

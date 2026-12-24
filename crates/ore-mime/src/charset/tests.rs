@@ -54,6 +54,7 @@ fn text_cut_short_leaves_out_the_character_it_halved() {
         let start = decode_start(&thai[..cut], Some("utf-8"));
         assert!("สวัสดี".starts_with(&start) && start.len() + 3 > cut, "cut {cut}: {start:?}");
         assert_eq!(decode_start(&thai[..cut], None), start, "cut {cut} unlabeled");
+        assert_eq!(decode_start(&thai[..cut], Some("iso-8859-1")), start, "cut {cut} mislabeled");
     }
     let shift_jis = [0x82, 0xa0, 0x82, 0xa2]; // あい
     assert_eq!(decode_start(&shift_jis[..3], Some("shift_jis")), "あ");

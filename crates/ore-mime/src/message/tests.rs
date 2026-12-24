@@ -78,6 +78,19 @@ fn a_message_comes_in_as_the_category_its_sending_says() {
 }
 
 /// The summary read from the header block alone is the one the whole message gives.
+/// RFC 5322 §4.5.3: several To or Cc fields are one, so a reply to all misses no one. Whom it is from
+/// is the first field's to say: a second is most often someone pretending.
+#[test]
+fn several_recipient_fields_read_as_one() {
+    let summary = HeaderSummary::of_message(
+        b"From: a@x.com\r\nTo: b@x.com\r\nCc: c@x.com, d@x.com\r\nTo: e@x.com\r\ncc: f@x.com\r\nFrom: z@x.com\r\n\r\n",
+    );
+    let emails = |list: &[Address]| list.iter().map(|address| address.email.clone()).collect::<Vec<_>>();
+    assert_eq!(emails(&summary.to), ["b@x.com", "e@x.com"]);
+    assert_eq!(emails(&summary.cc), ["c@x.com", "d@x.com", "f@x.com"]);
+    assert_eq!(emails(&summary.from), ["a@x.com"]);
+}
+
 #[test]
 fn the_header_block_alone_gives_the_same_summary() {
     let file = encode_base64_lines(&vec![7; 1 << 20]);

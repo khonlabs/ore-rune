@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 use ore_core::charset::decode_unlabeled;
+use ore_core::without_comments;
 
 use crate::transfer::hex_pair;
 use crate::{charset, encoded_word};
@@ -103,10 +104,20 @@ pub struct Params {
 
 impl Params {
     pub fn parse(raw: &str) -> Self {
-        let raw = raw.trim_start();
+        let (plain, comments) = without_comments(raw);
+        let plain = plain.trim_start();
         // The value is one word: what follows it is parameters, even where their `;` is left out.
-        let end = raw.find([';', ' ', '\t']).unwrap_or(raw.len());
-        Self::from_attributes(raw[..end].to_lowercase(), attributes(&raw[end..]))
+        let end = plain.find([';', ' ', '\t']).unwrap_or(plain.len());
+        let mut params = attributes(&plain[end..]);
+        // A file named without the quotes it needs keeps its parentheses: `filename=report (1).pdf`.
+        if !comments.is_empty() {
+            let named: Vec<_> = attributes(raw).into_iter().filter(|(name, _)| names_a_file(name)).collect();
+            if !named.is_empty() {
+                params.retain(|(name, _)| !names_a_file(name));
+                params.extend(named);
+            }
+        }
+        Self::from_attributes(plain[..end].to_lowercase(), params)
     }
 
     /// Resolves already split, unquoted `name`/`value` pairs, as an IMAP BODYSTRUCTURE lists them.
@@ -168,6 +179,11 @@ impl Params {
     pub fn get(&self, name: &str) -> Option<&str> {
         self.params.get(&name.to_lowercase()).map(String::as_str)
     }
+}
+
+/// Whether the parameter `name` is a file's name as it is: one encoded has no parentheses.
+fn names_a_file(name: &str) -> bool {
+    name.eq_ignore_ascii_case("filename") || name.eq_ignore_ascii_case("name")
 }
 
 /// The `name=value` pairs of `raw`, separated by `;`. A quoted value ends at its closing quote,

@@ -66,9 +66,10 @@ pub fn message_ids(raw: &str) -> Vec<String> {
             '<' => open = Some(index + 1),
             '>' => {
                 if let Some(start) = open.take() {
-                    let id = &raw[start..index];
-                    if !id.is_empty() && id.len() <= MAX_MESSAGE_ID_LEN {
-                        ids.push(id.to_owned());
+                    // An id has no spaces of its own: a fold put them there.
+                    let id: String = raw[start..index].split_whitespace().collect();
+                    if (1..=MAX_MESSAGE_ID_LEN).contains(&id.len()) {
+                        ids.push(id);
                     }
                 }
             }

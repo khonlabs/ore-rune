@@ -1,10 +1,12 @@
 use std::borrow::Cow;
 use std::fmt;
 
+mod comments;
 mod idna;
 mod list;
 mod typing;
 
+pub use comments::without_comments;
 pub use idna::ascii_domain;
 pub use list::{Typed, parse_typed, typed_entries, unescape_quoted_pairs};
 pub use typing::{choosing_entry, finished_entries, is_complete_address, typing_entry};
