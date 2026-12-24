@@ -3,23 +3,23 @@
 //! to join by video, and the person's answer.
 
 use jiff::civil::Date;
-use jiff::tz::TimeZone;
 use ore_calendar::occurrence::Occurrence;
-use ore_ui::{Scheme, icons, space};
+use ore_ui::{icons, space};
 use rune::{El, col, icon, row, text};
 
 use crate::chips::{dot, label, title_text};
-use crate::look::{Answer, FILL, Look};
-use crate::when;
+use crate::look::{Answer, FILL};
+use crate::pen::Pen;
+use crate::{CalendarHost, when};
 
 /// How wide an event's time is: room for "09:00 – 10:30" and "Until 23:30".
 const TIME: f32 = 14.0 * space::GRID;
 /// The mark of a call to join by video.
 const VIDEO: f32 = 14.0;
 
-/// `occurrence` listed under `day`, one of its days, read in `zone`. Its handler is the list's.
-pub(crate) fn event(occurrence: &Occurrence, look: &Look, day: Date, zone: &TimeZone, scheme: &Scheme) -> El {
-    let k = &scheme.kit;
+/// `occurrence` listed under `day`, one of its days. Its handler is the list's.
+pub(crate) fn event<H: CalendarHost>(pen: &Pen<H>, occurrence: &Occurrence, day: Date) -> El {
+    let (k, look) = (&pen.scheme.kit, &pen.look(occurrence));
     let (line, small) = (k.ty.ui, k.ty.small);
     let quiet = look.quiet_ink(k);
     // The time and the dot sit on the title's first line.
@@ -30,15 +30,14 @@ pub(crate) fn event(occurrence: &Occurrence, look: &Look, day: Date, zone: &Time
         words = words.child(text(location.to_owned()).font(small).color(quiet).truncate());
     }
     let mut listed = row()
-        .w_full()
         .items_start()
         .gap(space::SM)
         .padding(space::SM)
         .radius(k.radius.sm)
         .role("button")
-        .label(label(occurrence, look, zone))
+        .label(label(occurrence, look, pen.zone))
         .child(
-            text(when::on_day(&occurrence.time, day, zone))
+            text(when::on_day(&occurrence.time, day, pen.zone))
                 .font(small)
                 .color(quiet)
                 .w(TIME)

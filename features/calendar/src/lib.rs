@@ -22,10 +22,12 @@ mod event_menu;
 mod go_to;
 mod header;
 pub mod keys;
+mod lanes;
 mod listing;
 mod look;
 mod month;
 mod page;
+mod pen;
 mod quick_event;
 mod schedule;
 mod search;
@@ -359,7 +361,7 @@ impl CalendarHalf {
         let key = (store.revision(), page.first(), page.last(), page.days().len(), self.zone.iana_name(), declined);
         self.drawn.get_or_compute(key, || {
             let occurrences = store.occurrences(page.window(&self.zone), &self.zone);
-            Drawn::new(&occurrences, page.days(), &self.zone, declined)
+            Drawn::new(occurrences, page.days(), &self.zone, declined)
         })
     }
 }

@@ -24,7 +24,7 @@ use rune::{El, FocusGroupAxis, Key, KeyEvent, ScrollSpec, Selector, TextEdit, Tx
 use rune_kit::TextInput;
 
 use crate::header::reveal;
-use crate::look::{Look, faded_before};
+use crate::pen::Pen;
 use crate::schedule::MEASURE;
 use crate::{CalendarHost, listing, when};
 
@@ -234,8 +234,7 @@ fn section<H: CalendarHost>(
             list = list.child(day_line(day, half.browsing().today(), scheme));
         }
         let id = occurrence.id();
-        let look = Look::new(occurrence, host.calendars(), zone, faded_before(host), false, scheme);
-        let listed = listing::event(occurrence, &look, day, zone, scheme)
+        let listed = listing::event(&Pen::new(host, scheme), occurrence, day)
             .key(result_key(&id))
             .focusable(true)
             .press_on_return()
@@ -244,7 +243,7 @@ fn section<H: CalendarHost>(
                 // To the event picked, not to the control before the list it was in.
                 tx.blur();
             });
-        list = list.child(row().w_full().px(space::SM).child(listed.max_w(MEASURE)));
+        list = list.child(listed.max_w(MEASURE).mx(space::SM));
     }
     Some(list)
 }

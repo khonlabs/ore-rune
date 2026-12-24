@@ -20,7 +20,7 @@ fn standup(store: &CalendarStore) -> Occurrence {
 fn week(store: &CalendarStore) -> Drawn {
     let days: Vec<Date> = (7..=13).map(|day| date(2026, 12, day)).collect();
     let window = Window::days(days[0], days[6], &TimeZone::UTC);
-    Drawn::new(&store.occurrences(window, &TimeZone::UTC), &days, &TimeZone::UTC, true)
+    Drawn::new(store.occurrences(window, &TimeZone::UTC), &days, &TimeZone::UTC, true)
 }
 
 fn travel(days: i32, minutes: f32) -> Event {

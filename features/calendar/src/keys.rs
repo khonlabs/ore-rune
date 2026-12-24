@@ -474,12 +474,9 @@ fn pick_in_turn<H: CalendarHost>(host: &mut H, steps: isize, tx: &mut Tx) -> boo
 /// show in its place, or the year shows no day's events beside it.
 fn next_pick<H: CalendarHost>(host: &H, steps: isize) -> Option<(EventId, String)> {
     let half = host.calendar_half();
-    let browsing = half.browsing();
-    let page = browsing.page();
-    let shown = half.shown.borrow();
     let drawn = half.drawn(host.calendars(), host.calendar_choices().declined);
-    let id = drawn.step_from(browsing.picked(), steps, shown.ids(page))?;
-    Some((id.clone(), shown.place(page, id)?.key.clone()))
+    let id = drawn.step_from(half.browsing().picked(), steps, |id| half.place(&drawn, id).is_some())?;
+    Some((id.clone(), half.place(&drawn, id)?.key))
 }
 
 /// Shows the details of the event picked, while they don't show, scrolling the event into view
@@ -488,8 +485,9 @@ fn open_event<H: CalendarHost>(host: &mut H, tx: &mut Tx) -> bool {
     let half = host.calendar_half();
     let browsing = half.browsing();
     let Some(id) = half.picked().filter(|_| browsing.details().is_none()).cloned() else { return false };
-    if let Some(place) = half.shown.borrow().place(browsing.page(), &id) {
-        tx.scroll_into_view(place.key.clone());
+    let drawn = half.drawn(host.calendars(), host.calendar_choices().declined);
+    if let Some(place) = half.place(&drawn, &id) {
+        tx.scroll_into_view(place.key);
     }
     host.calendar_half_mut().browsing_mut().open(id);
     true

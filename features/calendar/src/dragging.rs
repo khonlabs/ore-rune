@@ -402,14 +402,14 @@ fn carry(dragging: &Dragging, travel: Travel) -> Option<Dragging> {
 }
 
 /// `el`, dragged across the page by what `grip` makes of where the pointer went down on it.
-pub(crate) fn draggable<H: CalendarHost>(el: El, grip: impl Fn(&Drag) -> Grip + 'static) -> El {
+pub(crate) fn draggable<H: CalendarHost>(el: El, grip: impl Fn(&H, &Drag) -> Grip + 'static) -> El {
     el.on_drag(move |host: &mut H, drag: &mut Drag, _: &mut Tx| follow(host, drag, &grip))
 }
 
 /// `chip` of event `id`, moved by dragging it across the page; with ⌥ held as it is pressed, a copy
-/// of it is carried instead, where `copies`.
-pub(crate) fn movable<H: CalendarHost>(chip: El, id: EventId, copies: bool) -> El {
-    draggable::<H>(chip, move |drag| match copies && drag.press_mods().alt {
+/// of it is carried instead, where the person may make one.
+pub(crate) fn movable<H: CalendarHost>(chip: El, id: EventId) -> El {
+    draggable(chip, move |host: &H, drag| match drag.press_mods().alt && actions::may_copy(&id, host.calendars()) {
         true => Grip::Copy(id.clone()),
         false => Grip::Event(id.clone()),
     })
@@ -423,9 +423,9 @@ pub(crate) fn held(chip: El) -> El {
 
 /// Follows the pointer's `drag` of what `grip` makes of where it went down. A press trembling by
 /// less than [`SLOP`] is still a press, however near the edge of its day.
-fn follow<H: CalendarHost>(host: &mut H, drag: &Drag, grip: impl Fn(&Drag) -> Grip) {
+fn follow<H: CalendarHost>(host: &mut H, drag: &Drag, grip: impl Fn(&H, &Drag) -> Grip) {
     let event = match drag.phase {
-        Phase::Down => Event::press(grip(drag)),
+        Phase::Down => Event::press(grip(host, drag)),
         Phase::Move => {
             let pressed = matches!(host.calendar_half().dragging, Dragging::Pressed { .. });
             if pressed && drag.dx.hypot(drag.dy) < SLOP {

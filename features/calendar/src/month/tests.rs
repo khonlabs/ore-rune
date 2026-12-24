@@ -2,6 +2,8 @@ use jiff::civil::date;
 use ore_calendar::calendar::CalendarId;
 use ore_calendar::store::EventPage;
 
+use ore_calendar::event::EventId;
+
 use super::*;
 use ore_calendar::time::EventTime;
 use rune::Runtime;

@@ -111,13 +111,13 @@ pub(crate) fn may_move(occurrence: &Occurrence, store: &CalendarStore) -> bool {
     calendar.is_some_and(|calendar| moves(&Permissions::of(&occurrence.event, calendar)))
 }
 
-/// Whether a copy of `occurrence` can be made, as ⌥-dragging it makes one.
-pub(crate) fn may_copy(occurrence: &Occurrence, store: &CalendarStore) -> bool {
-    Actions::new(occurrence, store).is_some_and(|actions| actions.may_duplicate)
+/// Whether a copy of event `id` can be made, as ⌥-dragging it makes one.
+pub(crate) fn may_copy(id: &EventId, store: &CalendarStore) -> bool {
+    Actions::of(store, id).is_some_and(|actions| actions.may_duplicate)
 }
 
 /// An event moves while the person may change what it is.
-fn moves(may: &Permissions) -> bool {
+pub(crate) fn moves(may: &Permissions) -> bool {
     may.edit_details
 }
 
@@ -166,8 +166,7 @@ pub(crate) fn edit<H: CalendarHost>(host: &mut H, id: &EventId) -> bool {
 /// no copy can be made.
 pub(crate) fn duplicate<H: CalendarHost>(host: &mut H, id: &EventId) -> bool {
     let store = host.calendars();
-    let may = Actions::of(store, id).is_some_and(|actions| actions.may_duplicate);
-    let occurrence = store.occurrence(id).filter(|_| may);
+    let occurrence = store.occurrence(id).filter(|_| may_copy(id, store));
     let draft = occurrence.and_then(|occurrence| Draft::duplicate(&occurrence, store, &mut || host.random()));
     open(host, draft)
 }
@@ -176,8 +175,7 @@ pub(crate) fn duplicate<H: CalendarHost>(host: &mut H, id: &EventId) -> bool {
 /// its guests hear of it. False when no copy can be made.
 pub(crate) fn copy_to<H: CalendarHost>(host: &mut H, id: &EventId, time: EventTime) -> bool {
     let store = host.calendars();
-    let may = Actions::of(store, id).is_some_and(|actions| actions.may_duplicate);
-    let Some(occurrence) = store.occurrence(id).filter(|_| may) else { return false };
+    let Some(occurrence) = store.occurrence(id).filter(|_| may_copy(id, store)) else { return false };
     let moved = Occurrence { time, ..occurrence };
     let Some(draft) = Draft::duplicate(&moved, store, &mut || host.random()) else { return false };
     asking::act(host, asking::Event::saving(draft));
@@ -231,19 +229,9 @@ pub(crate) fn nudged(
     minutes: i32,
     zone: &TimeZone,
 ) -> Option<EventTime> {
-    nudged_from(&store.occurrence(id)?, store, days, minutes, zone)
-}
-
-/// The time `occurrence` would take moved `days` days and `minutes` minutes on, as [`nudged`].
-pub(crate) fn nudged_from(
-    occurrence: &Occurrence,
-    store: &CalendarStore,
-    days: i32,
-    minutes: i32,
-    zone: &TimeZone,
-) -> Option<EventTime> {
-    let time = may_move(occurrence, store).then(|| moving::moved(&occurrence.time, days, minutes, zone));
-    time.filter(|time| *time != occurrence.time)
+    let occurrence = store.occurrence(id).filter(|occurrence| may_move(occurrence, store))?;
+    let time = moving::moved(&occurrence.time, days, minutes, zone);
+    (time != occurrence.time).then_some(time)
 }
 
 /// Deletes event `id`, once the person has said which of a series' events go, and whether its
