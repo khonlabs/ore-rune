@@ -22,7 +22,7 @@ sources:
   service นั้น (`ore_oauth::revoke` ที่ endpoint `revoke` ของ `Client`), อย่างอื่น `None`; ทุก poll `Syncs` ตาม account ใน store (account ใหม่ได้
   `Syncing` + worker ของมันเอง บน `rune::task::serve`, account ที่ถูกลบปล่อย channel → worker จบหลัง job ที่ทำอยู่) แล้วรับ `Done`
   เข้า `finished` ส่ง job ถัดไป และ `wake` ตามนาฬิกา; ปลุกหน้าต่างครั้งเดียวที่ `next_wake` ที่เร็วสุด
-  - Get Mail (⇧⌘N, เมนู Mailbox, ปุ่ม ⟳ บน toolbar ถัด New Message) → `Refresh` ทุก account; ปุ่มดับเมื่อไม่มี server ให้ถาม
+  - Get Mail (⌘R หรือ ⇧⌘N, เมนู Mailbox, ปุ่ม ⟳ บน toolbar ถัด New Message) → `Refresh` ทุก account; ปุ่มดับเมื่อไม่มี server ให้ถาม
     (`can_get_mail`) และ glyph เป็น loader ระหว่าง full pass ของ account ไหนก็ได้ (`is_checking_mail`) ที่นานถึง 1 s
     (`widgets::working_button`)
   - ทางไป server อาจเปิดอีกครั้ง (`app/sync/reconnecting`): เครื่องตื่นจาก sleep (`on_power`), network กลับมาหรือเปลี่ยน

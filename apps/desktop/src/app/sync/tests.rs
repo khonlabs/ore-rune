@@ -32,7 +32,7 @@ use super::{Providers, Revoker, Servers, demo, reached_since};
 use crate::app::files::{Files, Folders};
 use crate::app::outside::Clients;
 use crate::app::{App, stamp};
-use crate::testing::{click, demo, press, rows, settle, shift_command, shows, told, type_text, window};
+use crate::testing::{click, command, demo, press, rows, settle, shift_command, shows, told, type_text, window};
 
 /// The account the tests keep up to date, beside the demo's own.
 pub(super) const SYNCED: AccountId = AccountId(3);
@@ -483,11 +483,23 @@ fn get_mail_brings_what_changed_on_the_server_since() {
     rt.frame(1.0 / 60.0);
     assert_eq!(named(&rt.state, "m3"), None, "a server that never says is read a pass at a time");
 
-    press(&mut rt, Key::Text("n".to_owned()), shift_command());
+    press(&mut rt, Key::Text("r".to_owned()), command());
     settle(&mut rt, &woken);
-    assert!(named(&rt.state, "m3").is_some(), "⇧⌘N gets new mail");
+    assert!(named(&rt.state, "m3").is_some(), "⌘R gets new mail");
     let progress = rt.state.store.sync_state(SYNCED, &SyncScope::Account).progress;
     assert_eq!(progress.cursor, Some(SyncCursor::new("3")), "read to the server's latest");
+
+    // From the search field too, and with Apple Mail's chord.
+    server.put(header("m4", 3));
+    press(&mut rt, Key::Text("f".to_owned()), command());
+    settle(&mut rt, &woken);
+    press(&mut rt, Key::Text("r".to_owned()), command());
+    settle(&mut rt, &woken);
+    assert!(named(&rt.state, "m4").is_some(), "while the keyboard is in a field");
+    server.put(header("m5", 4));
+    press(&mut rt, Key::Text("n".to_owned()), shift_command());
+    settle(&mut rt, &woken);
+    assert!(named(&rt.state, "m5").is_some(), "⇧⌘N gets new mail as well");
 }
 
 #[test]

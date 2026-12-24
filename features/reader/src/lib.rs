@@ -584,7 +584,7 @@ pub fn view<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> Op
 }
 
 /// Does what `press` does in the reader, while nothing takes typing: `;` opens up every message
-/// of the conversation and `:` closes them, r, a and f (or ⌘R, ⇧⌘R and ⇧⌘F) answer the open
+/// of the conversation and `:` closes them, r, a and f (or ⌥⌘R, ⇧⌘R and ⇧⌘F) answer the open
 /// message, and the rest run a [`Command`] on the chosen messages: e archives, ⌫ moves to Trash.
 /// False when it does nothing.
 pub fn on_key<H: ReaderHost>(host: &mut H, press: Press<'_>, tx: &mut Tx) -> bool {

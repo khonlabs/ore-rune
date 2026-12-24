@@ -2,7 +2,7 @@ use rune::{Chord, ChordKey, ChordMod, KeyPlatform};
 
 use super::{Keys, LEAD_WAIT, Lead, Led, mac_or, on_mac, single_chord};
 
-const REPLY: Chord = Chord::new(ChordKey::Char('r')).with(ChordMod::Primary);
+const REPLY: Chord = Chord::new(ChordKey::Char('r')).with(ChordMod::Primary).with(ChordMod::Alt);
 const TRASH: [Chord; 2] = [Chord::new(ChordKey::Backspace), Chord::new(ChordKey::Delete)];
 const ARCHIVE: Chord = Chord::new(ChordKey::Char('a')).with(ChordMod::Primary).with(ChordMod::Ctrl);
 
@@ -33,14 +33,14 @@ fn a_hint_reads_as_the_platform_writes_keys() {
     let mac = KeyPlatform::current() == KeyPlatform::Mac;
     let reads = |keys: Keys, single_keys| keys.hint(single_keys).unwrap_or_default();
     assert_eq!(reads(Keys::single('U'), true), if mac { "⇧U" } else { "Shift+U" }, "not shift+u");
-    assert_eq!(reads(Keys::chords(&[REPLY]), false), if mac { "⌘R" } else { "Ctrl+R" });
+    assert_eq!(reads(Keys::chords(&[REPLY]), false), if mac { "⌥⌘R" } else { "Ctrl+Alt+R" });
     assert_eq!(reads(Keys::single('r'), true), "R", "a key on its own reads as its keycap");
 }
 
 #[test]
 fn a_menu_shows_the_first_chord_and_never_the_single_key() {
     let reply = Keys::single('r').or(&[REPLY]);
-    assert_eq!(reply.menu_key(), "mod+r".parse().ok());
+    assert_eq!(reply.menu_key(), "mod+alt+r".parse().ok());
     assert_eq!(Keys::single('#').or(&TRASH).menu_key(), "backspace".parse().ok());
     assert_eq!(Keys::single('e').menu_key(), None, "a single key alone gives the menu none");
 }
