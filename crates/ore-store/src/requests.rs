@@ -15,7 +15,7 @@ use rusqlite::{Connection, Transaction};
 
 use crate::codec::{flags, id, key, micros, timestamp, unique, unique_hex};
 use crate::load::{place, places};
-use crate::rows::{Cell, put, put_list, remove};
+use crate::rows::{Cell, Record, put, remove};
 use crate::{Error, rows};
 
 /// What a `request_mailbox` row says of a mailbox its request files the message in.
@@ -25,16 +25,19 @@ const OUT: &str = "out";
 /// The stage in the `doomed` row of a message its server did all it lets Ore do with: `at` is when.
 const TRASHED: &str = "trashed";
 
-pub(crate) fn save(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error> {
-    for message in changes.messages() {
-        let id = key(message.id.0)?;
-        request(tx, id, changes.request(message.id))?;
-        match changes.waiting(message.id) {
-            Some(since) => put(tx, "waiting", &[("message", &id)], &[("since", &micros(since))])?,
-            None => remove(tx, "waiting", &[("message", &id)])?,
-        }
-        upload(tx, id, changes.upload(message.id))?;
+/// What the server of `message`, written as `record`, is yet to be asked of it, as `changes` say.
+pub(crate) fn save_of(record: &Record<'_>, message: MessageId, changes: &Changes) -> Result<(), Error> {
+    request(record, changes.request(message))?;
+    match changes.waiting(message) {
+        Some(since) => record.put("waiting", &[("since", &micros(since))])?,
+        None => record.remove("waiting")?,
     }
+    upload(record, changes.upload(message))
+}
+
+/// What the servers are yet to be asked beside what each message is ([`save_of`]): the messages gone for good,
+/// and the copies that uploads may have left.
+pub(crate) fn save(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error> {
     for (account, reference, deletion) in changes.doomed() {
         let ((tag, at, tries), draft_copy, version) = match deletion {
             Deletion::Asked(stage) => (columns(stage), false, None),
@@ -63,19 +66,17 @@ pub(crate) fn save(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error>
     Ok(())
 }
 
-/// Message `id`'s request as it now stands, or none when its server is asked nothing.
-fn request(tx: &Transaction<'_>, id: i64, request: Option<&Request>) -> Result<(), Error> {
-    let Some(Request { change, stage }) = request else { return remove(tx, "request", &[("message", &id)]) };
+/// The message's request as it now stands, or none when its server is asked nothing.
+fn request(record: &Record<'_>, request: Option<&Request>) -> Result<(), Error> {
+    let Some(Request { change, stage }) = request else { return record.remove("request") };
     let (refile, filed_in, filed_out): (Option<&str>, &[MailboxId], &[MailboxId]) = match &change.refile {
         None => (None, &[], &[]),
         Some(Refile::To(to)) => (Some("to"), to, &[]),
         Some(Refile::Labels { add, remove }) => (Some("labels"), add, remove),
     };
     let (tag, at, tries) = columns(stage);
-    put(
-        tx,
+    record.put(
         "request",
-        &[("message", &id)],
         &[
             ("set_flags", &change.set.bits()),
             ("clear_flags", &change.clear.bits()),
@@ -91,22 +92,19 @@ fn request(tx: &Transaction<'_>, id: i64, request: Option<&Request>) -> Result<(
             named.push([ValueRef::Integer(key(mailbox.0)?), side.into()]);
         }
     }
-    put_list(tx, "request_mailbox", ("message", id), ["mailbox", "side"], &named)?;
+    record.put_list("request_mailbox", ["mailbox", "side"], &named)?;
     Ok(())
 }
 
-/// Where uploading the draft that message `id` is filed as now stands, or none when its server has the
+/// Where uploading the draft that the message is filed as now stands, or none when its server has the
 /// draft's latest save: an `upload` row while it is on its way, a `refused_draft` row once its
 /// server refused it.
-fn upload(tx: &Transaction<'_>, id: i64, upload: Option<&Upload>) -> Result<(), Error> {
-    let message: [Cell<'_>; 1] = [("message", &id)];
+fn upload(record: &Record<'_>, upload: Option<&Upload>) -> Result<(), Error> {
     match upload {
         Some(Upload::Going { stamp, hold: _, stage }) => {
             let (tag, at, tries) = columns(stage);
-            put(
-                tx,
+            record.put(
                 "upload",
-                &message,
                 &[
                     ("saved", &micros(stamp.date)),
                     ("stamp", &unique_hex(stamp.unique)),
@@ -115,15 +113,15 @@ fn upload(tx: &Transaction<'_>, id: i64, upload: Option<&Upload>) -> Result<(), 
                     ("tries", &tries),
                 ],
             )?;
-            remove(tx, "refused_draft", &message)
+            record.remove("refused_draft")
         }
         Some(Upload::Refused { why }) => {
-            put(tx, "refused_draft", &message, &[("why", why)])?;
-            remove(tx, "upload", &message)
+            record.put("refused_draft", &[("why", why)])?;
+            record.remove("upload")
         }
         None => {
-            remove(tx, "upload", &message)?;
-            remove(tx, "refused_draft", &message)
+            record.remove("upload")?;
+            record.remove("refused_draft")
         }
     }
 }

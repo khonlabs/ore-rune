@@ -1,22 +1,19 @@
 //! Snoozed mail on disk: one `snooze` row for each message snoozed, saying when it comes back. It
 //! goes with its message.
 
-use ore_core::{Changes, MessageId, Timestamp};
-use rusqlite::{Connection, Transaction};
+use ore_core::{MessageId, Timestamp};
+use rusqlite::Connection;
 
-use crate::codec::{id, key, micros, timestamp};
-use crate::rows::{put, remove};
+use crate::codec::{id, micros, timestamp};
+use crate::rows::Record;
 use crate::{Error, rows};
 
-pub(crate) fn save(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error> {
-    for message in changes.messages() {
-        let id = key(message.id.0)?;
-        match changes.snoozed(message.id) {
-            Some(until) => put(tx, "snooze", &[("message", &id)], &[("until", &micros(until))])?,
-            None => remove(tx, "snooze", &[("message", &id)])?,
-        }
+/// When the message comes back, or that it isn't snoozed.
+pub(crate) fn save(record: &Record<'_>, until: Option<Timestamp>) -> Result<(), Error> {
+    match until {
+        Some(until) => record.put("snooze", &[("until", &micros(until))]),
+        None => record.remove("snooze"),
     }
-    Ok(())
 }
 
 /// When each snoozed message comes back, by message.

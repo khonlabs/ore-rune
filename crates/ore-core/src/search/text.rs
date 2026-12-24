@@ -221,7 +221,7 @@ fn fold_each(text: &str, mut after_space: bool, mut push: impl FnMut(char, Range
 
 /// Letters, digits, and all of Thai: its tone marks are neither, yet stand inside a word.
 pub(super) fn is_word_char(c: char) -> bool {
-    c.is_alphanumeric() || is_thai(c)
+    is_thai(c) || c.is_alphanumeric()
 }
 
 pub(crate) fn is_thai(c: char) -> bool {

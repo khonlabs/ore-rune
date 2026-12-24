@@ -7,7 +7,7 @@
 //! the texts that can hold it, and each of those is then checked by folding it
 //! ([`Needle::is_in`]), so the index never decides more than it can.
 
-use super::text::{Folded, Needle, Reach, is_thai, is_word_char};
+use super::text::{Folded, Needle, Reach, is_thai, words};
 
 /// A text as an index holds it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -23,8 +23,20 @@ pub struct IndexText {
 impl IndexText {
     pub fn of(text: &str) -> Self {
         let folded = Folded::new(text);
-        Self { words: runs(folded.as_str(), is_word_char).join(" "), thai: runs(folded.as_str(), is_thai).join(" ") }
+        Self { words: spaced(words(folded.as_str())), thai: spaced(thai_runs(folded.as_str())) }
     }
+}
+
+/// `runs` with one space between.
+fn spaced<'a>(runs: impl Iterator<Item = &'a str>) -> String {
+    let mut spaced = String::new();
+    for run in runs {
+        if !spaced.is_empty() {
+            spaced.push(' ');
+        }
+        spaced.push_str(run);
+    }
+    spaced
 }
 
 /// How an index of [`IndexText`]s finds the texts holding a needle.
@@ -47,13 +59,13 @@ impl Needle {
     pub fn lookup(&self) -> Lookup<'_> {
         let text = self.text();
         if self.reach() == Reach::Inside {
-            let thai = runs(text, is_thai);
+            let thai: Vec<_> = thai_runs(text).collect();
             return match thai.as_slice() {
                 [run] if *run == text => Lookup::Thai(run),
                 _ => Lookup::ThaiRuns(thai),
             };
         }
-        let words = runs(text, is_word_char);
+        let words: Vec<_> = words(text).collect();
         match words.as_slice() {
             [word] if *word == text => Lookup::Word { word, whole: self.reach() == Reach::Whole },
             _ => Lookup::Words(words),
@@ -67,9 +79,9 @@ impl Needle {
     }
 }
 
-/// The runs of characters in `text` that are `kept`, in order.
-fn runs(text: &str, kept: fn(char) -> bool) -> Vec<&str> {
-    text.split(|c: char| !kept(c)).filter(|run| !run.is_empty()).collect()
+/// The runs of Thai in `text`, in order.
+fn thai_runs(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c| !is_thai(c)).filter(|run| !run.is_empty())
 }
 
 #[cfg(test)]
