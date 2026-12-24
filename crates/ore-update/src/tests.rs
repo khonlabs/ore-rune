@@ -33,6 +33,13 @@ fn ore_looks_soon_after_it_opens_then_hourly_and_installs_as_it_quits() {
 }
 
 #[test]
+fn a_copy_says_which_ore_it_is_as_the_updater_that_downloaded_it_expects() {
+    let config = copy().config();
+    assert_eq!(copy().banner(), "ore 0.4.2 (stable)");
+    assert_eq!(copy().banner(), format!("{} 0.4.2 ({})", config.app_slug, config.build_channel.as_str()));
+}
+
+#[test]
 fn only_a_signed_feed_that_never_goes_back_is_trusted() {
     let trust = trust();
     assert_eq!(trust.signature_mode, SignatureMode::Required);

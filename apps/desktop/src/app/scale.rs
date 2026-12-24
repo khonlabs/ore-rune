@@ -1,104 +1,21 @@
-//! What Ore takes with years of mail ([`fixture::plenty`]): to open its file, and to answer each thing
-//! a person does with the window, a frame at a time and with nothing drawn on a screen. It prints what
-//! it measured and checks nothing, so it runs only when asked for, at the speed of a release:
+//! What Ore takes with a great deal to show, a frame at a time and with nothing drawn on a screen: years
+//! of mail ([`mail`]), large pages and letters ([`pages`]), and a full calendar ([`calendar`]). Each prints
+//! what it measured and checks nothing, so it runs only when asked for, at the speed of a release:
 //!
-//! `cargo test --profile release-quick -p ore-desktop scale -- --ignored --nocapture`
-//!
-//! `ORE_SCALE` says how many messages, [`MESSAGES`] unless it does.
+//! `cargo test --profile release-quick -p ore-desktop scale -- --ignored --nocapture --test-threads 1`
+
+mod calendar;
+mod mail;
+mod pages;
 
 use std::time::{Duration, Instant};
 
-use ore_core::{Action, ChangeSet, Header, MailIntent, MailStore, RemoteMailboxId, Scope, SyncScope, fixture};
-use ore_feature_message_list as message_list;
-use ore_store::Database;
-use rune::{Key, Mods, Runtime};
+use rune::Runtime;
 
 use super::App;
-use super::outside::Outside;
-use crate::testing::{arriving, press, settle, type_text, window};
-
-/// How many messages, unless `ORE_SCALE` says.
-const MESSAGES: usize = 50_000;
 
 /// How many times each thing is done, for the middle one and the slowest to be told.
 const TIMES: usize = 24;
-
-#[test]
-#[ignore = "it measures, and checks nothing"]
-fn scale() {
-    let count = rune::env::var("ORE_SCALE").and_then(|count| count.parse().ok()).unwrap_or(MESSAGES);
-    println!("{count} messages");
-    let folder = tempfile::tempdir().unwrap();
-    let path = folder.path().join("Mail.sqlite");
-
-    let mut mail = once("take in from servers", || fixture::plenty(count));
-    let changes = mail.take_changes();
-    once("save", || Database::open(&path).unwrap().save(&changes).unwrap());
-    drop((mail, changes));
-
-    let saved = once("load the file", || Database::open(&path).unwrap().load().unwrap());
-    drop(once("restore the store", || MailStore::restore(saved).unwrap()));
-
-    let started = now();
-    let (mut rt, woken) =
-        window(App::on_file(path, Outside::memory(std::sync::Arc::<super::fake_web::FakeWeb>::default(), None)));
-    settle(&mut rt, &woken);
-    tell("open the window on it", &[now() - started]);
-
-    let rt = &mut rt;
-    times(rt, "a frame at rest", |rt, _| _ = rt.frame(1.0 / 60.0));
-    times(rt, "a poll", |rt, _| {
-        rt.update(|app, tx| _ = app.poll(0.0, tx));
-    });
-    let [x, y, w, h] = rt
-        .elements()
-        .into_iter()
-        .find(|e| e.key.as_deref() == Some("message-list"))
-        .map_or([300.0, 100.0, 300.0, 600.0], |e| e.rect);
-    times(rt, "scroll the list", |rt, _| {
-        rt.wheel(x + w / 2.0, y + h / 2.0, -240.0);
-        rt.frame(1.0 / 60.0);
-    });
-    let first = message_list::rows(&rt.state)[0];
-    rt.update(|app, _| app.open_message(first));
-    settle(rt, &woken);
-    times(rt, "next message (down)", |rt, _| press(rt, Key::Down, Mods::default()));
-    times(rt, "flag the open message", |rt, nth| {
-        rt.update(|app, _| {
-            let open = app.selection.open().unwrap();
-            app.perform(MailIntent::one(Action::Flag(nth % 2 == 0), open));
-        });
-        rt.frame(1.0 / 60.0);
-    });
-    times(rt, "archive the open message", |rt, _| {
-        rt.update(|app, _| {
-            let open = app.selection.open().unwrap();
-            app.perform(MailIntent::one(Action::Archive, open));
-        });
-        rt.frame(1.0 / 60.0);
-    });
-    times(rt, "a new message comes", |rt, nth| {
-        rt.update(|app, _| {
-            let mailbox = RemoteMailboxId::new(fixture::WORK_INBOX.0.to_string());
-            let header = Header { mailboxes: vec![mailbox], ..arriving(&format!("new-{nth}")) };
-            let changes = ChangeSet { upserts: vec![header], ..ChangeSet::new(SyncScope::Account) };
-            app.store.apply_changes(fixture::WORK, changes).unwrap();
-        });
-        rt.frame(1.0 / 60.0);
-    });
-    let scopes = [Scope::AllMail, Scope::Flagged, Scope::Mailbox(fixture::WORK_INBOX), Scope::AllInboxes];
-    times(rt, "open another mailbox", |rt, nth| {
-        rt.update(|app, _| app.open_scope(scopes[nth % scopes.len()]));
-        rt.frame(1.0 / 60.0);
-    });
-    rt.update(|app, _| message_list::focus_search(app));
-    rt.frame(1.0 / 60.0);
-    let typed: Vec<char> = "budget review from:person is:unread".chars().collect();
-    times(rt, "type a letter and find it", |rt, nth| {
-        type_text(rt, &typed[nth % typed.len()].to_string());
-        settle(rt, &woken);
-    });
-}
 
 /// Does `what` once, and tells how long it took.
 fn once<T>(name: &str, what: impl FnOnce() -> T) -> T {
@@ -116,13 +33,18 @@ fn times(rt: &mut Runtime<App>, name: &str, mut what: impl FnMut(&mut Runtime<Ap
             let started = now();
             measured(rt, nth, &mut what);
             let took = now() - started;
-            for _ in 0..40 {
-                rt.frame(1.0 / 60.0);
-            }
+            rest(rt);
             took
         })
         .collect();
     tell(name, &took);
+}
+
+/// Lets what the window began come to rest.
+fn rest(rt: &mut Runtime<App>) {
+    for _ in 0..40 {
+        rt.frame(1.0 / 60.0);
+    }
 }
 
 /// Does `what` once: never inlined, so a profile tells it from the frames that follow.

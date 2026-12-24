@@ -51,9 +51,10 @@ const ICON_RESOURCE: u16 = 1;
 
 /// Opens Ore's main window and runs until it closes.
 pub fn run() {
-    // Started as the updater's helper, or on Windows as Ore's installer or uninstaller: that is
-    // all this process does.
+    // Started by the updater, to say which Ore it downloaded or to put it in place, or on Windows as
+    // Ore's uninstaller: that is all this process does.
     if let Some(copy) = app::this_copy() {
+        app::warm_if_asked(&copy);
         ore_update::run_if_asked(&copy, app::data_dir);
     }
     // A second launch hands its links to the Ore already running and goes, before it touches the mail

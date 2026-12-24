@@ -33,6 +33,15 @@ pub(crate) fn this_copy() -> Option<Copy> {
     Some(Copy { version: VERSION.to_owned(), updates })
 }
 
+/// Takes over this process when the updater started it out of a download, before it puts it in place:
+/// says which Ore it is and readies the system's fonts and graphics for its first launch, a few
+/// seconds at most, then exits. Returns at once otherwise.
+pub(crate) fn warm_if_asked(copy: &Copy) {
+    let banner = copy.banner();
+    rune::handoff::stage_warm_macos_if_asked(Some(&banner));
+    rune::handoff::stage_warm_linux_on_version_if_asked(&banner);
+}
+
 /// Where Ore keeps the person's data, which an uninstall the person asked to purge removes.
 pub(crate) fn data_dir() -> Option<std::path::PathBuf> {
     Some(rune::dirs::AppDirs::new(super::APP_ID)?.data().to_path_buf())
