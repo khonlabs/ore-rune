@@ -5,8 +5,8 @@
 
 use std::borrow::Cow;
 
-use super::super::{closing, split_outside};
-use super::{AttrMatcher, AttrOp, Combinator, Compound, Generated, Pseudo, Selector, add_spec};
+use super::super::{closing, split_outside, unescaped};
+use super::{AttrMatcher, AttrOp, Called, Combinator, Compound, Generated, Pseudo, Selector, add_spec};
 
 /// The most compounds kept in one selector: `.a .b > tr + tr > td.c` is five.
 const MAX_COMPOUNDS: usize = 16;
@@ -19,27 +19,8 @@ fn set_aside(text: &str) -> Cow<'_, str> {
     if !text.contains('\\') {
         return Cow::Borrowed(text);
     }
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text.chars().peekable();
-    while let Some(c) = rest.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        let mut digits = String::new();
-        while let Some(digit) = rest.next_if(|c| digits.len() < 6 && c.is_ascii_hexdigit()) {
-            digits.push(digit);
-        }
-        let escaped = if digits.is_empty() {
-            rest.next()
-        } else {
-            rest.next_if(char::is_ascii_whitespace);
-            u32::from_str_radix(&digits, 16).ok().and_then(char::from_u32)
-        };
-        let aside = |c: char| char::from_u32(SET_ASIDE + u32::from(c)).filter(|_| u32::from(c) < 0xFFFE).unwrap_or(c);
-        out.extend(escaped.map(aside));
-    }
-    Cow::Owned(out)
+    let aside = |c: char| char::from_u32(SET_ASIDE + u32::from(c)).filter(|_| u32::from(c) < 0xFFFE).unwrap_or(c);
+    Cow::Owned(unescaped(text, aside))
 }
 
 /// `name` with the characters set aside in it back.
@@ -88,7 +69,10 @@ impl Selector {
         // A box in an element weighs as an element's name does.
         let weight = (0, 0, u16::from(generated.is_some()));
         let specificity = compounds.iter().fold(weight, |acc, (compound, _)| add_spec(acc, compound.specificity()));
-        Some(Self { compounds, specificity, generated })
+        // But for those that `+` or `~` joins to the next, which are beside what is around it, or beside it.
+        let outer = compounds.windows(2).filter(|pair| matches!(pair[1].1, Combinator::Descendant | Combinator::Child));
+        let around = outer.fold(Called::default(), |around, pair| around.and(pair[0].0.called()));
+        Some(Self { compounds, specificity, generated, around })
     }
 }
 

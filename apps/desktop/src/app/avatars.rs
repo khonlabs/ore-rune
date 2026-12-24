@@ -12,7 +12,7 @@
 
 mod sources;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use ore_core::Timestamp;
@@ -203,6 +203,9 @@ impl App {
                 faces.extend(reader::faces(self));
             }
         }
+        // Few people write most of what shows.
+        let mut seen = HashSet::new();
+        faces.retain(|email| seen.insert(*email));
         let domains = faces.into_iter().filter_map(|email| self.store.logo_domain(email)).collect();
         self.avatars.show(domains, &mut self.disk, format::now())
     }

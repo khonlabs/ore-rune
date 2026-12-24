@@ -28,8 +28,8 @@ pub(crate) use media::Media;
 pub(crate) use schemes::ColorSchemes;
 pub(crate) use selectors::Ancestor;
 pub(crate) use sheet::{
-    Budget, Element, MAX_ANCESTORS, MAX_MEDIA_NESTING, MAX_SIBLINGS, Matched, Sheet, View, block_end, skip_at_rule,
-    without_comments,
+    Budget, Element, MAX_ANCESTORS, MAX_MEDIA_NESTING, MAX_SIBLINGS, Matched, Sheet, View, at_rule_parts, block_end,
+    skip_at_rule, without_comments,
 };
 pub(crate) use values::{Dimension, Scale, attribute_dimension, number};
 pub(crate) use variables::Variables;
@@ -141,6 +141,31 @@ fn closing(text: &str, open: char, close: char) -> Option<usize> {
         }
     }
     None
+}
+
+/// `text` with the character each of its escapes (`\2022`, `\"`) stands for in its place, as `given`
+/// gives it: none for a line's end, which a string goes on past.
+fn unescaped(text: &str, given: impl Fn(char) -> char) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.chars().peekable();
+    while let Some(c) = rest.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let mut digits = String::new();
+        while let Some(digit) = rest.next_if(|c| digits.len() < 6 && c.is_ascii_hexdigit()) {
+            digits.push(digit);
+        }
+        let escaped = if digits.is_empty() {
+            rest.next().filter(|c| *c != '\n')
+        } else {
+            rest.next_if(char::is_ascii_whitespace);
+            u32::from_str_radix(&digits, 16).ok().and_then(char::from_u32)
+        };
+        out.extend(escaped.map(&given));
+    }
+    out
 }
 
 /// What a shorthand's one to four `values` give the top, right, bottom and left, or a box's corners

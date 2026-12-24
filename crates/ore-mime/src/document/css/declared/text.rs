@@ -4,7 +4,7 @@
 use ore_core::document::{Alignment, Direction, Marker, Side, Split, VerticalAlign};
 
 use super::super::values::dimension;
-use super::super::{Ink, function, number, split_outside, words};
+use super::super::{Ink, function, number, split_outside, unescaped, words};
 use super::{Declared, Dimension};
 
 /// How large an element's text is, as declared.
@@ -420,7 +420,7 @@ fn content(value: &str) -> Option<String> {
             _ => {
                 let quoted = word.strip_prefix(['"', '\'']).and_then(|rest| rest.strip_suffix(['"', '\'']));
                 match quoted {
-                    Some(quoted) => unescape_into(quoted, &mut said),
+                    Some(quoted) => said.push_str(&unescaped(quoted, |c| c)),
                     None if function(word).is_none() => return None,
                     None => {}
                 }
@@ -428,25 +428,4 @@ fn content(value: &str) -> Option<String> {
         }
     }
     Some(said)
-}
-
-/// Adds the CSS string `written`, its escapes (`\2022`, `\"`) the characters they stand for.
-fn unescape_into(written: &str, out: &mut String) {
-    let mut rest = written.chars().peekable();
-    while let Some(c) = rest.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        let mut digits = String::new();
-        while let Some(digit) = rest.next_if(|c| digits.len() < 6 && c.is_ascii_hexdigit()) {
-            digits.push(digit);
-        }
-        if digits.is_empty() {
-            out.extend(rest.next().filter(|c| *c != '\n'));
-        } else {
-            rest.next_if(char::is_ascii_whitespace);
-            out.extend(u32::from_str_radix(&digits, 16).ok().and_then(char::from_u32));
-        }
-    }
 }

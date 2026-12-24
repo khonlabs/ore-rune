@@ -370,6 +370,11 @@ impl Flow {
         self.links.extend(addresses);
         // A box outside another comes before it.
         self.boxes.sort_by_key(|(order, boxed)| (boxed.over.bytes.start, boxed.over.atoms.start, *order));
+        // Kept as long as its message is: with no room for more to be written.
+        self.content.shrink_to_fit();
+        self.styles.shrink_to_fit();
+        self.links.shrink_to_fit();
+        self.atoms.shrink_to_fit();
         let text = Text::new(self.content, self.styles, self.links)
             .with_base(self.setting.base)
             .with_indent(self.setting.indent)

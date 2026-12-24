@@ -1,6 +1,8 @@
 //! How large a grid's columns or rows are: each as its page asks, from what is on it and the room
 //! the grid has (CSS Grid §12).
 
+use std::ops::Range;
+
 use ore_core::document::{Track, TrackSize};
 
 use super::waits;
@@ -8,10 +10,9 @@ use crate::engine::NEAR;
 use crate::wide::Wide;
 
 /// What a box asks of the columns, or the rows, it is on.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Ask {
-    pub from: usize,
-    pub span: usize,
+    pub over: Range<usize>,
     pub wide: Wide,
 }
 
@@ -101,7 +102,7 @@ pub(super) fn sizes(tracks: &[Track], asks: &[Ask], whole: Option<f32>, gap: f32
 
 /// The most what is on the track `index` alone asks for.
 fn asks_most(asks: &[Ask], index: usize) -> f32 {
-    let on = asks.iter().filter(|ask| ask.span == 1 && ask.from == index);
+    let on = asks.iter().filter(|ask| ask.over == (index..index + 1));
     on.map(|ask| ask.wide.most).fold(0.0, f32::max)
 }
 
@@ -112,14 +113,15 @@ fn hold(sized: &mut [Sized], asks: &[Ask], whole: Option<f32>, gap: f32) {
         _ => true,
     };
     let mut asks: Vec<&Ask> = asks.iter().collect();
-    asks.sort_by_key(|ask| ask.span);
+    asks.sort_by_key(|ask| ask.over.len());
     let mut limits: Vec<f32> = vec![0.0; sized.len()];
     for ask in asks {
-        let Some(on) = sized.get_mut(ask.from..ask.from + ask.span) else { continue };
-        let gaps = gap * (ask.span - 1) as f32;
+        let Some(on) = sized.get_mut(ask.over.clone()) else { continue };
+        let gaps = gap * (ask.over.len() - 1) as f32;
         let shares = on.iter().any(|track| track.share() > 0.0);
         // Over several, one that takes a part of the room left holds what the others don't.
-        let holds = |track: &Sized| is_own(track.track.least) && (ask.span == 1 || !shares || track.share() > 0.0);
+        let holds =
+            |track: &Sized| is_own(track.track.least) && (ask.over.len() == 1 || !shares || track.share() > 0.0);
         let count = on.iter().filter(|track| holds(track)).count();
         let wants = |track: &Sized| if track.track.least == TrackSize::Most { ask.wide.most } else { ask.wide.least };
         let want = on.iter().filter(|track| holds(track)).map(wants).fold(0.0, f32::max);
@@ -128,7 +130,7 @@ fn hold(sized: &mut [Sized], asks: &[Ask], whole: Option<f32>, gap: f32) {
             on.iter_mut().filter(|track| holds(track)).for_each(|track| track.size += lacks / count as f32);
         }
         let grows = |track: &Sized| is_own(track.track.most) && track.share() == 0.0;
-        let own = &mut limits[ask.from..ask.from + ask.span];
+        let own = &mut limits[ask.over.clone()];
         let reached: f32 = on.iter().zip(own.iter()).map(|(track, limit)| track.size.max(*limit)).sum();
         let most =
             if on.iter().any(|track| track.track.most == TrackSize::Least) { ask.wide.least } else { ask.wide.most };
