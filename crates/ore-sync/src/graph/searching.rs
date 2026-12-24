@@ -2,7 +2,12 @@
 //! once, or one folder at a time when the search looks in mailboxes. Outlook can't search by
 //! whether mail is read or flagged, so those are checked on each hit, as are the query's dates to
 //! the second (KQL's dates are whole days). A query of nothing but those two is listed by them
-//! instead. Outlook lists hits newest first, and at most a thousand of them.
+//! instead.
+//!
+//! Outlook lists what it finds by when it was sent, the newest first, and no more than a thousand of
+//! them (<https://learn.microsoft.com/en-us/graph/search-query-parameter>). Mail in Deleted Items counts
+//! among them, as does what the search checks itself and passes over. So once a listing that took several
+//! pages ends, mail sent before the last it listed is searched for, until there is none ([`Stretch`]).
 //!
 //! A page lists at most its limit of hits new to Ore in each part; the hits Ore holds come with
 //! them, costing nothing ([`crate::searching`]). Mail in folders Ore doesn't list is no hit. New mail
@@ -15,7 +20,10 @@ use ore_core::{
     Timestamp,
 };
 
-use super::api::{Api, Got, Page, query, segment};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use super::api::{Api, Got, Page, query, read, segment};
 use super::messages::{self, Message};
 use super::reading::by_folder;
 use crate::searching::{self, Find, Finds};
@@ -23,7 +31,7 @@ use crate::searching::{self, Find, Finds};
 /// How many hits one page of a listing holds: room to pass over those Ore holds.
 const LISTING: &str = "100";
 /// What a listing asks of each hit: where it is, and what the search checks itself.
-const FIELDS: &str = "parentFolderId,receivedDateTime,isRead,flag,hasAttachments";
+const FIELDS: &str = "parentFolderId,receivedDateTime,sentDateTime,isRead,flag,hasAttachments";
 /// What KQL reads within a word as its own: property restrictions, wildcards and groups. A word
 /// is read as it is otherwise, in any script.
 const KQL_SYNTAX: [char; 7] = ['(', ')', ':', '=', '<', '>', '*'];
@@ -37,10 +45,29 @@ struct Finder<'a> {
     wanted: Wanted,
 }
 
+/// What of a query Outlook is asked.
+enum Asked {
+    /// What this KQL finds, by when it was sent.
+    Kql(String),
+    /// What this filter lets through, by when it came.
+    Filter(String),
+}
+
+/// Where a search goes on in what Outlook finds, as the shared search keeps it between pages
+/// ([`Finds::next`]): a listing's next page, or another listing, of mail before what the last one listed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Stretch {
+    /// Lists only mail from about this moment and before, in seconds since 1970: all of it, for none.
+    before: Option<i64>,
+    /// The link to its next page; none for its first.
+    link: Option<String>,
+    /// The moment of the last message it listed.
+    last: Option<i64>,
+}
+
 /// What the query asks of Outlook, and what is checked on each hit it lists.
 struct Wanted {
-    /// The query string: `$search` and its KQL, or `$filter` and `$orderby`.
-    pairs: Vec<(&'static str, String)>,
+    asked: Asked,
     after: Option<Timestamp>,
     before: Option<Timestamp>,
     unread: Option<bool>,
@@ -60,15 +87,30 @@ pub(super) fn search(
 }
 
 impl searching::Finder for Finder<'_> {
-    fn finds(&mut self, folder: Option<&str>, link: Option<&str>) -> Result<Option<Finds>, ServerError> {
-        let at = link.map_or_else(|| first_page(folder, &self.wanted), str::to_owned);
+    fn finds(&mut self, folder: Option<&str>, page: Option<&str>) -> Result<Option<Finds>, ServerError> {
+        let Stretch { before, link, last } = page.map(|page| read(page.as_bytes())).transpose()?.unwrap_or_default();
+        let at = link.clone().unwrap_or_else(|| first_page(folder, &self.wanted.asked, before));
         let page: Page<Message> = match self.api.read(&at, None)? {
             Got::Found(page) => page,
+            // Outlook lost its place in the listing: what it is yet to give is in another.
+            Got::Expired => Page { value: Vec::new(), next_link: None, delta_link: None },
             // The folder is gone: it has no hits.
-            Got::Missing | Got::Expired => return Ok(None),
+            Got::Missing => return Ok(None),
         };
-        let find = |entry: Message| Find { is_hit: is_hit(&entry, &self.wanted, self.search), id: entry.id };
-        Ok(Some(Finds { found: page.value.into_iter().map(find).collect(), next: page.next_link }))
+        let last = page.value.last().and_then(|entry| self.wanted.asked.moment(entry)).or(last);
+        let next = match page.next_link {
+            Some(link) => Some(Stretch { before, link: Some(link), last }),
+            None if link.is_some() => self.wanted.asked.further(before, last),
+            None => None,
+        };
+        let find = |entry: Message| Find {
+            is_hit: !self.wanted.asked.gave(&entry, before) && is_hit(&entry, &self.wanted, self.search),
+            id: entry.id,
+        };
+        Ok(Some(Finds {
+            found: page.value.into_iter().map(find).collect(),
+            next: next.map(|next| json!(next).to_string()),
+        }))
     }
 
     fn list(&mut self, ids: &[String]) -> Result<Vec<ChangeSet>, ServerError> {
@@ -78,13 +120,64 @@ impl searching::Finder for Finder<'_> {
     }
 }
 
-/// The first page of a part looking in `folder` (the whole account, for none).
-fn first_page(folder: Option<&str>, wanted: &Wanted) -> String {
+impl Asked {
+    /// The query string that asks it, of mail from about `before` and before, where that is given.
+    fn pairs(&self, before: Option<i64>) -> Vec<(&'static str, String)> {
+        match self {
+            Self::Kql(kql) => {
+                let kql = match before.and_then(day_past) {
+                    Some(day) => format!("({kql}) AND sent<{day}"),
+                    None => kql.clone(),
+                };
+                vec![("$search", format!("\"{kql}\""))]
+            }
+            Self::Filter(filter) => {
+                let bound = before.and_then(|before| Timestamp::from_second(before).ok());
+                let bound = bound.map(|before| format!(" and receivedDateTime le {before}")).unwrap_or_default();
+                vec![("$filter", format!("{filter}{bound}")), ("$orderby", "receivedDateTime desc".to_owned())]
+            }
+        }
+    }
+
+    /// The moment `entry` is listed by. Mail may say it was sent after it came.
+    fn moment(&self, entry: &Message) -> Option<i64> {
+        let received = entry.received();
+        let by = match self {
+            Self::Kql(_) => entry.sent().max(received),
+            Self::Filter(_) => received,
+        };
+        by.map(Timestamp::as_second)
+    }
+
+    /// Whether `entry`, of a listing of mail `before` a moment, is one that a listing before it gave: KQL goes
+    /// back by whole days.
+    fn gave(&self, entry: &Message, before: Option<i64>) -> bool {
+        let is_sent_after = |before: i64| entry.sent().is_some_and(|sent| sent.as_second() > before);
+        matches!(self, Self::Kql(_)) && before.is_some_and(is_sent_after)
+    }
+
+    /// Where what is left to find is listed from, a listing of mail `before` a moment having ended with the
+    /// message of moment `last`: none where that would list no less.
+    fn further(&self, before: Option<i64>, last: Option<i64>) -> Option<Stretch> {
+        let asks = |moment: i64| self.pairs(Some(moment));
+        let gets_further = |last: &i64| before.is_none_or(|before| *last < before && asks(*last) != asks(before));
+        last.filter(gets_further).map(|last| Stretch { before: Some(last), ..Stretch::default() })
+    }
+}
+
+/// A day as KQL writes one that starts after the moment `second` in every time zone.
+fn day_past(second: i64) -> Option<String> {
+    Timestamp::from_second(second + 2 * DAY).ok().map(|at| at.to_zoned(TimeZone::UTC).date().to_string())
+}
+
+/// The first page of what `asked` finds in `folder` (the whole account, for none), `before` a moment.
+fn first_page(folder: Option<&str>, asked: &Asked, before: Option<i64>) -> String {
     let base = match folder {
         Some(folder) => format!("/me/mailFolders/{}/messages", segment(folder)),
         None => "/me/messages".to_owned(),
     };
-    let mut pairs: Vec<(&str, &str)> = wanted.pairs.iter().map(|(name, value)| (*name, value.as_str())).collect();
+    let asked = asked.pairs(before);
+    let mut pairs: Vec<(&str, &str)> = asked.iter().map(|(name, value)| (*name, value.as_str())).collect();
     pairs.extend([("$top", LISTING), ("$select", FIELDS)]);
     format!("{base}{}", query(&pairs))
 }
@@ -118,8 +211,8 @@ fn wanted(query: &SearchQuery, now: Timestamp, tz: &TimeZone) -> Result<Option<W
     let after = query.after.and_then(|bound: DateBound| bound.resolve(now, tz));
     let before = query.before.and_then(|bound: DateBound| bound.resolve(now, tz));
     let (unread, flagged) = (query.unread, query.flagged);
-    let pairs = match kql(query, after, before)? {
-        Some(kql) => vec![("$search", format!("\"{kql}\""))],
+    let asked = match kql(query, after, before)? {
+        Some(kql) => Asked::Kql(kql),
         None if unread.is_some() || flagged.is_some() => {
             // Outlook lists by a field only when the filter names it first.
             let mut filter = vec!["receivedDateTime ge 1900-01-01T00:00:00Z".to_owned()];
@@ -127,11 +220,11 @@ fn wanted(query: &SearchQuery, now: Timestamp, tz: &TimeZone) -> Result<Option<W
             filter.extend(
                 flagged.map(|flagged| format!("flag/flagStatus {} 'flagged'", if flagged { "eq" } else { "ne" })),
             );
-            vec![("$filter", filter.join(" and ")), ("$orderby", "receivedDateTime desc".to_owned())]
+            Asked::Filter(filter.join(" and "))
         }
         None => return Ok(None),
     };
-    Ok(Some(Wanted { pairs, after, before, unread, flagged, attachment: query.attachment }))
+    Ok(Some(Wanted { asked, after, before, unread, flagged, attachment: query.attachment }))
 }
 
 /// What of `query` KQL can ask, its dates from `after` to `before`; none for nothing. Refused for a

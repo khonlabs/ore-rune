@@ -1,7 +1,7 @@
 //! (Tests only.) KQL, as far as Ore writes it, and what it finds: words and phrases in a message's
 //! sender, subject and body, and nowhere else; the properties Ore names (`from:`, `to:`, `cc:`,
 //! `recipients:`, `subject:`, `attachment:`, `hasAttachments:`); the days mail came from and before (`received>=`,
-//! `received<`, in UTC); groups in brackets; terms all of which find a message (`AND`, or nothing
+//! `received<`, in UTC), and was sent before (`sent<`); groups in brackets; terms all of which find a message (`AND`, or nothing
 //! between), any of which do (`OR`), and those left out (`NOT`).
 
 use ore_core::{Address, TimeZone};
@@ -100,7 +100,7 @@ fn unit(tokens: &[String], at: &mut usize) -> Node {
         return node;
     }
     let unquote = |value: &str| value.trim_matches('"').to_owned();
-    for bound in ["received>=", "received<"] {
+    for bound in ["received>=", "received<", "sent<"] {
         if let Some(day) = token.strip_prefix(bound) {
             return Node::Term { property: bound.to_owned(), value: day.to_owned() };
         }
@@ -137,6 +137,7 @@ fn found(property: &str, value: &str, kept: &Kept) -> bool {
     match property {
         "received>=" => kept.received >= day(value),
         "received<" => kept.received < day(value),
+        "sent<" => kept.sent() < day(value),
         "hasattachments" => value.parse::<bool>().expect("true or false") == !files.is_empty(),
         "from" => names(&summary.from),
         "to" => names(&summary.to),

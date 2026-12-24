@@ -82,6 +82,8 @@ struct State {
     /// How many requests of a batch Graph runs, turning the rest away as too many at once: all, for
     /// none.
     at_once: Option<usize>,
+    /// The most messages a search finds.
+    finds: usize,
     /// MAPI properties can be set on drafts only.
     only_drafts_properties: bool,
     /// What Exchange drops of a draft as it is made.
@@ -116,6 +118,8 @@ struct Kept {
     folder: String,
     source: Vec<u8>,
     received: Timestamp,
+    /// When it was sent, where that wasn't as it came.
+    sent: Option<Timestamp>,
     read: bool,
     flagged: bool,
     draft: bool,
@@ -132,6 +136,10 @@ struct Kept {
 }
 
 impl Kept {
+    fn sent(&self) -> Timestamp {
+        self.sent.unwrap_or(self.received)
+    }
+
     /// How many bytes it is kept in, with the files added to it.
     fn size(&self) -> usize {
         self.source.len() + self.files.iter().map(|file| file.data.len()).sum::<usize>()
@@ -209,6 +217,7 @@ impl Graph {
             failures: Vec::new(),
             delta_page: None,
             at_once: None,
+            finds: listing::MOST_FOUND,
             only_drafts_properties: false,
             drops: Vec::new(),
             trades: 0,
@@ -261,6 +270,7 @@ impl Graph {
             folder: folder.to_owned(),
             source: source.to_vec(),
             received,
+            sent: None,
             read: false,
             flagged: false,
             draft: false,
@@ -271,6 +281,16 @@ impl Graph {
             files: Vec::new(),
         };
         self.lock().add(kept)
+    }
+
+    /// Has message `id` have been sent at `sent`, however long it took to come.
+    pub fn date(&self, id: &str, sent: Timestamp) {
+        self.lock().messages.get_mut(id).unwrap().sent = Some(sent);
+    }
+
+    /// Finds at most `finds` messages in a search from now on.
+    pub fn find_at_most(&self, finds: usize) {
+        self.lock().finds = finds;
     }
 
     /// Marks message `id` read or unread, as another device does.

@@ -70,6 +70,7 @@ impl State {
             "parentFolderId": kept.folder,
             "conversationId": conversation(&kept.source),
             "receivedDateTime": written(kept.received),
+            "sentDateTime": written(kept.sent()),
             "lastModifiedDateTime": written(self.modified(id)),
             "subject": summary.subject,
             "from": summary.from.first().map(recipient),

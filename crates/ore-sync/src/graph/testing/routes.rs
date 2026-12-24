@@ -181,6 +181,7 @@ fn make(state: &mut State, folder: &str, content_type: Option<&str>, body: &[u8]
     let kept = Kept {
         folder,
         received,
+        sent: None,
         source,
         read: true,
         flagged: false,

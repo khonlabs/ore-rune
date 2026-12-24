@@ -23,6 +23,8 @@ use crate::web::testing::Query;
 
 /// How many messages a page holds when the request doesn't say.
 pub(super) const PAGE: usize = 10;
+/// The most messages a `$search` finds, those sent last.
+pub(super) const MOST_FOUND: usize = 1000;
 
 /// The messages in `folder` (the account's, for none) that `query` asks for, newest first.
 pub(super) fn list(state: &State, folder: Option<&str>, path: &str, query: &Query) -> Reply {
@@ -61,6 +63,9 @@ pub(super) fn list(state: &State, folder: Option<&str>, path: &str, query: &Quer
     }
     if sorted_by == Some("lastModifiedDateTime") {
         hits.sort_by_key(|(id, _)| Reverse(state.modified(id)));
+    } else if search.is_some() {
+        hits.sort_by(|a, b| b.1.sent().cmp(&a.1.sent()).then_with(|| b.0.cmp(a.0)));
+        hits.truncate(state.finds);
     } else {
         hits.sort_by(|a, b| b.1.received.cmp(&a.1.received).then_with(|| b.0.cmp(a.0)));
     }
