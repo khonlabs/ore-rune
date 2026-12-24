@@ -31,8 +31,14 @@ fn an_at_sign_inside_a_word_or_left_behind_is_the_questions_own() {
     assert_eq!(mention("@nok", 9), None, "a caret past the text");
 }
 
+/// The source of the pick highlighted, if any is.
+fn highlighted(adding: &Adding) -> Option<Source> {
+    let Adding::Offering { picks: Some(picks), .. } = adding else { return None };
+    Some(picks.active().source.clone())
+}
+
 #[test]
-fn a_mention_offers_what_it_finds_and_return_adds_the_one_highlighted() {
+fn a_mention_offers_what_it_finds_and_choosing_one_ends_it() {
     let mut adding = Adding::Idle;
     assert_eq!(step(&mut adding, typed(4, &["one", "two", "three"])), None);
     assert!(matches!(&adding, Adding::Offering { at: 4, picks: Some(picks) } if picks.found().len() == 3));
@@ -40,9 +46,11 @@ fn a_mention_offers_what_it_finds_and_return_adds_the_one_highlighted() {
     step(&mut adding, Event::Move { forward: true });
     step(&mut adding, Event::Move { forward: true });
     step(&mut adding, Event::Highlight(1));
-    assert_eq!(step(&mut adding, Event::Choose), Some((4, Source::Search("two".to_owned()))));
+    let two = Source::Search("two".to_owned());
+    assert_eq!(highlighted(&adding), Some(two.clone()));
+    assert_eq!(step(&mut adding, Event::Choose(two.clone())), Some((4, two.clone())));
     assert_eq!(adding, Adding::Idle);
-    assert_eq!(step(&mut adding, Event::Choose), None, "nothing is offered now");
+    assert_eq!(step(&mut adding, Event::Choose(two)), None, "nothing is offered now");
 }
 
 #[test]
@@ -54,8 +62,7 @@ fn a_mention_that_finds_nothing_offers_nothing_but_a_bare_one_says_what_to_type(
     step(&mut adding, Event::Typed(Some(Mention { at: 0, bare: true, picks: Vec::new() })));
     assert_eq!(adding, Adding::Offering { at: 0, picks: None });
     step(&mut adding, Event::Move { forward: true });
-    assert_eq!(step(&mut adding, Event::Choose), None, "there is nothing to add yet");
-    assert!(matches!(adding, Adding::Offering { .. }));
+    assert_eq!(highlighted(&adding), None, "there is nothing to add yet");
 
     step(&mut adding, Event::Typed(None));
     assert_eq!(adding, Adding::Idle, "the mention is gone from the field");
@@ -137,4 +144,22 @@ fn a_mention_offers_the_files_of_the_mail_the_chat_reads_and_finds_them_by_name(
     // What the chat reads already is offered no more.
     type_text(&mut rt, "@sync-notes");
     assert!(!picks(&rt).iter().any(|pick| pick.source == file.source()));
+}
+
+#[test]
+fn a_row_pressed_adds_what_it_said_though_a_word_being_composed_changes_the_list() {
+    use rune::Ime;
+
+    use crate::tests::{chatting, click, picks, settle, type_text};
+
+    let (mut rt, open) = chatting();
+    type_text(&mut rt, "@");
+    let pressed = picks(&rt)[1].source.clone();
+    rt.ime(Ime::Preedit("ป".to_owned(), Some((3, 3)), Vec::new()));
+    settle(&mut rt);
+    click(&mut rt, "assistant-adding-option-1");
+
+    let chat = rt.state.panel.shown_chat().unwrap();
+    assert_eq!(chat.sources(), [Source::Conversation(open), pressed]);
+    assert_eq!(chat.field.text, "", "in place of the mention");
 }
