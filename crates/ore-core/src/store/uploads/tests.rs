@@ -813,6 +813,23 @@ fn a_draft_thrown_away_and_gone_on_with_is_a_draft_on_its_server_again() {
     }
 }
 
+/// A copy that moves is named anew where it went: what the server says of the move is heard, though the
+/// draft was saved since, or the copy would stay in Trash.
+#[test]
+fn a_draft_gone_on_with_while_it_moves_to_trash_leaves_nothing_there() {
+    let mut store = store();
+    let id = uploaded(&mut store);
+    store.apply(&MailIntent::new(Action::Trash, [id]), at(10)).unwrap();
+    let moved = store.claim(HOME, at(20)).remove(0);
+    save(&mut store, "Saturday?", 21);
+    store.answer(&moved, Outcome::Done { renamed: vec![(reference("D1"), reference("T1"))] }, at(22));
+    assert!(store.is_draft(id), "it is as it was saved");
+    let again = claim(&mut store, 30);
+    saved_as(&mut store, &again, "D2", 31);
+    assert_eq!(store.claim(HOME, at(31)), [let_go(&["T1"])]);
+    assert!(store.is_draft(id));
+}
+
 /// Gmail keeps a draft in its Trash a draft of its kind: thrown away, one it refused is let go all
 /// the same.
 #[test]

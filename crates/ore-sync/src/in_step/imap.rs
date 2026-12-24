@@ -1,6 +1,8 @@
 //! IMAP servers as other devices see them: over a connection of their own, with words Ore's session
 //! has no part in choosing.
 
+mod drafts;
+
 use std::collections::BTreeSet;
 
 use ore_core::{MailboxRole, Provider, Security, Server, ServerError, Servers, Timestamp};

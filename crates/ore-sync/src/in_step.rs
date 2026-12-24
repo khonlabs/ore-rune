@@ -18,6 +18,7 @@ mod real;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{self, AssertUnwindSafe};
+use std::thread;
 
 use jiff::SignedDuration;
 use ore_core::sync::mail::{Event, State};
@@ -127,22 +128,28 @@ struct Run<'s, S: Elsewhere> {
     log: Vec<String>,
 }
 
-/// Whatever happens to an account on `server` in each of `runs` runs, it ends in step. `ORE_RUNS` in the
-/// environment makes them so many times as many, to look for what is rare.
+/// Whatever happens to an account on `server` in each of `runs` runs, it ends in step.
 pub(crate) fn ends_in_step<S: Elsewhere>(runs: u64, weather: Weather, mut server: impl FnMut() -> S) {
+    in_each_run(runs, |dice, log| {
+        let mut server = server();
+        let mut run = Run::new(&mut server);
+        let ended = panic::catch_unwind(AssertUnwindSafe(|| run.through(dice, weather)));
+        *log = std::mem::take(&mut run.log);
+        ended
+    });
+}
+
+/// Has `one` run as often as `runs` says, each drawn from a seed of its own and saying what happened in
+/// it, and says which ended wrong. `ORE_RUNS` in the environment makes them so many times as many, to
+/// look for what is rare.
+fn in_each_run(runs: u64, mut one: impl FnMut(&mut Dice, &mut Vec<String>) -> thread::Result<()>) {
     #[expect(clippy::disallowed_methods, reason = "how long to look is the caller's to say")]
     let times = std::env::var("ORE_RUNS").ok().and_then(|times| times.parse().ok()).unwrap_or(1);
     let runs = runs * times;
     let mut wrong = Vec::new();
     for seed in 1..=runs {
-        let mut server = server();
         let mut log = Vec::new();
-        let ended = panic::catch_unwind(AssertUnwindSafe(|| {
-            let mut run = Run::new(&mut server);
-            let ended = panic::catch_unwind(AssertUnwindSafe(|| run.through(&mut Dice::of(seed), weather)));
-            log = std::mem::take(&mut run.log);
-            ended
-        }));
+        let ended = panic::catch_unwind(AssertUnwindSafe(|| one(&mut Dice::of(seed), &mut log)));
         if let Err(why) | Ok(Err(why)) = ended {
             let why = why
                 .downcast_ref::<String>()
