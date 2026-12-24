@@ -3,17 +3,21 @@
 
 pub(super) mod awkward;
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc;
+use std::time::Duration;
 
-use ore_core::{Attachments, Flags, Header, MailboxRole, RemoteMailboxId, Security, Server, SyncScope};
-use ore_imap::{Client, UidSet};
+use ore_core::{Attachments, Flags, Header, MailboxRole, RemoteMailboxId, RemoteRef, Security, Server, SyncScope};
+use ore_imap::{Client, Store, UidSet};
 use ore_mime::message::ParsedMessage;
 use ore_net::stream::Secure;
 
 use super::names::Name;
-use super::testing::{Held, keeping};
-use super::{Dial, ImapServer, ImapSession};
-use crate::Session;
+use super::outline::flags;
+use super::testing::{Held, keeping, named, note, scope};
+use super::{Dial, ImapServer, ImapSession, ImapWatch};
+use crate::{Pace, Session, Unwatched, Watch, WatchHandle};
 
 /// A server on this computer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,5 +174,115 @@ fn mail_of_any_kind_is_listed_as_it_reads_whole() {
             let listed = comparable(listed);
             assert_eq!(listed != read, is_listed_with_less(on, what), "{on:?}: {what}:\n{listed:#?}\n{read:#?}");
         }
+    }
+}
+
+/// Changes `account`'s Inbox and `other` from a device of its own, so many times.
+fn storm(device: &mut Client<Secure>, other: &str, times: u32) {
+    let mailboxes = ["INBOX", other];
+    let mut random = 7_u32;
+    let mut pick = |of: u32| {
+        random = random.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (random >> 16) % of.max(1)
+    };
+    for n in 0..times {
+        let here = pick(2) as usize;
+        let (from, to) = (mailboxes[here], mailboxes[1 - here]);
+        if pick(3) == 0 {
+            let source = note(n);
+            device.append(from.as_bytes(), &[], None, source.as_bytes()).expect("it is taken in");
+            continue;
+        }
+        device.select(from.as_bytes()).expect("it is there");
+        let uids = device.uid_search("ALL").expect("a search").uids;
+        let Some(&uid) = uids.get(pick(uids.len() as u32) as usize) else { continue };
+        let set = UidSet::of([uid]);
+        match pick(5) {
+            0 => device.uid_expunge(&set).expect("an expunge"),
+            1 => drop(device.uid_move(&set, to.as_bytes()).expect("a move")),
+            2 => device.uid_store(&set, Store::Remove, &["\\Seen"]).expect("a store"),
+            3 => device.uid_store(&set, Store::Add, &["\\Flagged"]).expect("a store"),
+            _ => device.uid_store(&set, Store::Add, &["\\Seen"]).expect("a store"),
+        }
+    }
+}
+
+#[test]
+#[ignore = "it needs the servers of scripts/mail-servers.sh"]
+fn a_mailbox_another_device_changes_while_it_is_read_ends_as_the_server_has_it() {
+    for on in BOTH {
+        let account = Account::new(on);
+        let other = account.named(&["Archive"]);
+        let mut device = account.device();
+        for n in 0..60 {
+            device.append(b"INBOX", &[], None, note(1_000 + n).as_bytes()).expect("it is taken in");
+        }
+        let mut session = account.session();
+        let mut held = [("INBOX", Held::default()), (other.as_str(), Held::default())];
+        let mut passes = 0;
+        std::thread::scope(|threads| {
+            let storm = threads.spawn(|| storm(&mut account.device(), &other, 1_500));
+            // Two more once it is over: what changed in the last pass is read for sure in the next.
+            let mut left = 2;
+            while left > 0 {
+                left -= u32::from(storm.is_finished());
+                for (mailbox, held) in &mut held {
+                    held.sync_through(&mut session, &scope(mailbox));
+                }
+                passes += 1;
+            }
+        });
+        assert!(passes > 20, "{on:?}: it was read {passes} times meanwhile");
+        for (mailbox, held) in held {
+            let validity = device.select(mailbox.as_bytes()).expect("it is there").uid_validity;
+            let uids = device.uid_search("ALL").expect("a search").uids;
+            let fetched = device.uid_fetch(&UidSet::of(uids), "(UID FLAGS)", None).expect("a fetch");
+            let there: BTreeMap<RemoteRef, Flags> = fetched
+                .iter()
+                .map(|fetch| (named(mailbox, validity, fetch.uid().unwrap()), flags(fetch.flags().unwrap())))
+                .collect();
+            let here: BTreeMap<RemoteRef, Flags> =
+                held.messages.into_iter().map(|(reference, header)| (reference, header.flags)).collect();
+            assert_eq!(here, there, "{on:?}: {mailbox}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "it needs the servers of scripts/mail-servers.sh"]
+fn what_another_device_does_is_heard_of_as_it_does_it() {
+    for on in BOTH {
+        let account = Account::new(on);
+        let archive = account.named(&["Archive"]);
+        let mut device = account.device();
+        let handle = WatchHandle::new(Pace::every(Duration::from_secs(1)));
+        let (told, heard) = mpsc::channel();
+        std::thread::scope(|threads| {
+            let watch = threads.spawn(|| {
+                ImapWatch::new(account.dial()).watch(&handle, &mut |scope| told.send(scope).expect("someone hears it"))
+            });
+            // What a change is told of in, however often each of them.
+            let tells = |mailboxes: &[&str]| {
+                let mut left: BTreeSet<SyncScope> = mailboxes.iter().map(|mailbox| scope(mailbox)).collect();
+                while !left.is_empty() {
+                    let news = heard.recv_timeout(Duration::from_secs(10));
+                    left.remove(&news.unwrap_or_else(|_| panic!("{on:?} said nothing of {left:?}")));
+                }
+                while heard.recv_timeout(Duration::from_secs(3)).is_ok() {}
+            };
+            tells(&["INBOX"]);
+            let uid = device.append(b"INBOX", &[], None, note(1).as_bytes()).unwrap().expect("it says where").uid;
+            tells(&["INBOX"]);
+            device.select(b"INBOX").unwrap();
+            device.uid_store(&UidSet::of([uid]), Store::Add, &["\\Seen"]).unwrap();
+            tells(&["INBOX"]);
+            device.uid_move(&UidSet::of([uid]), archive.as_bytes()).unwrap();
+            tells(&["INBOX", &archive]);
+            device.select(archive.as_bytes()).unwrap();
+            device.uid_store(&UidSet::starting_at(1), Store::Add, &["\\Flagged"]).unwrap();
+            tells(&[&archive]);
+            handle.stop();
+            assert_eq!(watch.join().expect("it ends"), Unwatched::Stopped, "{on:?}");
+        });
     }
 }
