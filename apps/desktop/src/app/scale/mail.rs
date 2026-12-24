@@ -105,6 +105,8 @@ fn scale_of_mail() {
         rt.update(|app, tx| _ = app.undo(tx.clock()));
         rt.frame(1.0 / 60.0);
     });
+    // What came back is chosen again: what follows is without.
+    rt.update(|app, _| app.choose(Event::Close));
     rest(rt);
     times(rt, "a new message comes", |rt, nth| {
         rt.update(|app, _| {
