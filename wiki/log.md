@@ -210,3 +210,8 @@ release มี patch จากสี่ release ก่อนหน้า บน 
 ## [2026-12-24] decision | หน้า IMAP แยกเป็นห้า
 
 `sync/imap.md` ชนเพดาน 30 KB จึงแยกตามสิ่งที่ session ทำ: อ่าน เปลี่ยน ค้น เฝ้าดู ส่วนหน้าเดิมเหลือสิ่งที่ทุกอย่างใช้ร่วม (connection, error, mailbox)
+
+## [2026-12-24] decision | pass ที่เงียบยัง SELECT ทีละ mailbox
+
+LIST-STATUS จะทำให้ pass ที่เงียบเหลือ command เดียว (Dovecot 1.3 ms แทน 6, Cyrus 11 แทน 36, บวก round trip ละ mailbox) แต่ข่าวที่มาระหว่าง pass จะหล่น
+([อ่านเมลจาก IMAP](sync/imap-reading.md))
