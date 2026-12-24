@@ -281,6 +281,7 @@ impl MailStore {
     /// Keeps `new` as message `id`, in its conversation and in no list yet.
     fn take_in(&mut self, id: MessageId, mut new: NewMessage) {
         new.message_id = message_id(new.message_id);
+        new.in_reply_to = message_id(new.in_reply_to);
         self.threads.share_names(&mut new);
         self.alike.share(&mut new);
         new.attachments.shrink_to_fit();
