@@ -91,7 +91,6 @@ pub(super) enum Taken {
 /// round, the link the next round starts from.
 #[derive(Debug, Deserialize)]
 pub(super) struct Page<T> {
-    #[serde(default = "Vec::new")]
     pub value: Vec<T>,
     #[serde(rename = "@odata.nextLink", default)]
     pub next_link: Option<String>,

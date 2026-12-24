@@ -384,6 +384,9 @@ fn stranger<'v>(option: &str, value: &'v str, of: &[&str]) -> Option<&'v str> {
             let isnt_one = |clause: &&str| !clause.strip_prefix("id eq ").is_some_and(is_property);
             ids.map_or(Some(value), |ids| ids.split(" or ").find(isnt_one))
         }
+        "$search" => {
+            Some(value).filter(|search| !(search.len() > 2 && search.starts_with('"') && search.ends_with('"')))
+        }
         "$top" => Some(value).filter(|top| !top.parse().is_ok_and(|top: u32| (1..=1000).contains(&top))),
         _ => None,
     }

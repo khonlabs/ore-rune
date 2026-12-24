@@ -5,7 +5,7 @@ use ore_core::ServerError;
 use ore_net::FetchError;
 use serde_json::Value;
 
-use super::{Api, Got, Outcome, ROOT, literal, query, url};
+use super::{Api, Got, Outcome, Page, ROOT, literal, query, read, url};
 use crate::SendError;
 use crate::graph::batch::Item;
 use crate::graph::testing::{Failure, Graph, account_over, at, message};
@@ -244,6 +244,13 @@ fn a_page_in_outlooks_place_says_nothing_of_what_was_asked() {
         let made = api.create("/me/mailFolders/drafts/messages", "text/plain", b"AAAA".to_vec());
         assert!(matches!(made, Err(SendError::TurnedBack(ServerError::Unavailable(_)))), "{status}: {made:?}");
     }
+}
+
+/// Taken for a list with nothing in it, it would say that a message never went.
+#[test]
+fn what_isnt_a_list_is_no_empty_one() {
+    assert!(matches!(read::<Page<Value>>(br#"{"value":[]}"#), Ok(page) if page.value.is_empty()));
+    assert!(matches!(read::<Page<Value>>(b"{}"), Err(ServerError::Garbled(_))));
 }
 
 #[test]
