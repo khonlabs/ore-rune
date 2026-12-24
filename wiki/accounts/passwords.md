@@ -19,9 +19,15 @@ KWallet) ผ่าน keyring-core กับ store ของแต่ละ plat
 - **`SystemKeychain::new(service)`** — generic password ชื่อ service ของ Ore (`com.khonlabs.ore.accounts`) ต่อ account (ชื่อ
   = id ของ account); ไม่แตะระบบจนถูกขอครั้งแรก, ไปไม่ถึง (Linux ที่ไม่มี Secret Service) → `Unavailable` แล้วลองใหม่ครั้งถัดไป
   (Secret Service อาจเริ่มหลัง Ore); หลายอันที่ชื่อเดียวกัน (โปรแกรมอื่นเขียนด้วย) ถูกลบให้อันใหม่. `Error` เป็นประโยค
-  (`Unavailable` / `Locked` / `Failed`) ที่ไม่เคยมีรหัสผ่านอยู่ข้างใน; `write` / `delete` / `replace` ถือ lock `changing` ตลอดการ
+  (`Unavailable` / `Locked` / `Failed`) ที่ไม่เคยมีรหัสผ่านอยู่ข้างใน; ทุก call ถือ lock `using` ตลอดการอ่านหรือการ
   เปลี่ยน — refresh token ที่ Microsoft ให้ใหม่ระหว่างที่ account ถูกลบ (sync worker แลกค้างอยู่ตอน `Keys` ลืม) จึงไม่ถูกเขียน
   กลับเป็น secret ที่ไม่มี account และไม่อยู่ในรายการให้ sweep และตัวที่ได้ระหว่างที่ผู้ใช้ sign in ใหม่ไม่ทับของที่ผู้ใช้เพิ่งให้
+- **secret ที่ยาวเกินที่เก็บ** — Credential Manager รับ entry ละไม่เกิน
+  [2560 byte](https://learn.microsoft.com/en-us/windows/win32/api/wincred/ns-wincred-credentialw) ซึ่งเป็น 1280 ตัวอักษร (UTF-16)
+  ส่วน refresh token ของ Microsoft [ไม่มีความยาวสูงสุดที่บอกไว้](https://learn.microsoft.com/en-us/answers/questions/1657854/oauth-2-0-refresh-token-and-access-token-max-lengt)
+  และของที่ทำงานยาวกว่านั้นได้. store ที่บอกว่ายาวไป → `Pieces`: secret อยู่ใน entry ย่อย `<ชื่อ>.a0`, `.a1` … ชิ้นละ 600 ตัวอักษร และ
+  entry ของมันเองบอกว่ามีกี่ชิ้นอยู่ฝั่งไหน; ตัวที่มาแทนเขียนลงอีกฝั่ง (`b`) แล้วจึงเปลี่ยน entry หลักเป็นขั้นสุดท้าย — ปิดเครื่องหรือเขียนไม่สำเร็จ
+  กลางทางจึงยังมีตัวเดิมครบ; ลืม secret ลบทั้งสองฝั่ง
 - **`MemoryKeychain`** — demo, scene และ test ไม่เคยแตะ keychain ของผู้ใช้ (`Outside::memory`)
 - **`Secret`** (`ore-core`) — ข้อความที่ถูกเขียนทับเมื่อ drop (`zeroize`), debug print เป็น `Secret(…)`; อยู่ใน `ore-core`
   เพื่อให้รหัสที่พิมพ์ใน secure field เดินทางจาก form (feature) ถึง keychain เป็น `Secret` ตลอดทาง
