@@ -10,9 +10,9 @@ use rune::{El, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant};
 
 use super::sections::Sections;
-use super::{Editor, KEY, close, expand, save};
+use super::{Editor, KEY, close, expand, save_button};
 use crate::look::calendar_tint;
-use crate::{CalendarHost, details, keys};
+use crate::{CalendarHost, details};
 
 /// The quick editor's key; its parts are keyed under it (`calendar-quick-save`).
 pub(crate) const QUICK: &str = "calendar-quick";
@@ -53,27 +53,18 @@ pub(super) fn popover<H: CalendarHost>(host: &H, editor: &Editor, scheme: &Schem
         .label("New Event")
         .on_escape(|host: &mut H, _: &mut Tx| close(host))
         .child(col().w_full().padding(space::MD).child(lines))
-        .child(footer::<H>(editor, scheme));
+        .child(footer(host, editor, scheme));
     details::hang(k, surface, &place, layer);
 }
 
 /// More Options, which carries the event on beside the page; and Save, which adds it.
-fn footer<H: CalendarHost>(editor: &Editor, scheme: &Scheme) -> El {
+fn footer<H: CalendarHost>(host: &H, editor: &Editor, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let more = Button::new("More Options")
         .variant(ButtonVariant::Neutral)
         .on_press(|host: &mut H| expand(host))
         .build(k)
         .key(format!("{QUICK}-more"));
-    let save_button = Button::new("Save")
-        .variant(ButtonVariant::Submit)
-        .shortcut(keys::SAVE.hint(false).unwrap_or_default())
-        .disabled(!editor.can_save())
-        .on_press(|host: &mut H, tx: &mut Tx| {
-            save(host, tx);
-        })
-        .build(k)
-        .key(format!("{QUICK}-save"));
     row()
         .key(format!("{KEY}-quick-footer"))
         .w_full()
@@ -84,7 +75,7 @@ fn footer<H: CalendarHost>(editor: &Editor, scheme: &Scheme) -> El {
         .border_sides([0.5, 0.0, 0.0, 0.0], k.c.border_muted)
         .child(el().grow(1.0))
         .child(more)
-        .child(save_button)
+        .child(save_button(host, editor, "Save", k).key(format!("{QUICK}-save")))
 }
 
 #[cfg(test)]

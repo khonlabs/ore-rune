@@ -8,7 +8,7 @@
 //! key, ⌘⌫ deleting to the start of the line among them. The menu bar offers the same [`Command`]s,
 //! on the composer in front wherever the keyboard is ([`offers`], [`run`]).
 
-use ore_ui::keys::{Keys, Offer, Press, Shortcut};
+use ore_ui::keys::{Binding, Keymap, Keys, Offer, Press, Reads, Shortcut};
 use rune::{Chord, ChordKey, ChordMod, KeyEvent, Tx};
 
 use crate::dock::ComposerId;
@@ -18,39 +18,56 @@ use crate::writing::Field;
 use crate::{ComposerHost, files};
 use crate::{assist, link};
 
-/// Send, as Gmail has it: ⌘Return (Ctrl+Enter off a Mac).
-pub(crate) const SEND: Chord = Chord::new(ChordKey::Enter).with(ChordMod::Primary);
-/// Send, as Apple Mail has it.
-const SEND_AS_MAIL: Chord = command_shift(ChordKey::Char('d'));
-pub(crate) const ATTACH: Chord = command_shift(ChordKey::Char('a'));
-pub(crate) const DISCARD: Chord = command_shift(ChordKey::Backspace);
-pub(crate) const ASSIST: Chord = Chord::new(ChordKey::Char('j')).with(ChordMod::Primary);
+/// Send, as Gmail has it, ⌘Return (Ctrl+Enter off a Mac), or as Apple Mail does.
+pub(crate) const SEND: Binding<Command> = Binding::new(
+    "writing.send",
+    Command::Send,
+    Keys::chords(&[Chord::new(ChordKey::Enter).with(ChordMod::Primary), command_shift(ChordKey::Char('d'))]),
+);
+pub(crate) const ATTACH: Binding<Command> =
+    Binding::new("writing.attach", Command::Attach, Keys::chords(&[command_shift(ChordKey::Char('a'))]));
+pub(crate) const DISCARD: Binding<Command> =
+    Binding::new("writing.discard", Command::Discard, Keys::chords(&[command_shift(ChordKey::Backspace)]));
+/// ⌘J: the writing assistant, the window's key for the assistant beside the mail.
+pub const ASSIST: Binding<Command> = Binding::new("writing.assist", Command::Assist, Keys::chords(&[command('j')]));
 
 /// Taking back, as every editor has it: its fields' own, but for a file taken off last.
 const UNDO: Keys = Keys::chords(&[command('z')]);
 const REDO: Keys = Keys::chords(&[command_shift(ChordKey::Char('z'))]);
 
 /// What the composer's keys do, and the keys, in the order Settings lists them.
-const KEYS: [(Command, Keys); 19] = [
-    (Command::Send, Keys::chords(&[SEND, SEND_AS_MAIL])),
-    (Command::Attach, Keys::chords(&[ATTACH])),
-    (Command::Discard, Keys::chords(&[DISCARD])),
-    (Command::Assist, Keys::chords(&[ASSIST])),
-    (Command::GoTo(Field::To), Keys::chords(&[command_option('1')])),
-    (Command::GoTo(Field::Cc), Keys::chords(&[command_option('2')])),
-    (Command::GoTo(Field::Bcc), Keys::chords(&[command_option('3')])),
-    (Command::GoTo(Field::Subject), Keys::chords(&[command_option('4')])),
-    (Command::Format(Format::Bold), Keys::chords(&[command('b')])),
-    (Command::Format(Format::Italic), Keys::chords(&[command('i')])),
-    (Command::Format(Format::Underline), Keys::chords(&[command('u')])),
-    (Command::Format(Format::Strike), Keys::chords(&[command_shift(ChordKey::Char('x'))])),
-    (Command::Format(Format::Numbered), Keys::chords(&[command_shift(ChordKey::Char('7'))])),
-    (Command::Format(Format::Bulleted), Keys::chords(&[command_shift(ChordKey::Char('8'))])),
-    (Command::Format(Format::IndentLess), Keys::chords(&[command('[')])),
-    (Command::Format(Format::IndentMore), Keys::chords(&[command(']')])),
-    (Command::Format(Format::Quote), Keys::chords(&[command_shift(ChordKey::Char('9'))])),
-    (Command::Format(Format::Clear), Keys::chords(&[command('\\')])),
-    (Command::Link, Keys::chords(&[command('k')])),
+const KEYS: [Binding<Command>; 19] = [
+    SEND,
+    ATTACH,
+    DISCARD,
+    ASSIST,
+    Binding::new("writing.go-to-to", Command::GoTo(Field::To), Keys::chords(&[command_option('1')])),
+    Binding::new("writing.go-to-cc", Command::GoTo(Field::Cc), Keys::chords(&[command_option('2')])),
+    Binding::new("writing.go-to-bcc", Command::GoTo(Field::Bcc), Keys::chords(&[command_option('3')])),
+    Binding::new("writing.go-to-subject", Command::GoTo(Field::Subject), Keys::chords(&[command_option('4')])),
+    Binding::new("writing.bold", Command::Format(Format::Bold), Keys::chords(&[command('b')])),
+    Binding::new("writing.italic", Command::Format(Format::Italic), Keys::chords(&[command('i')])),
+    Binding::new("writing.underline", Command::Format(Format::Underline), Keys::chords(&[command('u')])),
+    Binding::new(
+        "writing.strikethrough",
+        Command::Format(Format::Strike),
+        Keys::chords(&[command_shift(ChordKey::Char('x'))]),
+    ),
+    Binding::new(
+        "writing.numbered-list",
+        Command::Format(Format::Numbered),
+        Keys::chords(&[command_shift(ChordKey::Char('7'))]),
+    ),
+    Binding::new(
+        "writing.bulleted-list",
+        Command::Format(Format::Bulleted),
+        Keys::chords(&[command_shift(ChordKey::Char('8'))]),
+    ),
+    Binding::new("writing.indent-less", Command::Format(Format::IndentLess), Keys::chords(&[command('[')])),
+    Binding::new("writing.indent-more", Command::Format(Format::IndentMore), Keys::chords(&[command(']')])),
+    Binding::new("writing.quote", Command::Format(Format::Quote), Keys::chords(&[command_shift(ChordKey::Char('9'))])),
+    Binding::new("writing.remove-formatting", Command::Format(Format::Clear), Keys::chords(&[command('\\')])),
+    Binding::new("writing.link", Command::Link, Keys::chords(&[command('k')])),
 ];
 
 /// What the person does with the composer they are writing in, from a key or the menu bar.
@@ -91,9 +108,9 @@ impl Command {
     }
 }
 
-/// The composer's keys, as Settings lists them.
-pub(crate) fn shortcuts() -> Vec<Shortcut> {
-    KEYS.iter().map(|&(command, keys)| Shortcut { does: command.title(), keys }).collect()
+/// The composer's keys as `keymap` has them, as Settings lists them.
+pub(crate) fn shortcuts(keymap: &Keymap) -> Vec<Shortcut> {
+    KEYS.iter().map(|binding| keymap.shortcut(binding, binding.command.title(), Reads::Writing)).collect()
 }
 
 /// The commands the menu bar offers, with whether each would do anything now: Send, Attach Files…,
@@ -104,8 +121,10 @@ pub(crate) fn shortcuts() -> Vec<Shortcut> {
 pub fn offers<H: ComposerHost>(host: &H) -> Vec<Offer<Command>> {
     let front = host.dock().front();
     let writing = front.and_then(|id| host.dock().writing(id));
+    let keymap = host.keyboard().keymap;
     KEYS.iter()
-        .map(|&(command, keys)| {
+        .map(|binding| {
+            let command = binding.command;
             let (title, enabled) = match command {
                 Command::Send => (command.title(), front.is_some_and(|id| host.dock().can_send(id))),
                 Command::Assist => {
@@ -114,7 +133,7 @@ pub fn offers<H: ComposerHost>(host: &H) -> Vec<Offer<Command>> {
                 Command::GoTo(field) => (field.name(), writing.is_some()),
                 _ => (command.title(), writing.is_some()),
             };
-            Offer { command, title, keys, enabled }
+            Offer { command, title, keys: keymap.keys(binding), enabled }
         })
         .collect()
 }
@@ -136,7 +155,7 @@ pub(crate) fn on_key<H: ComposerHost>(host: &mut H, id: ComposerId, ev: &KeyEven
     if REDO.matches(press, tx) {
         return files::redo_removal(host, id, tx.clock());
     }
-    let Some(&(command, _)) = KEYS.iter().find(|(_, keys)| keys.matches(press, tx)) else { return false };
+    let Some(command) = host.keyboard().keymap.find(&KEYS, press, tx) else { return false };
     let in_message = host.dock().writing(id).is_some_and(|writing| writing.edit(Field::Body).focused);
     if matches!(command, Command::Format(_) | Command::Link) && !in_message {
         return false;
@@ -181,3 +200,6 @@ const fn command_shift(key: ChordKey) -> Chord {
 const fn command_option(key: char) -> Chord {
     Chord::new(ChordKey::Char(key)).with(ChordMod::Primary).with(ChordMod::Alt)
 }
+
+#[cfg(test)]
+mod tests;

@@ -15,6 +15,8 @@ pub(crate) struct Host {
     pub(crate) theme: Theme,
     pub(crate) store: MailStore,
     pub(crate) dock: Dock,
+    /// The keys the person changed.
+    pub(crate) keymap: Keymap,
     drafts: u32,
     /// Each message a composer asked to have read: for which composer, and whether with its files.
     pub(crate) reads: Vec<(ComposerId, MessageId, bool)>,
@@ -51,6 +53,7 @@ impl Host {
             theme: Theme::ore(),
             store: fixture::demo(),
             dock: Dock::default(),
+            keymap: Keymap::default(),
             drafts: 0,
             reads: Vec::new(),
             file_reads: Vec::new(),
@@ -81,6 +84,10 @@ impl ComposerHost for Host {
 
     fn dock_mut(&mut self) -> &mut Dock {
         &mut self.dock
+    }
+
+    fn keyboard(&self) -> Keyboard<'_> {
+        Keyboard { keymap: &self.keymap, single_keys: true }
     }
 
     fn new_draft_id(&mut self) -> DraftId {
@@ -244,6 +251,12 @@ pub(crate) fn texts(rt: &Runtime<Host>) -> Vec<String> {
 
 pub(crate) fn type_text(rt: &mut Runtime<Host>, text: &str) {
     rt.key(KeyEvent { key: Key::Text(text.to_owned()), mods: Mods::default() });
+    settle(rt);
+}
+
+/// Return on its own, as a new line is typed.
+pub(crate) fn enter(rt: &mut Runtime<Host>) {
+    rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
     settle(rt);
 }
 
@@ -495,6 +508,28 @@ fn saying_hi() -> Runtime<Host> {
 }
 
 #[test]
+fn return_starts_a_new_line_in_the_message_and_with_command_sends_it() {
+    let mut rt = saying_hi();
+    type_text(&mut rt, "Ploy,");
+    enter(&mut rt);
+    enter(&mut rt);
+    type_text(&mut rt, "Lunch?");
+    assert!(only(&rt).draft.text.starts_with("Hi Ploy,\n\nLunch?"), "{:?}", only(&rt).draft.text);
+    assert!(rt.state.sent.is_empty(), "Return alone sends nothing");
+
+    command(&mut rt, Key::Enter, false, false);
+    assert!(rt.state.sent[0].text.starts_with("Hi Ploy,\n\nLunch?"), "{:?}", rt.state.sent[0].text);
+}
+
+#[test]
+fn return_takes_the_word_still_being_composed_not_a_new_line() {
+    let mut rt = saying_hi();
+    compose(&mut rt, "にほん");
+    enter(&mut rt);
+    assert_eq!(only(&rt).edit(Field::Body).text, "Hi ");
+}
+
+#[test]
 fn a_word_still_being_composed_goes_with_the_message() {
     let mut rt = saying_hi();
     compose(&mut rt, "にほん");
@@ -621,7 +656,7 @@ fn start_of(rt: &Runtime<Host>, path: &str) -> (f32, f32) {
 
 #[test]
 fn settings_lists_the_composers_keys_in_the_order_it_reads_them() {
-    let writing = shortcuts();
+    let writing = shortcuts(&Keymap::default());
     assert_eq!(writing.title, "Writing");
     let does: Vec<&str> = writing.shortcuts.iter().map(|shortcut| shortcut.does).collect();
     let listed = [
@@ -646,7 +681,7 @@ fn settings_lists_the_composers_keys_in_the_order_it_reads_them() {
         "Insert Link…",
     ];
     assert_eq!(does, listed);
-    assert_eq!(writing.shortcuts[0].keys.chords[0], keys::SEND, "Gmail's ⌘Return first");
+    assert_eq!(writing.shortcuts[0].keys.chords[0].to_string(), "mod+enter", "Gmail's ⌘Return first");
     assert!(writing.shortcuts.iter().all(|shortcut| shortcut.keys.single.is_none()), "keys go into the fields");
 }
 

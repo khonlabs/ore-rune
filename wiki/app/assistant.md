@@ -101,7 +101,7 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
   `FEWEST_SAMPLES` = 3, หรือ `Failed(Failure)`; Try Again / OK); `step(&mut Learning, Event) -> (Effect, changed)`; เรียนทีละ
   account, Stop → `Effect::Stop(ask)` → `SettingsHost::stop_learning` (เมลที่ยังไม่อ่านถูกปล่อย, connection ปิด), คำตอบที่มาทีหลัง
   ไม่ตรง `AskId` → ไม่สนใจ. ปุ่ม Learn ปิดอยู่พร้อมเหตุผลเมื่อผู้ช่วยยังไม่ Ready ("Finish setting up the assistant above…") หรือ
-  account ส่งเมลยังไม่ถึง 3 ฉบับ ("Too little mail sent from this account…"). guide เป็นของผู้ใช้: `TextArea` 8 บรรทัด
+  account ส่งเมลยังไม่ถึง 3 ฉบับ ("Too little mail sent from this account…"). guide เป็นของผู้ใช้: `writing_area` 8 บรรทัด
   (`Styles::editing`) เก็บทุกครั้งที่พิมพ์, **Remove** ลบ, Learn Again เขียนทับ. ใช้ที่: Write ของ composer และ draft ของแชต
   (`Context::style` / `Question::style` → "write as this guide describes", model อ่านไม่เกิน `MOST_STYLE` = 2,000 ตัวอักษร) และ
   Rewrite › Sound Like Me

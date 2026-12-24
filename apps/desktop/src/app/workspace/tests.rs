@@ -8,7 +8,7 @@ use crate::testing::{command, demo, press, reading, rows, scene, settle, type_ke
 
 /// What the tab that shows has side by side.
 fn open_panes(app: &App) -> Vec<Shows> {
-    let panes = app.workspace.tab().panes().iter();
+    let panes = app.workspace.tab().panes();
     panes.filter(|pane| pane.stand == Stand::Open).map(|pane| pane.shows).collect()
 }
 
@@ -21,7 +21,7 @@ fn each_tab_keeps_its_own_place_in_the_mail() {
     let first = app.workspace.tab().id;
     app.new_tab();
     assert_eq!(app.selection, Selection::None, "a new tab opens on the mail, none of it chosen");
-    assert_eq!(open_panes(&app), [Shows::List, Shows::Page]);
+    assert_eq!(open_panes(&app), [Shows::List]);
     app.open_scope(WORK);
     message_list::search_for(&mut app, "reader");
 
@@ -44,6 +44,7 @@ fn a_message_opens_in_a_tab_of_its_own_and_the_first_tab_stays_where_it_was() {
     assert_eq!(app.workspace.tabs().len(), 2);
     assert_eq!(open_panes(&app), [Shows::Page]);
     assert_eq!((app.scope, app.selection.open()), (PERSONAL, Some(other)));
+    assert!(app.store.message(other).is_some_and(|message| message.is_read()), "read by being opened");
     app.show_tab(first);
     assert_eq!(app.selection.open(), Some(read));
 }
@@ -76,13 +77,48 @@ fn a_tab_closed_takes_the_person_back_to_where_the_one_beside_it_was() {
 }
 
 #[test]
-fn the_page_closed_closes_its_message_and_one_opened_brings_it_back() {
-    let (mut app, _) = reading(PERSONAL);
+fn the_page_closed_closes_its_message_as_escape_does_and_one_opened_brings_it_back() {
+    let (mut app, read) = reading(PERSONAL);
     let other = rows(&app)[1];
     app.close_pane(Shows::Page);
-    assert_eq!((open_panes(&app), app.selection.open()), (vec![Shows::List], None));
-    app.open_message(other);
+    assert_eq!((open_panes(&app), app.selection.closed()), (vec![Shows::List], Some(read)));
+    app.choose(Event::Step(1));
     assert_eq!((open_panes(&app), app.selection.open()), (vec![Shows::List, Shows::Page], Some(other)));
+}
+
+#[test]
+fn the_page_is_there_while_anything_is_chosen_and_goes_with_the_last_of_it() {
+    let mut app = demo();
+    app.open_scope(PERSONAL);
+    let ids = rows(&app);
+    assert_eq!(open_panes(&app), [Shows::List]);
+
+    app.choose(Event::Check(ids[0]));
+    assert_eq!(open_panes(&app), [Shows::List, Shows::Page], "one checked, for what to do with it");
+    app.choose(Event::Check(ids[0]));
+    assert_eq!(open_panes(&app), [Shows::List]);
+
+    app.open_message(ids[0]);
+    app.open_scope(WORK);
+    assert_eq!(open_panes(&app), [Shows::List], "another mailbox opens on its list");
+}
+
+#[test]
+fn the_page_alone_in_its_tab_gives_way_to_the_list_as_its_message_closes() {
+    let (mut app, _) = reading(PERSONAL);
+    app.open_in_tab(rows(&app)[1]);
+    app.choose(Event::Close);
+    assert_eq!((open_panes(&app), app.scope), (vec![Shows::List], PERSONAL));
+}
+
+#[test]
+fn a_message_closed_beside_the_calendar_leaves_the_person_in_the_mail() {
+    let mut app = demo();
+    app.open_pane(Shows::Calendar);
+    app.open_scope(PERSONAL);
+    app.open_message(rows(&app)[0]);
+    app.choose(Event::Close);
+    assert_eq!((open_panes(&app), app.half()), (vec![Shows::List, Shows::Calendar], Half::Mail));
 }
 
 #[test]
@@ -135,7 +171,7 @@ fn without_tabs_nothing_opens_another_and_the_calendar_comes_beside_the_mail() {
     app.close_pane(Shows::Page);
     assert_eq!(open_panes(&app), [Shows::Calendar]);
     app.show_half(Half::Mail);
-    assert_eq!(open_panes(&app), [Shows::List, Shows::Page, Shows::Calendar]);
+    assert_eq!(open_panes(&app), [Shows::List, Shows::Calendar]);
     assert_eq!(app.half(), Half::Mail);
 }
 

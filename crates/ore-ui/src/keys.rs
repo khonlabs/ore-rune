@@ -1,10 +1,20 @@
 //! Keyboard shortcuts: how the keyboard reaches an action ([`Keys`]), what a key press is to them
-//! ([`Press`]), the first key of two that waits for the second ([`Lead`]), how a list of them reads ([`Shortcut`], [`ShortcutGroup`]), and how a menu offers
-//! them ([`Offer`]). Each feature keeps one table of its actions and their keys; the window runs
-//! presses through it, tooltips name its keys, Settings lists it and the menu bar offers it, so
-//! the four never disagree.
+//! ([`Press`]), the first key of two that waits for the second ([`Lead`]), how a list of them reads
+//! ([`Shortcut`], [`ShortcutGroup`]), and how a menu offers them ([`Offer`]). Each feature keeps one
+//! table of its actions and the keys they come with ([`Binding`]); the window runs presses through
+//! it, tooltips name its keys, Settings lists it and the menu bar offers it, each by the person's
+//! own keys where they changed them ([`Keymap`]), so the four never disagree.
+
+mod keymap;
+mod latin;
+mod typed;
+
+use std::ops::Deref;
 
 use rune::{Chord, ChordKey, ChordMod, KeyEvent, KeyPlatform, Tx};
+
+pub use keymap::{Binding, Change, Keyboard, Keymap};
+pub use typed::{is_bare, typed_chord, typed_single};
 
 /// How the keyboard reaches an action: a single key, typed on its own (or after its `lead`, as
 /// Gmail's g then i) while single-key shortcuts are on and nothing takes typing, and chords that
@@ -14,28 +24,62 @@ pub struct Keys {
     /// The key typed just before the single key, when it takes two: g in g then i.
     pub lead: Option<char>,
     pub single: Option<char>,
-    pub chords: &'static [Chord],
+    pub chords: Chords,
 }
 
 impl Keys {
+    /// No keys: the action is reached some other way.
+    pub const NONE: Self = Self::chords(&[]);
+
     /// Only `key`, typed on its own.
     pub const fn single(key: char) -> Self {
-        Self { lead: None, single: Some(key), chords: &[] }
+        Self { single: Some(key), ..Self::NONE }
     }
 
     /// Only `key` typed right after `lead`: g then i.
     pub const fn then(lead: char, key: char) -> Self {
-        Self { lead: Some(lead), single: Some(key), chords: &[] }
+        Self { lead: Some(lead), single: Some(key), ..Self::NONE }
     }
 
     /// Only `chords`.
-    pub const fn chords(chords: &'static [Chord]) -> Self {
-        Self { lead: None, single: None, chords }
+    pub const fn chords(chords: &[Chord]) -> Self {
+        Self { lead: None, single: None, chords: Chords::new(chords) }
     }
 
     /// These keys, and `chords` besides.
-    pub const fn or(self, chords: &'static [Chord]) -> Self {
-        Self { chords, ..self }
+    pub const fn or(self, chords: &[Chord]) -> Self {
+        Self { chords: Chords::new(chords), ..self }
+    }
+
+    pub fn is_none(&self) -> bool {
+        self.single.is_none() && self.chords.is_empty()
+    }
+
+    /// These keys but those `other` has too: the same single key after the same lead, a single key
+    /// that leads the other's or that the other's leads, as g and g then i, which wait for each
+    /// other; or a chord the same press types on this platform.
+    pub fn without(&self, other: &Self) -> Self {
+        let same_single = match (self.typed(), other.typed()) {
+            ((Some(first), Some(second)), (Some(theirs), Some(then))) => (first, second) == (theirs, then),
+            ((Some(first), _), (Some(theirs), _)) => first == theirs,
+            _ => false,
+        };
+        let kept = |chord: &Chord| !other.chords.iter().any(|theirs| typed::same_press(chord, theirs));
+        let chords = self.chords.iter().copied().filter(kept).collect();
+        if same_single { Self { chords, ..Self::NONE } } else { Self { chords, ..*self } }
+    }
+
+    /// The one key typed on its own, or the two typed one after the other.
+    fn typed(&self) -> (Option<char>, Option<char>) {
+        match self.lead {
+            Some(lead) => (Some(lead), self.single),
+            None => (self.single, None),
+        }
+    }
+
+    /// Whether a press can be one of these keys and one of `other`'s.
+    pub fn shares(&self, other: &Self) -> bool {
+        self.without(other) != *self
     }
 
     /// Whether `press` is one of these keys: its single key after the same lead, or none, or one
@@ -62,6 +106,54 @@ impl Keys {
     /// the way a shortcut reads ("mod+shift+r"), so every chord is one.
     pub fn menu_key(&self) -> Option<rune::Shortcut> {
         self.chords.first().and_then(|chord| chord.to_string().parse().ok())
+    }
+}
+
+/// The chords of a shortcut, first the one that tooltips, menus and lists name. They are few, and
+/// held in place, so the keys a person chooses are as plain a value as those Ore comes with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Chords {
+    /// The chords, then [`Self::UNUSED`] in the places no chord takes.
+    held: [Chord; Self::MOST],
+    count: usize,
+}
+
+impl Chords {
+    /// The most chords a shortcut has.
+    pub const MOST: usize = 4;
+    const UNUSED: Chord = Chord::new(ChordKey::Escape);
+
+    /// `chords`, which are [`Self::MOST`] at most: a table with more doesn't compile.
+    const fn new(chords: &[Chord]) -> Self {
+        assert!(chords.len() <= Self::MOST, "a shortcut has too many chords");
+        let mut held = [Self::UNUSED; Self::MOST];
+        let mut at = 0;
+        while at < chords.len() {
+            held[at] = chords[at];
+            at += 1;
+        }
+        Self { held, count: chords.len() }
+    }
+}
+
+impl Deref for Chords {
+    type Target = [Chord];
+
+    fn deref(&self) -> &[Chord] {
+        &self.held[..self.count]
+    }
+}
+
+impl FromIterator<Chord> for Chords {
+    /// The first [`Self::MOST`] of `chords`.
+    fn from_iter<I: IntoIterator<Item = Chord>>(chords: I) -> Self {
+        let mut held = [Self::UNUSED; Self::MOST];
+        let mut count = 0;
+        for (place, chord) in held.iter_mut().zip(chords) {
+            *place = chord;
+            count += 1;
+        }
+        Self { held, count }
     }
 }
 
@@ -160,11 +252,54 @@ impl Lead {
     }
 }
 
+/// Where in the window a shortcut's keys are read. Two read in one place can't have the same key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reads {
+    /// While the mail shows.
+    Mail,
+    /// While the calendar shows.
+    Calendar,
+    /// While either does.
+    Window,
+    /// In a message being written, which floats over either: its keys are read before what they
+    /// would type.
+    Writing,
+}
+
+impl Reads {
+    /// Whether a press can be read here and there.
+    pub fn meets(self, other: Self) -> bool {
+        !matches!((self, other), (Self::Mail, Self::Calendar) | (Self::Calendar, Self::Mail))
+    }
+}
+
 /// What a shortcut does, and its keys: one line of a list of shortcuts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shortcut {
+    /// The name its keys are kept under ([`Binding::name`]).
+    pub name: &'static str,
     pub does: &'static str,
+    /// Its keys now, the person's own where they changed them.
     pub keys: Keys,
+    /// The keys it comes with.
+    pub built_in: Keys,
+    pub reads: Reads,
+    /// The name of a shortcut whose keys it may have as well, being the one read while both could
+    /// be: New Event has New Message's while the calendar shows.
+    pub over: Option<&'static str>,
+}
+
+impl Shortcut {
+    /// Whether the person changed its keys.
+    pub fn is_changed(&self) -> bool {
+        self.keys != self.built_in
+    }
+
+    /// Whether a press of one of `keys`, were they this shortcut's, would be `other`'s too.
+    pub fn clashes(&self, keys: &Keys, other: &Self) -> bool {
+        let apart = self.name == other.name || self.over == Some(other.name) || other.over == Some(self.name);
+        !apart && self.reads.meets(other.reads) && keys.shares(&other.keys)
+    }
 }
 
 /// Shortcuts that belong together, under a title.

@@ -1,7 +1,7 @@
 use ore_core::{Answer, MessageId};
 use rune::{Key, Runtime};
 
-use crate::tests::{Host, click, command, focused, message, only, read_original, settle, type_text, window};
+use crate::tests::{Host, click, command, enter, focused, message, only, read_original, settle, type_text, window};
 use crate::writing::Field;
 use crate::{Request, follow_reader, open};
 
@@ -34,9 +34,11 @@ fn an_answer_to_the_conversation_the_reader_shows_is_written_under_it_as_gmail_w
     assert_eq!(rt.state.dock.front(), rt.state.dock.composers().first().map(|composer| composer.id));
 
     type_text(&mut rt, "Friday works.");
+    enter(&mut rt);
+    type_text(&mut rt, "See you!");
     command(&mut rt, Key::Enter, false, false);
     assert_eq!(rt.state.sent.len(), 1, "⌘Return sends it from where it is");
-    assert!(rt.state.sent[0].text.starts_with("Friday works."));
+    assert!(rt.state.sent[0].text.starts_with("Friday works.\nSee you!"), "{:?}", rt.state.sent[0].text);
     assert!(rt.find("composer-1-inline").is_none());
 }
 

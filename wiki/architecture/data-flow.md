@@ -10,7 +10,7 @@ sources:
 
 **อ่าน:** `MailStore` → `*Host::store()` → `view` (ทุก frame ที่ state เปลี่ยน; idle window ไม่วาดอะไร)
 - แถวของ list (`message_list::rows`) ประกอบครั้งเดียวผ่าน `rune::Selector` ต่อ `MailStore::listing_revision(scope)` ซึ่งขยับเมื่อ
-  สิ่งที่ scope แสดงเปลี่ยน ไม่ใช่เมื่อเมลแค่ถูกอ่านหรือติดธง; สิ่งที่ขึ้นกับการอ่านหรือธงด้วย (ผลค้น, ตัวเลขของแท็บ, Overview) ใช้
+  สิ่งที่ scope แสดงเปลี่ยน ไม่ใช่เมื่อเมลแค่ถูกอ่านหรือติดธง; สิ่งที่ขึ้นกับการอ่านหรือธงด้วย (ผลค้น, ตัวเลขของแท็บ) ใช้
   `MailStore::revision()`. ตัวเลขไม่อ่านถาม store ได้ทุก frame ไม่ต้อง cache ([ความเร็ว](../tooling/speed.md))
 
 **เขียน:** ปุ่ม/คีย์ → `MailIntent` → `ReaderHost::apply_to_rows` → `App::perform_on_rows` (`MailStore::reach`; ปุ่มของ

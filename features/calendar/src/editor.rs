@@ -32,7 +32,7 @@ use ore_core::single_line;
 use ore_ui::widgets::{Answer, Confirm};
 use ore_ui::{Scheme, icons, space};
 use rune::{El, ScrollSpec, TextEdit, Tx, col, el, row};
-use rune_kit::{Button, ButtonVariant, DateFieldState, IconButton, IconButtonVariant, TimeFieldState};
+use rune_kit::{Button, ButtonVariant, DateFieldState, IconButton, IconButtonVariant, Kit, TimeFieldState};
 
 use crate::{CalendarHost, actions, asking, header, keys, values};
 pub(crate) use guests::type_guests;
@@ -694,16 +694,8 @@ fn footer<H: CalendarHost>(host: &H, editor: &Editor, scheme: &Scheme) -> El {
         .on_press(|host: &mut H| close(host))
         .build(k)
         .key(format!("{KEY}-cancel"));
-    let save_button = Button::new(if draft.is_new() { "Add" } else { "Save" })
-        .variant(ButtonVariant::Submit)
-        .shortcut(keys::SAVE.hint(false).unwrap_or_default())
-        .disabled(!editor.can_save())
-        .on_press(|host: &mut H, tx: &mut Tx| {
-            save(host, tx);
-        })
-        .build(k)
-        .key(format!("{KEY}-save"));
-    buttons.extend([cancel, save_button]);
+    let title = if draft.is_new() { "Add" } else { "Save" };
+    buttons.extend([cancel, save_button(host, editor, title, k).key(format!("{KEY}-save"))]);
     row()
         .key(format!("{KEY}-footer"))
         .w_full()
@@ -713,6 +705,19 @@ fn footer<H: CalendarHost>(host: &H, editor: &Editor, scheme: &Scheme) -> El {
         .center_y()
         .border_sides([0.5, 0.0, 0.0, 0.0], k.c.border_muted)
         .children(buttons)
+}
+
+/// The button that saves the event, reading `title`; it waits for something to save.
+fn save_button<H: CalendarHost>(host: &H, editor: &Editor, title: &'static str, k: &Kit) -> El {
+    let mut button = Button::new(title).variant(ButtonVariant::Submit).disabled(!editor.can_save()).on_press(
+        |host: &mut H, tx: &mut Tx| {
+            save(host, tx);
+        },
+    );
+    if let Some(hint) = host.keyboard().hint(&keys::SAVE) {
+        button = button.shortcut(hint);
+    }
+    button.build(k)
 }
 
 fn delete_button<H: CalendarHost>(occurrence: EventId, scheme: &Scheme) -> El {

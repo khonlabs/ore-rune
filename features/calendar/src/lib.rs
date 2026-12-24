@@ -58,6 +58,7 @@ use ore_core::document::{Href, LinkCheck, Text};
 use ore_core::sync::Status;
 use ore_core::{Account, AccountId, Address, Prefill, ServerError};
 use ore_ui::Scheme;
+use ore_ui::keys::Keyboard;
 use rune::{Edge, El, Selector, Transition, Tx, col, row};
 
 pub use browsing::{Aside, Browsing, Picked};
@@ -75,6 +76,8 @@ pub trait CalendarHost: 'static {
     fn calendar_half(&self) -> &CalendarHalf;
     fn calendar_half_mut(&mut self) -> &mut CalendarHalf;
     fn calendar_choices(&self) -> &CalendarChoices;
+    /// The keyboard as the person set it up in Settings, with their own keys.
+    fn keyboard(&self) -> Keyboard<'_>;
     /// Makes `choice` of how the calendar looks, its pages laid out again by it, and keeps it.
     fn make_calendar_choice(&mut self, choice: CalendarChoice);
     /// Keeps the view the person chose, for the calendar to open in next time.

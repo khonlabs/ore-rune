@@ -1,16 +1,15 @@
 use ore_core::selection::Event;
 use ore_core::sync::Status;
-use ore_core::{Account, Scope, Timestamp, fixture};
+use ore_core::{Account, Scope, Timestamp};
 use ore_feature_calendar::Kind;
-use ore_feature_overview as overview;
 use ore_feature_settings::{Page, Spot};
 use ore_feature_workspace::Shows;
 use ore_ui::panes::GAP;
 use ore_ui::space;
-use rune::{Key, Mods, Pick, Runtime};
+use rune::{Key, Mods, Runtime};
 
 use crate::App;
-use crate::testing::{click, demo, press, reading, right_click, rows, scene, settle, tap_tab, window};
+use crate::testing::{click, demo, press, right_click, rows, scene, settle, tap_tab, window};
 
 fn rect(rt: &Runtime<App>, key: &str) -> [f32; 4] {
     rt.presented(key).unwrap_or_else(|| panic!("{key} is drawn")).0
@@ -23,7 +22,7 @@ fn pane(rt: &Runtime<App>, shows: Shows) -> String {
 
 #[test]
 fn panes_side_by_side_stand_off_the_windows_edges_and_one_alone_lies_on_the_window() {
-    let (mut rt, woken) = window(demo());
+    let (mut rt, woken) = window(scene("reading"));
     settle(&mut rt, &woken);
     let stage = rect(&rt, "stage");
     let (left, right) = (rect(&rt, &pane(&rt, Shows::List)), rect(&rt, &pane(&rt, Shows::Page)));
@@ -78,11 +77,12 @@ fn another_pane_comes_from_the_menu_of_those_the_tab_lacks() {
     let (mut rt, woken) = window(demo());
     settle(&mut rt, &woken);
     click(&mut rt, &woken, "add-pane");
-    assert!(rt.presented("add-list").is_none() && rt.presented("add-page").is_none(), "it has those");
+    assert!(rt.presented("add-list").is_none(), "it has that");
+    assert!(rt.presented("add-page").is_none(), "the page comes with a message, not from here");
     assert!(rt.presented("add-chat").is_none(), "no assistant is set up");
     click(&mut rt, &woken, "add-calendar");
-    let shows: Vec<Shows> = rt.state.workspace.tab().panes().iter().map(|pane| pane.shows).collect();
-    assert_eq!(shows, [Shows::List, Shows::Page, Shows::Calendar]);
+    let shows: Vec<Shows> = rt.state.workspace.tab().panes().map(|pane| pane.shows).collect();
+    assert_eq!(shows, [Shows::List, Shows::Calendar]);
 }
 
 #[test]
@@ -128,28 +128,23 @@ fn the_welcome_keeps_only_the_switch_between_the_halves_on_the_toolbar() {
 }
 
 #[test]
-fn while_nothing_is_chosen_the_page_is_the_overview_and_a_press_on_it_opens_its_message() {
+fn while_nothing_is_chosen_the_list_has_the_whole_width_and_a_message_opens_beside_it() {
     let (mut rt, woken) = window(demo());
     settle(&mut rt, &woken);
     assert!(rt.state.selection.is_empty());
     assert!(rt.presented("reader").is_none(), "no reader while nothing is chosen");
-    let overview = rect(&rt, "overview");
+    let (stage, alone) = (rect(&rt, "stage"), rect(&rt, &pane(&rt, Shows::List)));
+    assert_eq!((alone[0], alone[0] + alone[2] + space::SM), (stage[0], stage[0] + stage[2]));
 
-    // What the page shows takes presses.
-    let waits = overview::glance(&rt.state).writers[0].newest;
-    let card = format!("overview-person-{}", waits.0);
-    let [x, y, w, h] = rect(&rt, &card);
-    let pressed =
-        rt.element_at_with(x + w / 2.0, y + h / 2.0, Pick::new().interactive(true)).expect("the card is there");
-    assert!(pressed.path().contains(&card), "{pressed:?}");
-
-    click(&mut rt, &woken, &card);
+    let first = rows(&rt.state)[0];
+    click(&mut rt, &woken, &format!("message-{}", first.0));
     rt.settle_all();
     rt.frame(1.0 / 60.0);
-    assert_eq!(rt.state.selection.open(), Some(waits), "open, as a press on its row opens it");
-    assert!(rt.state.store.message(waits).is_some_and(|message| message.is_read()), "and read by being opened");
-    assert_eq!(rect(&rt, "reader"), overview, "the reader where the overview stood");
-    assert!(rt.presented("overview").is_none());
+    assert_eq!(rt.state.selection.open(), Some(first));
+    let [list, page] = [Shows::List, Shows::Page].map(|shows| rect(&rt, &pane(&rt, shows)));
+    assert_eq!((list[0], list[1], list[3]), (alone[0], alone[1], alone[3]), "only its far edge gives way");
+    assert!(list[2] < page[2], "{list:?} beside {page:?}");
+    assert_eq!((list[0] + list[2] + GAP, page[0] + page[2]), (page[0], alone[0] + alone[2]));
 }
 
 #[test]
@@ -216,15 +211,12 @@ fn the_calendar_header_folds_its_views_into_a_menu_before_it_cuts_the_title_shor
 }
 
 #[test]
-fn the_list_keeps_its_width_and_its_place_as_the_page_turns_from_the_overview_to_the_reader_and_back() {
+fn the_list_keeps_its_place_as_a_message_opens_beside_it_and_closes_again() {
     let mut app = demo();
     app.open_scope(Scope::AllMail);
     let (mut rt, woken) = window(app);
     settle(&mut rt, &woken);
-    assert!(rt.state.selection.is_empty());
-    assert!(rt.presented("overview").is_some() && rt.presented("reader").is_none());
     let list = rect(&rt, "message-list");
-    assert!(list[2] < rect(&rt, "overview")[2], "the list at its share beside the page: {list:?}");
 
     // Scrolled down, as the person reads further down the list.
     let [x, y, w, h] = list;
@@ -241,45 +233,25 @@ fn the_list_keeps_its_width_and_its_place_as_the_page_turns_from_the_overview_to
     click(&mut rt, &woken, &row);
     rt.settle_all();
     rt.frame(1.0 / 60.0);
-    assert!(rt.presented("reader").is_some() && rt.presented("overview").is_none(), "the reader in its place");
-    assert_eq!(rect(&rt, "message-list"), list, "the list as it was");
+    assert!(rt.presented("reader").is_some());
+    assert!(rect(&rt, "message-list")[2] < list[2], "the list makes room for it");
     assert_eq!(rect(&rt, &row)[1], before[1], "the row chosen where it was, under the pointer");
 
-    // ⌘-click on it takes it out of what is chosen, leaving nothing.
+    // Escape closes it, and ⌘-click on it, opened again, takes it out of what is chosen.
     let open = rt.state.selection.open().expect("the row clicked is open");
-    rt.update(|app, _| app.choose(Event::Toggle(open)));
-    rt.settle_all();
-    rt.frame(1.0 / 60.0);
-    assert!(rt.state.selection.is_empty());
-    assert!(rt.presented("overview").is_some() && rt.presented("reader").is_none(), "the overview again");
-    assert_eq!(rect(&rt, "message-list"), list);
-    assert_eq!(rect(&rt, &row)[1], before[1], "the list where it was");
-}
-
-#[test]
-fn escape_closes_the_open_message_at_once_and_the_overview_fades_up_in_its_place() {
-    let (app, open) = reading(Scope::Mailbox(fixture::PERSONAL_INBOX));
-    let (mut rt, woken) = window(app);
-    settle(&mut rt, &woken);
-    rt.settle_all();
-    rt.frame(1.0 / 60.0);
-    let reader = rect(&rt, "reader");
-    let list = rect(&rt, "message-list");
-    let row = format!("message-{}", open.0);
-    let before = rect(&rt, &row);
-
     press(&mut rt, Key::Escape, Mods::default());
-    rt.frame(1.0 / 60.0);
-    assert!(rt.presented("reader").is_none(), "gone at once, never lying over what comes");
-    let (coming, opacity) = rt.presented("overview").expect("the overview in its place");
-    assert_eq!(coming, reader, "where the reader stood");
-    assert!(opacity < 1.0, "fading up: {opacity}");
-
-    rt.settle_all();
-    rt.frame(1.0 / 60.0);
-    assert_eq!(rt.presented("overview").map(|(_, opacity)| opacity), Some(1.0));
-    assert_eq!(rect(&rt, "message-list"), list, "the list as it was");
-    assert_eq!(rect(&rt, &row)[1], before[1], "the row it was where it was");
+    let closed = |rt: &mut Runtime<App>, how: &str| {
+        rt.settle_all();
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.selection.is_empty() && rt.presented("reader").is_none(), "{how}");
+        assert_eq!(rect(rt, "message-list"), list, "{how}: the whole width again");
+        assert_eq!(rect(rt, &row)[1], before[1], "{how}: the list where it was");
+    };
+    closed(&mut rt, "Escape");
+    rt.update(|app, _| app.open_message(open));
+    settle(&mut rt, &woken);
+    rt.update(|app, _| app.choose(Event::Toggle(open)));
+    closed(&mut rt, "⌘-click");
 }
 
 /// Whether the toolbar's `key` can be pressed: a button that is off takes no focus.

@@ -1,5 +1,5 @@
 //! The menu bar, where the system has one: a Mac's. It follows the half that shows, so a key that
-//! means one thing in each (⌘N, ⌘+, ⇧⌘N) has one item to run. Ore's own menu: Check for Updates…,
+//! means one thing in each (⌘N, ⌘+, ⌘R) has one item to run. Ore's own menu: Check for Updates…,
 //! or Restart to Update once a newer Ore is downloaded, where the copy keeps itself current, then
 //! Settings…; File: New Message, or New Event, New Message and Save Event while the calendar shows,
 //! and New Tab, then Attach Files… and Discard Draft, Close Tab, or Close Window where it is the
@@ -22,7 +22,7 @@
 //!
 //! The window sees an item's key before the item does (`MenuItem::keys_first`): a field typing
 //! it, the composer it is pressed in, then [`keys::on_key`]. The item runs on what none takes, as
-//! ⌘R does while the search field has the keyboard, and whenever it is picked.
+//! ⇧⌘R does while the search field has the keyboard, and whenever it is picked.
 
 use ore_feature_calendar::keys::{self as calendar, Command as Calendar};
 use ore_feature_composer as composer;

@@ -16,6 +16,7 @@ mod filing;
 mod history;
 mod icon;
 mod invitations;
+mod keymap;
 mod keys;
 mod layout;
 mod links;
@@ -57,13 +58,12 @@ use ore_feature_accounts::Sheet;
 use ore_feature_composer::{self as composer, Dock};
 use ore_feature_message_list::{self as message_list, MessageList};
 use ore_feature_outbox::Outbox;
-use ore_feature_overview::Overview;
 use ore_feature_reader::Reader;
 use ore_feature_settings::{Appearance, Choice, Choices, Settings};
 use ore_feature_sidebar::Arrangement;
 use ore_feature_workspace::Workspace;
 use ore_net::{Fetch, Web};
-use ore_ui::keys::Lead;
+use ore_ui::keys::{Keymap, Lead};
 use ore_ui::prose::TextScale;
 use ore_ui::{Theme, format};
 use rune::dirs::AppDirs;
@@ -174,7 +174,6 @@ pub struct App {
     /// The first key of a two-key shortcut (g, *) while it waits for the second.
     pub(crate) lead: Lead,
     pub(crate) message_list: MessageList,
-    pub(crate) overview: Overview,
     pub(crate) reader: Reader,
     /// The bodies the reader shows, read and with their pictures.
     pub(crate) bodies: Bodies,
@@ -218,6 +217,8 @@ pub struct App {
     pub(crate) settings: Settings,
     /// What the person chose in Settings.
     pub(crate) choices: Choices,
+    /// The keys they changed there.
+    pub(crate) keymap: Keymap,
     /// The AI provider the person reaches with their own key, as they set it up.
     pub(crate) assistant: Assistant,
     pub(crate) unsubscribing: Unsubscribing,
@@ -373,6 +374,7 @@ impl App {
             account_sheet: Sheet::default(),
             settings: Settings::default(),
             choices: kept.choices,
+            keymap: kept.keymap,
             assistant: Assistant::new(kept.ai, http.clone(), ai_keys, wake.clone()),
             unsubscribing: unsubscribing::through(http, wake.clone()),
             assistant_panel: ore_feature_assistant::Panel::default(),
@@ -391,7 +393,6 @@ impl App {
             selection: Selection::None,
             lead: Lead::Idle,
             message_list: MessageList::default(),
-            overview: Overview::default(),
             reader: Reader::default(),
             history: History::default(),
             notices: Notices::default(),
@@ -409,6 +410,7 @@ impl App {
         }
         app.settings.ai_mut().load(app.assistant.setup());
         app.keep_to_one_tab();
+        app.give_way_to_chosen_keys();
         app
     }
 
@@ -492,7 +494,10 @@ impl App {
             Choice::SenderLogos(false) => {
                 self.avatars.forget(&mut self.disk, format::now());
             }
-            Choice::WindowTabs(_) => self.keep_to_one_tab(),
+            Choice::WindowTabs(_) => {
+                self.keep_to_one_tab();
+                self.give_way_to_chosen_keys();
+            }
             _ => {}
         }
     }

@@ -30,7 +30,6 @@ sources:
 - `composer` — dock ของเมลที่กำลังเขียน ([Composer](../writing/composer.md))
 - `message-list` — แถวของเมล, การเลือก, ช่องค้น, แท็บของ Inbox ([เลือกเมล](../mail/selection.md), [ค้นหา](../mail/search.md))
 - `outbox` — เมลที่ยังไม่ไป ([Outbox](../writing/outbox.md))
-- `overview` — สรุป scope เมื่อยังไม่เลือกเมล ([Overview](../mail/overview.md))
 - `reader` — conversation, เนื้อหา, ไฟล์แนบ, triage ([Conversation](../mail/conversation.md), [จัดการเมล](../mail/triage.md))
 - `settings` — Settings ทุกหน้า ([Settings](../app/settings.md))
 - `sidebar` — mailbox และจำนวนที่ยังไม่อ่าน ([Sidebar](../app/sidebar.md))

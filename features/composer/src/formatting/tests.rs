@@ -3,7 +3,7 @@ use ore_core::{Account, Formatting, fixture};
 use rune::{Key, Runtime};
 
 use super::*;
-use crate::tests::{Host, click, command, only, settle, type_text, writing_new};
+use crate::tests::{Host, click, command, enter, only, settle, type_text, writing_new};
 
 /// A new message saying `text`, the keyboard in it with all of it selected.
 fn writing(text: &str) -> Runtime<Host> {
@@ -152,12 +152,6 @@ fn a_draft_opens_formatted_as_it_was_kept_and_its_formatting_follows_a_new_signa
     assert_eq!(of(writing.edit(Field::Body)), writing.draft.formatting, "the message shows what the draft keeps");
     assert_eq!(writing.draft.formatting.marks, [marked(0..5, Mark::Bold)], "the person's own, kept");
     assert_eq!(writing.draft.formatting.line(0), Line::Bullet(0));
-}
-
-/// Presses Return in the message.
-fn enter(rt: &mut Runtime<Host>) {
-    rt.key(rune::KeyEvent { key: Key::Enter, mods: rune::Mods::default() });
-    settle(rt);
 }
 
 /// ⌘Z.

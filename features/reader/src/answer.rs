@@ -3,15 +3,14 @@
 //! conversation offers it ([`foot`]); each message of a thread shown in full offers its first way
 //! for itself, Reply or Edit Draft, as Gmail's do, and the rest under its More button ([`first`]);
 //! a chat's bubble shown whole offers every way, having no More button ([`buttons`]); the row menu
-//! offers it for the one message it is opened on; and r, a and f, or Apple Mail's
-//! ⌘R, ⇧⌘R and ⇧⌘F, answer the open
-//! message ([`answer`]). The reader writes nothing itself: it asks the app to open a composer
+//! offers it for the one message it is opened on; and r, a and f, or ⌥⌘R, ⇧⌘R and ⇧⌘F, answer the
+//! open message ([`answer`]). The reader writes nothing itself: it asks the app to open a composer
 //! ([`ReaderHost::compose_answer`], [`ReaderHost::edit_draft`]).
 
 use ore_core::{Address, Answer, Message, MessageId, replies_to};
-use ore_ui::keys::{Keys, Press, Shortcut};
+use ore_ui::keys::{Binding, Keyboard, Keymap, Keys, Reads, Shortcut};
 use ore_ui::{Scheme, face, icons, space, surface};
-use rune::{Chord, ChordKey, ChordMod, El, Icon, Transition, Tx, el, row, text};
+use rune::{Chord, ChordKey, ChordMod, El, Icon, Transition, el, row, text};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, MenuItem};
 
 use crate::ReaderHost;
@@ -36,16 +35,16 @@ static ANSWERS: [Writing; 3] = [
 static DRAFT: [Writing; 1] = [("edit-draft", &icons::COMPOSE, "Edit Draft", Write::EditDraft)];
 
 /// The keys that answer the open message: Gmail's single keys, as the reader's others are, and
-/// Apple Mail's chords.
-pub(crate) const KEYS: [(Answer, Keys); 3] = [
-    (Answer::Reply, Keys::single('r').or(&[command(ChordKey::Char('r'))])),
-    (Answer::ReplyAll, Keys::single('a').or(&[command(ChordKey::Char('r')).with(ChordMod::Shift)])),
-    (Answer::Forward, Keys::single('f').or(&[command(ChordKey::Char('f')).with(ChordMod::Shift)])),
+/// Apple Mail's chords, but for Reply's: ⌘R gets new mail, so Reply has ⌥⌘R beside Reply All's ⇧⌘R.
+pub(crate) const KEYS: [Binding<Answer>; 3] = [
+    Binding::new("answer.reply", Answer::Reply, Keys::single('r').or(&[command('r').with(ChordMod::Alt)])),
+    Binding::new("answer.reply-all", Answer::ReplyAll, Keys::single('a').or(&[command('r').with(ChordMod::Shift)])),
+    Binding::new("answer.forward", Answer::Forward, Keys::single('f').or(&[command('f').with(ChordMod::Shift)])),
 ];
 
 /// `key` with ⌘ on a Mac, Ctrl elsewhere.
-const fn command(key: ChordKey) -> Chord {
-    Chord::new(key).with(ChordMod::Primary)
+const fn command(key: char) -> Chord {
+    Chord::new(ChordKey::Char(key)).with(ChordMod::Primary)
 }
 
 /// How the person can write from `message`: a draft is gone on with, anything else answered.
@@ -53,14 +52,9 @@ pub(crate) fn writing<H: ReaderHost>(host: &H, message: MessageId) -> &'static [
     if host.store().is_draft(message) { &DRAFT } else { &ANSWERS }
 }
 
-/// The answer `press` writes.
-pub(crate) fn answer_for(press: Press<'_>, tx: &Tx) -> Option<Answer> {
-    KEYS.iter().find(|(_, keys)| keys.matches(press, tx)).map(|&(answer, _)| answer)
-}
-
 /// The answers and their keys, as Settings lists them.
-pub(crate) fn shortcuts() -> Vec<Shortcut> {
-    KEYS.iter().map(|&(answer, keys)| Shortcut { does: title(answer), keys }).collect()
+pub(crate) fn shortcuts(keymap: &Keymap) -> Vec<Shortcut> {
+    KEYS.iter().map(|binding| keymap.shortcut(binding, title(binding.command), Reads::Mail)).collect()
 }
 
 /// What answering does, as a button and a list of shortcuts name it.
@@ -73,10 +67,9 @@ pub(crate) const fn title(answer: Answer) -> &'static str {
 }
 
 /// The key a button's tooltip names for `write`: none for Edit Draft, which has no key.
-fn key_hint(write: Write, single_keys: bool) -> Option<String> {
+fn key_hint(write: Write, keyboard: Keyboard<'_>) -> Option<String> {
     let Write::Answer(answer) = write else { return None };
-    let (_, keys) = KEYS.iter().find(|(a, _)| *a == answer)?;
-    keys.hint(single_keys)
+    keyboard.hint(KEYS.iter().find(|binding| binding.command == answer)?)
 }
 
 /// Answers the message open in the reader. False when none is open, or the open one is a draft,
@@ -165,7 +158,7 @@ fn bar<H: ReaderHost>(host: &H, message: &Message, answered: bool, scheme: &Sche
             .label(label)
             .help(label)
             .on_press(move |host: &mut H| write(host, id, writes));
-        if let Some(hint) = key_hint(writes, host.single_keys()) {
+        if let Some(hint) = key_hint(writes, host.keyboard()) {
             button = button.shortcut(hint);
         }
         buttons = buttons.child(button.build(k).key(format!("reader-{key}")));
@@ -222,13 +215,13 @@ pub(crate) fn menu_items<H: ReaderHost>(
     message: MessageId,
     dismiss: fn(&mut H),
 ) -> impl Iterator<Item = MenuItem> {
-    let single_keys = host.single_keys();
+    let keyboard = host.keyboard();
     writing(host, message).iter().map(move |&(key, glyph, label, writes)| {
         let item = MenuItem::new(label).key(format!("reader-menu-{key}")).icon(glyph).on_select(move |host: &mut H| {
             dismiss(host);
             write(host, message, writes);
         });
-        match key_hint(writes, single_keys) {
+        match key_hint(writes, keyboard) {
             Some(hint) => item.shortcut(hint),
             None => item,
         }

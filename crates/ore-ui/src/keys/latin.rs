@@ -9,7 +9,7 @@ use rune::PhysicalKeyCode;
 /// The character the key typing `typed` means as a shortcut: `base` is what the key types on
 /// the layout with no modifiers, `physical` where it sits. `None` for anything but a single
 /// character, or a key in another script with nowhere to place it.
-pub(crate) fn shortcut_char(
+pub(super) fn shortcut_char(
     typed: &str,
     base: Option<char>,
     physical: Option<PhysicalKeyCode>,
@@ -21,8 +21,18 @@ pub(crate) fn shortcut_char(
     if base.unwrap_or(typed).is_ascii() {
         return Some(typed);
     }
-    let &(_, plain, shifted) = US.iter().find(|(code, _, _)| Some(*code) == physical)?;
+    let (plain, shifted) = us(physical?)?;
     Some(if shift { shifted } else { plain })
+}
+
+/// What the key at `physical` types on a US keyboard, without Shift and with it.
+pub(super) fn us(physical: PhysicalKeyCode) -> Option<(char, char)> {
+    US.iter().find(|(code, _, _)| *code == physical).map(|&(_, plain, shifted)| (plain, shifted))
+}
+
+/// The key that types `shifted` with Shift on a US keyboard: = for +.
+pub(super) fn unshifted(shifted: char) -> Option<char> {
+    US.iter().find(|(_, _, typed)| *typed == shifted).map(|&(_, plain, _)| plain)
 }
 
 /// What each key types on a US keyboard, without Shift and with it.

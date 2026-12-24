@@ -1,3 +1,4 @@
+use ore_core::{MessageId, Selection};
 use ore_ui::surface::LINE;
 use ore_ui::{Contrast, PaneStyle, Theme, icons};
 use rune::{Cx, Env, Runtime, col, el, icon, row, text};
@@ -36,7 +37,7 @@ impl WorkspaceHost for Host {
     }
 
     fn tab_face(&self, tab: &Tab, scheme: &Scheme) -> Face {
-        self.face(tab.panes()[0].shows, scheme)
+        self.face(tab.focused().expect("a tab shows something").shows, scheme)
     }
 
     fn tools(&self, shows: Shows, _: &Scheme, _: &mut Vec<El>) -> Option<El> {
@@ -104,11 +105,11 @@ fn window(shows: &[Shows], width: f32) -> Runtime<Host> {
 /// A window `width` wide whose tab shows `shows`, meeting as `panes` has them.
 fn window_of(panes: PaneStyle, shows: &[Shows], width: f32) -> Runtime<Host> {
     let mut workspace = Workspace::default();
-    for what in [Shows::List, Shows::Page].into_iter().filter(|what| !shows.contains(what)) {
-        workspace.close(what);
-    }
     for &what in shows {
         workspace.open(what);
+    }
+    if !shows.contains(&Shows::List) {
+        workspace.close(Shows::List);
     }
     let host = Host { theme: Theme::ore(), panes, workspace, asked: Vec::new() };
     let mut rt = Runtime::new(host, draw, (width, 700.0), Env { system_dark: true, scale: 1.0 });
@@ -147,6 +148,27 @@ fn panes_lie_side_by_side_and_one_alone_has_no_frame() {
     assert_eq!(lies(&rt, Shows::Page), (0.0, WIDE), "a page in a browser fills the window");
     assert!(rt.find(&pane(&rt, Shows::Page).key("close")).is_none());
     assert!(rt.find(&pane(&rt, Shows::Page).key("grip")).is_none(), "there is nothing to carry it past");
+}
+
+#[test]
+fn the_list_alone_fills_the_window_and_the_page_comes_beside_it_as_a_message_opens() {
+    let mut rt = window(&[Shows::List], WIDE);
+    let list = pane(&rt, Shows::List);
+    assert_eq!(lies(&rt, Shows::List), (0.0, WIDE));
+    assert!(rt.find(&list.key("close")).is_none(), "there is nothing beside it");
+
+    let choose = |rt: &mut Runtime<Host>, selection: Selection| {
+        rt.update(|host, _| host.workspace.follow(&selection));
+        rest(rt);
+    };
+    choose(&mut rt, Selection::One(MessageId(1)));
+    let (beside, page) = (lies(&rt, Shows::List), lies(&rt, Shows::Page));
+    assert!(beside.0 + beside.1 <= page.0 && beside.1 < page.1, "{beside:?} then {page:?}");
+    let page = pane(&rt, Shows::Page);
+
+    choose(&mut rt, Selection::Closed(MessageId(1)));
+    assert_eq!(lies(&rt, Shows::List), (0.0, WIDE));
+    assert!(rt.find(&page.key("pane")).is_none() && rt.find(&page.key("pill")).is_none(), "nor waits in the bar");
 }
 
 #[test]

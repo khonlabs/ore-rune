@@ -34,7 +34,7 @@ sources:
     บอกครั้งเดียวต่อช่วงที่ล้ม (notice ปัญหา); `close` ตอน quit รอที่ยังไม่ได้เขียนไม่เกิน 2 s แบบเดียวกับเมล
   - ค่าที่อ่านไม่ได้ (ชนิดผิด หรือค่านอกตัวเลือก เช่น undo send ที่ไม่อยู่ใน `UNDO_SEND_CHOICES`) เป็นค่าเริ่มต้นของมัน;
     key คงที่: `sidebar.order`, `sidebar.closed-accounts`, `appearance`, `window.panes`, `reading.load-remote-content`,
-    `sending.undo-send-seconds`, `shortcuts.single-keys`, `reading.text-scale-percent`, `inbox.tabs` — หนึ่ง key ต่อหนึ่ง `Choice`
+    `sending.undo-send-seconds`, `shortcuts.single-keys`, `shortcuts.keys` ([คีย์ลัด](shortcuts.md)), `reading.text-scale-percent`, `inbox.tabs` — หนึ่ง key ต่อหนึ่ง `Choice`
     เพราะทุก `set` เขียนทั้งไฟล์
   - ขนาดตัวอักษรของเนื้อหาเมล (`Preference::TextScale`, `App::scale_text`) ไม่ใช่ `Choice` ของ Settings แต่มาจาก View
     menu และคีย์ ⌘+ ⌘- ⌘0; เก็บเป็น percent, ค่าที่อยู่ระหว่างขั้นหรือนอกช่วงลงที่ขั้นใกล้สุด (`TextScale::nearest`)

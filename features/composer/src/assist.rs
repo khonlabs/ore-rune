@@ -297,16 +297,16 @@ pub(crate) fn button<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writin
         Offer::Ready => "Write with AI",
     };
     let open = writing.assist.phase != Phase::Closed;
-    let button = IconButton::new(&icons::SPARKLES)
+    let mut button = IconButton::new(&icons::SPARKLES)
         .variant(IconButtonVariant::GhostMuted)
         .label("Write with AI")
         .help(help)
-        .shortcut(keys::ASSIST.to_string())
         .pressed(open)
-        .on_press(move |host: &mut H| toggle(host, id))
-        .build(k)
-        .key(id.key("assist"));
-    Some(button)
+        .on_press(move |host: &mut H| toggle(host, id));
+    if let Some(hint) = host.keyboard().hint(&keys::ASSIST) {
+        button = button.shortcut(hint);
+    }
+    Some(button.build(k).key(id.key("assist")))
 }
 
 /// The assistant's bar, above the composer's actions, while it is open.

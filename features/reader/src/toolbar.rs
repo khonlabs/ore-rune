@@ -203,12 +203,12 @@ pub fn actions<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {
     let offered = offered(host, &chosen, &rows);
     let folded = folded_for(host, &offered);
     let shows = |tool: Tool| offered.has(tool) && !folded.contains(&tool);
-    let single_keys = host.single_keys();
+    let keyboard = host.keyboard();
     let store = host.store();
 
     let mut filing = row().gap(space::XS).center_y();
     for &filed in triage::filing(triage::discarded(store, &chosen)) {
-        filing = filing.child(triage::button::<H>(filed, single_keys, k));
+        filing = filing.child(triage::button::<H>(filed, keyboard, k));
     }
     if shows(Tool::MoveTo) {
         filing = filing.children(triage::move_menu(host, &chosen, &rows, k).map(|menu| menu.build_trigger(k)));
@@ -218,7 +218,7 @@ pub fn actions<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {
     }
     let mut marking = row().gap(space::XS).center_y();
     for marked in triage::marking(&rows) {
-        marking = marking.child(triage::button::<H>(marked, single_keys, k));
+        marking = marking.child(triage::button::<H>(marked, keyboard, k));
     }
     if shows(Tool::Snooze) {
         marking = marking.children(snoozing::menu(host, &chosen, k).map(|menu| menu.build_trigger(k)));
@@ -325,7 +325,7 @@ pub(crate) fn more_overlay<H: ReaderHost>(
     let rows = whole_rows(host, messages);
     let ids: Vec<MessageId> = messages.iter().map(|m| m.id).collect();
     let folded = folded(host);
-    let single_keys = host.single_keys();
+    let keyboard = host.keyboard();
     let unfolded = |tool: Tool| !folded.contains(&tool);
 
     let mut filing = Vec::new();
@@ -354,15 +354,15 @@ pub(crate) fn more_overlay<H: ReaderHost>(
     }
     let mut marks = Vec::new();
     if let Some(importance) = triage::importance(store, &rows.concat()) {
-        marks.push(menu::item::<H>(importance, &ids, Extent::Rows, single_keys));
+        marks.push(menu::item::<H>(importance, &ids, Extent::Rows, keyboard));
     }
     if let Some(mute) = triage::muting(store, messages) {
-        marks.push(menu::item::<H>(mute, &ids, Extent::Rows, single_keys));
+        marks.push(menu::item::<H>(mute, &ids, Extent::Rows, keyboard));
     }
     let mut sections = vec![filing, marks];
     if let Some(open) = open(host) {
         sections.push(reading::<H>(host, open, &folded));
-        sections.push(whole::<H>(host, single_keys));
+        sections.push(whole::<H>(host));
     }
 
     let mut menu = more_menu::<H>(ids, false, true, k).on_close(triage::dismiss::<H>);
@@ -413,18 +413,19 @@ fn reading<H: ReaderHost>(host: &H, open: MessageId, folded: &[Tool]) -> Vec<Men
 
 /// What More's menu holds for the open conversation whole: opening up or closing every message
 /// of a thread, copying it as Markdown, printing it all.
-fn whole<H: ReaderHost>(host: &H, single_keys: bool) -> Vec<MenuItem> {
+fn whole<H: ReaderHost>(host: &H) -> Vec<MenuItem> {
+    let keyboard = host.keyboard();
     let mut items = Vec::new();
     let opens = !conversation::turning(host, true).is_empty();
     if opens || !conversation::turning(host, false).is_empty() {
-        let (title, keys) = conversation::fold_all(opens);
+        let (title, binding) = conversation::fold_all(opens);
         let glyph = if opens { &icons::UNFOLD } else { &icons::FOLD };
         let key = if opens { "reader-expand-all" } else { "reader-collapse-all" };
         let item = MenuItem::new(title).key(key).icon(glyph).on_select(move |host: &mut H| {
             triage::dismiss(host);
             conversation::expand_all(host, opens);
         });
-        items.push(match keys.hint(single_keys) {
+        items.push(match keyboard.hint(&binding) {
             Some(hint) => item.shortcut(hint),
             None => item,
         });
@@ -440,7 +441,7 @@ fn whole<H: ReaderHost>(host: &H, single_keys: bool) -> Vec<MenuItem> {
             triage::dismiss(host);
             transcript::print_all(host, tx);
         });
-    items.push(match conversation::PRINT.hint(single_keys) {
+    items.push(match keyboard.hint(&conversation::PRINT) {
         Some(hint) => print.shortcut(hint),
         None => print,
     });

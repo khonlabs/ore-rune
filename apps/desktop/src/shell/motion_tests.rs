@@ -18,7 +18,6 @@ const ALLOW: &[AllowRow] = &[
     AllowRow::new("text-swap", "", "", "what is named anew reads so at once, as a browser's tab does"),
     AllowRow::new("pop-in", "panes/", "new-tab|t-1", "turning to a tab shows it at once"),
     AllowRow::new("pop-out", "panes/", "new-tab|t-1", "turning to a tab shows it at once"),
-    AllowRow::new("pop-out", "-body/overview", "message-4", "a message takes the overview's place at once"),
     AllowRow::new("pop-out", "reader/reader-4", "message-4", "a message takes the last one's place at once"),
     AllowRow::new(
         "pop-out",
@@ -38,6 +37,12 @@ const ALLOW: &[AllowRow] = &[
         "composer-1-answer-forward",
         "the menu of ways to answer fades as it closes, floating over the forward that comes up under it",
     ),
+    AllowRow::new(
+        "pop-out",
+        "-keys/",
+        "settings-shortcuts",
+        "the field for a shortcut's new keys and the keys it has take each other's place at once",
+    ),
     // A tab made anew comes to rest under the pointer that asked for it, and then shows that it is
     // there, as any tab does: a name drawn shorter, and the close button beside it.
     AllowRow::new("never-settles", "/close", "browsing: new-tab", "the tab under the pointer can be closed").max(1),
@@ -49,7 +54,6 @@ const ALLOW: &[AllowRow] = &[
     AllowRow::new("remount", "message-rows/", "scope-flagged", "another mailbox crossfades in"),
     AllowRow::new("ink-overlap", "", "add-calendar", "the calendar's sidebar crossfades in for the mail's"),
     AllowRow::new("ink-overlap", "title/label", "new-tab", "the kit fades a tab's name between its two inks"),
-    AllowRow::new("ink-overlap", "overview-kept", "minimize List", "a card gives up a line as the page widens").max(2),
     AllowRow::new(
         "ink-overlap",
         "message-",
@@ -57,7 +61,6 @@ const ALLOW: &[AllowRow] = &[
         "the mail shows through Settings as it fades",
     ),
     AllowRow::new("ink-overlap", "reader-body-", "panes joined", "a message shows through Settings as it fades"),
-    AllowRow::new("ink-overlap", "overview", "turn tabs off", "the overview shows through Settings as it fades in"),
     AllowRow::new(
         "ink-overlap",
         "reader-body-",
@@ -83,9 +86,16 @@ const ALLOW: &[AllowRow] = &[
     AllowRow::new(
         "jerk",
         "-slot",
-        "close|minimize|carry|add-calendar",
+        "close|minimize|carry|add-calendar|browsing: message-4",
         "a pane goes far on the spring all in the window moves on",
     ),
+    AllowRow::new(
+        "jerk",
+        "message-",
+        "browsing: add-pane, add-calendar",
+        "what stands at the end of the list's rows goes with its edge, as far as the calendar comes in",
+    )
+    .max(19),
     AllowRow::new(
         "jerk",
         "calendar-editor",
@@ -123,6 +133,20 @@ const ALLOW: &[AllowRow] = &[
         "a slot's ground in its tab's own colour, as the tabs follow the sidebar's edge",
     )
     .max(1),
+    AllowRow::new(
+        "appear-then-jump",
+        "panes-divider-0",
+        "browsing: add-pane, add-calendar",
+        "the gap between two panes draws nothing until the pointer is on it",
+    )
+    .max(1),
+    AllowRow::new(
+        "appear-then-jump",
+        "reader-",
+        "browsing: message-4",
+        "its body comes a frame later, with no more than the page's edge in the window yet",
+    )
+    .max(4),
     AllowRow::new("overshoot", "reader-files", "message-4", "its body comes a frame later, as it fades in").max(1),
     // rune-kit's segmented control sets the label picked anew a pixel over as it is chosen, the Theme
     // picker beside it alike.
@@ -301,7 +325,7 @@ fn touched(name: &'static str, key: &'static str) -> (String, Job) {
 
 /// The list carried by its grip past the page beside it.
 fn carried() -> Recording {
-    let mut played = Played::at("browsing");
+    let mut played = Played::at("reading");
     let grip = pane(&played.run.rt, Shows::List).key("grip");
     let (x, y) = played.run.rt.find(&grip).expect("two panes have grips");
     played.act("take the grip", |rt| {
@@ -440,17 +464,18 @@ fn what_the_person_does_in_the_window_moves_as_one_glide() {
         played("side-by-side", &["new-tab", "t-1"]),
         played("browsing", &["message-4", "message-5"]),
         played("browsing", &["scope-flagged"]),
-        on_pane("browsing", Shows::Page, "close", ""),
-        on_pane("browsing", Shows::List, "minimize", "pill"),
+        on_pane("reading", Shows::Page, "close", ""),
+        on_pane("reading", Shows::List, "minimize", "pill"),
         on_pane("assistant", Shows::Chat, "close", ""),
         on_pane("reading-joined", Shows::List, "minimize", "pill"),
         played("reading-joined", &["add-pane", "add-calendar"]),
         touched("browsing", "new-message"),
         touched("browsing", "add-pane"),
-        ("browsing: carry the list".into(), Box::new(carried)),
+        ("reading: carry the list".into(), Box::new(carried)),
         ("browsing: sidebar".into(), Box::new(sidebar_put_away_and_back)),
         ("new-tab: turn tabs off".into(), Box::new(tabs_turned_off)),
         ("settings: panes joined and apart".into(), Box::new(panes_joined_and_apart)),
+        played("settings-shortcuts", &["settings-shortcut-window.undo", "settings-shortcut-recorder-cancel"]),
         ("reading: read down".into(), Box::new(read_down)),
         played("reading", &["reader-reply"]),
         played("reading", &["reader-reply", "composer-1-pop-out"]),

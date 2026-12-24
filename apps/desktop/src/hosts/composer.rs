@@ -10,6 +10,7 @@ use ore_core::{Address, Document, Draft, DraftId, MailStore, MessageId, Outgoing
 use ore_feature_composer::{ComposerHost, ComposerId, Dock, FileBatch};
 use ore_feature_reader::{Picture, Reading};
 use ore_mime::document::copied_pictures;
+use ore_ui::keys::Keyboard;
 use rune::Tx;
 
 use crate::App;
@@ -26,6 +27,10 @@ impl ComposerHost for App {
 
     fn dock_mut(&mut self) -> &mut Dock {
         &mut self.dock
+    }
+
+    fn keyboard(&self) -> Keyboard<'_> {
+        App::keyboard(self)
     }
 
     fn new_draft_id(&mut self) -> DraftId {

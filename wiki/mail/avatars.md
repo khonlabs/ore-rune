@@ -37,8 +37,8 @@ domain ที่เขาเขียนมามี logo ที่ Ore แส�
     ที่ decode แล้วถือไว้จน UI โหลด bytes เดียวกัน (cache ตาม content) จึง decode ครั้งเดียว
   - worker เริ่มไม่ได้ → `Unreached` ทันที (ลองใหม่ตามเวลา) แทนการค้าง `Fetching`; `is_settled` รอ logo ที่กำลังอ่านหรือถาม
 - **face (`ore_ui::face::Face`)** — logo ที่ decode เสร็จ: บนวงกลม `Scheme::logo_ground` (ขาวทั้งสอง theme เพราะ logo
-  ส่วนใหญ่ทำมาบนพื้นขาว) ขอบ 1 pt `border_muted`, เว้นขอบใน 18 % ของขนาด face, `SurfaceFit::Fit`; ไม่งั้น initials บน gradient ของ `Tint` ของคนนั้น; ซ่อนจาก
-  assistive technology ทั้งคู่ (ชื่ออยู่ข้าง ๆ); feature ขอ `logo(email)` จาก host (`MessageListHost` / `OverviewHost` / `ReaderHost`) จึงไม่รู้จัก
+  ส่วนใหญ่ทำมาบนพื้นขาว) ขอบ 1 pt `border_muted`, เว้นขอบใน 18 % ของขนาด face, `SurfaceFit::Fit`; ไม่งั้น initials บนวงกลมสีเรียบของ `Tint` ของคนนั้น; ซ่อนจาก
+  assistive technology ทั้งคู่ (ชื่ออยู่ข้าง ๆ); feature ขอ `logo(email)` จาก host (`MessageListHost` / `ReaderHost`) จึงไม่รู้จัก
   เว็บหรือ disk
 - **ปิด** — General › Reading › Show sender logos (`Choices::sender_logos`, default เปิด, `reading.sender-logos`): ปิด →
   `Forget` (ลืมทั้งใน memory และบน disk) ไม่มี domain ไหนถูกถามอีก face เป็น initials ทันที; เปิดอีกครั้ง → ถามใหม่ตั้งแต่ต้น

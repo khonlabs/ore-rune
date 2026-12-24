@@ -4,11 +4,11 @@ use std::sync::mpsc;
 use ore_core::{Action as Filed, MailIntent, MailboxId, MessageId, Scope, fixture};
 use ore_feature_calendar::Kind;
 use ore_feature_settings::{Choice, Page};
-use ore_ui::keys::{Keys, Shortcut};
-use rune::{Chord, Key, KeyEvent, KeyPlatform, Mods, PhysicalInput, PhysicalKeyCode, Runtime};
-use rune_kit::shell;
+use ore_feature_workspace::Shows;
+use ore_ui::keys::Shortcut;
+use rune::{Key, KeyEvent, KeyPlatform, Mods, PhysicalInput, PhysicalKeyCode, Runtime};
 
-use super::{ASSISTANT, Action, calendar, shortcuts, tables};
+use super::shortcuts;
 use crate::app::{App, Half};
 use crate::testing::{click, command, press, reading, rows, settle, shift_command, texts, type_key, typing, window};
 
@@ -24,28 +24,16 @@ fn filed_in(rt: &Runtime<App>, message: MessageId, mailbox: MailboxId) -> bool {
     rt.state.store.message(message).is_some_and(|m| m.is_filed_in(mailbox))
 }
 
+/// Every shortcut Settings lists.
+fn listed(app: &App) -> Vec<Shortcut> {
+    shortcuts(app).into_iter().flat_map(|group| group.shortcuts).collect()
+}
+
 /// The modifiers of the halves' keys: ⌃⌘ on a Mac, Alt elsewhere.
 fn halves() -> Mods {
     match KeyPlatform::current() {
         KeyPlatform::Mac => Mods { ctrl: true, ..command() },
         _ => Mods { alt: true, ..Mods::default() },
-    }
-}
-
-/// Asserts that among `keys`, every key a half reads, a single key (after its lead, if any) or a
-/// chord does one thing, and a key that leads others does nothing on its own.
-fn one_thing_each(keys: &[Keys], half: &str) {
-    let singles: Vec<(Option<char>, char)> =
-        keys.iter().filter_map(|keys| keys.single.map(|single| (keys.lead, single))).collect();
-    let distinct = singles.iter().collect::<HashSet<_>>().len();
-    assert_eq!(distinct, singles.len(), "in {half} a single key does one thing: {singles:?}");
-    for lead in keys.iter().filter_map(|keys| keys.lead) {
-        assert!(!singles.contains(&(None, lead)), "in {half} {lead} leads others, so it does nothing alone");
-    }
-    let chords: Vec<Chord> = keys.iter().flat_map(|keys| keys.chords.iter().copied()).collect();
-    for (i, chord) in chords.iter().enumerate() {
-        let again = chords[i + 1..].iter().any(|other| chord.same_keys(other, KeyPlatform::current()));
-        assert!(!again, "in {half} {chord} does one thing");
     }
 }
 
@@ -318,7 +306,10 @@ fn escape_during_a_drag_of_the_divider_puts_it_back_and_the_message_stays_open()
     let (mut rt, _woken, open) = reading_inbox();
     rt.settle_all();
     rt.frame(1.0 / 60.0);
-    let list_share = |rt: &Runtime<App>| rt.state.workspace.tab().panes()[0].share;
+    let list_share = |rt: &Runtime<App>| {
+        let tab = rt.state.workspace.tab();
+        tab.panes().find(|pane| pane.shows == Shows::List).expect("the list").share
+    };
     let share = list_share(&rt);
     let [x, y, w, h] = rt.presented("panes-divider-0").expect("the divider beside the open message").0;
     let (x, y) = (x + w / 2.0, y + h / 2.0);
@@ -408,7 +399,6 @@ fn settings_lists_every_key_once_in_the_order_ore_reads_them() {
     let (rt, _, _) = reading_inbox();
     let groups = shortcuts(&rt.state);
     let titles: Vec<&str> = groups.iter().map(|group| group.title).collect();
-    let mail = ["Mail", "Message List", "Go To", "Tabs", "Messages", "Answering", "Conversation", "View", "Writing"];
     assert_eq!(
         titles,
         [
@@ -424,34 +414,27 @@ fn settings_lists_every_key_once_in_the_order_ore_reads_them() {
             "Writing"
         ]
     );
-    let listed: Vec<Shortcut> = groups.iter().flat_map(|group| group.shortcuts.iter().copied()).collect();
-    let keys_of = |titles: &[&str]| -> Vec<Keys> {
-        let groups = groups.iter().filter(|group| titles.contains(&group.title));
-        groups.flat_map(|group| group.shortcuts.iter().map(|shortcut| shortcut.keys)).collect()
-    };
+    let names: Vec<&str> = listed(&rt.state).iter().map(|shortcut| shortcut.name).collect();
+    let distinct = names.iter().collect::<HashSet<_>>().len();
+    assert_eq!(distinct, names.len(), "the person's keys for each are kept under a name of its own");
+}
 
-    // A key means one thing in each half: in the mail every key but the calendar's; in the
-    // calendar its own, the window's that work there but those it takes (New Message's are New
-    // Event's) and the composer's. The assistant has one key wherever it helps: Write with AI…'s
-    // while a message is being written, the assistant's beside the mail otherwise.
-    let key_of = |does: &str| listed.iter().find(|shortcut| shortcut.does == does).unwrap().keys;
-    assert_eq!(key_of("Show or Hide Assistant"), key_of("Write with AI…"));
-    one_thing_each(&keys_of(&mail[..mail.len() - 1]), "the mail");
-    let mut written = keys_of(&mail);
-    written.retain(|keys| *keys != ASSISTANT);
-    one_thing_each(&written, "the mail, while a message is being written");
-    let mut calendar = keys_of(&["Calendar", "Writing"]);
-    let works_there = || tables().filter(|(action, _)| action.works_in(Half::Calendar));
-    let taken: Vec<Action> =
-        works_there().filter(|(_, keys)| calendar::keys::takes(keys)).map(|&(action, _)| action).collect();
-    assert_eq!(taken, [Action::NewMessage]);
-    calendar.extend(works_there().filter(|(_, keys)| !calendar::keys::takes(keys)).map(|&(_, keys)| keys));
-    one_thing_each(&calendar, "the calendar");
+#[test]
+fn no_two_shortcuts_ore_comes_with_answer_to_one_key() {
+    let (rt, _, _) = reading_inbox();
+    let listed = listed(&rt.state);
+    for (at, one) in listed.iter().enumerate() {
+        for other in &listed[at + 1..] {
+            assert!(!one.clashes(&one.keys, other), "{} and {}", one.name, other.name);
+        }
+    }
 
-    // The sidebar's key is read by rune-kit: the one listed is one it reads.
-    let sidebar = listed.iter().find(|shortcut| shortcut.does == "Show or Hide Sidebar").unwrap();
-    let toggle = KeyEvent { key: Key::Command('b'), mods: shift_command() };
-    assert!(sidebar.keys.chords[0].matches(&toggle) && shell::is_sidebar_toggle(&toggle));
+    // A key both halves have does the same in each, and those that give way to another's are the
+    // two that mean to.
+    let keys_of = |name: &str| listed.iter().find(|shortcut| shortcut.name == name).unwrap().keys;
+    assert_eq!(keys_of("window.get-mail"), keys_of("calendar.refresh"), "one key brings either half up to date");
+    assert_eq!(keys_of("window.assistant"), keys_of("writing.assist"), "it helps with the writing, or beside the mail");
+    assert_eq!(keys_of("window.new-message"), keys_of("calendar.new-event"));
 }
 
 #[test]
@@ -546,37 +529,18 @@ fn the_shortcuts_page_lists_the_keys_of_the_window_the_reader_the_calendar_and_t
     });
     settle(&mut rt, &woken);
     let listed = [
-        "Mail-New Message-single",
-        "Message List-Next Message-chord",
-        "Messages-Archive-single",
-        "Answering-Reply-chord",
-        "Conversation-Expand All-single",
-        "Calendar-Go to Today-single",
-        "View-Show Calendar-chord",
-        "Writing-Send-chord",
+        "window.new-message-single",
+        "list.next-chord",
+        "message.archive-single",
+        "answer.reply-chord",
+        "conversation.expand-all-single",
+        "calendar.today-single",
+        "window.calendar-chord",
+        "writing.send-chord",
     ];
     for key in listed {
         assert!(rt.find(&format!("settings-shortcut-{key}")).is_some(), "{key} is listed");
     }
-}
-
-#[test]
-fn each_line_of_the_shortcuts_page_has_a_key_of_its_own() {
-    let (mut rt, woken, _) = reading_inbox();
-    rt.update(|app, _| {
-        app.settings.open();
-        app.settings.show(Page::Shortcuts);
-    });
-    settle(&mut rt, &woken);
-    let lines: Vec<String> = rt
-        .elements()
-        .into_iter()
-        .filter_map(|element| element.key)
-        .filter(|key| key.starts_with("settings-shortcut-") && !key.ends_with("-single") && !key.ends_with("-chord"))
-        .collect();
-    let mut seen = std::collections::HashSet::new();
-    let twice: Vec<&String> = lines.iter().filter(|key| !seen.insert(*key)).collect();
-    assert!(twice.is_empty(), "lines keyed alike: {twice:?}");
 }
 
 #[test]

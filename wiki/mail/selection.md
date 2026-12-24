@@ -46,9 +46,9 @@ sources:
   - `Elsewhere` (ปุ่มของ notification, snooze ถึงเวลา, filter ที่สั่งจาก Settings, account ที่เอาออก, draft ที่ส่งหรือทิ้งจาก composer,
     ปุ่มของแถวอื่น) → `Closed(next)`: จำที่ไว้ ไม่เปิดอะไร
   - `Several` → `Closed(next)` เสมอ แบบ Gmail ที่กลับไปที่ list เมื่อทำกับแถวที่ check ไว้: ผู้ใช้ไม่ได้เปิดอ่านอะไรอยู่ จึงไม่มีอะไรให้อ่านต่อ
-- **ไม่มีอะไรเลือก** — `reader::view` คืน `None` (ไม่มีหน้า "No message selected") และ pane `Page` แสดง **overview** แทน (ดู
-  Overview). pane ของ list ไม่ขยับเมื่อเลือกหรือเลิกเลือก (Escape, ⌘-คลิกข้อความที่เปิด, เปิด scope อื่น, ข้อความสุดท้ายออกจาก list)
-  และคง scroll กับ focus ของช่องค้นหา; reader ขึ้นทันที ส่วน overview จางกลับเข้ามา (`Transition::opacity`). scene: `browsing`,
+- **ไม่มีอะไรเลือก** — ไม่มีหน้าของข้อความเลย: ไม่มี "No message selected" และไม่มีหน้าสรุปแทน list ได้ทั้งหน้าต่าง
+  ([แท็บและ pane](../app/workspace.md)). เลือกแล้วหน้าเลื่อนเข้ามาข้าง list และเลิกเลือก (Escape, ⌘-คลิกข้อความที่เปิด, เปิด scope อื่น,
+  ข้อความสุดท้ายออกจาก list) มันก็เลื่อนออก; list คงอยู่ที่เดิม เปลี่ยนแค่ความกว้าง และคง scroll กับ focus ของช่องค้นหา. scene: `browsing`,
   test ใน `shell/view/tests.rs`
 - **list** — listbox `multiselectable` แถวเป็น option ที่ `checked`; `virtual_selected_row` ตาม `Selection::focus` (ข้อความที่เปิด
   หรือปลายช่วงที่ ⇧ วาดล่าสุด) จึงเลื่อนมาให้เห็นเสมอ; ⌘A ของหน้าต่างเลือกทุกแถว เว้นแต่ช่องพิมพ์หรือข้อความที่ลากเลือกใช้มันอยู่

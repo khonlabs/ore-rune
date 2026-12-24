@@ -23,7 +23,7 @@ fn type_key(rt: &mut Runtime<Host>, key: char) -> bool {
 fn hand_over(rt: &mut Runtime<Host>, event: &KeyEvent, single: Option<char>) -> bool {
     let mut done = false;
     rt.update(|host, tx| {
-        done = command_for(Press::new(event, single), tx).is_some_and(|command| run(host, command, tx));
+        done = command_for(&host.keymap, Press::new(event, single), tx).is_some_and(|command| run(host, command, tx));
     });
     settle(rt);
     done
@@ -153,7 +153,7 @@ fn zooming_makes_the_hours_taller_or_shorter_while_the_day_or_the_week_shows() {
     assert_eq!(height(&rt), 48);
     let event = KeyEvent { key: Key::Command('+'), mods: command() };
     let mut claimed = false;
-    rt.update(|_, tx| claimed = command_for(Press::new(&event, None), tx).is_some());
+    rt.update(|host, tx| claimed = command_for(&host.keymap, Press::new(&event, None), tx).is_some());
     assert!(claimed, "the key is the calendar's still, for the mail's text not to grow behind it");
 }
 
@@ -262,15 +262,17 @@ fn the_menu_offers_what_would_do_something_now() {
 fn refresh_asks_the_calendar_services_while_there_are_any() {
     let mut rt = window(host(Kind::Week));
     let shift_command = Mods { shift: true, cmd: true, ..Mods::default() };
+    assert!(press(&mut rt, Key::Command('r'), command()));
     assert!(press(&mut rt, Key::Command('n'), shift_command));
-    assert_eq!(rt.state.refreshed, 1);
+    assert_eq!(rt.state.refreshed, 2);
     rt.update(|host, _| host.statuses.clear());
+    assert!(!press(&mut rt, Key::Command('r'), command()));
     assert!(!press(&mut rt, Key::Command('n'), shift_command));
 }
 
 #[test]
 fn settings_lists_every_key_under_calendar() {
-    let group = shortcuts();
+    let group = shortcuts(&Keymap::default());
     assert_eq!(group.title, "Calendar");
     let does: Vec<&str> = group.shortcuts.iter().map(|shortcut| shortcut.does).collect();
     assert_eq!(
@@ -298,6 +300,10 @@ fn settings_lists_every_key_under_calendar() {
             "Edit Event",
             "Duplicate Event",
             "Join Video Call",
+            "Email Guests…",
+            "Accept",
+            "Maybe",
+            "Decline",
             "Move 15 Minutes Earlier",
             "Move 15 Minutes Later",
             "Move to the Day Before",
@@ -312,6 +318,33 @@ fn settings_lists_every_key_under_calendar() {
     assert_eq!(group.shortcuts[0].keys.single, Some('c'));
     assert_eq!(group.shortcuts[8].keys.single, Some('t'));
     assert_eq!(group.shortcuts[9].keys.single, Some('g'));
+}
+
+#[test]
+fn a_command_answers_to_the_persons_own_key_and_the_menu_bar_offers_it() {
+    let mut rt = window(host(Kind::Week));
+    let change = |name, keys| ore_ui::keys::Change { name, keys: Some(keys) };
+    rt.update(|host, _| {
+        host.keymap.change(change("calendar.month", Keys::single('x')));
+        host.keymap.change(change("calendar.copy-event", Keys::chords(&[super::command('k')])));
+    });
+    assert!(!type_key(&mut rt, 'm'), "the key it came with is nobody’s now");
+    assert!(type_key(&mut rt, 'x'));
+    assert_eq!(kind(&rt), Kind::Month);
+
+    let keys_of = |command| offers(&rt.state).into_iter().find(|offer| offer.command == command).unwrap().keys;
+    assert_eq!(keys_of(Command::Show(Kind::Month)), Keys::single('x'));
+    assert_eq!(keys_of(Command::Copy), Keys::chords(&[super::command('k')]), "no longer the text’s Copy");
+    assert!(keys_of(Command::Paste).is_none(), "⌘V is the text’s Paste");
+}
+
+#[test]
+fn the_window_is_left_the_keys_the_calendar_has_no_use_for() {
+    let mut keymap = Keymap::default();
+    let new_message = NEW_EVENT.keys;
+    assert!(left_of(new_message, &keymap).is_none());
+    keymap.change(ore_ui::keys::Change { name: NEW_EVENT.name, keys: Some(Keys::single('c')) });
+    assert_eq!(left_of(new_message, &keymap), Keys::chords(&[super::command('n')]));
 }
 
 #[test]

@@ -152,7 +152,7 @@ one of them, else on that message alone, leaving what is chosen as it was.
 ## Writing
 
 New Message (⌘N) opens a composer in the window's bottom-trailing corner. Reply, Reply All and Forward open one answering
-a message: on the bar under the conversation, on each message of it shown in full, in a row's menu, or with ⌘R, ⇧⌘R and ⇧⌘F
+a message: on the bar under the conversation, on each message of it shown in full, in a row's menu, or with ⌥⌘R, ⇧⌘R and ⇧⌘F
 (r, a and f as single keys). One composer is expanded at a time, in the corner or filling the window; the rest wait
 minimized to their title bars beside it. A reply goes where the message asks replies to go, from the address it came
 to, quoting it; replying to all copies everyone else it went to, never you and never anyone twice; a forward carries the
@@ -195,7 +195,7 @@ arrives in their Inbox.
 ## Keeping in step
 
 Each account Ore reaches keeps in step with its server: a full pass as Ore opens and every five minutes after, at once
-with Get All New Mail (⇧⌘N), and again as the computer wakes from sleep. What you do to a message holds here at once
+with Get All New Mail (⌘R), and again as the computer wakes from sleep. What you do to a message holds here at once
 and reaches the server five seconds later, so Undo never has to ask it; a change the server refuses is undone, saying
 why. Beside an account's name, a mark shows while a check takes long enough to notice, and when the server can't be
 reached, asks Ore to wait, turns down your sign-in or fails; point at it for why, and when Ore tries again.
@@ -267,8 +267,9 @@ whether pictures on the web load without asking (never in Junk: they tell sender
 message), which new mail Ore notifies you of (none; what comes to Primary, as Gmail does, which is all of it while no
 inbox tabs are on; or all of it), how long a message you send can be taken back and, on a Mac or Windows, whether
 Ore's icon in the Dock or on the taskbar counts the mail unread in your inboxes, as All Inboxes does. Shortcuts turns
-the single keys off or on and lists every key Ore has, from the same tables the keys are read by. Each choice holds at
-once and from one launch to the next.
+the single keys off or on and lists every key Ore has, from the same tables the keys are read by. Click one there, then
+press the keys you want for it: if they do something else, Ore says what and asks before it moves them, and Restore puts
+back the ones Ore came with, for one shortcut or for all. Each choice holds at once and from one launch to the next.
 
 On a Mac, on Windows and in Linux's AppImage, General ends with Updates: which Ore this is, and whether a newer one
 is out. Ore looks a little after it opens and every hour, downloads a newer Ore on its own (the row shows how far the
@@ -288,6 +289,8 @@ the server. Its composers close, and what showed its mail moves on.
 
 ## Keys
 
+These are the keys Ore comes with; change any of them in Settings › Shortcuts.
+
 | Key | Action |
 | --- | --- |
 | ↓ / j, ↑ / k | Next / previous message |
@@ -303,7 +306,8 @@ the server. Its composers close, and what showed its mail moves on.
 | ; / :, ⌥⌘→ / ⌥⌘← | Open up / close every message of the conversation |
 | ⌘Z | Undo the last change, then the one before it; a message just sent comes back to its composer |
 | c, ⌘N | New message |
-| ⌘R / r, ⇧⌘R / a, ⇧⌘F / f | Reply, Reply All, Forward |
+| ⌘R, ⇧⌘N | Get all new mail; while the calendar shows, refresh the calendars |
+| ⌥⌘R / r, ⇧⌘R / a, ⇧⌘F / f | Reply, Reply All, Forward |
 | ⇧⌘D, in a composer | Send |
 | ⇧⌘A, in a composer | Attach files |
 | ⇧⌘⌫, in a composer | Discard the draft, once you confirm |

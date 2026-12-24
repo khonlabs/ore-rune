@@ -6,9 +6,9 @@ use ore_core::density::Density;
 use ore_core::document::RemoteContent;
 use ore_core::newer::Reveal;
 use ore_core::{AccountEdit, AccountId, Category, MailStore, Platform, Tabs, fixture};
-use ore_ui::keys::{Keys, Shortcut, ShortcutGroup};
+use ore_ui::keys::{Keymap, Reads, ShortcutGroup};
 use ore_ui::{Contrast, PaneStyle, Theme};
-use rune::{Cx, El, ElementInfo, Env, Key, KeyEvent, KeyPlatform, Mods, Runtime, Tx, row, text};
+use rune::{Cx, El, ElementInfo, Env, Key, KeyEvent, Mods, Runtime, Tx, row, text};
 use rune_kit::Kit;
 
 use super::*;
@@ -18,6 +18,8 @@ pub(crate) struct Host {
     theme: Theme,
     pub(crate) settings: Settings,
     pub(crate) choices: Choices,
+    /// The keys the person changed.
+    pub(crate) keymap: Keymap,
     /// Every choice made, in order.
     pub(crate) made: Vec<Choice>,
     pub(crate) store: MailStore,
@@ -75,13 +77,25 @@ impl SettingsHost for Host {
     }
 
     fn shortcuts(&self) -> Vec<ShortcutGroup> {
-        let reply = Shortcut { does: "Reply", keys: Keys::single('r').or(&[REPLY]) };
-        let read = Shortcut { does: "Mark as Read", keys: Keys::single('I') };
-        let undo = Shortcut { does: "Undo", keys: Keys::chords(&[UNDO]) };
+        let listed = |bindings: &[Binding<&'static str>], reads| {
+            bindings.iter().map(|binding| self.keymap.shortcut(binding, binding.command, reads)).collect()
+        };
         vec![
-            ShortcutGroup { title: "Messages", shortcuts: vec![reply, read] },
-            ShortcutGroup { title: "Mail", shortcuts: vec![undo] },
+            ShortcutGroup { title: "Messages", shortcuts: listed(&MESSAGES, Reads::Mail) },
+            ShortcutGroup { title: "Mail", shortcuts: listed(&WINDOW, Reads::Window) },
+            ShortcutGroup { title: "Calendar", shortcuts: listed(&CALENDAR, Reads::Calendar) },
+            ShortcutGroup { title: "Writing", shortcuts: listed(&WRITING, Reads::Writing) },
         ]
+    }
+
+    fn keyboard(&self) -> Keyboard<'_> {
+        Keyboard { keymap: &self.keymap, single_keys: self.choices.single_keys }
+    }
+
+    fn change_shortcuts(&mut self, changes: Vec<Change>) {
+        for change in changes {
+            self.keymap.change(change);
+        }
     }
 
     fn store(&self) -> &MailStore {
@@ -193,14 +207,35 @@ impl Host {
     }
 }
 
-const REPLY: Chord = Chord::new(ChordKey::Char('r')).with(ChordMod::Primary);
-const UNDO: Chord = Chord::new(ChordKey::Char('z')).with(ChordMod::Primary);
+pub(crate) const REPLY: Chord = command('r').with(ChordMod::Alt);
+
+/// The shortcuts of the window Settings is in, each by what it does.
+pub(crate) const MESSAGES: [Binding<&str>; 4] = [
+    Binding::new("answer.reply", "Reply", Keys::single('r').or(&[REPLY])),
+    Binding::new("message.mark-read", "Mark as Read", Keys::single('I')),
+    Binding::new("go.inbox", "Go to Inboxes", Keys::then('g', 'i')),
+    Binding::new("conversation.summarize", "Summarize…", Keys::NONE),
+];
+const WINDOW: [Binding<&str>; 2] = [
+    Binding::new("window.undo", "Undo", Keys::chords(&[command('z')])),
+    Binding::new("window.get-mail", "Get Mail", Keys::chords(&[command('r'), command('n').with(ChordMod::Shift)])),
+];
+const CALENDAR: [Binding<&str>; 2] = [
+    Binding::new("calendar.refresh", "Refresh Calendars", Keys::chords(&[command('r')])),
+    Binding::new("calendar.copy-event", "Copy Event", Keys::chords(&[command('c')])),
+];
+const WRITING: [Binding<&str>; 1] = [Binding::new("writing.bold", "Bold", Keys::chords(&[command('b')]))];
+
+/// `key` with ⌘ on a Mac, Ctrl elsewhere.
+const fn command(key: char) -> Chord {
+    Chord::new(ChordKey::Char(key)).with(ChordMod::Primary)
+}
 
 fn view(host: &Host, _: &mut Cx<Host>) -> El {
     let scheme = host.theme.scheme(false, Contrast::Standard, PaneStyle::Separate);
     let mut layer = Vec::new();
     overlay(host, scheme, &mut layer);
-    let foot = row().w_full().h_full().child(button::<Host>(scheme)).children(update_button(host, scheme));
+    let foot = row().w_full().h_full().child(button(host, scheme)).children(update_button(host, scheme));
     rune_kit::root(foot, layer)
 }
 
@@ -214,6 +249,7 @@ fn window_of(size: (f32, f32)) -> Runtime<Host> {
         theme: Theme::ore(),
         settings: Settings::default(),
         choices: Choices::DEFAULT,
+        keymap: Keymap::default(),
         made: Vec::new(),
         store: fixture::demo(),
         mail_app: None,
@@ -488,36 +524,6 @@ fn the_hold_to_take_a_message_back_is_off_or_up_to_thirty_seconds() {
     assert_eq!(rt.state.made, [Choice::UndoSend(Duration::ZERO), Choice::UndoSend(Duration::from_secs(30))]);
 }
 
-/// The label of the keycaps keyed `key`: their keys, as this platform names them.
-fn caps(rt: &Runtime<Host>, key: &str) -> Option<String> {
-    element(rt, |element| element.key.as_deref() == Some(key)).and_then(|element| element.label)
-}
-
-#[test]
-fn shortcuts_lists_each_key_beside_what_it_does_and_settings_opens_again_on_it() {
-    let mut rt = opened();
-    pick(&mut rt, "Shortcuts");
-    assert_eq!(rt.state.settings.page(), Some(Page::Shortcuts));
-    assert!(shown(&rt, "settings-page-shortcuts"), "a page of its own, which opens at its top");
-    assert!(!shown(&rt, "settings-appearance"));
-
-    let platform = KeyPlatform::current();
-    assert_eq!(caps(&rt, "settings-shortcut-Messages-Reply-single").as_deref(), Some("R"));
-    assert_eq!(caps(&rt, "settings-shortcut-Messages-Reply-chord"), Some(REPLY.keycaps_on(platform).join(" ")));
-    assert_eq!(
-        caps(&rt, "settings-shortcut-Messages-Mark as Read-single"),
-        Some(ore_ui::keys::single_chord('I').keycaps_on(platform).join(" "))
-    );
-    assert!(shown(&rt, "settings-shortcut-Mail-Undo-chord"));
-    assert!(!shown(&rt, "settings-shortcut-Mail-Undo-single"), "it has no single key");
-
-    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
-    settle(&mut rt);
-    rt.click("settings-button");
-    settle(&mut rt);
-    assert_eq!(rt.state.settings.page(), Some(Page::Shortcuts), "where the person left it");
-}
-
 #[test]
 fn the_calendar_page_is_the_hosts_with_what_it_lays_over_the_panel_on_top() {
     let mut rt = opened();
@@ -533,23 +539,4 @@ fn the_calendar_page_is_the_hosts_with_what_it_lays_over_the_panel_on_top() {
 
     pick(&mut rt, "General");
     assert!(!shown(&rt, "calendar-settings-over"), "only while its page is shown");
-}
-
-#[test]
-fn turning_single_keys_off_dims_them_and_leaves_the_chords() {
-    let mut rt = opened();
-    pick(&mut rt, "Shortcuts");
-    rt.click("settings-single-keys");
-    settle(&mut rt);
-    assert_eq!(rt.state.made, [Choice::SingleKeys(false)]);
-    assert_eq!(caps(&rt, "settings-shortcut-Messages-Reply-single").as_deref(), Some("R, turned off"));
-    assert_eq!(
-        caps(&rt, "settings-shortcut-Messages-Reply-chord"),
-        Some(REPLY.keycaps_on(KeyPlatform::current()).join(" "))
-    );
-
-    rt.click("settings-single-keys");
-    settle(&mut rt);
-    assert!(rt.state.choices.single_keys);
-    assert_eq!(caps(&rt, "settings-shortcut-Messages-Reply-single").as_deref(), Some("R"));
 }

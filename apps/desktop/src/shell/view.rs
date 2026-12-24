@@ -67,6 +67,9 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         Half::Mail => sidebar::view(s, scheme, Some(sidebar_footer(s, scheme, &mut layer))),
         Half::Calendar => calendar::sidebar::view(s, scheme, calendar_footer(s, scheme), &mut layer),
     };
+    // rune-kit's tooltip names a key fixed in the code: none, once the person chose their own.
+    let toggle = SidebarToggle::new().size(ControlSize::Regular).past_lights(space::MD).edge(space::MD).gap(space::XS);
+    let toggle = if s.keymap.keys(&keys::SIDEBAR) == keys::SIDEBAR.keys { toggle } else { toggle.shortcut("") };
     let split = SplitView::new(stage);
     let split = match Room::in_window(s, width) {
         Room::Docked(most) => split.sidebar(&room::docked(&s.sidebar, most), |s: &mut App| &mut s.sidebar, side),
@@ -81,9 +84,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         .sidebar_padding(space::SM, space::SM)
         // Past the traffic lights whether the sidebar is open or closed, so it stays under the
         // pointer to undo what it just did.
-        .sidebar_toggle(
-            SidebarToggle::new().size(ControlSize::Regular).past_lights(space::MD).edge(space::MD).gap(space::XS),
-        )
+        .sidebar_toggle(toggle)
         .pane_motion(PaneMotion::new().spring(Spring::new(0.3, 0.0)).fade_tail(0.15))
         .sidebar_peek(
             SidebarPeek::new()
@@ -114,8 +115,8 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
 }
 
 /// The panes of the tab that shows, or what stands in their place before there is mail to show
-/// in them. One alone lies on the window; several set apart stand off its edges, and off the
-/// sidebar where it isn't `beside` them, while joined ones reach them.
+/// in them. One alone lies on the window; the list, and several set apart, stand off its edges, and
+/// off the sidebar where it isn't `beside` them, while joined ones reach them.
 fn stage(s: &App, fit: &Fit, beside: bool, scheme: &Scheme, layer: &mut Vec<El>) -> El {
     let k = &scheme.kit;
     match &s.mail {
@@ -123,7 +124,7 @@ fn stage(s: &App, fit: &Fit, beside: bool, scheme: &Scheme, layer: &mut Vec<El>)
         Mail::Open if s.welcomes() => accounts::welcome(s, scheme, s.mark.image()),
         Mail::Open => {
             let panes = workspace::panes(s, fit, scheme, layer);
-            let stands_off = if fit.shown.len() > 1 { scheme.panes.margin() } else { 0.0 };
+            let stands_off = if fit.alone { 0.0 } else { scheme.panes.margin() };
             let before = if beside { 0.0 } else { stands_off };
             // A pane comes in from the edge of this room, never over the sidebar beside it.
             let room = el().w_full().h_full().min_h(0.0).clip_x();
@@ -149,10 +150,10 @@ fn top_bar(s: &App, fit: &Fit, width: f32, scheme: &Scheme, layer: &mut Vec<El>)
     if s.welcomes() {
         return bar;
     }
-    let hint = |keys: ore_ui::keys::Keys| keys.hint(s.choices.single_keys);
+    let keyboard = s.keyboard();
     let mut bar = bar.leading(reload(s, scheme));
     if s.has_tabs() {
-        let tabs = workspace::strip(s, scheme, hint(keys::NEW_TAB), layer);
+        let tabs = workspace::strip(s, scheme, keyboard.hint(&keys::NEW_TAB), layer);
         // As wide as it likes: it shrinks to what is left between the two ends.
         bar = bar.center(tabs.w(width));
     }
@@ -161,20 +162,18 @@ fn top_bar(s: &App, fit: &Fit, width: f32, scheme: &Scheme, layer: &mut Vec<El>)
     if s.half() == Half::Calendar && !s.has_mail() {
         return bar;
     }
-    let asks = assistant::button(s, scheme, hint(keys::ASSISTANT));
+    let asks = assistant::button(s, scheme, keyboard.hint(&keys::ASSISTANT));
     asks.into_iter().fold(bar, Toolbar::trailing).trailing(new_message(s, scheme))
 }
 
-/// The panes the tab that shows can have beside those it has.
+/// The panes the tab that shows can have beside those it has. The page isn't one to ask for: it
+/// comes with the message opened in it.
 fn additions(s: &App) -> Vec<Addition> {
     let each = |shows, title, glyph| Addition { shows, title, glyph, hint: None };
-    let chat = Addition {
-        hint: keys::ASSISTANT.hint(s.choices.single_keys),
-        ..each(Shows::Chat, "Assistant", &icons::SPARKLES)
-    };
+    let chat =
+        Addition { hint: s.keyboard().hint(&keys::ASSISTANT), ..each(Shows::Chat, "Assistant", &icons::SPARKLES) };
     let every = [
         Some(each(Shows::List, "Message List", &icons::MESSAGE_LIST)),
-        Some(each(Shows::Page, "Message", &icons::MAIL)),
         assistant::offered(s).then_some(chat),
         Some(each(Shows::Calendar, "Calendar", &icons::CALENDAR)),
     ];
@@ -211,7 +210,7 @@ fn half_icon(half: Half) -> &'static Icon {
 /// Ore waits for the person, then quiet icons: the way to add an account, and the gear that opens
 /// Settings.
 fn sidebar_footer(s: &App, scheme: &Scheme, layer: &mut Vec<El>) -> El {
-    let icons = row().gap(space::XS).child(accounts::button::<App>(scheme)).child(settings::button::<App>(scheme));
+    let icons = row().gap(space::XS).child(accounts::button::<App>(scheme)).child(settings::button(s, scheme));
     col()
         .w_full()
         .gap(space::XS)
@@ -225,7 +224,7 @@ fn sidebar_footer(s: &App, scheme: &Scheme, layer: &mut Vec<El>) -> El {
 /// Settings.
 fn calendar_footer(s: &App, scheme: &Scheme) -> El {
     let add = calendar::sidebar::add_calendar::button(s, scheme);
-    let icons = row().gap(space::XS).child(add).child(settings::button::<App>(scheme));
+    let icons = row().gap(space::XS).child(add).child(settings::button(s, scheme));
     col().w_full().gap(space::XS).children(settings::update_button(s, scheme)).child(icons)
 }
 
@@ -242,7 +241,7 @@ fn new_message(s: &App, scheme: &Scheme) -> El {
         .on_press(|s: &mut App| {
             s.new_message();
         });
-    if let Some(hint) = keys::NEW_MESSAGE.hint(s.choices.single_keys) {
+    if let Some(hint) = s.keyboard().hint(&keys::NEW_MESSAGE) {
         button = button.shortcut(hint);
     }
     button.build(k).key("new-message")
@@ -271,7 +270,7 @@ fn get_mail(s: &App, scheme: &Scheme) -> El {
         .on_press(|s: &mut App| {
             s.get_mail();
         });
-    if let Some(hint) = keys::GET_MAIL.hint(s.choices.single_keys) {
+    if let Some(hint) = s.keyboard().hint(&keys::GET_MAIL) {
         button = button.shortcut(hint);
     }
     button.build(k).key("get-mail")

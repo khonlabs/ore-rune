@@ -1,14 +1,12 @@
 ---
 sources:
   - features/settings/src
-  - crates/ore-ui/src/keys.rs
-  - apps/desktop/src/shell/keys.rs
   - apps/desktop/src/app/icon.rs
 ---
 
-# Settings และคีย์ (`features/settings`, `ore_ui::keys`, `shell/keys`)
+# Settings (`features/settings`)
 
-เกี่ยวข้อง: [Menu bar](menu-bar.md), [Sidebar และ preferences](sidebar.md)
+เกี่ยวข้อง: [คีย์ลัด](shortcuts.md), [Sidebar และ preferences](sidebar.md)
 
 - **`Choices`** — สิ่งที่ผู้ใช้เลือกสำหรับทั้ง app: `appearance` (System/Light/Dark), `panes` (`PaneStyle`: Separate/Joined,
   แถว Panes ใต้ Theme), `remote_content` (Ask/Load), `sender_logos`
@@ -43,44 +41,3 @@ sources:
   640×560 มี tab (`SegmentedControl::as_tabs`, `scrolls(false)`: สี่หน้าพอดี panel เสมอ จึงไม่เลื่อนข้าง และขอบของร่องไม่ถูก
   clip) เหนือหน้าที่ scroll ได้ แต่ละหน้า key ของตัวเองจึงเปิดที่บนสุด; เปิดด้วยปุ่ม gear ที่ footer ของ sidebar หรือ ⌘,
   (`settings::OPEN`); ระหว่างเปิด คีย์ของหน้าต่างไม่ทำงาน
-- **คีย์: ตารางเดียวต่อเจ้าของ** — แต่ละ feature มีตาราง `[(Action, Keys)]` ของตัวเอง (`triage::KEYS`, `answer::KEYS`,
-  `conversation::EXPAND_ALL`/`COLLAPSE_ALL`, `composer` `keys::KEYS`, หน้าต่าง `WINDOW`/`TABS`/`VIEW`/`LIST`) ที่ใช้ทั้ง
-  - อ่านคีย์: `Keys::matches(Press, tx)` — คีย์เดี่ยวเทียบกับ `Press::single` (ตัวที่พิมพ์บน layout ใดก็ได้ เป็น `None` เมื่อคีย์เดี่ยว
-    ปิดอยู่ มีที่พิมพ์ หรือกด ⌘/Ctrl/⌥), chord เทียบด้วย `Chord::matches_tx`
-  - tooltip และเมนู: `Keys::hint(single_keys)` — คีย์เดี่ยวเมื่อเปิดอยู่ ไม่งั้น chord แรก เขียนแบบที่ระบบเขียน (`Chord::label`:
-    ⇧I บน Mac, Shift+I ที่อื่น) เพราะ `MenuItem::shortcut` ของ rune-kit แสดงข้อความตามที่ให้ ส่วนปุ่มรับได้ทั้งสองแบบ; ปุ่มที่ไม่มี
-    คีย์เดี่ยวก็อ่านจากตารางคีย์ ไม่เขียนเอง (Save ของ editor ปฏิทิน = `keys::SAVE`)
-  - หน้า Shortcuts: `reader::shortcuts()`, `composer::shortcuts()`, `shell::shortcuts()` รวมเป็น `SettingsHost::shortcuts`
-    แสดงด้วย rune-kit `Keybind` ตามชื่อคีย์ของ platform (`Chord::keycaps_on`); คีย์เดี่ยวจางลง (`KeybindVariant::Ghost`) เมื่อปิด;
-    แต่ละบรรทัด key ด้วยชื่อกลุ่ม + ชื่อ (`settings-shortcut-{group}-{does}`) เพราะสองกลุ่มมีชื่อซ้ำได้ (Actual Size ของ
-    Calendar กับของ View) — key ซ้ำ rune ไม่เตือนเพราะไม่ใช่พี่น้องกัน และ test ที่หาด้วย key จะเจอแค่อันแรก
-  - คีย์ ⇧⌘B ของ sidebar rune-kit อ่านเอง (`shell::is_sidebar_toggle`) ก่อนอย่างอื่น ตารางมีไว้ให้ Settings แสดง; test ตรวจว่าคีย์ที่แสดง
-    คือคีย์ที่ rune-kit อ่าน และไม่มีคีย์ไหนทำสองอย่าง
-- **คีย์สองตัวแบบ Gmail (`ore_ui::keys::Lead`)** — `Keys::then(lead, key)` (g then i, * then u): state machine
-  `Lead { Idle | Waiting { key, since } }`, `step(typed, now, leads) -> Led { Waits | Key { lead } }`; lead รอคีย์ถัดไปไม่เกิน
-  `LEAD_WAIT` (1.5 s) แล้วปล่อยเสมอ ไม่ว่าคีย์นั้นจะเป็นอะไร; `Press::led` คือ lead ที่รอคีย์นี้อยู่ และ `Keys::matches` ต้องการ lead
-  ตรงกัน (i หลัง g ไม่ใช่ Move to Inbox); อ่านเฉพาะครึ่งเมล (ปฏิทินมี g ของตัวเอง); Settings แสดง "G then I"; test ตรวจว่า lead
-  ไม่เป็นคีย์เดี่ยวของอะไรในครึ่งเดียวกัน. ตาราง `GO` (g i/s/t/d/a → All Inboxes, Flagged, All Sent, Drafts ของ account ที่แสดงหรือ
-  account แรก, All Mail) และ `PICK` (* a/n/r/u/s/t); j/k (Older/Newer, `message_list::move_on`) แยกจาก ↓/↑ (Next/Previous ที่เลือก
-  ทีละแถวแบบ list ของระบบ); x, o/Return, u/Escape, z/⌘Z, ? (Settings › Shortcuts); composer ส่งด้วย ⌘Return (Gmail) หรือ ⇧⌘D
-- **ลำดับใน `shell::on_key`** — sidebar → (มีอะไรถามหรือ Settings เปิดอยู่ `keys::asking`: จบ — รวมเมนูของปฏิทินและ
-  Go to Date… ที่เปิดอยู่ `CalendarHalf::is_asking`) → ขณะผู้ใช้อยู่ในปฏิทิน (`App::half`) ตารางของปฏิทิน (`calendar::keys::command_for`) ก่อน
-  และคีย์ที่ปฏิทินมีเป็นของมันเท่านั้น แม้จะไม่ได้ทำอะไร (⌘+ ที่สุดแล้วไม่ไปขยายตัวอักษรของเมลที่ซ่อนอยู่) → ตารางของหน้าต่าง
-  เฉพาะ action ที่ทำงานในครึ่งนั้น (`Action::works_in`: Get Mail, ผู้ช่วย, ขนาดตัวอักษร และคีย์ของ list เป็นของครึ่งเมล; New Message,
-  Search, Undo, Settings, แท็บ, สลับครึ่ง, sidebar ทำงานทั้งสองครึ่ง; New Message, Search, Settings และ `VIEW` ทำงานแม้มีที่พิมพ์;
-  ที่เหลือไม่) → ระหว่างพิมพ์: ของ field → ขณะครึ่งเมลแสดง `reader::on_key`
-- **Escape ของ list** — Close Message (`LIST`, `message_list::close` → `Choice::Close`) ได้ Escape หลังทุกอย่างที่อยู่หน้ามัน:
-  การลากที่กำลังลาก (Rune กิน Escape ที่ยกเลิกการลาก divider ก็คืนที่เดิมโดยข้อความยังเปิด), popover/dialog/Settings
-  (`keys::asking`), ช่องค้นหา (ล้างก่อน ว่างแล้วออกจากช่อง Escape ถัดไปจึงถึงหน้าต่าง), แล้วจึงปิดข้อความ; ครึ่งปฏิทินมี
-  Deselect Event ของตัวเอง. ไม่อยู่ใน menu bar (แบบ Deselect Event) แต่อยู่ในหน้า Shortcuts
-- **แท็บ (`TABS`)** — คีย์ของ browser: ⌘T แท็บใหม่, ⌘W ปิดแท็บ เหลือแท็บเดียวจึงปิดหน้าต่าง (`App::close_current`), ⌃Tab / ⌃⇧Tab
-  แท็บถัดไป/ก่อนหน้า
-- **สลับครึ่ง** — ⌃⌘1 / ⌃⌘2 (Show Mail / Show Calendar) บน Mac แบบ Swift; ที่อื่นเป็น Alt+1 / Alt+2 เพราะ ⌃⌘ เหลือ Ctrl
-  ซึ่ง Ctrl+1–5 คือ view ของปฏิทิน (`mac_or`); Search (/ ⌘F) ไปที่ช่องค้นของครึ่งที่แสดง (ของปฏิทินอยู่หัว sidebar: sidebar ที่ซ่อนอยู่เปิดก่อน)
-- **ขนาดตัวอักษร** — ⌘+ (และ ⌘= ซึ่งคือ ⌘+ ที่ไม่ได้กด Shift บนคีย์บอร์ด US; chord บนตัวอักษรที่ต้องกด Shift ตรงกันทั้งกดและ
-  ไม่กด Shift), ⌘-, ⌘0; ทำงานจากช่องค้นและ composer ด้วยแบบเดียวกับ menu bar เพราะ field ไม่ได้ใช้คีย์เหล่านี้
-- **chord เฉพาะ Mac** — `on_mac(chords)` (const) คืน chord บน Mac และไม่มีที่อื่น: ⌃⌘A/⌃⌘I บน Windows/Linux จะเหลือ Ctrl+A
-  (เลือกทั้งหมด) และ Ctrl+Alt+ลูกศรเป็นคีย์เปลี่ยน workspace ของ desktop; `mac_or(mac, elsewhere)` (const) ให้ chord อื่นแทน
-  นอก Mac (หน้าก่อน/ถัดไปของปฏิทิน ⌥⌘← / ⌥⌘→ เป็น Ctrl+PgUp / Ctrl+PgDn, สลับครึ่ง ⌃⌘1 เป็น Alt+1)
-- **ทดสอบว่าคีย์ไม่ชนกัน** — ต่อครึ่ง: ครึ่งเมลคือทุกกลุ่มยกเว้นของปฏิทิน, ครึ่งปฏิทินคือของปฏิทิน + ของหน้าต่างที่
-  `works_in(Calendar)` + ของ composer; chord เทียบด้วย `Chord::same_keys` บน platform นี้ (⌘ กับ Ctrl เป็นคีย์เดียวกันนอก Mac)

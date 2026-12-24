@@ -166,12 +166,15 @@ fn a_reply_to_mail_written_in_html_alone_keeps_the_levels_of_what_it_quoted() {
 }
 
 #[test]
-fn command_r_and_r_answer_the_open_message_while_nothing_takes_typing() {
+fn option_command_r_and_shift_command_f_answer_the_open_message_while_nothing_takes_typing() {
     let (app, _) = reading(Scope::Mailbox(fixture::WORK_INBOX));
     let (mut rt, woken) = window(app);
     press(&mut rt, Key::Text("r".to_owned()), command());
     settle(&mut rt, &woken);
-    assert!(rt.find("composer-1-page").is_some(), "⌘R replies");
+    assert!(rt.find("composer-1-page").is_none(), "⌘R gets new mail, and answers nothing");
+    press(&mut rt, Key::Text("r".to_owned()), rune::Mods { alt: true, ..command() });
+    settle(&mut rt, &woken);
+    assert!(rt.find("composer-1-page").is_some(), "⌥⌘R replies");
 
     // Typing in the composer is typing, not a key of the window's.
     type_text(&mut rt, "f");

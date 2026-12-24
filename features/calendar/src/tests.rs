@@ -14,6 +14,7 @@ use ore_calendar::store::{CalendarList, EventPage};
 use ore_calendar::time::{EventTime, zone_named};
 use ore_core::Provider;
 use ore_core::people::{Met, People};
+use ore_ui::keys::Keymap;
 use ore_ui::{Contrast, PaneStyle, Theme};
 use rune::{Cx, Env, Runtime, col, row};
 
@@ -39,6 +40,8 @@ pub(crate) struct Host {
     pub store: CalendarStore,
     pub half: CalendarHalf,
     pub choices: CalendarChoices,
+    /// The keys the person changed.
+    pub keymap: Keymap,
     pub accounts: Vec<Account>,
     pub statuses: BTreeMap<AccountId, Status>,
     pub unread: BTreeMap<CalendarId, ServerError>,
@@ -90,6 +93,10 @@ impl CalendarHost for Host {
 
     fn calendar_choices(&self) -> &CalendarChoices {
         &self.choices
+    }
+
+    fn keyboard(&self) -> Keyboard<'_> {
+        Keyboard { keymap: &self.keymap, single_keys: true }
     }
 
     /// As the app does, with no languages for the system's weeks to follow: they start on Monday.
@@ -313,6 +320,7 @@ pub(crate) fn host(kind: Kind) -> Host {
         store: store(),
         half: CalendarHalf::new(kind, now(), TimeZone::UTC, MONDAY_WEEKS),
         choices: CalendarChoices::DEFAULT,
+        keymap: Keymap::default(),
         accounts: vec![account()],
         statuses: BTreeMap::from([(ACCOUNT, Status::Updated(Some(now())))]),
         unread: BTreeMap::new(),

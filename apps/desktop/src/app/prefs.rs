@@ -19,6 +19,7 @@ use ore_feature_calendar::{CalendarChoice, CalendarChoices, HourHeight, Kind, We
 use ore_feature_settings::{Appearance, Choice, Choices, UNDO_SEND_CHOICES};
 use ore_feature_sidebar::Arrangement;
 use ore_ui::PaneStyle;
+use ore_ui::keys::Keymap;
 use ore_ui::prose::TextScale;
 use rune::prefs::{Prefs, PrefsError};
 
@@ -55,6 +56,8 @@ const UNREAD_BADGE: &str = "app-icon.unread-count";
 const NOTIFY_NEW_MAIL: &str = "notifications.new-mail";
 const EVENT_ALERTS: &str = "notifications.event-alerts";
 const SINGLE_KEYS: &str = "shortcuts.single-keys";
+/// The shortcuts whose keys the person changed, by their names, as `Keymap::written` writes them.
+const KEYMAP: &str = "shortcuts.keys";
 /// The window's tabs and their panes, as `workspace::KeptWorkspace` writes them.
 const TABS: &str = "window.tabs";
 /// Whether the window works in tabs at all.
@@ -100,6 +103,8 @@ pub(crate) enum Preference {
     Sidebar(Vec<&'static str>, Vec<AccountId>),
     /// One of their choices in Settings.
     Choice(Choice),
+    /// The keys they changed in Settings.
+    Keymap(Keymap),
     /// How large they read what messages say.
     TextScale(TextScale),
     /// The calendar's view they chose last.
@@ -124,6 +129,7 @@ impl Preference {
 pub(crate) struct Kept {
     pub(crate) arrangement: Arrangement,
     pub(crate) choices: Choices,
+    pub(crate) keymap: Keymap,
     pub(crate) text_scale: TextScale,
     pub(crate) workspace: KeptWorkspace,
     pub(crate) calendar_view: Kind,
@@ -173,6 +179,7 @@ impl Kept {
                 event_alerts: prefs.get(EVENT_ALERTS).unwrap_or(defaults.event_alerts),
                 single_keys: prefs.get(SINGLE_KEYS).unwrap_or(defaults.single_keys),
             },
+            keymap: Keymap::read(prefs.get(KEYMAP).unwrap_or_default()),
             text_scale: prefs.get(TEXT_SCALE).map(TextScale::nearest).unwrap_or_default(),
             workspace: prefs.get(TABS).unwrap_or_default(),
             calendar_view: prefs.get::<String>(CALENDAR_VIEW).and_then(|name| Kind::named(&name)).unwrap_or_default(),
@@ -347,6 +354,7 @@ impl Writer {
             Preference::Choice(Choice::NotifyNewMail(notify)) => prefs.set(NOTIFY_NEW_MAIL, notify.name()),
             Preference::Choice(Choice::EventAlerts(on)) => prefs.set(EVENT_ALERTS, &on),
             Preference::Choice(Choice::SingleKeys(on)) => prefs.set(SINGLE_KEYS, &on),
+            Preference::Keymap(keymap) => prefs.set(KEYMAP, &keymap.written()),
             Preference::TextScale(scale) => prefs.set(TEXT_SCALE, &scale.percent()),
             Preference::CalendarView(kind) => prefs.set(CALENDAR_VIEW, kind.name()),
             Preference::Calendar(CalendarChoice::WeekStart(start)) => prefs.set(WEEK_START, start.name()),

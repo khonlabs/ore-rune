@@ -115,18 +115,19 @@ fn the_window_opens_laid_out_as_it_was_left() {
     let (mut rt, woken) = window(open());
     settle(&mut rt, &woken);
     assert_eq!(rt.state.opening_placement(), None, "a first launch opens where the system puts it");
-    // With an account, the list shows beside the reader.
+    // With an account, the list shows, and the calendar beside it.
     rt.update(|app, _| {
         let account = Account::new(AccountId(1), Provider::Demo, "me@home.example", "Me");
         app.store.add_account(account, Vec::new()).unwrap();
+        app.open_pane(Shows::Calendar);
     });
     settle(&mut rt, &woken);
     let left = placement((100, 80), (1200, 700));
     let before = list_width(&rt);
     rt.update(|app, tx| {
         app.placed(left, tx);
-        let (list, page) = (pane(app, Shows::List), pane(app, Shows::Page));
-        app.workspace.share(&[(list.id, 0.3), (page.id, 0.7)]);
+        let [list, calendar] = [Shows::List, Shows::Calendar].map(|shows| pane(app, shows).id);
+        app.workspace.share(&[(list, 0.3), (calendar, 0.7)]);
         app.sidebar.set_width(300.0);
     });
     rt.update(|app, tx| app.close(tx));
@@ -134,15 +135,16 @@ fn the_window_opens_laid_out_as_it_was_left() {
     let (mut next, woken) = window(open());
     settle(&mut next, &woken);
     assert_eq!(next.state.opening_placement(), Some(left));
-    let share = |shows| pane(&next.state, shows).share;
-    assert!((share(Shows::List) / (share(Shows::List) + share(Shows::Page)) - 0.3).abs() < 0.001);
+    let [list, calendar] =
+        [Shows::List, Shows::Calendar].map(|shows| next.state.workspace.tab().span(&pane(&next.state, shows)));
+    assert!((list / (list + calendar) - 0.3).abs() < 0.001);
     assert_eq!(next.state.sidebar.width(), 300.0);
     assert!(list_width(&next) < before, "the list takes its narrower share");
 }
 
 /// The pane of `shows` in the tab that shows.
 fn pane(app: &App, shows: Shows) -> Pane {
-    app.workspace.tab().panes().iter().find(|pane| pane.shows == shows).expect("it has one").clone()
+    app.workspace.tab().panes().find(|pane| pane.shows == shows).expect("it has one").clone()
 }
 
 /// How wide the message list is laid out.
