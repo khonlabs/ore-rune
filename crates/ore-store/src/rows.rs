@@ -100,6 +100,11 @@ pub(crate) fn each(
     connection.prepare(select)?.query_and_then([], take)?.collect()
 }
 
+/// What a column of text holds in `row`, as it stands there.
+pub(crate) fn text<'r>(row: &'r Row<'_>, column: usize) -> Result<&'r str, Error> {
+    Ok(row.get_ref(column)?.as_str().map_err(rusqlite::Error::from)?)
+}
+
 /// The names of `cells`' columns, `before` before each.
 fn names(cells: &[Cell<'_>], before: &str) -> String {
     let mut names = String::new();

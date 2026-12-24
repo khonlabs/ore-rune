@@ -251,18 +251,18 @@ fn message() -> Message {
         account: AccountId(1),
         thread: ThreadId(1),
         mailboxes: Vec::new(),
-        from: Address::new("Ploy Srisuk", "ploy@ore.example"),
-        to: vec![Address::new("Nok", "nok@ore.example")],
-        cc: vec![Address::new("Mika", "mika@ore.example")],
-        bcc: Vec::new(),
-        reply_to: Vec::new(),
+        from: Address::new("Ploy Srisuk", "ploy@ore.example").into(),
+        to: [Address::new("Nok", "nok@ore.example")].into(),
+        cc: [Address::new("Mika", "mika@ore.example")].into(),
+        bcc: [].into(),
+        reply_to: [].into(),
         subject: "Q4 budget, revised".to_owned(),
         preview: "Numbers for the planning meeting".to_owned(),
         received: Timestamp::from_second(1_796_428_800).unwrap(),
         flags: Flags::SEEN,
         message_id: None,
         in_reply_to: None,
-        references: Vec::new(),
+        references: [].into(),
         thread_hint: None,
         size: None,
         attachments: vec![Attachment {
@@ -288,7 +288,7 @@ fn finds(input: &str, message: &Message, body: Option<&str>) -> bool {
 #[test]
 fn terms_match_their_fields() {
     let mut m = message();
-    m.bcc = vec![Address::new("Tao", "tao@ore.example")];
+    m.bcc = [Address::new("Tao", "tao@ore.example")].into();
     for input in [
         "budget",
         "BUDG",
@@ -490,7 +490,7 @@ fn a_mailing_list_is_found_by_its_name_or_its_address() {
     let mut m = message();
     assert!(!finds("list:rust", &m, None), "it came through none");
     assert!(finds("-list:rust", &m, None));
-    m.list_id = Some("Rust Users <rust-users.lists.example>".to_owned());
+    m.list_id = Some("Rust Users <rust-users.lists.example>".into());
     for input in
         ["list:rust-users@lists.example", "list:rust-users.lists.example", "list:users", r#"list:"rust users""#]
     {

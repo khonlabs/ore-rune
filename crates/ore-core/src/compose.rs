@@ -1,6 +1,8 @@
 //! What writing back starts with: a reply, a reply to everyone and a forward, by the rules mail
 //! clients share, each as a [`Prefill`] for a [`Draft`](crate::Draft).
 
+use std::sync::Arc;
+
 use jiff::tz::TimeZone;
 
 use crate::address::written;
@@ -79,7 +81,7 @@ fn reply_recipients(store: &MailStore, account: &Account, original: &Message) ->
 
 fn reply(store: &MailStore, account: &Account, original: &Message, all: bool) -> Prefill {
     let to = reply_recipients(store, account, original);
-    let recipients: Vec<Address> = original.to.iter().chain(&original.cc).cloned().collect();
+    let recipients: Vec<Address> = original.recipients().cloned().collect();
     let cc = if all { distinct(&recipients, |a| account.owns(&a.email), &to) } else { Vec::new() };
     let from = if is_own(store, account, original) {
         original.from.email.clone()
@@ -93,7 +95,7 @@ fn reply(store: &MailStore, account: &Account, original: &Message, all: bool) ->
         subject: reply_subject(&original.subject),
         account: Some(account.id),
         from: Some(from),
-        in_reply_to: original.message_id.clone(),
+        in_reply_to: original.message_id.as_deref().map(str::to_owned),
         references: references(original, spam),
         ..Prefill::default()
     }
@@ -151,23 +153,22 @@ fn prefixed(subject: &str, prefix: &str, known: &[&str]) -> String {
 /// when it has none), then the original itself, each once and as it was written. Only the original
 /// when it is junk, so a reply doesn't carry on whatever conversation junk claimed to belong to.
 pub fn references(original: &Message, spam: bool) -> Vec<String> {
-    let before: Vec<&String> = if spam {
-        Vec::new()
+    let before = if spam {
+        &[]
     } else if original.references.is_empty() {
-        original.in_reply_to.iter().collect()
+        original.in_reply_to.as_slice()
     } else {
-        original.references.iter().collect()
+        &original.references[..]
     };
-    let mut ids: Vec<String> = Vec::new();
+    let mut ids: Vec<&Arc<str>> = Vec::new();
     for id in before {
         // The original comes last, whatever it says it follows.
-        let named = ids.iter().chain(&original.message_id).any(|named| same_message_id(named, id));
+        let named = ids.iter().copied().chain(&original.message_id).any(|named| same_message_id(named, id));
         if !named {
-            ids.push(id.clone());
+            ids.push(id);
         }
     }
-    ids.extend(original.message_id.clone());
-    ids
+    ids.into_iter().chain(&original.message_id).map(ToString::to_string).collect()
 }
 
 /// Whether the person sent `original` themself: from an address of theirs, or, where it lies in

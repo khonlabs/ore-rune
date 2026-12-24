@@ -68,7 +68,7 @@ fn new(account: AccountId, mailboxes: &[MailboxId], seconds: i64) -> NewMessage 
     NewMessage {
         account,
         mailboxes: mailboxes.to_vec(),
-        from: Address::new("Ploy", "ploy@example.com"),
+        from: Address::new("Ploy", "ploy@example.com").into(),
         subject: format!("Message at {seconds}"),
         received: at(seconds),
         ..NewMessage::default()
@@ -485,9 +485,7 @@ fn undo_of_a_snooze_keeps_it_where_the_message_isnt_put_back() {
     let m = add(&mut store, FOLDERS, &[INBOX], 100);
     let snoozed = apply(&mut store, Action::Snooze { until: at(9_000) }, &[m]);
     // Moved from elsewhere, as its server tells.
-    let mut moved = store.message(m).unwrap().clone();
-    moved.mailboxes = vec![PROJECTS];
-    store.put(moved);
+    store.change(m, |message| message.mailboxes = vec![PROJECTS]);
     store.undo(&snoozed, DAY0);
     assert_eq!(store.message(m).unwrap().mailboxes, [PROJECTS]);
     assert_eq!(store.snoozed_until(m), Some(at(9_000)));
@@ -561,9 +559,9 @@ fn reply(
 ) -> NewMessage {
     NewMessage {
         subject: subject.to_owned(),
-        message_id: Some(id.to_owned()),
-        in_reply_to: (!parent.is_empty()).then(|| parent.to_owned()),
-        references: if parent.is_empty() { Vec::new() } else { vec![parent.to_owned()] },
+        message_id: Some(id.into()),
+        in_reply_to: (!parent.is_empty()).then(|| parent.into()),
+        references: if parent.is_empty() { [].into() } else { [parent.into()].into() },
         ..new(account, mailboxes, seconds)
     }
 }
@@ -595,7 +593,7 @@ fn ids_alone_never_join_conversations_about_something_else() {
 fn the_providers_conversation_id_wins() {
     let mut store = store();
     let hinted = |seconds, subject: &str, id: &str, hint: &str| NewMessage {
-        thread_hint: Some(hint.to_owned()),
+        thread_hint: Some(hint.into()),
         size: None,
         ..reply(LABELS, &[L_INBOX], seconds, subject, id, "")
     };
@@ -611,7 +609,7 @@ fn the_providers_conversation_id_wins() {
 fn split_by_the_provider(store: &mut MailStore) -> [MessageId; 3] {
     let mut hinted = |seconds, id: &str, parent: &str, hint: &str| {
         let message = reply(LABELS, &[L_INBOX], seconds, "Plans", id, parent);
-        store.ingest(NewMessage { thread_hint: Some(hint.to_owned()), ..message }).unwrap()
+        store.ingest(NewMessage { thread_hint: Some(hint.into()), ..message }).unwrap()
     };
     [hinted(100, "<a@x>", "", "t1"), hinted(200, "<b@x>", "<a@x>", "t2"), hinted(300, "<c@x>", "<b@x>", "t2")]
 }
@@ -620,7 +618,7 @@ fn split_by_the_provider(store: &mut MailStore) -> [MessageId; 3] {
 fn an_answer_joins_the_conversation_it_answers_and_no_other_the_provider_keeps_apart() {
     let mut store = store();
     let [a, b, c] = split_by_the_provider(&mut store);
-    let ancestors = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+    let ancestors = |ids: &[&str]| ids.iter().map(|id| Arc::from(*id)).collect::<Arc<[Arc<str>]>>();
 
     // Written here, it has no conversation id of the provider's yet.
     let answer = NewMessage {
@@ -656,7 +654,7 @@ fn a_reply_that_arrives_first_waits_for_its_parent() {
     let child = store.ingest(reply(FOLDERS, &[INBOX], 200, "Re: Plan", "<2@x>", "<1@x>")).unwrap();
     let other_half = store.ingest(reply(FOLDERS, &[INBOX], 300, "Re: Plan", "<3@x>", "<0@x>")).unwrap();
     let parent =
-        NewMessage { references: vec!["<0@x>".to_owned()], ..reply(FOLDERS, &[INBOX], 100, "Plan", "<1@x>", "<0@x>") };
+        NewMessage { references: ["<0@x>".into()].into(), ..reply(FOLDERS, &[INBOX], 100, "Plan", "<1@x>", "<0@x>") };
     let parent = store.ingest(parent).unwrap();
     assert_eq!(store.conversation(child), [parent, child, other_half]);
     let thread = store.message(child).unwrap().thread;

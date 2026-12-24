@@ -1,4 +1,4 @@
-use ore_core::{Flags, NewMessage, fixture};
+use ore_core::{Address, Flags, NewMessage, fixture};
 
 use super::*;
 
@@ -10,18 +10,18 @@ fn crowded(count: usize) -> MailStore {
         let message = NewMessage {
             account: fixture::WORK,
             mailboxes: vec![fixture::WORK_INBOX],
-            from: Address::new("Mali Report", "mali@ore.example"),
-            to: vec![Address::new("Nok Chaiyo", "nok@ore.example")],
-            cc: Vec::new(),
-            bcc: Vec::new(),
-            reply_to: Vec::new(),
+            from: Address::new("Mali Report", "mali@ore.example").into(),
+            to: [Address::new("Nok Chaiyo", "nok@ore.example")].into(),
+            cc: [].into(),
+            bcc: [].into(),
+            reply_to: [].into(),
             subject: format!("Daily report {n}"),
             preview: String::new(),
             received: Timestamp::from_second(newest.as_second() + 60 * i64::try_from(n).unwrap()).unwrap(),
             flags: Flags::default(),
-            message_id: Some(format!("report-{n}@ore.example")),
+            message_id: Some(format!("report-{n}@ore.example").into()),
             in_reply_to: None,
-            references: Vec::new(),
+            references: [].into(),
             thread_hint: None,
             size: None,
             attachments: Default::default(),
@@ -76,15 +76,14 @@ fn a_conversation_is_called_by_its_subject() {
 #[test]
 fn mail_with_someone_is_what_they_sent_and_were_sent() {
     let store = fixture::demo();
-    let person = store.message(in_a_conversation(&store)).unwrap().from.clone();
+    let person = Address::clone(&store.message(in_a_conversation(&store)).unwrap().from);
     let source = Source::Person(person.clone());
     let found = found(&store, &source);
     assert!(!found.messages.is_empty());
     assert!(oldest_first(&store, &found.messages));
     for &id in &found.messages {
         let message = store.message(id).unwrap();
-        let with = message.from.is(&person.email)
-            || message.to.iter().chain(&message.cc).any(|address| address.is(&person.email));
+        let with = message.from.is(&person.email) || message.recipients().any(|address| address.is(&person.email));
         assert!(with, "{} isn't mail with {}", message.subject, person.email);
         assert!(!store.is_draft(id));
     }
@@ -155,7 +154,7 @@ fn a_message_keeps_the_number_it_first_got() {
 fn numbers_stay_as_mail_is_added_and_taken_out() {
     let store = fixture::demo();
     let open = in_a_conversation(&store);
-    let person = store.message(open).unwrap().from.clone();
+    let person = Address::clone(&store.message(open).unwrap().from);
     let mut numbers = Numbers::default();
     let conversation = [Source::Conversation(open)];
     let first = read(&store, &conversation, &mut numbers, now(), &TimeZone::UTC);
@@ -171,7 +170,7 @@ fn numbers_stay_as_mail_is_added_and_taken_out() {
 fn a_message_two_sources_give_is_read_once() {
     let store = fixture::demo();
     let open = in_a_conversation(&store);
-    let person = store.message(open).unwrap().from.clone();
+    let person = Address::clone(&store.message(open).unwrap().from);
     let sources = [Source::Conversation(open), Source::Person(person)];
     let reading = read(&store, &sources, &mut Numbers::default(), now(), &TimeZone::UTC);
     let mut seen: Vec<MessageId> = reading.messages().collect();

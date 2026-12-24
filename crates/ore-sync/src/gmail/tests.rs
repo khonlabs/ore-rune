@@ -105,7 +105,7 @@ fn read_on(gmail: &Arc<Gmail>, store: &mut MailStore) {
 /// Replies to `original` through `gmail`: the reply in the outbox, and what Gmail said as it took
 /// it.
 fn reply(gmail: &Arc<Gmail>, store: &mut MailStore, original: MessageId) -> (OutboxId, Receipt) {
-    let answered = store.message(original).unwrap().message_id.clone();
+    let answered = store.message(original).unwrap().message_id.as_deref().map(str::to_owned);
     let prefill =
         Prefill { in_reply_to: answered.clone(), references: answered.into_iter().collect(), ..Prefill::default() };
     let mut draft = Draft::start(DraftId::new("D-1"), &prefill, store.account(ACCOUNT).unwrap());
@@ -142,7 +142,7 @@ fn a_reply_is_in_its_conversation_once_though_gmail_sends_it_under_a_message_id_
     let copy = only_reply(&store, original);
     assert_ne!(copy, stand_in, "Gmail's copy, in the place of the one filed as it went");
     let copy = store.message(copy).unwrap();
-    assert_ne!(copy.message_id, Some(receipt.message_id), "by the Message-ID answers to it name");
+    assert_ne!(copy.message_id.as_deref(), Some(&*receipt.message_id), "by the Message-ID answers to it name");
     read_on(&gmail, &mut store);
     only_reply(&store, original);
 }

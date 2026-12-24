@@ -420,5 +420,5 @@ impl MailStore {
 
 /// Whether `message` goes to the person at `account` themself, whoever else it goes to.
 fn goes_to(message: &Message, account: &Account) -> bool {
-    [&message.to, &message.cc, &message.bcc].into_iter().flatten().any(|to| account.owns(&to.email))
+    [&message.to, &message.cc, &message.bcc].into_iter().any(|named| named.iter().any(|to| account.owns(&to.email)))
 }

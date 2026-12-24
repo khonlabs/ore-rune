@@ -1,7 +1,9 @@
+use std::sync::Arc;
+
 use jiff::Timestamp;
 
 use crate::document::ImageSource;
-use crate::{AccountId, Address, Category, MailboxId, MessageId, Platform, ThreadId};
+use crate::{AccountId, Address, Category, MailboxId, MessageId, OutgoingMessage, Platform, ThreadId};
 
 /// A message's state flags, as IMAP and every other provider keep them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -173,6 +175,9 @@ impl FromIterator<Attachment> for Attachments {
 
 /// Everything the list and the reader's header need about one message. Its body is kept apart and
 /// read when the message is opened.
+///
+/// The same people, lists and `Message-ID`s are named by one message after another, so those are
+/// `Arc`s: the store keeps each once, for every message that names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Message {
     pub id: MessageId,
@@ -181,30 +186,30 @@ pub struct Message {
     /// Where it is filed: one folder, or any number of labels. Never a mailbox whose role
     /// [`is_derived`](crate::MailboxRole::is_derived). Sorted, without repeats.
     pub mailboxes: Vec<MailboxId>,
-    pub from: Address,
-    pub to: Vec<Address>,
-    pub cc: Vec<Address>,
+    pub from: Arc<Address>,
+    pub to: Arc<[Address]>,
+    pub cc: Arc<[Address]>,
     /// Known for mail sent from here (Sent, Drafts) only.
-    pub bcc: Vec<Address>,
-    pub reply_to: Vec<Address>,
+    pub bcc: Arc<[Address]>,
+    pub reply_to: Arc<[Address]>,
     pub subject: String,
     /// The start of the body on one line, as list rows show it.
     pub preview: String,
     pub received: Timestamp,
     pub flags: Flags,
     /// The `Message-ID` header, without angle brackets, as the message has it: an answer names it so.
-    pub message_id: Option<String>,
-    pub in_reply_to: Option<String>,
+    pub message_id: Option<Arc<str>>,
+    pub in_reply_to: Option<Arc<str>>,
     /// The `References` header, oldest first.
-    pub references: Vec<String>,
+    pub references: Arc<[Arc<str>]>,
     /// The provider's own conversation id, when it has one (Gmail's `threadId`): kept so the
     /// conversation is found again whenever the store is rebuilt.
-    pub thread_hint: Option<String>,
+    pub thread_hint: Option<Arc<str>>,
     /// How many bytes the whole message takes on its server, when the server says (`larger:`).
     pub size: Option<u64>,
     /// The mailing list it came through, as its `List-Id` header names it (`list:`): the list's
     /// name, when it has one, and its id in angle brackets.
-    pub list_id: Option<String>,
+    pub list_id: Option<Arc<str>>,
     pub attachments: Attachments,
     /// The tab of the Inbox it came in as: its server's word for it, else Ore's guess
     /// ([`Category::guess`]). What the person sorted its sender into goes before it
@@ -223,6 +228,11 @@ impl Message {
 
     pub fn is_filed_in(&self, mailbox: MailboxId) -> bool {
         self.mailboxes.binary_search(&mailbox).is_ok()
+    }
+
+    /// Whom it says it went to: those in To, then in Cc.
+    pub fn recipients(&self) -> impl Iterator<Item = &Address> {
+        self.to.iter().chain(self.cc.iter())
     }
 
     /// Files a person would save, as listed: inline images don't count.
@@ -262,27 +272,50 @@ pub fn display_subject(subject: &str) -> &str {
 pub struct NewMessage {
     pub account: AccountId,
     pub mailboxes: Vec<MailboxId>,
-    pub from: Address,
-    pub to: Vec<Address>,
-    pub cc: Vec<Address>,
-    pub bcc: Vec<Address>,
-    pub reply_to: Vec<Address>,
+    pub from: Arc<Address>,
+    pub to: Arc<[Address]>,
+    pub cc: Arc<[Address]>,
+    pub bcc: Arc<[Address]>,
+    pub reply_to: Arc<[Address]>,
     pub subject: String,
     pub preview: String,
     pub received: Timestamp,
     pub flags: Flags,
-    pub message_id: Option<String>,
-    pub in_reply_to: Option<String>,
-    pub references: Vec<String>,
+    pub message_id: Option<Arc<str>>,
+    pub in_reply_to: Option<Arc<str>>,
+    pub references: Arc<[Arc<str>]>,
     /// The provider's own conversation id, when it has one (Gmail's `threadId`).
-    pub thread_hint: Option<String>,
+    pub thread_hint: Option<Arc<str>>,
     /// How many bytes the whole message takes on its server, when the server says.
     pub size: Option<u64>,
     /// The mailing list it came through, as its `List-Id` header names it.
-    pub list_id: Option<String>,
+    pub list_id: Option<Arc<str>>,
     pub attachments: Attachments,
     /// The tab of the Inbox it comes in as.
     pub category: Category,
+}
+
+impl From<OutgoingMessage> for NewMessage {
+    /// Whom `written` is from and to, what it is about and what it answers, as the message it is
+    /// filed as: where and when, and what the list shows of it, is for whoever files it to say.
+    fn from(written: OutgoingMessage) -> Self {
+        Self {
+            from: written.from.into(),
+            to: written.to.into(),
+            cc: written.cc.into(),
+            bcc: written.bcc.into(),
+            reply_to: written.reply_to.into(),
+            subject: written.subject,
+            in_reply_to: written.in_reply_to.map(Arc::from),
+            references: ids(&written.references),
+            ..Self::default()
+        }
+    }
+}
+
+/// `Message-ID`s as a message names them.
+pub(crate) fn ids(named: &[String]) -> Arc<[Arc<str>]> {
+    named.iter().map(|id| Arc::from(id.as_str())).collect()
 }
 
 impl From<Message> for NewMessage {

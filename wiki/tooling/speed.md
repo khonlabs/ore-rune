@@ -3,6 +3,7 @@ sources:
   - apps/desktop/src/app/scale.rs
   - crates/ore-core/src/fixture/plenty.rs
   - crates/ore-core/src/store/index.rs
+  - crates/ore-core/src/store/alike.rs
   - features/message-list/src/lines.rs
   - Cargo.toml
 ---
@@ -41,6 +42,8 @@ frame หนึ่งมี 16 ms และ `App::poll` ทำงานทุก
 - **แถวของสิ่งที่เลือก (`chosen_rows`)** — เริ่มจากข้อความที่เลือก (หนึ่งฉบับเกือบเสมอ) ไปหาแถวของมัน ไม่ใช่เดินทุกแถวหาว่าถูกเลือกไหม
 - **สำเนา (`Threads::may_hold_copies`)** — conversation จำไว้ว่าเคยมีข้อความที่ใช้ Message-ID ซ้ำกันเข้ามาไหม แทบทุกอันไม่เคย จึงไม่ต้องเทียบ Message-ID ของทุกข้อความเพื่อหา[สำเนา](../mail/message-copies.md)
 - **conversation (`store/threading.rs`)** — ชื่อที่พาไปหา conversation (Message-ID, thread ของ provider) เก็บครั้งเดียว ใช้ร่วมกันทุกที่ที่อ้างถึง
+- **หน่วยความจำ (`store/alike.rs`)** — เมลหลายปีมาจากคนไม่กี่พันคน ส่งถึงรายชื่อเดิม ๆ และคำตอบทุกฉบับเอ่ย Message-ID ของทั้งบทสนทนาก่อนหน้า. store เก็บสิ่งที่หลายฉบับพูดเหมือนกันครั้งเดียว
+  (ผู้ส่ง, รายชื่อผู้รับทั้งชุด, Message-ID, List-Id เป็น `Arc` เดียวกัน) ไม่ว่าเมลมาจาก server หรือจาก disk. ตัวข้อความเองก็อยู่หลัง `Arc`: journal และ undo ถือข้อความร่วมกับ store ไม่ใช่สำเนา
 - **การค้น** — อ่านทุกเมลใน area ทุกตัวอักษรที่พิมพ์ (และทุกครั้งที่เมลเปลี่ยนขณะค้นอยู่) จึงแบ่งให้ทุก core (`store/search.rs`: `those_that`).
   ใน loop นั้นข้อความที่จองที่พอดีตั้งแต่แรกสำคัญกว่าที่คิด: `String` ที่โตทีหลังทำให้ thread รอกันที่ allocator จนทุก core ช้ากว่า core เดียว
 - **Overview** — คนที่เขียนมาหาด้วย address ที่ hash แล้ว ไม่ใช่เทียบทุกคนกับทุกคน และนับเมื่อหน้านั้นแสดงเท่านั้น

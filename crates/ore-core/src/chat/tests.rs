@@ -25,11 +25,11 @@ fn add(store: &mut MailStore, from: (&str, &str), minutes: i64) -> MessageId {
     let message = NewMessage {
         account: WORK,
         mailboxes: vec![WORK_INBOX],
-        from: Address::new(from.0, from.1),
+        from: Address::new(from.0, from.1).into(),
         subject: "Re: ร่างดีไซน์หน้า Reader รอบสอง".to_owned(),
         received: at(minutes),
-        message_id: Some(format!("extra-{minutes}@ore.example")),
-        thread_hint: Some("gm-reader".to_owned()),
+        message_id: Some(format!("extra-{minutes}@ore.example").into()),
+        thread_hint: Some("gm-reader".into()),
         size: None,
         ..NewMessage::default()
     };
@@ -76,9 +76,9 @@ fn the_persons_own_messages_are_outgoing_from_any_of_their_accounts() {
 
     // Written from the personal account into a work conversation: still the person's.
     let mut personal = store.message(conversation[1]).unwrap().clone();
-    personal.from = Address::new("Nok", "NOK@example.com");
+    personal.from = Address::new("Nok", "NOK@example.com").into();
     assert_eq!(Side::of(&store, &personal), Side::Outgoing);
-    personal.from = Address::new("Nok", "nok@elsewhere.example");
+    personal.from = Address::new("Nok", "nok@elsewhere.example").into();
     assert_eq!(Side::of(&store, &personal), Side::Incoming);
 }
 
@@ -173,7 +173,7 @@ fn a_single_message_an_empty_one_and_one_of_files_alone_are_bubbles() {
     let message = NewMessage {
         account: WORK,
         mailboxes: vec![WORK_INBOX],
-        from: Address::new("Mika", "mika@ore.example"),
+        from: Address::new("Mika", "mika@ore.example").into(),
         received: DAY0,
         attachments: vec![file].into(),
         ..NewMessage::default()

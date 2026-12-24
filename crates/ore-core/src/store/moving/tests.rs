@@ -235,8 +235,8 @@ fn where_mail_lives_in_folders_what_the_person_wrote_goes_back_to_sent_and_draft
     let received = newest(&store, PERSONAL_INBOX);
     let own = Address::email(&store.account(store.message(received).unwrap().account).unwrap().email);
     let wrote = |remote, mailbox, flags| NewMessage {
-        from: own.clone(),
-        to: vec![Address::email("ploy@elsewhere.example")],
+        from: own.clone().into(),
+        to: [Address::email("ploy@elsewhere.example")].into(),
         mailboxes: vec![mailbox],
         flags,
         ..answering(&store, received, remote, 10)
@@ -262,8 +262,8 @@ fn what_the_person_sent_themselves_comes_back_to_the_inbox() {
     let first = newest(&store, WORK_INBOX);
     let own = Address::email(&store.account(store.message(first).unwrap().account).unwrap().email);
     let note = NewMessage {
-        from: own.clone(),
-        to: vec![own],
+        from: own.clone().into(),
+        to: [own].into(),
         mailboxes: vec![WORK_INBOX, WORK_SENT],
         ..answering(&store, first, "note", 10)
     };
@@ -312,7 +312,7 @@ fn marking_a_conversation_unread_goes_on_the_newest_message_that_came_and_readin
     let own = Address::email(&store.account(store.message(first).unwrap().account).unwrap().email);
     let came = store.ingest(answering(&store, first, "came", 10)).unwrap();
     let wrote = |remote, after, mailbox| NewMessage {
-        from: own.clone(),
+        from: own.clone().into(),
         mailboxes: vec![mailbox],
         ..answering(&store, first, remote, after)
     };
@@ -420,11 +420,11 @@ fn what_is_brought_of_a_conversation_goes_where_the_rest_of_it_went_but_for_what
 fn answering(store: &MailStore, answered: MessageId, remote: &str, after: i64) -> NewMessage {
     let answered = store.message(answered).unwrap().clone();
     NewMessage {
-        from: Address::email("ploy@elsewhere.example"),
+        from: Address::email("ploy@elsewhere.example").into(),
         received: Timestamp::from_second(answered.received.as_second() + after).unwrap(),
         flags: Flags::empty(),
         in_reply_to: answered.message_id.clone(),
-        message_id: Some(format!("<{remote}@example.com>")),
+        message_id: Some(format!("<{remote}@example.com>").into()),
         ..answered.into()
     }
 }
@@ -439,7 +439,7 @@ fn an_answer_on_its_way_when_a_conversation_was_filed_isnt_filed_unseen() {
     let theirs = store.message(first).unwrap().clone();
     let second = |after| Timestamp::from_second(theirs.received.as_second() + after).unwrap();
     let own = Address::email(&store.account(theirs.account).unwrap().email);
-    let draft = NewMessage { from: own, ..answering(&store, first, "own", 40) };
+    let draft = NewMessage { from: own.into(), ..answering(&store, first, "own", 40) };
     store.ingest(draft).unwrap();
 
     let seen = store.seen_of(theirs.thread, second(60));

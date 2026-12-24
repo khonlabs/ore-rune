@@ -42,7 +42,7 @@ fn add(store: &mut MailStore, preview: &str) -> MessageId {
         .ingest(NewMessage {
             account: HOME,
             mailboxes: vec![INBOX],
-            from: Address::new("Ploy", "ploy@example.com"),
+            from: Address::new("Ploy", "ploy@example.com").into(),
             subject: "Hello".to_owned(),
             preview: preview.to_owned(),
             received: now(),

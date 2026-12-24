@@ -193,7 +193,7 @@ fn a_message_opened_from_elsewhere_leaves_a_tab_that_shows_its_conversation() {
             account: fixture::WORK,
             mailboxes: vec![mailbox],
             received: fixture::DAY0 + Duration::from_secs(seconds),
-            thread_hint: Some("split".to_owned()),
+            thread_hint: Some("split".into()),
             category,
             ..NewMessage::default()
         };

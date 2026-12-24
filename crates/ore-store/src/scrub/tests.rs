@@ -29,7 +29,7 @@ fn store() -> MailStore {
         .ingest(NewMessage {
             account: LEAVING,
             mailboxes: vec![MailboxId(1)],
-            from: Address::new("Ploy", ADDRESS),
+            from: Address::new("Ploy", ADDRESS).into(),
             subject: "Plans".to_owned(),
             attachments: vec![Attachment {
                 part: "2".to_owned(),

@@ -35,7 +35,7 @@ impl MailStore {
         let known = self.messages.get(&message).ok_or(StoreError::UnknownMessage(message))?;
         let read = Attachments::Read(files);
         if known.attachments != read {
-            self.put(Message { attachments: read, ..known.clone() });
+            self.change(message, |message| message.attachments = read);
         }
         Ok(())
     }

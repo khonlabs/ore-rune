@@ -402,7 +402,7 @@ pub(crate) fn carrying(attachments: impl Into<Attachments>, size: (f32, f32)) ->
         attachments: attachments.into(),
         message_id: None,
         in_reply_to: None,
-        references: Vec::new(),
+        references: [].into(),
         thread_hint: None,
         ..NewMessage::from(newest)
     };

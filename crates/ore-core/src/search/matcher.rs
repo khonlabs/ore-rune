@@ -231,10 +231,10 @@ impl<'a> Document<'a> {
         let m = self.message;
         match part {
             Held::Subject => Folded::new(&m.subject),
-            Held::Sender => people([&m.from]),
-            Held::Recipients => people(m.to.iter().chain(&m.cc).chain(&m.bcc)),
-            Held::Copied => people(&m.cc),
-            Held::Blind => people(&m.bcc),
+            Held::Sender => people([&*m.from]),
+            Held::Recipients => people(m.to.iter().chain(m.cc.iter()).chain(m.bcc.iter())),
+            Held::Copied => people(m.cc.iter()),
+            Held::Blind => people(m.bcc.iter()),
             Held::Files => Folded::of(m.files().flat_map(|file| [file.name.as_str(), "\n"])),
             Held::List => Folded::new(m.list_id.as_deref().unwrap_or_default()),
         }

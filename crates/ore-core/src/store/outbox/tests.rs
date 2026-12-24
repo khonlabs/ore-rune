@@ -41,8 +41,8 @@ fn reply(store: &mut MailStore) -> (Draft, MessageId) {
     let answered = store.messages_in(Scope::Mailbox(PERSONAL_INBOX))[0];
     let original = store.message(answered).unwrap().clone();
     let prefill = Prefill {
-        in_reply_to: original.message_id.clone(),
-        references: original.message_id.clone().into_iter().collect(),
+        in_reply_to: original.message_id.as_deref().map(str::to_owned),
+        references: original.message_id.iter().map(|id| id.to_string()).collect(),
         ..Prefill::default()
     };
     let mut draft = Draft::start(DraftId::new("D-1"), &prefill, store.account(PERSONAL).unwrap());
@@ -158,9 +158,9 @@ fn a_message_delivered_is_filed_in_sent_in_its_conversation() {
     assert_eq!(store.outbox().count(), 0);
     assert_eq!(in_mailbox(&store, PERSONAL_SENT)[0], copy, "the newest in Sent");
     let sent = store.message(copy).unwrap();
-    assert_eq!(sent.from, Address::new("Nok Chaiyo", "nok@example.com"));
-    assert_eq!(sent.to, [Address::new("Ploy Srisuk", "ploy@ore.example")]);
-    assert_eq!(sent.bcc, [Address::email("anan@example.org")], "the sender's copy names Bcc");
+    assert_eq!(*sent.from, Address::new("Nok Chaiyo", "nok@example.com"));
+    assert_eq!(*sent.to, [Address::new("Ploy Srisuk", "ploy@ore.example")]);
+    assert_eq!(*sent.bcc, [Address::email("anan@example.org")], "the sender's copy names Bcc");
     assert_eq!(sent.message_id.as_deref(), Some("abc@ore.example"));
     assert_eq!(sent.received, at(6));
     assert!(sent.is_read() && !sent.flags.contains(Flags::DRAFT));
@@ -183,7 +183,7 @@ fn a_message_answered_is_marked_so_on_its_server_from_whichever_account_the_answ
     store.apply_changes(HOME, upserts(inbox, vec![header("1", &["INBOX"], 0)])).unwrap();
     let asked = named(&store, HOME, "1");
 
-    let prefill = Prefill { in_reply_to: store.message(asked).unwrap().message_id.clone(), ..Prefill::default() };
+    let prefill = Prefill { in_reply_to: named_as(&store, asked), ..Prefill::default() };
     let mut draft = Draft::start(DraftId::new("D-9"), &prefill, store.account(WORK).unwrap());
     draft.to = "ploy@ore.example".to_owned();
     let id = store.queue(draft, stamp(), at(0)).unwrap();
@@ -207,13 +207,18 @@ fn a_message_not_on_its_way_isnt_delivered() {
     assert_eq!(store.delivered(OutboxId(99), &unnamed("abc@ore.example"), at(6)), None);
 }
 
+/// The `Message-ID` of a message, for an answer to name.
+fn named_as(store: &MailStore, message: MessageId) -> Option<String> {
+    store.message(message).unwrap().message_id.as_deref().map(str::to_owned)
+}
+
 /// A message of WORK's answering one in HOME's Inbox, on its way; and the one it answers.
 fn answering() -> (MailStore, OutboxId, MessageId) {
     let mut store = filing();
     let inbox = SyncScope::Mailbox(crate::RemoteMailboxId::new("INBOX"));
     store.apply_changes(HOME, upserts(inbox, vec![header("1", &["INBOX"], 0)])).unwrap();
     let asked = named(&store, HOME, "1");
-    let prefill = Prefill { in_reply_to: store.message(asked).unwrap().message_id.clone(), ..Prefill::default() };
+    let prefill = Prefill { in_reply_to: named_as(&store, asked), ..Prefill::default() };
     let mut draft = Draft::start(DraftId::new("D-9"), &prefill, store.account(WORK).unwrap());
     draft.to = "ploy@ore.example".to_owned();
     let id = store.queue(draft, stamp(), at(0)).unwrap();

@@ -48,8 +48,8 @@ fn what_was_done_to_a_conversation_is_kept_until_it_is_over() {
         let new = NewMessage {
             account: HOME,
             mailboxes: vec![INBOX],
-            message_id: Some(format!("<{name}@example.com>")),
-            references: vec!["<notes@example.com>".to_owned()],
+            message_id: Some(format!("<{name}@example.com>").into()),
+            references: ["<notes@example.com>".into()].into(),
             received: Timestamp::from_second(second).unwrap(),
             ..NewMessage::default()
         };

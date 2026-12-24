@@ -616,14 +616,14 @@ fn sent_here(store: &mut MailStore, answered: &Header) -> MessageId {
         .ingest(NewMessage {
             account: HOME,
             mailboxes: vec![mailbox(store, HOME, "Sent")],
-            from: Address::new("Me", "me@home.example"),
-            to: vec![answered.from.clone()],
+            from: Address::new("Me", "me@home.example").into(),
+            to: [answered.from.clone()].into(),
             subject: format!("Re: {}", answered.subject),
             received: at(30),
             flags: Flags::SEEN,
-            message_id: Some("<sent-1@home.example>".to_owned()),
-            in_reply_to: answered.message_id.clone(),
-            references: answered.message_id.clone().into_iter().collect(),
+            message_id: Some("<sent-1@home.example>".into()),
+            in_reply_to: answered.message_id.as_deref().map(Into::into),
+            references: answered.message_id.as_deref().map(Into::into).into_iter().collect(),
             ..NewMessage::default()
         })
         .unwrap();
@@ -883,7 +883,7 @@ fn a_message_kept_before_mailing_lists_were_learns_its_list_when_listed_again() 
     let list = Some("<rust.lists.example>".to_owned());
     let named_by_its_server = Header { list_id: list.clone(), ..header("1", &["INBOX"], 10) };
     store.apply_changes(HOME, upserts(inbox(), vec![named_by_its_server])).unwrap();
-    assert_eq!(store.message(id).unwrap().list_id, list);
+    assert_eq!(store.message(id).unwrap().list_id, list.map(Into::into));
     assert!(store.revision() > revision, "a search by it is made again");
 }
 

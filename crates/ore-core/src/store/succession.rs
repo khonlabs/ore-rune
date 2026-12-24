@@ -6,6 +6,8 @@
 //! open, so that whatever knew the message by its id, as what takes a change back does and what the
 //! person has open, finds it still ([`MailStore::goes_on_as`]).
 
+use std::sync::Arc;
+
 use jiff::Timestamp;
 
 use crate::{Change, Flags, MailStore, MailboxRole, MessageId, Placement, Request};
@@ -21,7 +23,7 @@ pub(super) struct Inheritance {
     snooze: Option<Timestamp>,
     muted: bool,
     /// The Message-ID answers to it name.
-    message_id: Option<String>,
+    message_id: Option<Arc<str>>,
 }
 
 impl MailStore {

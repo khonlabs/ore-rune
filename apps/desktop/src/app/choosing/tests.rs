@@ -162,7 +162,7 @@ fn an_answered_conversations_earlier_mail_filed_away_is_gone_to_under_its_row() 
         account: fixture::WORK,
         mailboxes: vec![fixture::WORK_INBOX],
         received: fixture::DAY0,
-        thread_hint: Some("gm-reader".to_owned()),
+        thread_hint: Some("gm-reader".into()),
         category: Category::Updates,
         ..NewMessage::default()
     };
@@ -247,7 +247,7 @@ fn answered(rt: &mut Runtime<App>, woken: &Receiver<()>) -> MessageId {
         account: fixture::WORK,
         mailboxes: vec![fixture::WORK_INBOX],
         received: format::now(),
-        thread_hint: Some("gm-reader".to_owned()),
+        thread_hint: Some("gm-reader".into()),
         ..NewMessage::default()
     };
     let mut came = None;

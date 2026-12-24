@@ -54,7 +54,7 @@ fn index(connection: &Connection, message: i64, text: &str) -> Result<(), Error>
 
 /// Indexes every message's search text: for mail written before the indexes were.
 pub(crate) fn index_all(connection: &Connection) -> Result<(), Error> {
-    rows::each(connection, EVERY_TEXT, |row| index(connection, row.get(0)?, &row.get::<_, String>(1)?))
+    rows::each(connection, EVERY_TEXT, |row| index(connection, row.get(0)?, rows::text(row, 1)?))
 }
 
 /// What search reads of `message`: its body's plain text, or its preview while it has none.
@@ -124,7 +124,7 @@ fn checked(
             }
         }
         None => rows::each(connection, EVERY_TEXT, |row| {
-            if needle.is_in(&row.get::<_, String>(1)?) {
+            if needle.is_in(rows::text(row, 1)?) {
                 holding.insert(MessageId(id(row.get(0)?)?));
             }
             Ok(())

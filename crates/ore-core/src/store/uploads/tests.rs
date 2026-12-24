@@ -547,11 +547,11 @@ fn a_draft_written_over_elsewhere_in_its_text_alone_gives_way_too() {
     let filed = store.message(id).unwrap().clone();
     // Its server says all else of it as it is here.
     let as_uploaded = Header {
-        from: filed.from,
-        to: filed.to,
+        from: crate::Address::clone(&filed.from),
+        to: filed.to.to_vec(),
         subject: filed.subject,
         received: filed.received,
-        message_id: filed.message_id,
+        message_id: filed.message_id.map(|id| id.to_string()),
         ..copy_in_drafts("D1", Some("D-1"), 6)
     };
     let written_over = Header { preview: "Saturday instead?".to_owned(), ..as_uploaded.clone() };

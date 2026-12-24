@@ -134,8 +134,8 @@ fn upload(tx: &Transaction<'_>, id: i64, upload: Option<&Upload>) -> Result<(), 
 pub(crate) fn uploads(connection: &Connection) -> Result<Vec<(MessageId, Upload)>, Error> {
     let going = "SELECT message, saved, stamp, stage, at, tries FROM upload ORDER BY message";
     let mut uploads = rows::read(connection, going, |row| {
-        let stamp = Stamp { date: timestamp(row.get(1)?)?, unique: unique(&row.get::<_, String>(2)?)? };
-        let stage = stage(&row.get::<_, String>(3)?, row.get(4)?, row.get(5)?)?;
+        let stamp = Stamp { date: timestamp(row.get(1)?)?, unique: unique(rows::text(row, 2)?)? };
+        let stage = stage(rows::text(row, 3)?, row.get(4)?, row.get(5)?)?;
         Ok((MessageId(id(row.get(0)?)?), Upload::Going { stamp, hold: Hold::Done, stage }))
     })?;
     uploads.extend(rows::read(connection, "SELECT message, why FROM refused_draft ORDER BY message", |row| {
@@ -152,7 +152,7 @@ pub(crate) fn requests(connection: &Connection) -> Result<Vec<(MessageId, Reques
             set: flags(row.get(1)?)?,
             clear: flags(row.get(2)?)?,
             refile: row.get(3)?,
-            stage: stage(&row.get::<_, String>(4)?, row.get(5)?, row.get(6)?)?,
+            stage: stage(rows::text(row, 4)?, row.get(5)?, row.get(6)?)?,
             filed_in: Vec::new(),
             filed_out: Vec::new(),
         };

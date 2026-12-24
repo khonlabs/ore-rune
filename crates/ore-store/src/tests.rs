@@ -157,14 +157,14 @@ fn add(store: &mut MailStore, mailboxes: &[MailboxId], subject: &str) -> Message
         .ingest(NewMessage {
             account: HOME,
             mailboxes: mailboxes.to_vec(),
-            from: Address::new("Ploy", "ploy@example.com"),
-            to: vec![Address::new("", "me1@home.example"), Address::new("Nam", "nam@example.com")],
-            cc: vec![Address::new("Kit", "kit@example.com")],
+            from: Address::new("Ploy", "ploy@example.com").into(),
+            to: [Address::new("", "me1@home.example"), Address::new("Nam", "nam@example.com")].into(),
+            cc: [Address::new("Kit", "kit@example.com")].into(),
             subject: subject.to_owned(),
             preview: format!("About {subject}"),
             received: Timestamp::from_second(1_796_428_800).unwrap(),
-            message_id: Some(format!("<{subject}@example.com>")),
-            references: vec!["<a@example.com>".to_owned(), "<b@example.com>".to_owned()],
+            message_id: Some(format!("<{subject}@example.com>").into()),
+            references: ["<a@example.com>".into(), "<b@example.com>".into()].into(),
             attachments: vec![Attachment {
                 part: "2".to_owned(),
                 name: "plan.pdf".to_owned(),
@@ -1146,7 +1146,7 @@ fn mail_from_before_tabs_is_sorted_as_ore_guesses_from_what_was_kept_of_it() {
     let sent = |from: &str, subject: &str| NewMessage {
         account: HOME,
         mailboxes: vec![INBOX],
-        from: Address::new("", from),
+        from: Address::new("", from).into(),
         subject: subject.to_owned(),
         received: fixture::DAY0,
         // Sorted when it came, as Gmail sorts it: the file before tabs knew nothing of that.
@@ -1176,7 +1176,7 @@ fn the_mailing_list_a_message_came_through_is_kept_and_unknown_of_mail_from_befo
         account: HOME,
         mailboxes: vec![INBOX],
         received: fixture::DAY0,
-        list_id: Some("Rust Users <rust-users.lists.example>".to_owned()),
+        list_id: Some("Rust Users <rust-users.lists.example>".into()),
         ..NewMessage::default()
     };
     let post = store.ingest(post).unwrap();

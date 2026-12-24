@@ -77,11 +77,11 @@ fn add_many(store: &mut MailStore, start: i64, count: i64) -> Vec<MessageId> {
             let message = NewMessage {
                 account: fixture::WORK,
                 mailboxes: vec![fixture::WORK_INBOX],
-                from,
+                from: from.into(),
                 subject: "Re: ร่างดีไซน์หน้า Reader รอบสอง".to_owned(),
                 received: fixture::DAY0 + SignedDuration::from_mins(start + n),
-                message_id: Some(format!("many-{n}@ore.example")),
-                thread_hint: Some("gm-reader".to_owned()),
+                message_id: Some(format!("many-{n}@ore.example").into()),
+                thread_hint: Some("gm-reader".into()),
                 size: None,
                 ..NewMessage::default()
             };
@@ -311,11 +311,11 @@ fn a_message_of_files_alone_shows_them_and_one_saying_nothing_says_so() {
         let message = NewMessage {
             account: fixture::WORK,
             mailboxes: vec![fixture::WORK_INBOX],
-            from: Address::new("Ploy Srisuk", "ploy@ore.example"),
+            from: Address::new("Ploy Srisuk", "ploy@ore.example").into(),
             subject: "Re: ร่างดีไซน์หน้า Reader รอบสอง".to_owned(),
             received: fixture::DAY0 + SignedDuration::from_hours(30),
-            message_id: Some("files@ore.example".to_owned()),
-            thread_hint: Some("gm-reader".to_owned()),
+            message_id: Some("files@ore.example".into()),
+            thread_hint: Some("gm-reader".into()),
             size: None,
             attachments: vec![file].into(),
             ..NewMessage::default()

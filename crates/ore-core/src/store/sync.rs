@@ -28,9 +28,11 @@
 //! ([`Progress::is_new`]).
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use jiff::Timestamp;
 
+use crate::message::ids;
 use crate::{
     AccountId, Applied, Category, Change, ChangeSet, Deletion, DraftVersion, Flags, Header, MailStore, Mailbox,
     MailboxId, MailboxRole, Message, MessageId, NewMessage, Progress, Reading, Refile, RemoteMailboxId, RemoteRef,
@@ -355,11 +357,12 @@ impl MailStore {
             list_id: new.list_id.or_else(|| message.list_id.clone()),
             category: new.category,
             attachments: if changed { new.attachments } else { message.attachments.told(new.attachments) },
-            ..message.clone()
+            ..Message::clone(message)
         };
         let account = message.account;
-        if said != *message {
-            self.put(said);
+        self.text_revision += u64::from(said.preview != message.preview);
+        if said != **message {
+            self.change(id, |message| *message = said);
         }
         if changed {
             self.forget_body(id);
@@ -478,7 +481,8 @@ impl MailStore {
             return;
         };
         if message.category != category {
-            self.put(Message { category, ..message.clone() });
+            let id = message.id;
+            self.change(id, |message| message.category = category);
         }
     }
 
@@ -559,7 +563,7 @@ impl MailStore {
     /// ([`scheduled_for`](Self::scheduled_for)).
     fn newest_in(&self, account: AccountId, mailbox: Option<MailboxId>) -> Timestamp {
         let from_others = |message: &&Message| self.account(account).is_none_or(|own| !own.owns(&message.from.email));
-        let messages = self.copies_in(account, mailbox).filter_map(|(id, _)| self.messages.get(&id));
+        let messages = self.copies_in(account, mailbox).filter_map(|(id, _)| self.message(id));
         messages.filter(from_others).map(|message| message.received).max().unwrap_or(Timestamp::UNIX_EPOCH)
     }
 
@@ -668,22 +672,22 @@ fn arriving(account: AccountId, header: Header, mailboxes: Vec<MailboxId>) -> Ne
     NewMessage {
         account,
         mailboxes,
-        from: header.from,
-        to: header.to,
-        cc: header.cc,
-        bcc: header.bcc,
-        reply_to: header.reply_to,
+        from: header.from.into(),
+        to: header.to.into(),
+        cc: header.cc.into(),
+        bcc: header.bcc.into(),
+        reply_to: header.reply_to.into(),
         subject: header.subject,
         preview: header.preview,
         received: header.received,
         flags: header.flags,
-        message_id: header.message_id,
-        in_reply_to: header.in_reply_to,
-        references: header.references,
-        thread_hint: header.thread_hint,
+        message_id: header.message_id.map(Arc::from),
+        in_reply_to: header.in_reply_to.map(Arc::from),
+        references: ids(&header.references),
+        thread_hint: header.thread_hint.map(Arc::from),
         size: header.size,
         attachments: header.attachments,
-        list_id: header.list_id,
+        list_id: header.list_id.map(Arc::from),
         category: header.category,
     }
 }
@@ -708,9 +712,9 @@ fn says_the_same(message: &Message, new: &NewMessage) -> bool {
         && message.reply_to == new.reply_to
         && message.subject == new.subject
         && message.received == new.received
-        && match (&message.message_id, &message_id(new.message_id.clone())) {
-            (Some(id), Some(said)) => same_message_id(id, said),
-            (id, said) => id == said,
+        && match (&message.message_id, message_id(new.message_id.clone())) {
+            (Some(id), Some(said)) => same_message_id(id, &said),
+            (id, said) => *id == said,
         }
         && message.in_reply_to == new.in_reply_to
         && message.references == new.references

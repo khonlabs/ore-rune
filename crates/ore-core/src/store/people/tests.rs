@@ -30,8 +30,8 @@ fn message(from: Address, to: &[Address], mailbox: MailboxId, seconds: i64) -> N
     NewMessage {
         account: PERSONAL,
         mailboxes: vec![mailbox],
-        from,
-        to: to.to_vec(),
+        from: from.into(),
+        to: to.to_vec().into(),
         received: at(seconds),
         ..NewMessage::default()
     }
@@ -47,8 +47,8 @@ fn met(store: &MailStore, newest: usize, typed: &str) -> Vec<Address> {
 fn the_people_on_mail_are_met_from_its_from_to_and_cc_lines_never_bcc() {
     let mut store = store();
     let mut sent = message(Address::new("Me", "me@ore.example"), &[Address::new("Ploy", "ploy@ore.example")], SENT, 0);
-    sent.cc = vec![Address::new("Anan", "anan@ore.example")];
-    sent.bcc = vec![Address::new("Ann Secret", "ann@ore.example")];
+    sent.cc = [Address::new("Anan", "anan@ore.example")].into();
+    sent.bcc = [Address::new("Ann Secret", "ann@ore.example")].into();
     store.ingest(sent).unwrap();
     assert_eq!(met(&store, 10, "ploy"), [Address::new("Ploy", "ploy@ore.example")]);
     assert!(met(&store, 10, "me").is_empty(), "the person is no one they write to");

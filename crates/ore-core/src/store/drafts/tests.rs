@@ -44,10 +44,10 @@ fn a_saved_draft_is_filed_in_its_accounts_drafts() {
     assert_eq!(in_drafts(&store), [&[id][..], &before].concat(), "the newest in Drafts");
 
     let message = store.message(id).unwrap();
-    assert_eq!(message.from, Address::new("Nok Chaiyo", "nok@example.com"));
+    assert_eq!(message.from, Address::new("Nok Chaiyo", "nok@example.com").into());
     let to: Vec<&str> = message.to.iter().map(|a| a.email.as_str()).collect();
     assert_eq!(to, ["ploy@ore.example", "carol@"], "what names an address, as typed");
-    assert_eq!(message.bcc, [Address::email("anan@example.org")]);
+    assert_eq!(message.bcc, [Address::email("anan@example.org")].into());
     assert_eq!(message.subject, "Lunch");
     assert_eq!(message.preview, "Friday at noon? At the usual place.");
     assert_eq!(message.received, at(60));
@@ -88,7 +88,7 @@ fn saving_again_files_the_same_message_as_it_now_stands() {
     assert_eq!(in_drafts(&store).len(), count, "still one message");
     let message = store.message(id).unwrap();
     assert_eq!((message.subject.as_str(), message.received), ("Lunch on Friday", at(120)));
-    assert_eq!(message.to, [Address::email("ploy@ore.example")]);
+    assert_eq!(message.to, [Address::email("ploy@ore.example")].into());
     assert_eq!(store.draft(id).map(|d| d.subject.as_str()), Some("Lunch on Friday"));
 
     let other = store.save_draft(draft(&store, "D-2"), None, fixture::stamp(at(180))).unwrap();

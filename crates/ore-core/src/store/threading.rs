@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use foldhash::HashMap;
 
-use crate::{AccountId, Message, MessageId, NewMessage, ThreadId};
+use crate::{AccountId, Message, MessageId, ThreadId};
 
 /// Message ids beyond this many in a `References` header are ignored, except the root: a long
 /// list conversation names hundreds, and the root and the nearest ancestors decide it.
@@ -41,23 +41,10 @@ pub(crate) struct Named<'a> {
     account: AccountId,
     subject: &'a str,
     /// The provider's conversation id.
-    hint: Option<&'a str>,
-    message_id: Option<&'a str>,
-    in_reply_to: Option<&'a str>,
-    references: &'a [String],
-}
-
-impl<'a> From<&'a NewMessage> for Named<'a> {
-    fn from(message: &'a NewMessage) -> Self {
-        Self {
-            account: message.account,
-            subject: &message.subject,
-            hint: message.thread_hint.as_deref(),
-            message_id: message.message_id.as_deref(),
-            in_reply_to: message.in_reply_to.as_deref(),
-            references: &message.references,
-        }
-    }
+    hint: Option<&'a Arc<str>>,
+    message_id: Option<&'a Arc<str>>,
+    in_reply_to: Option<&'a Arc<str>>,
+    references: &'a [Arc<str>],
 }
 
 impl<'a> From<&'a Message> for Named<'a> {
@@ -65,9 +52,9 @@ impl<'a> From<&'a Message> for Named<'a> {
         Self {
             account: message.account,
             subject: &message.subject,
-            hint: message.thread_hint.as_deref(),
-            message_id: message.message_id.as_deref(),
-            in_reply_to: message.in_reply_to.as_deref(),
+            hint: message.thread_hint.as_ref(),
+            message_id: message.message_id.as_ref(),
+            in_reply_to: message.in_reply_to.as_ref(),
             references: &message.references,
         }
     }
@@ -103,11 +90,10 @@ impl Threads {
     /// could be forged to slip it into a real conversation: it joins only by the provider's id.
     pub fn join(&mut self, id: MessageId, message: Named<'_>, trusted: bool) -> Joined {
         let account = message.account;
-        let hint: Option<Arc<str>> = message.hint.map(str::trim).filter(|h| !h.is_empty()).map(Arc::from);
+        let hint = message.hint.map(|hint| read_out_of(hint, hint.trim())).filter(|hint| !hint.is_empty());
         // A Message-ID belongs to the conversation of the message that has it, whichever message,
         // about something else, named it before that one came.
-        let own = message.message_id.filter(|_| trusted).map(normalize_message_id).filter(|own| !own.is_empty());
-        let own: Option<Arc<str>> = own.map(Arc::from);
+        let own = message.message_id.filter(|_| trusted).map(name_of).filter(|own| !own.is_empty());
         let tokens = tokens(message, hint.clone(), own.clone(), trusted);
         let subject = base_subject(message.subject);
         let names = self.names.entry(account).or_default();
@@ -268,11 +254,11 @@ fn tokens(message: Named<'_>, hint: Option<Arc<str>>, own: Option<Arc<str>>, tru
     } else {
         (&refs[..0], refs)
     };
-    let references = nearest.iter().rev().chain(root).map(String::as_str);
-    for named in message.in_reply_to.into_iter().chain(references) {
-        let id = normalize_message_id(named);
-        let token = Token::MessageId(id.as_str().into());
-        if !id.is_empty() && !tokens.contains(&token) {
+    for named in message.in_reply_to.into_iter().chain(nearest.iter().rev()).chain(root) {
+        let id = name_of(named);
+        let is_empty = id.is_empty();
+        let token = Token::MessageId(id);
+        if !is_empty && !tokens.contains(&token) {
             tokens.push(token);
         }
     }
@@ -289,6 +275,16 @@ pub(crate) fn bare_message_id(raw: &str) -> &str {
 /// compare, case and all.
 pub fn normalize_message_id(raw: &str) -> String {
     bare_message_id(raw).to_lowercase()
+}
+
+/// `read`, what `raw` says once it is read: the same `Arc` where that is `raw` as it stands.
+pub(super) fn read_out_of(raw: &Arc<str>, read: &str) -> Arc<str> {
+    if **raw == *read { Arc::clone(raw) } else { read.into() }
+}
+
+/// The name a conversation goes by that has, or names, the `Message-ID` `raw`.
+fn name_of(raw: &Arc<str>) -> Arc<str> {
+    read_out_of(raw, &normalize_message_id(raw))
 }
 
 /// Whether `a` and `b` are one `Message-ID`, however either is written.

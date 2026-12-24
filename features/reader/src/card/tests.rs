@@ -43,10 +43,10 @@ fn every_address_shows_and_a_bare_one_once() {
         .ingest(NewMessage {
             account: fixture::WORK,
             mailboxes: vec![fixture::WORK_INBOX],
-            from: Address::email("ploy@ore.example"),
+            from: Address::email("ploy@ore.example").into(),
             to: people(12),
-            bcc: vec![Address::email("archive@ore.example")],
-            reply_to: vec![Address::new("Ploy", "PLOY@ore.example")],
+            bcc: [Address::email("archive@ore.example")].into(),
+            reply_to: [Address::new("Ploy", "PLOY@ore.example")].into(),
             subject: "Everyone".into(),
             received: ore_ui::format::now(),
             ..NewMessage::default()

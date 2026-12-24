@@ -673,7 +673,7 @@ fn a_message_kept_nowhere_goes_to_an_account_added_once_its_drafts_is_listed() {
     let [draft] = kept(&rt.state).unwrap()[..] else { panic!("one draft kept") };
     let draft = rt.state.store.message(draft).unwrap();
     assert_eq!(
-        (draft.from.email.as_str(), draft.to.as_slice()),
+        (draft.from.email.as_str(), &draft.to[..]),
         ("me@demo.example", &Draft::addresses("ploy@ore.example")[..])
     );
 }

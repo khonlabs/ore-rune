@@ -603,7 +603,7 @@ fn writer(store: &MailStore, about: Option<&Source>) -> Option<Address> {
     };
     match anchor.and_then(|message| Some((message, store.account(message.account)?))) {
         Some((message, account)) => {
-            let recipients: Vec<Address> = message.to.iter().chain(&message.cc).cloned().collect();
+            let recipients: Vec<Address> = message.recipients().cloned().collect();
             Some(account.reply_sender(&recipients))
         }
         None => store.accounts().first().map(Account::address),

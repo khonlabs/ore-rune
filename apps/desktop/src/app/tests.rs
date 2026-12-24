@@ -390,7 +390,7 @@ fn add_mail(app: &mut App) -> MessageId {
     let lunch = NewMessage {
         account: HOME,
         mailboxes: vec![INBOX],
-        from: Address::new("Ploy", "ploy@example.com"),
+        from: Address::new("Ploy", "ploy@example.com").into(),
         subject: "Lunch".to_owned(),
         ..NewMessage::default()
     };

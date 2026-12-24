@@ -73,7 +73,7 @@ fn leftovers(connection: &Connection) -> Result<Vec<Leftover>, Error> {
             account: AccountId(id(row.get(1)?)?),
             message_id: row.get(2)?,
             left: left(row.get(3)?, row.get(4)?)?,
-            stage: requests::stage(&row.get::<_, String>(5)?, row.get(6)?, row.get(7)?)?,
+            stage: requests::stage(rows::text(row, 5)?, row.get(6)?, row.get(7)?)?,
         })
     })
 }
@@ -166,7 +166,7 @@ pub(crate) fn load(connection: &Connection) -> Result<Loaded, Error> {
 
 /// When a row's message was sent, and where it stands.
 fn read(row: &Row<'_>) -> Result<(Stamp, Standing), Error> {
-    let stamp = Stamp { date: timestamp(row.get(0)?)?, unique: unique(&row.get::<_, String>(1)?)? };
+    let stamp = Stamp { date: timestamp(row.get(0)?)?, unique: unique(rows::text(row, 1)?)? };
     let count = |column: usize| -> Result<u32, Error> {
         u32::try_from(row.get::<_, i64>(column)?).map_err(|_| Error::Corrupt("a count of tries".to_owned()))
     };
