@@ -94,9 +94,9 @@ impl People {
         }
     }
 
-    /// Forgets whoever is at `email`, whatever its case: a person is never suggested to themselves.
-    pub fn forget(&mut self, email: &str) {
-        self.known.remove(&email.trim().to_lowercase());
+    /// Forgets everyone at an address that `is_own`: a person is never suggested to themselves.
+    pub fn forget(&mut self, is_own: impl Fn(&str) -> bool) {
+        self.known.retain(|_, known| !is_own(&known.email));
     }
 
     /// Whom `typed` could mean, `limit` at most: those with every word typed in a name they were

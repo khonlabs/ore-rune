@@ -16,12 +16,16 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
 
 - **เริ่มจากอะไร** — `Prefill` (ค่าล้วน): ข้อความใหม่, ลิงก์ `mailto:` หรือคำตอบจาก `compose::answer(store, original, text,
   Answer, zone)` ตามกติกาที่ mail client ใช้ร่วมกัน
-  - "ตัวเอง" คือทุกแบบที่ mailbox เดียวกันถูกเขียน (`Account::owns`): `me+shop@` ของ Gmail, iCloud และ Microsoft และจุดใน
-    address ของ gmail.com ไม่ทำให้เป็นคนอื่น — Reply All จึงไม่ cc กลับมาหาตัวเอง; ส่งจากได้ไหม (`can_send_from`) ยังเทียบตรงตัว
-  - Reply ไปที่ Reply-To ไม่มีก็ผู้ส่ง; ตอบเมลของตัวเอง (`is_own`: From เป็น address ของ account หรือเป็น alias ที่ใช้ร่วมกันซึ่ง
-    เมลอยู่ใน Sent, และ Reply-To ไม่ได้ชี้ไปหาคนอื่น) ไปหาคนที่เมลนั้นไปถึงแทน (To ที่ไม่ใช่ตัวเอง ไม่มีก็ Cc); Reply All cc ทุกคนที่เหลือ
-    ไม่รวมตัวเองและไม่มีใครซ้ำ; ส่งจาก address ที่เมลส่งมาถึงเมื่อ account ส่งจากมันได้ (`Account::reply_sender`); quote ใต้
-    "On …, … wrote:"; References ต่อ conversation (เมลขยะ: แค่ตัวมันเอง ไม่ต่อ conversation ที่ขยะอ้าง)
+  - "ตัวเอง" คือทุกแบบที่ mailbox เดียวกันถูกเขียน (`Account::owns`): `me+shop@` ของ Gmail, iCloud และ Microsoft, จุดใน
+    address ของ gmail.com และ `@icloud.com` = `@me.com` = `@mac.com` ของ iCloud ไม่ทำให้เป็นคนอื่น — Reply All จึงไม่ cc กลับมาหาตัวเอง.
+    outlook.com, hotmail.com และ live.com ไม่ใช่คู่กัน: ชื่อเดียวกันที่นั่นเป็นของคนอื่นได้. ส่งจากได้ไหม (`can_send_from`) ยังเทียบตรงตัว
+  - Reply ไปที่ Reply-To ไม่มีก็ผู้ส่ง; Reply-To ที่เป็น address ของผู้ใช้เองไม่นับ เพราะคำตอบถึงตัวเองไม่ถึงใคร. ตอบเมลของตัวเอง (`is_own`: From
+    เป็น address ของ account หรือเป็น alias ที่ใช้ร่วมกันซึ่งเมลอยู่ใน Sent, และ Reply-To ไม่ได้ชี้ไปหาคนอื่น) ไปหาคนที่เมลนั้นไปถึงแทน (To ที่ไม่ใช่ตัวเอง
+    ไม่มีก็ Cc). Reply All cc ทุกคนใน To และ Cc ที่เหลือ ไม่รวมตัวเองและไม่มีใครซ้ำ; ผู้ส่งที่ขอให้ตอบที่อื่นไม่ถูกเติม เหมือน Gmail.
+    `Mail-Followup-To` และ `List-Post` ไม่อ่าน เพราะ Gmail และ Outlook ไม่อ่าน ผู้เขียนถึงกันจึงได้ผลเหมือนกัน
+  - ส่งจาก address ที่เมลมาถึง (`Account::reply_sender`): คนแรกใน To/Cc ที่ account ส่งจากได้ หรือที่เป็น mailbox เดียวกับ address นั้น
+    (`support+x@` → `support@`); quote ใต้ "On …, … wrote:"; References ต่อ conversation (เมลขยะ: แค่ตัวมันเอง ไม่ต่อ conversation
+    ที่ขยะอ้าง)
   - `text` ที่ quote คือ `ore_mime::text::quotable_text` (disk ทำใน `original`): text part หรือ HTML ที่ blockquote แต่ละชั้น
     เป็น `>` อีกตัว (`>> ` สองชั้น) — แบบเดียวกับที่ `compose::quote` ซ้อน quote เดิม (`> a` → `>> a`) คำตอบจึงเห็นว่าใครเขียน
     อะไรทุกชั้น ไม่ใช่ `body.plain` ที่ลบชั้นทิ้งไว้สำหรับค้น

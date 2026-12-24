@@ -28,11 +28,13 @@ pub enum Answer {
 /// `html`, its HTML as it goes inside another message, when it has one. Dates read in `zone`.
 /// `None` once its account is gone.
 ///
-/// A reply goes where the original asks replies to go, its Reply-To, else to its sender. A reply to
-/// mail the person sent themself ([`is_own`]) goes on to whoever that went to instead: those in its
-/// To, else those copied, or back to them for a note to themself. Replying to all copies everyone else the original went to, never the person
-/// and never anyone twice. A reply goes from the address the original came to, when the account
-/// sends from it, and quotes the original under who wrote it and when.
+/// A reply goes where the original asks replies to go, its Reply-To, else to its sender; the person's
+/// own address there asks for nothing, as a reply to oneself reaches no one. A reply to mail the
+/// person sent themself ([`is_own`]) goes on to whoever that went to instead: those in its To, else
+/// those copied, or back to them for a note to themself. Replying to all copies everyone else the
+/// original went to, never the person and never anyone twice; whoever wrote it but asks for replies
+/// elsewhere isn't among them, as Gmail has it. A reply goes from the address the original came to
+/// ([`Account::reply_sender`]), and quotes the original under who wrote it and when.
 ///
 /// A forward goes from the account's own address, to no one yet, carrying the original under a
 /// block naming who it was from and to, and its files.
@@ -73,10 +75,9 @@ fn reply_recipients(store: &MailStore, account: &Account, original: &Message) ->
         let others = |list: &[Address]| distinct(list, |a| account.owns(&a.email), &[]);
         let lists = [others(&original.to), others(&original.cc), distinct(&original.to, |_| false, &[])];
         lists.into_iter().find(|list| !list.is_empty()).unwrap_or_default()
-    } else if original.reply_to.is_empty() {
-        distinct(std::slice::from_ref(&original.from), |_| false, &[])
     } else {
-        distinct(&original.reply_to, |_| false, &[])
+        let asked_for = distinct(&original.reply_to, |a| account.owns(&a.email), &[]);
+        if asked_for.is_empty() { distinct(std::slice::from_ref(&original.from), |_| false, &[]) } else { asked_for }
     }
 }
 
@@ -85,9 +86,9 @@ fn reply(store: &MailStore, account: &Account, original: &Message, all: bool) ->
     let recipients: Vec<Address> = original.recipients().cloned().collect();
     let cc = if all { distinct(&recipients, |a| account.owns(&a.email), &to) } else { Vec::new() };
     let from = if is_own(store, account, original) {
-        original.from.email.clone()
+        account.reply_sender(std::slice::from_ref(&*original.from))
     } else {
-        account.reply_sender(&recipients).email
+        account.reply_sender(&recipients)
     };
     let spam = store.discarded(original) == Some(Discarded::Junk);
     Prefill {
@@ -95,7 +96,7 @@ fn reply(store: &MailStore, account: &Account, original: &Message, all: bool) ->
         cc,
         subject: reply_subject(&original.subject),
         account: Some(account.id),
-        from: Some(from),
+        from: Some(from.email),
         in_reply_to: original.message_id.as_deref().map(str::to_owned),
         references: references(original, spam),
         ..Prefill::default()

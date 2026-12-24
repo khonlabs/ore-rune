@@ -133,3 +133,32 @@ fn an_address_mail_comes_to_all_the_same_is_the_persons_too() {
     assert!(account(Provider::Microsoft(Directory::Personal), "ploy@outlook.com").owns("ploy+x@outlook.com"));
     assert!(!account(Provider::Imap(servers()), "ploy@home.example").owns("ploy+x@home.example"));
 }
+
+#[test]
+fn an_icloud_address_is_one_mailbox_at_each_of_apples_domains() {
+    let icloud = Account::new(AccountId(1), Provider::Icloud(crate::fixture::servers()), "ploy@icloud.com", "Me");
+    for theirs in ["ploy@me.com", "Ploy@MAC.com", "ploy+shop@me.com"] {
+        assert!(icloud.owns(theirs), "{theirs}");
+    }
+    assert!(!icloud.owns("ploy@example.com"));
+
+    let elsewhere = Account::new(AccountId(1), Provider::Imap(crate::fixture::servers()), "ploy@icloud.com", "Me");
+    assert!(!elsewhere.owns("ploy@me.com"), "another server's rules are its own");
+    let outlook = Account::new(AccountId(1), Provider::Microsoft(Directory::Personal), "ploy@outlook.com", "Me");
+    assert!(!outlook.owns("ploy@hotmail.com"), "someone else may have the name there");
+}
+
+#[test]
+fn mail_is_answered_from_the_address_it_came_to_however_it_was_written() {
+    let mut account = Account::new(AccountId(1), Provider::Gmail, "me@gmail.com", "Me");
+    account.aliases = vec![SenderAlias::new("support@work.example"), SenderAlias::new("me+shop@gmail.com")];
+    let answers = |to: &[&str]| {
+        let recipients: Vec<Address> = to.iter().map(|email| Address::email(*email)).collect();
+        account.reply_sender(&recipients).email
+    };
+
+    assert_eq!(answers(&["anan@example.com", "Support+x@Work.example"]), "support@work.example");
+    assert_eq!(answers(&["m.e@googlemail.com", "support@work.example"]), "me@gmail.com", "the first that is theirs");
+    assert_eq!(answers(&["me+shop@gmail.com"]), "me+shop@gmail.com", "the very address, when mail goes from it");
+    assert_eq!(answers(&["anan@example.com"]), "me@gmail.com");
+}

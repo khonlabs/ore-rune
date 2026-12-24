@@ -1,4 +1,5 @@
 use super::*;
+use crate::same_email;
 
 fn people(meetings: &[(&str, &str, Met)]) -> People {
     let mut people = People::default();
@@ -91,7 +92,7 @@ fn no_one_is_met_at_an_address_mail_cannot_go_to_or_one_forgotten() {
         ("Me", "me@example.com", Met::OnEvent),
         ("Melanie", "melanie@example.com", Met::InMail),
     ]);
-    people.forget(" ME@example.com ");
+    people.forget(|email| same_email(email, "ME@example.com"));
     assert!(people.matching("everyone", 8).is_empty());
     assert!(people.matching("broken", 8).is_empty());
     assert!(people.matching("line", 8).is_empty());
