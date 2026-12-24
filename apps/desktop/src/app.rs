@@ -108,7 +108,7 @@ use sync::nearby::Nearby;
 use unsubscribing::Unsubscribing;
 pub(crate) use updates::Demo as DemoUpdates;
 use updates::Updating;
-pub(crate) use updates::{data_dir, quit_for_update, this_copy};
+pub(crate) use updates::{data_dir, quit_for_update, this_copy, warm_if_asked};
 use wake::Wake;
 use welcome::Mark;
 

@@ -346,6 +346,9 @@ jobs:
           [[ -f "$app/install.json" ]] || fail "no install.json beside ore.exe, by which Ore's updater knows the installer put it there"
           7z e -so "$zip" ore.exe | cmp -s - "$app/ore.exe" || fail "the installed ore.exe isn't the one the updater's zip holds"
           [[ -f "$start" ]] || fail "no Ore in the Start menu"
+          # What Ore's updater asks a newer Ore it patched together before it puts it in place.
+          said="$("$app/ore.exe" --version)" || fail "ore.exe --version failed (exit $?)"
+          [[ "$said" == "ore $version (stable)" ]] || fail "ore.exe --version says '$said', which the updater turns away"
           MSYS_NO_PATHCONV=1 reg query "$entry" /v UninstallString || fail "Ore isn't in Settings › Apps"
           MSYS_NO_PATHCONV=1 reg query "$entry" /v DisplayVersion | grep -qF "$version" || fail "Settings › Apps doesn't list Ore as $version"
           for program in "$setup" "$app/ore.exe"; do
@@ -456,6 +459,10 @@ jobs:
             || fail "ore needs $newest, newer than Ubuntu 22.04's glibc"
           ldd "$ore"
           if ldd "$ore" | grep 'not found'; then fail "ore links libraries this system doesn't have"; fi
+          # What Ore's updater asks every newer Ore it downloads, with no display, before it puts it in place.
+          said="$(env -u DISPLAY -u WAYLAND_DISPLAY RUNE_STAGE_WARM=1 APPIMAGE_EXTRACT_AND_RUN=1 "$appimage" --version)" \
+            || fail "the AppImage's --version failed (exit $?)"
+          [[ "$said" == "ore $version (stable)" ]] || fail "the AppImage's --version says '$said', which the updater turns away"
           # Opened as from a desktop, on the virtual display: a release has none of Rune's tooling, so
           # it takes --snap or --list-scenes for no more than arguments and opens. As on the Windows
           # runner, Ore not staying open only warns. The inner timeout kills Ore after 15 s, 137 saying

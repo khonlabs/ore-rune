@@ -23,6 +23,12 @@ machine ของ `rune_update::machine` ทำงานบน worker ของ�
   store ไฟล์ `Updates/updater.json`; `platform` สร้างตาม OS บน worker: `MacPlatform` (สลับ Ore.app ทั้ง bundle หลังเช็ก
   codesign + bundle id + version), `Linux` (AppImage), `windows::platform`; `run_if_asked` ต้นสุดของ `run()` ส่ง process ให้ helper
   ของ Rune (`--apply-update`, Windows: `--uninstall` ด้วย)
+- **ตัวใหม่ต้องบอกชื่อตัวเองก่อนเข้าที่** — updater ของตัวเก่าเปิดตัวที่เพิ่งดาวน์โหลดขึ้นมาถาม ขณะตัวเก่ายังเปิดอยู่และโดยไม่มีหน้าจอให้
+  (Linux ถอด `DISPLAY` และ `WAYLAND_DISPLAY` ออก): `--version` ต้องได้ `ore <version> (stable)` ตรงทุกตัวอักษรแล้วจบด้วย 0. Linux
+  ถามทุกครั้ง, Windows ถามเมื่อมาจาก patch; ไม่ได้คำตอบนี้ = ทิ้งที่ดาวน์โหลดมา แล้วดาวน์โหลดใหม่ทุกชั่วโมง. Mac เปิดด้วย `--stage-warm`
+  ไม่ถามอะไร แต่ฆ่าทิ้งถ้าไม่จบเอง. จึงต้องตอบก่อน `only_instance()` และก่อนแตะเมล: `Copy::banner` คือคำตอบ,
+  `app::warm_if_asked` ให้ Rune เตรียม font กับ shader ให้การเปิดครั้งแรกไปด้วย (ไม่เกิน 3 วินาที). **ตัวที่ตอบคือตัวใหม่** คำตอบที่ผิดใน
+  release หนึ่งจึงปิดทางอัปเดตของทุก copy ที่ออกไปก่อนหน้า workflow จึงถามแบบเดียวกันก่อน publish
 - **Windows** — ติดตั้งด้วย installer ของ Rune เอง (feature `win-install`) ใน `setup.exe` ซึ่งเป็นโปรแกรมเล็กของมันเอง (`apps/setup`)
   ที่มี zip ของ release ต่อท้าย (overlay `RNWINSETUP_V1`) — zip เดียวกับที่ updater ดาวน์โหลด. ชื่อ, id และผู้ผลิตอยู่ที่เดียวคือ
   `ore_update::setup::product` ที่ทั้งการติดตั้ง อัปเดต และถอนใช้: `%LOCALAPPDATA%\Programs\Ore`, `install.json`, entry
