@@ -9,11 +9,14 @@
 //! [`text_revision`](ore_core::MailStore::text_revision)). When that changes, new mail or a body
 //! that came, they are found again; the results stand meanwhile.
 
+use std::cell::RefCell;
 use std::mem;
 use std::rc::Rc;
 
-use ore_core::SearchQuery;
 use ore_core::search::{BodyHits, Field, Needle};
+use ore_core::server_search::ServerHits;
+use ore_core::{MailStore, MessageId, Scope, SearchQuery};
+use ore_ui::format;
 
 /// What the list searches for, and how far finding its words in bodies has got.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -119,6 +122,56 @@ impl Search {
     /// Whether bodies are being found.
     pub(crate) fn is_finding(&self) -> bool {
         matches!(self, Self::Finding { .. })
+    }
+}
+
+/// What the last searches found in the store alone, each fewer than the one before it, which it was typed on
+/// from ([`SearchQuery::narrows`]). The next looks among what the last that it narrows found, as each letter
+/// of a word but its first does, and as taking one back does, so years of mail needn't be read again for it.
+#[derive(Default)]
+pub(crate) struct Trail(RefCell<Vec<Results>>);
+
+struct Results {
+    query: Rc<SearchQuery>,
+    found_at: Option<u64>,
+    area: Scope,
+    /// The store's revision they were found at.
+    revision: u64,
+    messages: Vec<MessageId>,
+}
+
+impl Trail {
+    /// What `search` finds in `area` of `store`, with what the `servers` found, once they were asked.
+    pub(crate) fn find(
+        &self,
+        search: &Found,
+        area: Scope,
+        store: &MailStore,
+        servers: Option<ServerHits<'_>>,
+    ) -> Vec<MessageId> {
+        let Found { query, hits, found_at, .. } = search;
+        let look_among = |messages: &[MessageId], servers| {
+            store.search_among(messages, query, format::now(), &format::zone(), &**hits, servers)
+        };
+        if let Some(servers) = servers {
+            return look_among(&store.looked_in(query, area), servers);
+        }
+        let holds_all = |last: &Results| {
+            let same_bodies = last.found_at.is_none() || last.found_at == *found_at;
+            (last.area, last.revision) == (area, store.revision()) && same_bodies && query.narrows(&last.query)
+        };
+        let mut trail = self.0.borrow_mut();
+        while trail.pop_if(|last| !holds_all(last)).is_some() {}
+        let last = trail.last();
+        let messages = match last {
+            Some(last) => look_among(&last.messages, ServerHits::default()),
+            None => look_among(&store.looked_in(query, area), ServerHits::default()),
+        };
+        if last.is_none_or(|last| messages.len() < last.messages.len()) {
+            let (query, found_at, revision) = (query.clone(), *found_at, store.revision());
+            trail.push(Results { query, found_at, area, revision, messages: messages.clone() });
+        }
+        messages
     }
 }
 

@@ -41,11 +41,11 @@ pub(crate) fn load(connection: &Connection) -> Result<Vec<(DeedId, Deed)>, Error
         let deed = Deed {
             account: AccountId(id(row.get(1)?)?),
             message: MessageId(id(row.get(2)?)?),
-            action: read(&json::parse(&row.get::<_, String>(3)?, "deed")?)?,
+            action: read(&json::parse(rows::text(row, 3)?, "deed")?)?,
             seen: Seen {
                 at: timestamp(row.get(4)?)?,
                 newest: row.get::<_, Option<i64>>(5)?.map(timestamp).transpose()?,
-                held: items(&row.get::<_, String>(6)?)?.into_iter().collect(),
+                held: items(rows::text(row, 6)?)?.into_iter().collect(),
             },
         };
         Ok((DeedId(id(row.get(0)?)?), deed))

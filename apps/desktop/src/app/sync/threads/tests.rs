@@ -214,9 +214,9 @@ fn what_is_done_to_conversations_joined_since_is_done_to_what_comes_of_each() {
     let come = |store: &mut MailStore, id: &str, answers: &[&str]| {
         let new = NewMessage {
             subject: "Plans".to_owned(),
-            message_id: Some(message_id(id)),
+            message_id: Some(message_id(id).into()),
             in_reply_to: None,
-            references: answers.iter().copied().map(message_id).collect(),
+            references: answers.iter().map(|id| message_id(id).into()).collect(),
             thread_hint: None,
             ..like.clone().into()
         };

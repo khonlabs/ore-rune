@@ -105,9 +105,9 @@ fn carrying(s: &mut App, count: usize) -> MessageId {
         preview: TEXT.split_whitespace().collect::<Vec<_>>().join(" "),
         received: format::now(),
         attachments: files.collect(),
-        message_id: Some("with-files@ore.example".to_owned()),
+        message_id: Some("with-files@ore.example".into()),
         in_reply_to: None,
-        references: Vec::new(),
+        references: [].into(),
         thread_hint: None,
         ..NewMessage::from(newest)
     };

@@ -23,8 +23,8 @@ use jiff::{SignedDuration, Timestamp};
 use super::doubt::Doubt;
 use super::drafts::{attachments, part};
 use crate::{
-    AccountId, Body, Category, Flags, Header, MailStore, MailboxId, MailboxRole, Message, MessageId, NewMessage,
-    Queued, Receipt, RemoteRef, ServerCopy, Stage, SyncScope,
+    AccountId, Body, Flags, Header, MailStore, MailboxId, MailboxRole, Message, MessageId, NewMessage, Queued, Receipt,
+    RemoteRef, ServerCopy, Stage, SyncScope,
 };
 
 /// How long after a server took a message it may not have it under its name: in the middle of sending
@@ -47,27 +47,15 @@ impl MailStore {
         let account = self.account(queued.account())?;
         let sent = self.mailbox_with_role(account.id, MailboxRole::Sent)?.id;
         let draft = &queued.draft;
-        let filed = draft.filed(account);
         let new = NewMessage {
             account: account.id,
             mailboxes: vec![sent],
-            from: filed.from,
-            to: filed.to,
-            cc: filed.cc,
-            bcc: filed.bcc,
-            reply_to: filed.reply_to,
-            subject: filed.subject,
             preview: draft.preview(),
             received: at,
             flags: Flags::SEEN,
-            message_id: Some(receipt.message_id.clone()),
-            in_reply_to: filed.in_reply_to,
-            references: filed.references,
-            thread_hint: None,
-            size: None,
+            message_id: Some(receipt.message_id.as_str().into()),
             attachments: attachments(&draft.files),
-            list_id: None,
-            category: Category::Primary,
+            ..NewMessage::from(draft.filed(account))
         };
         let unsent = receipt.kept_as.as_ref().and_then(|name| self.servers.named(new.account, name));
         let id = MessageId(self.last_message + 1);
@@ -84,7 +72,7 @@ impl MailStore {
         self.text_revision += 1;
         if let Some(reference) = receipt.kept_as.clone() {
             let copy =
-                ServerCopy { reference, mailboxes: vec![sent], flags: Flags::SEEN, wording: None, version: None };
+                ServerCopy { reference, mailboxes: [sent].into(), flags: Flags::SEEN, wording: None, version: None };
             self.keep_copy(queued.account(), id, copy);
         }
         Some(id)
@@ -190,7 +178,7 @@ impl MailStore {
 
     /// `account`'s messages whose Message-ID is `raw`, whatever conversation each is in.
     pub fn identified(&self, account: AccountId, raw: &str) -> impl Iterator<Item = &Message> {
-        self.threads.carriers(account, raw).iter().filter_map(|id| self.messages.get(id))
+        self.threads.carriers(account, raw).iter().filter_map(|id| self.message(*id))
     }
 }
 

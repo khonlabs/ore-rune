@@ -85,7 +85,7 @@ fn arrival(subject: &str) -> NewMessage {
     NewMessage {
         account: HOME,
         mailboxes: vec![INBOX],
-        from: Address::new("Ploy", "ploy@example.com"),
+        from: Address::new("Ploy", "ploy@example.com").into(),
         subject: subject.to_owned(),
         ..NewMessage::default()
     }

@@ -15,15 +15,15 @@
 use std::collections::BTreeSet;
 
 use ore_core::{
-    AccountId, AccountRecord, Address, Attachments, Body, Changes, Draft, MailboxId, Message, Progress, ServerCopy,
-    SyncScope,
+    AccountId, AccountRecord, Address, Attachments, Body, Changes, Draft, Mailbox, MailboxId, Message, Progress,
+    ServerCopy, SyncScope,
 };
 use rusqlite::types::ValueRef::{self, Integer};
 use rusqlite::{OptionalExtension, Transaction, params};
 
 use crate::codec::{Field, IMAP, SMTP, Tagged, key, list, micros, provider_tag, scope};
 use crate::drafts::{self, Holder};
-use crate::rows::{put, put_list, remove};
+use crate::rows::{Record, put, put_list, remove};
 use crate::{Error, chats, deeds, filters, mutes, outbox, requests, scrub, search, secrets, snoozes, sorted};
 
 pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error> {
@@ -38,17 +38,22 @@ pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Err
     for record in changes.accounts() {
         account(tx, record)?;
     }
-    for record in changes.messages() {
-        let id = key(record.id.0)?;
-        if !is_read_the_same(tx, id, &record.preview)? {
+    for message in changes.messages() {
+        let id = key(message.id.0)?;
+        let read_the_same = is_read_the_same(tx, id, &message.preview)?;
+        if read_the_same != Some(true) {
             read_anew.insert(id);
         }
-        message(tx, id, record)?;
-        filings(tx, "filed", id, &record.mailboxes)?;
-        addresses(tx, id, record)?;
-        attachments(tx, id, record, changes.draft(record.id))?;
-        draft(tx, id, changes.draft(record.id))?;
-        server_copy(tx, id, changes.server_copy(record.id))?;
+        let record = Record { tx, id, is_new: read_the_same.is_none() };
+        self::message(&record, message)?;
+        filings(&record, "filed", &message.mailboxes)?;
+        addresses(&record, message)?;
+        attachments(&record, message, changes.draft(message.id))?;
+        draft(&record, changes.draft(message.id))?;
+        server_copy(&record, changes.server_copy(message.id))?;
+        requests::save_of(&record, message.id, changes)?;
+        snoozes::save(&record, changes.snoozed(message.id))?;
+        mutes::save(&record, changes.muted(message.id))?;
     }
     for id in changes.removed_accounts() {
         // Its aliases, mailboxes, messages and outbox go with it, and all that hangs off those. Its
@@ -79,8 +84,6 @@ pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Err
     }
     outbox::save(tx, changes)?;
     requests::save(tx, changes)?;
-    snoozes::save(tx, changes)?;
-    mutes::save(tx, changes)?;
     deeds::save(tx, changes)?;
     secrets::save(tx, changes)?;
     for (account, read, progress) in changes.progress() {
@@ -143,23 +146,27 @@ fn account(tx: &Transaction<'_>, record: &AccountRecord) -> Result<(), Error> {
         })
         .collect();
     put_list(tx, "account_server", ("account", id), ["protocol", "host", "port", "security", "username"], &servers)?;
+    mailboxes(tx, id, &record.mailboxes)
+}
 
-    // Mailboxes it no longer has go, with their filings; the rest are updated where they are.
-    let kept: Vec<i64> = record.mailboxes.iter().map(|m| key(m.id.0)).collect::<Result<_, _>>()?;
+/// Writes the mailboxes of the account at `account`: those it no longer has go, with their
+/// filings, and the rest are updated where they are.
+fn mailboxes(tx: &Transaction<'_>, account: i64, mailboxes: &[Mailbox]) -> Result<(), Error> {
+    let kept: Vec<i64> = mailboxes.iter().map(|m| key(m.id.0)).collect::<Result<_, _>>()?;
     let held: Vec<i64> = tx
         .prepare_cached("SELECT id FROM mailbox WHERE account = ?1")?
-        .query_map([id], |row| row.get(0))?
+        .query_map([account], |row| row.get(0))?
         .collect::<Result<_, _>>()?;
     for gone in held.iter().filter(|mailbox| !kept.contains(mailbox)) {
         remove(tx, "mailbox", &[("id", gone)])?;
     }
-    for m in &record.mailboxes {
+    for m in mailboxes {
         put(
             tx,
             "mailbox",
             &[("id", &key(m.id.0)?)],
             &[
-                ("account", &id),
+                ("account", &account),
                 ("role", &m.role.tag()),
                 ("name", &m.name),
                 ("path", &list(&m.path)),
@@ -172,22 +179,21 @@ fn account(tx: &Transaction<'_>, record: &AccountRecord) -> Result<(), Error> {
 }
 
 /// Whether search has read all there is to read of message `id`, whose preview is now `preview`: it had
-/// that preview, or has a body to be read instead.
-fn is_read_the_same(tx: &Transaction<'_>, id: i64, preview: &str) -> Result<bool, Error> {
-    let same = tx
+/// that preview, or has a body to be read instead. `None` for a message new to the file.
+fn is_read_the_same(tx: &Transaction<'_>, id: i64, preview: &str) -> Result<Option<bool>, Error> {
+    Ok(tx
         .prepare_cached(
             "SELECT preview = ?2 OR EXISTS (SELECT 1 FROM body WHERE message = ?1) FROM message WHERE id = ?1",
         )?
         .query_row(params![id, preview], |row| row.get(0))
-        .optional()?;
-    Ok(same.unwrap_or(false))
+        .optional()?)
 }
 
-fn message(tx: &Transaction<'_>, id: i64, message: &Message) -> Result<(), Error> {
+fn message(record: &Record<'_>, message: &Message) -> Result<(), Error> {
     put(
-        tx,
+        record.tx,
         "message",
-        &[("id", &id)],
+        &[("id", &record.id)],
         &[
             ("account", &key(message.account.0)?),
             ("subject", &message.subject),
@@ -217,15 +223,15 @@ fn unlisted_files(attachments: &Attachments) -> Option<bool> {
     }
 }
 
-/// The mailboxes that message `id` is filed in, as `table` keeps them: here, or on its server.
-fn filings(tx: &Transaction<'_>, table: &str, id: i64, mailboxes: &[MailboxId]) -> Result<(), Error> {
+/// The mailboxes that the message is filed in, as `table` keeps them: here, or on its server.
+fn filings(record: &Record<'_>, table: &str, mailboxes: &[MailboxId]) -> Result<(), Error> {
     let mut mailboxes: Vec<_> = mailboxes.iter().map(|id| Ok([Integer(key(id.0)?)])).collect::<Result<_, Error>>()?;
     mailboxes.sort_unstable_by_key(|[mailbox]| mailbox.as_i64().ok());
-    put_list(tx, table, ("message", id), ["mailbox"], &mailboxes)?;
+    record.put_list(table, ["mailbox"], &mailboxes)?;
     Ok(())
 }
 
-fn addresses(tx: &Transaction<'_>, id: i64, message: &Message) -> Result<(), Error> {
+fn addresses(record: &Record<'_>, message: &Message) -> Result<(), Error> {
     let fields: [(Field, &[Address]); 5] = [
         (Field::From, std::slice::from_ref(&message.from)),
         (Field::To, &message.to),
@@ -244,12 +250,12 @@ fn addresses(tx: &Transaction<'_>, id: i64, message: &Message) -> Result<(), Err
             ]);
         }
     }
-    put_list(tx, "address", ("message", id), ["field", "position", "name", "email"], &list)?;
+    record.put_list("address", ["field", "position", "name", "email"], &list)?;
     Ok(())
 }
 
-/// The files message `id` lists, those of the `draft` it is filed for by the names the person gave them too.
-fn attachments(tx: &Transaction<'_>, id: i64, message: &Message, draft: Option<&Draft>) -> Result<(), Error> {
+/// The files the message lists, those of the `draft` it is filed for by the names the person gave them too.
+fn attachments(record: &Record<'_>, message: &Message, draft: Option<&Draft>) -> Result<(), Error> {
     let mut list: Vec<[ValueRef<'_>; 9]> = Vec::new();
     for (position, a) in message.attachments.listed().iter().enumerate() {
         let given = draft.and_then(|draft| draft.files.get(position)).map(|file| file.name.as_str());
@@ -266,31 +272,28 @@ fn attachments(tx: &Transaction<'_>, id: i64, message: &Message, draft: Option<&
         ]);
     }
     let columns = ["position", "part", "name", "sent_as", "mime_type", "size", "content_id", "inline", "given_name"];
-    if put_list(tx, "attachment", ("message", id), columns, &list)? {
+    if record.put_list("attachment", columns, &list)? {
         // A file goes with its part: a draft's file the person took off.
-        tx.prepare_cached(
-            "DELETE FROM file WHERE message = ?1 AND part NOT IN (SELECT part FROM attachment WHERE message = ?1)",
-        )?
-        .execute([id])?;
+        let gone =
+            "DELETE FROM file WHERE message = ?1 AND part NOT IN (SELECT part FROM attachment WHERE message = ?1)";
+        record.tx.prepare_cached(gone)?.execute([record.id])?;
     }
     Ok(())
 }
 
-/// The draft that message `id` is filed for as it now stands, or none when it is no draft.
-fn draft(tx: &Transaction<'_>, id: i64, draft: Option<&Draft>) -> Result<(), Error> {
+/// The draft that the message is filed for as it now stands, or none when it is no draft.
+fn draft(record: &Record<'_>, draft: Option<&Draft>) -> Result<(), Error> {
     match draft {
-        Some(draft) => drafts::save(tx, Holder::Drafts, id, draft, &[("id", &draft.id.as_str())]),
-        None => remove(tx, "draft", &[("message", &id)]),
+        Some(draft) => drafts::save(record.tx, Holder::Drafts, record.id, draft, &[("id", &draft.id.as_str())]),
+        None => record.remove("draft"),
     }
 }
 
-/// Message `id`'s copy on its server as it now stands, or none when it is known here alone.
-fn server_copy(tx: &Transaction<'_>, id: i64, copy: Option<&ServerCopy>) -> Result<(), Error> {
-    let Some(copy) = copy else { return remove(tx, "server_copy", &[("message", &id)]) };
-    put(
-        tx,
+/// The message's copy on its server as it now stands, or none when it is known here alone.
+fn server_copy(record: &Record<'_>, copy: Option<&ServerCopy>) -> Result<(), Error> {
+    let Some(copy) = copy else { return record.remove("server_copy") };
+    record.put(
         "server_copy",
-        &[("message", &id)],
         &[
             ("name", &copy.reference.as_str()),
             ("flags", &copy.flags.bits()),
@@ -298,7 +301,7 @@ fn server_copy(tx: &Transaction<'_>, id: i64, copy: Option<&ServerCopy>) -> Resu
             ("version", &copy.version.as_ref().map(|version| version.as_str())),
         ],
     )?;
-    filings(tx, "server_filed", id, &copy.mailboxes)
+    filings(record, "server_filed", &copy.mailboxes)
 }
 
 /// How far `account`'s scope `read` has now been read.

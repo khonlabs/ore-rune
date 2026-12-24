@@ -690,7 +690,7 @@ fn a_chat_is_kept_beside_the_mail_and_is_there_when_ore_next_opens() {
     let lunch = NewMessage {
         account: home,
         mailboxes: vec![inbox],
-        from: Address::new("Ploy", "ploy@example.com"),
+        from: Address::new("Ploy", "ploy@example.com").into(),
         subject: "Lunch".to_owned(),
         ..NewMessage::default()
     };

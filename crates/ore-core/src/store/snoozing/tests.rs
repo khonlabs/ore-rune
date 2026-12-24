@@ -1,7 +1,7 @@
 use super::*;
 use crate::fixture::{self, PERSONAL_ARCHIVE, PERSONAL_INBOX, WORK_INBOX};
 use crate::store::sync::tests::{self as server, HOME, WORK, inbox, listed, mailbox, name, named, reference, upserts};
-use crate::store::tests::{delete_forever, saved};
+use crate::store::tests::{delete_forever, open_from, saved};
 use crate::{Address, ChangeSet, Flags, Header, Outcome, Scope, SyncScope, Undo};
 
 fn at(seconds: i64) -> Timestamp {
@@ -98,7 +98,7 @@ fn snoozes_are_saved_and_go_with_their_message() {
 
     let mut whole = fixture::demo();
     snooze(&mut whole, id, at(3600));
-    let mut restored = MailStore::restore(saved(&whole.take_changes())).unwrap();
+    let mut restored = open_from(saved(&whole.take_changes())).unwrap();
     assert_eq!(restored.snoozed_until(id), Some(at(3600)));
 
     delete_forever(&mut restored, &[id], at(5));
@@ -116,7 +116,7 @@ fn the_persons_own_sent_mail_and_drafts_stay_where_they_are_neither_archived_nor
     store.apply(&MailIntent::new(snooze, [sent, draft, inbox]), at(0)).unwrap();
     store.apply(&MailIntent::new(Action::Archive, [sent, draft]), at(0)).unwrap();
 
-    let mailboxes = |id| store.message(id).unwrap().mailboxes.clone();
+    let mailboxes = |id| store.message(id).unwrap().mailboxes.to_vec();
     assert_eq!(mailboxes(sent), [fixture::PERSONAL_SENT]);
     assert_eq!(mailboxes(draft), [fixture::PERSONAL_DRAFTS]);
     assert_eq!((store.snoozed_until(sent), store.snoozed_until(draft)), (None, None));
@@ -160,7 +160,7 @@ fn a_snooze_holds_while_its_server_keeps_it_archived_and_ends_once_it_is_put_bac
     assert_eq!(store.snoozed_until(one), Some(until), "archived on its server, as it was");
 
     store.apply_changes(HOME, placed("INBOX")).unwrap();
-    assert_eq!(store.message(one).unwrap().mailboxes, [mailbox(&store, HOME, "INBOX")]);
+    assert_eq!(*store.message(one).unwrap().mailboxes, [mailbox(&store, HOME, "INBOX")]);
     assert_eq!(store.snoozed_until(one), None, "back in the inbox already");
     assert!(store.wake_snoozed(until).is_empty(), "so it never comes back again, unread");
 }
@@ -187,7 +187,7 @@ fn snoozed_mail_filed_in_a_folder_elsewhere_stays_there_and_a_label_put_on_it_le
     assert_eq!((store.snoozed_until(one), store.snoozed_until(labelled)), (None, Some(until)));
 
     assert_eq!(store.wake_snoozed(until), [labelled]);
-    assert_eq!(store.message(one).unwrap().mailboxes, [mailbox(&store, HOME, "Projects")]);
+    assert_eq!(*store.message(one).unwrap().mailboxes, [mailbox(&store, HOME, "Projects")]);
 }
 
 #[test]

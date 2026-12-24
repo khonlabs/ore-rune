@@ -1,7 +1,7 @@
 use super::*;
 use crate::filter::{Actions, Criteria};
 use crate::store::sync::tests::{HOME, WORK, at, header, inbox, mailbox, name, named, store, upserts, work_listing};
-use crate::store::tests::saved;
+use crate::store::tests::{open_from, saved};
 use crate::{AccountEdit, Address, Flags, Header, RemoteMailbox, Scope};
 
 /// `headers` come from `account`'s server, as mail that arrived, through its filters.
@@ -181,7 +181,7 @@ fn a_filter_whose_label_went_files_nothing_under_one_made_after_ore_opened_again
     edit(&mut store, WORK, AccountEdit::Filters(vec![filter]));
     store.replace_mailboxes(WORK, work_listing()).unwrap();
 
-    let mut reopened = MailStore::restore(saved(&store.take_changes())).unwrap();
+    let mut reopened = open_from(saved(&store.take_changes())).unwrap();
     reopened.replace_mailboxes(WORK, with("Travel")).unwrap();
     assert_ne!(mailbox(&reopened, WORK, "Travel"), receipts);
     arrive(&mut reopened, WORK, vec![from("1", "News", "news@example.com")]);

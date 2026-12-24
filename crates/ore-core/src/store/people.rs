@@ -16,6 +16,7 @@ impl MailStore {
         let mut messages: Vec<&Message> = self
             .messages
             .values()
+            .map(|message| &**message)
             .filter(|message| !message.mailboxes.iter().any(|mailbox| junk.contains(mailbox)))
             .collect();
         if messages.len() > newest {
@@ -23,7 +24,7 @@ impl MailStore {
             messages.truncate(newest);
         }
         for message in messages {
-            let theirs = std::iter::once(&message.from).chain(&message.to).chain(&message.cc);
+            let theirs = std::iter::once(&*message.from).chain(message.recipients());
             if self.accounts().iter().any(|account| account.can_send_from(&message.from.email)) {
                 for address in theirs.skip(1) {
                     people.meet(&address.name, &address.email, Met::WrittenTo);

@@ -157,7 +157,7 @@ fn draft(row: &Row<'_>) -> Result<Draft, Error> {
         subject: row.get(7)?,
         text: row.get(8)?,
         in_reply_to: row.get(9)?,
-        references: items(&row.get::<_, String>(10)?)?,
+        references: items(rows::text(row, 10)?)?,
         signature,
         enclosure: enclosures::read(row.get(13)?)?,
         formatting: formattings::read(row.get(14)?)?,

@@ -99,9 +99,10 @@ fn the_people_of_a_conversation_are_those_the_person_exchanges_it_with() {
     assert!(!people.is_empty());
     for person in &people {
         assert!(!store.accounts().iter().any(|account| account.owns(&person.email)), "never the person: {person}");
-        let met = conversation.iter().filter_map(|&id| store.message(id)).any(|message| {
-            std::iter::once(&message.from).chain(&message.to).chain(&message.cc).any(|a| a.is(&person.email))
-        });
+        let met = conversation
+            .iter()
+            .filter_map(|&id| store.message(id))
+            .any(|message| message.from.is(&person.email) || message.recipients().any(|a| a.is(&person.email)));
         assert!(met, "{person} is on the conversation");
     }
     let emails: Vec<String> = people.iter().map(|person| person.email.to_lowercase()).collect();

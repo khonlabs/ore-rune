@@ -2,6 +2,8 @@
 //! so the file reads plainly and a kind added later can't take an old one's place. A tag the code
 //! doesn't know is [`Error::Corrupt`], never a guess.
 
+use std::borrow::Cow;
+
 use jiff::Timestamp;
 use ore_core::{
     Category, Directory, Discarded, Enclosed, Flags, MailboxRole, Organization, Provider, RemoteMailboxId, Security,
@@ -75,10 +77,10 @@ pub(crate) fn scope_of(column: &str) -> Result<SyncScope, Error> {
 /// A list of texts in one column: each item ends with a line feed, and a backslash or line feed
 /// inside one is escaped, so any list reads back as written, an empty one and one empty item
 /// included.
-pub(crate) fn list(items: &[String]) -> String {
-    let mut out = String::with_capacity(items.iter().map(|item| item.len() + 1).sum());
+pub(crate) fn list(items: &[impl AsRef<str>]) -> String {
+    let mut out = String::with_capacity(items.iter().map(|item| item.as_ref().len() + 1).sum());
     for item in items {
-        for c in item.chars() {
+        for c in item.as_ref().chars() {
             match c {
                 '\\' => out.push_str("\\\\"),
                 '\n' => out.push_str("\\n"),
@@ -91,22 +93,32 @@ pub(crate) fn list(items: &[String]) -> String {
 }
 
 /// A list [`list`] wrote, read back.
-pub(crate) fn items(column: &str) -> Result<Vec<String>, Error> {
-    let mut items = Vec::new();
-    let mut item = String::new();
-    let mut chars = column.chars();
+pub(crate) fn items<T: for<'a> From<Cow<'a, str>>>(column: &str) -> Result<Vec<T>, Error> {
+    column
+        .split_inclusive('\n')
+        .map(|item| match item.strip_suffix('\n') {
+            Some(item) if item.contains('\\') => Ok(T::from(unescaped(item)?.into())),
+            Some(item) => Ok(T::from(item.into())),
+            None => Err(Error::Corrupt("a list cut short".to_owned())),
+        })
+        .collect()
+}
+
+/// An item of a list as it was before [`list`] escaped what is in it.
+fn unescaped(item: &str) -> Result<String, Error> {
+    let mut out = String::with_capacity(item.len());
+    let mut chars = item.chars();
     while let Some(c) = chars.next() {
-        match c {
-            '\n' => items.push(std::mem::take(&mut item)),
+        out.push(match c {
             '\\' => match chars.next() {
-                Some('\\') => item.push('\\'),
-                Some('n') => item.push('\n'),
+                Some('\\') => '\\',
+                Some('n') => '\n',
                 _ => return Err(Error::Corrupt("a list with a stray backslash".to_owned())),
             },
-            c => item.push(c),
-        }
+            c => c,
+        });
     }
-    if item.is_empty() { Ok(items) } else { Err(Error::Corrupt("a list cut short".to_owned())) }
+    Ok(out)
 }
 
 /// Which of a message's address fields an `address` row is in. Numbered rather than named: a

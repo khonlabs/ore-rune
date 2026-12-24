@@ -689,7 +689,7 @@ fn a_message_kept_nowhere_goes_to_an_account_added_once_its_drafts_is_listed() {
     let [draft] = kept(&rt.state).unwrap()[..] else { panic!("one draft kept") };
     let draft = rt.state.store.message(draft).unwrap();
     assert_eq!(
-        (draft.from.email.as_str(), draft.to.as_slice()),
+        (draft.from.email.as_str(), &draft.to[..]),
         ("me@demo.example", &Draft::addresses("ploy@ore.example")[..])
     );
 }
@@ -1010,7 +1010,7 @@ fn the_message_open_stays_open_as_its_server_says_it_anew_and_what_was_done_to_i
     rt.update(|app, _| assert!(app.undo(0.0)));
     settle(&mut rt, &woken);
     let inbox = rt.state.store.mailbox_with_role(SYNCED, MailboxRole::Inbox).unwrap().id;
-    assert_eq!(rt.state.store.message(last).unwrap().mailboxes, [inbox]);
+    assert_eq!(*rt.state.store.message(last).unwrap().mailboxes, [inbox]);
     assert_eq!(rt.state.selection.open(), Some(last), "back, and open where it was");
 }
 

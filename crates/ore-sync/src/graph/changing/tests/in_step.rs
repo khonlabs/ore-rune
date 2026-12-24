@@ -15,7 +15,7 @@ use crate::{Job, Kept, Session, run};
 
 /// A reply to the message Outlook calls `name`, as the person writes one.
 fn reply_to(ore: &InStep, name: &str) -> Draft {
-    let answered = ore.message(name).message_id.clone();
+    let answered = ore.message(name).message_id.as_deref().map(str::to_owned);
     let prefill =
         Prefill { in_reply_to: answered.clone(), references: answered.into_iter().collect(), ..Prefill::default() };
     let mut draft = Draft::start(DraftId::new("D-1"), &prefill, ore.store.account(ACCOUNT).unwrap());

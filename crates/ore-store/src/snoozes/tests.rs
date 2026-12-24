@@ -14,11 +14,11 @@ fn a_snooze_reads_back_and_goes_when_it_ends_or_its_message_does() {
     store.apply(&MailIntent::one(Action::Snooze { until: at(3600) }, id), at(0)).unwrap();
     let mut db = Database::in_memory().unwrap();
     db.save(&store.take_changes()).unwrap();
-    assert_eq!(db.load().unwrap().snoozes, [(id, at(3600))]);
+    assert_eq!(db.kept().unwrap().snoozes, [(id, at(3600))]);
 
     store.wake_snoozed(at(3600));
     db.save(&store.take_changes()).unwrap();
-    assert!(db.load().unwrap().snoozes.is_empty(), "it came back");
+    assert!(db.kept().unwrap().snoozes.is_empty(), "it came back");
 
     store.apply(&MailIntent::one(Action::Snooze { until: at(7200) }, id), at(3601)).unwrap();
     db.save(&store.take_changes()).unwrap();

@@ -13,13 +13,12 @@ use crate::{
     Progress, Queued, RemoteRef, Request, SentCopy, ServerCopy, StoreError, SyncScope, Upload, UploadTry,
 };
 
-/// Everything a store keeps, as it was saved: what [`MailStore::restore`] builds one from.
+/// Everything a store keeps beside its messages, as it was saved: what [`MailStore::restore`] builds one
+/// from, with each [`SavedMessage`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Saved {
     /// Each account with its mailboxes, the accounts in sidebar order.
     pub accounts: Vec<(Account, Vec<Mailbox>)>,
-    /// Each message with the id it was given.
-    pub messages: Vec<(MessageId, NewMessage)>,
     /// Each draft written here, with the message it is filed as.
     pub drafts: Vec<(MessageId, Draft)>,
     /// The messages sent and not yet gone, each as it stood when it was saved.
@@ -28,8 +27,6 @@ pub struct Saved {
     pub sent_copies: Vec<SentCopy>,
     /// What messages gone from the outbox may have left on their servers, yet to be taken away.
     pub leftovers: Vec<Leftover>,
-    /// Each synced message's copy on its server.
-    pub servers: Vec<(MessageId, ServerCopy)>,
     /// How far each account's server has been read, scope by scope.
     pub progress: Vec<(AccountId, SyncScope, Progress)>,
     /// The change each synced message's server was being asked to make.
@@ -57,82 +54,105 @@ pub struct Saved {
     pub last_message: Option<MessageId>,
 }
 
+/// A message as it was saved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedMessage {
+    /// The id it was given.
+    pub id: MessageId,
+    pub message: NewMessage,
+    /// Its copy on its server, where it is synced.
+    pub server: Option<ServerCopy>,
+}
+
 impl MailStore {
-    /// A store holding what was `saved`, its conversations and lists worked out again as each
-    /// message first came, in the order they came. A message that was on its way out may have
-    /// arrived: its server is asked, or it waits for the person
-    /// ([`Phase::reopened`](crate::Phase::reopened)); what a
-    /// server was being asked is asked again ([`Stage::reopened`](crate::Stage::reopened)). Having come from where it was
-    /// saved, none of it is a change to save, but for a draft that came with fewer files than it was
-    /// saved with ([`list_files_left`](Self::list_files_left)).
-    pub fn restore(saved: Saved) -> Result<Self, StoreError> {
+    /// A store holding what was `saved` and `messages`, given in the order they came: its conversations
+    /// and lists are worked out again. Each message is asked for once the one before it is in, so years of
+    /// them are never held twice; one that couldn't be read ends it, saying why.
+    ///
+    /// A message that was on its way out may have arrived: its server is asked, or it waits for the person
+    /// ([`Phase::reopened`](crate::Phase::reopened)); what a server was being asked is asked again
+    /// ([`Stage::reopened`](crate::Stage::reopened)). Having come from where it was saved, none of it is a
+    /// change to save, but for a draft that came with fewer files than it was saved with
+    /// ([`list_files_left`](Self::list_files_left)).
+    pub fn restore<E: From<StoreError>>(
+        mut saved: Saved,
+        messages: impl IntoIterator<Item = Result<SavedMessage, E>>,
+    ) -> Result<Self, E> {
         let mut store = Self::new();
-        for (account, mailboxes) in saved.accounts {
+        for (account, mailboxes) in std::mem::take(&mut saved.accounts) {
             store.add_account(account, mailboxes)?;
         }
-        let mut messages = saved.messages;
-        messages.sort_by_key(|(id, _)| *id);
-        store.messages.reserve(messages.len());
-        for (id, message) in messages {
-            if store.messages.contains_key(&id) {
-                return Err(StoreError::DuplicateMessage(id));
-            }
-            store.insert(id, message)?;
+        for message in messages {
+            store.restore_message(message?)?;
         }
+        store.index_all();
+        store.restore_beside(saved)?;
+        Ok(store)
+    }
+
+    fn restore_message(&mut self, saved: SavedMessage) -> Result<(), StoreError> {
+        let SavedMessage { id, message, server } = saved;
+        if self.messages.contains_key(&id) {
+            return Err(StoreError::DuplicateMessage(id));
+        }
+        self.check(&message)?;
+        self.take_in(id, message);
+        server.map_or(Ok(()), |copy| self.restore_copy(id, copy))
+    }
+
+    /// Takes back all that was `saved` beside the accounts and their messages, which are in.
+    fn restore_beside(&mut self, saved: Saved) -> Result<(), StoreError> {
         for (id, draft) in saved.drafts {
-            match store.messages.get(&id) {
-                Some(message) if message.account == draft.account => store.drafts.insert(id, draft),
+            match self.messages.get(&id) {
+                Some(message) if message.account == draft.account => self.drafts.insert(id, draft),
                 _ => return Err(StoreError::UnknownMessage(id)),
             };
         }
         for queued in saved.outbox {
-            store.restore_queued(queued)?;
+            self.restore_queued(queued)?;
         }
         for copy in saved.sent_copies {
-            store.restore_sent_copy(copy)?;
+            self.restore_sent_copy(copy)?;
         }
         for leftover in saved.leftovers {
-            store.restore_leftover(leftover)?;
-        }
-        for (id, copy) in saved.servers {
-            store.restore_copy(id, copy)?;
+            self.restore_leftover(leftover)?;
         }
         for (account, scope, progress) in saved.progress {
-            store.restore_progress(account, scope, progress)?;
+            self.restore_progress(account, scope, progress)?;
         }
         for (id, request) in saved.requests {
-            store.restore_request(id, request)?;
+            self.restore_request(id, request)?;
         }
         for (id, since) in saved.waiting {
-            store.restore_waiting(id, since)?;
+            self.restore_waiting(id, since)?;
         }
         for (account, reference, deletion) in saved.doomed {
-            store.restore_doom(account, reference, deletion)?;
+            self.restore_doom(account, reference, deletion)?;
         }
         for (id, upload) in saved.uploads {
-            store.restore_upload(id, upload)?;
+            self.restore_upload(id, upload)?;
         }
         for (upload, since) in saved.strays {
-            store.restore_stray(upload, since)?;
+            self.restore_stray(upload, since)?;
         }
         for id in saved.secrets_to_forget {
-            store.list_secret_to_forget(id);
+            self.list_secret_to_forget(id);
         }
         for (id, until) in saved.snoozes {
-            store.restore_snooze(id, until)?;
+            self.restore_snooze(id, until)?;
         }
         for id in saved.mutes {
-            store.restore_mute(id)?;
+            self.restore_mute(id)?;
         }
         for (id, deed) in saved.deeds {
-            store.restore_deed(id, deed)?;
+            self.restore_deed(id, deed)?;
         }
-        store.last_mailbox = store.last_mailbox.max(saved.last_mailbox.map_or(0, |id| id.0));
-        store.last_message = store.last_message.max(saved.last_message.map_or(0, |id| id.0));
-        store.restore_stand_ins();
-        store.journal = Journal::default();
-        store.list_files_left();
-        Ok(store)
+        self.last_mailbox = self.last_mailbox.max(saved.last_mailbox.map_or(0, |id| id.0));
+        self.last_message = self.last_message.max(saved.last_message.map_or(0, |id| id.0));
+        self.restore_stand_ins();
+        self.journal = Journal::default();
+        self.list_files_left();
+        Ok(())
     }
 
     /// Puts `other` in this store's place as a newer state of it: the revision moves on past

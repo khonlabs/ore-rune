@@ -3,8 +3,8 @@
 use ore_core::{Address, Category, Traits};
 use rusqlite::{Connection, params};
 
-use crate::Error;
 use crate::codec::{Field, Tagged};
+use crate::{Error, rows};
 
 /// Gives each message Ore's guess at its category, from who sent it about what, and whether its body
 /// said how to leave its list.
@@ -23,7 +23,7 @@ pub(super) fn guess_all(connection: &Connection) -> Result<(), Error> {
             email: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
         };
         let traits = Traits { bulk: row.get(4)?, ..Traits::default() };
-        let category = Category::guess(&from, &row.get::<_, String>(1)?, traits);
+        let category = Category::guess(&from, rows::text(row, 1)?, traits);
         if category != Category::Primary {
             sorted.push((row.get::<_, i64>(0)?, category));
         }

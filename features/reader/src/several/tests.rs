@@ -68,7 +68,7 @@ fn the_toolbar_and_the_page_act_on_every_chosen_message() {
 
     rt.click("reader-archive");
     settle(&mut rt);
-    assert!(every(&rt, &chosen).all(|m| m.mailboxes == [fixture::PERSONAL_ARCHIVE]));
+    assert!(every(&rt, &chosen).all(|m| *m.mailboxes == [fixture::PERSONAL_ARCHIVE]));
 }
 
 #[test]
@@ -114,9 +114,9 @@ fn kept_mail_and_mail_thrown_away_together_are_offered_the_way_in() {
     assert!(!run_now(&mut rt, Command::DeleteForever), "kept mail isn't deleted for good");
 
     assert!(run_now(&mut rt, Command::Junk));
-    assert!(every(&rt, &chosen).all(|m| m.mailboxes == [fixture::PERSONAL_JUNK]), "not all in Junk: into it");
+    assert!(every(&rt, &chosen).all(|m| *m.mailboxes == [fixture::PERSONAL_JUNK]), "not all in Junk: into it");
     assert!(run_now(&mut rt, Command::Junk));
-    assert!(every(&rt, &chosen).all(|m| m.mailboxes == [fixture::PERSONAL_INBOX]), "all in Junk: out of it");
+    assert!(every(&rt, &chosen).all(|m| *m.mailboxes == [fixture::PERSONAL_INBOX]), "all in Junk: out of it");
 }
 
 #[test]
@@ -126,7 +126,7 @@ fn several_move_together_within_one_account_only() {
     settle(&mut rt);
     rt.click(&format!("move-to-{}", fixture::RECEIPTS.0));
     settle(&mut rt);
-    assert!(every(&rt, &chosen).all(|m| m.mailboxes == [fixture::RECEIPTS]));
+    assert!(every(&rt, &chosen).all(|m| *m.mailboxes == [fixture::RECEIPTS]));
 
     let (mut rt, _) = choosing(Scope::AllInboxes, rt.state.store.messages_in(Scope::AllInboxes).len());
     assert!(rt.find("reader-move").is_none(), "each account moves mail among its own mailboxes");

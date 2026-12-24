@@ -2,7 +2,7 @@ use crate::store::outbox::tests::{filing, message_id, sending_from, unnamed};
 use crate::store::sync::tests::{
     HOME, WORK, at, cursor, header, inbox, mailbox, name, named, reference, upserts, work_listing,
 };
-use crate::store::tests::{delete_forever, saved};
+use crate::store::tests::{delete_forever, open_from, saved};
 use crate::{
     AccountId, Action, Applied, ChangeSet, Draft, DraftId, Flags, Header, MailIntent, MailStore, MailboxRole,
     MessageId, Prefill, Reading, Receipt, RemoteMailbox, Scope, ServerError, Stamp, SyncScope, fixture,
@@ -40,7 +40,7 @@ fn reopened(store: &MailStore) -> MailStore {
     let mut whole = store.clone();
     whole.journal.accounts.extend(store.accounts().iter().map(|account| account.id));
     whole.journal.messages.extend(store.messages.keys().copied());
-    let mut opened = MailStore::restore(saved(&whole.take_changes())).unwrap();
+    let mut opened = open_from(saved(&whole.take_changes())).unwrap();
     assert!(opened.take_changes().is_empty());
     opened
 }

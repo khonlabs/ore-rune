@@ -25,8 +25,8 @@ pub use bodies::{BodyHits, BodyIndex, BodyTexts};
 pub use excerpt::excerpt;
 pub use index::{IndexText, Lookup};
 pub use matcher::{Matcher, Searchable};
-pub(crate) use text::words;
 pub use text::{Folded, Needle, Reach, fold, word_ranges};
+pub(crate) use text::{is_thai, words};
 
 use crate::{Categories, Mailbox, MailboxRole};
 
@@ -193,6 +193,13 @@ impl SearchQuery {
     /// `now` and its days starting at midnight in `tz`.
     pub fn matcher(&self, now: Timestamp, tz: &TimeZone) -> Matcher {
         Matcher::new(self, now, tz)
+    }
+
+    /// Whether the query finds only mail that `earlier` finds, asked from the same place at or after it
+    /// of the same mail, as one typed on from it does: a search among what that found finds it all. False
+    /// where that takes more than reading the two to tell.
+    pub fn narrows(&self, earlier: &Self) -> bool {
+        matcher::narrows(self, earlier)
     }
 
     /// The words and phrases the query looks for in bodies, each once: for an index to find

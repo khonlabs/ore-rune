@@ -170,16 +170,16 @@ pub(crate) fn shown_email(person: &Address) -> Option<String> {
 /// Reply-To where replies go elsewhere than the sender; none when it names no one, as mail sent
 /// to Bcc alone does. Every address shows: whether to reply to all turns on who they are.
 pub(crate) fn addresses(message: &Message, k: &Kit) -> Vec<El> {
-    let replies_elsewhere = match message.reply_to.as_slice() {
+    let replies_elsewhere = match &message.reply_to[..] {
         [] => false,
         [only] => !only.is(&message.from.email),
         _ => true,
     };
     [
-        ("To", message.to.as_slice()),
-        ("Cc", message.cc.as_slice()),
-        ("Bcc", message.bcc.as_slice()),
-        ("Reply-To", if replies_elsewhere { message.reply_to.as_slice() } else { &[] }),
+        ("To", &message.to[..]),
+        ("Cc", &message.cc[..]),
+        ("Bcc", &message.bcc[..]),
+        ("Reply-To", if replies_elsewhere { &message.reply_to[..] } else { &[] }),
     ]
     .into_iter()
     .filter(|(_, people)| !people.is_empty())

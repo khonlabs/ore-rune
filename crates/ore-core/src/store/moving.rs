@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use jiff::Timestamp;
 
 use super::normalize_message_id;
+use crate::ids::each_once;
 use crate::{Action, MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, Message, MessageId, Scope, ThreadId};
 
 /// How much of a conversation the person had seen when they did something to it whole, which tells
@@ -161,13 +162,8 @@ impl MailStore {
             }
             Action::Sort(_) => return messages.to_vec(),
         };
-        let mut reach = messages.to_vec();
-        for id in whole() {
-            if !reach.contains(&id) && self.message(id).is_some_and(with) {
-                reach.push(id);
-            }
-        }
-        reach
+        let with = |id: &MessageId| self.message(*id).is_some_and(with);
+        each_once(messages.iter().copied().chain(whole().filter(with))).collect()
     }
 
     /// What the person has seen of conversation `thread` at `at`.

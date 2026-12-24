@@ -166,7 +166,7 @@ fn secrets_to_forget_are_restored_and_follow_merged_changes() {
     store.remove_account(PERSONAL).unwrap();
     let mut changes = store.take_changes();
 
-    let restored = MailStore::restore(crate::store::tests::saved(&changes)).unwrap();
+    let restored = crate::store::tests::open_from(crate::store::tests::saved(&changes)).unwrap();
     assert_eq!(restored.secrets_to_forget().collect::<Vec<_>>(), [PERSONAL]);
 
     store.secret_forgotten(PERSONAL);

@@ -3,10 +3,10 @@
 //!
 //! The window works from the [`MailStore`](ore_core::MailStore) in memory. This keeps a copy of
 //! it: [`Database::save`] writes the store's [`Changes`] as they are taken, [`Database::load`]
-//! reads back what a store is [restored](ore_core::MailStore::restore) from, and
-//! [`Database::body`] and [`Database::write_file`] read one body or file when the person opens
-//! it, the parts the store doesn't hold. [`Database::search_bodies`] finds words in bodies, for
-//! the store's search to ask, and [`Database::search_text`] reads back the text it found them in.
+//! [restores](ore_core::MailStore::restore) it as Ore opens, and [`Database::body`] and
+//! [`Database::write_file`] read one body or file when the person opens it, the parts the store
+//! doesn't hold. [`Database::search_bodies`] finds words in bodies, for the store's search to ask, and
+//! [`Database::search_text`] reads back the text it found them in.
 //! Beside the mail it keeps what was learned of the logos of the domains people write from
 //! ([`Database::logo`]), the person's chats with the assistant ([`Database::chats`], forgotten
 //! with an account whose mail they read), and each account's calendars:
@@ -60,7 +60,7 @@ use ore_ai::{ChatChange, KeptChat};
 use ore_calendar::store::{CalendarChanges, SavedCalendars};
 use ore_core::avatar::Kept;
 use ore_core::search::{BodyHits, Needle};
-use ore_core::{Body, Changes, MessageId, Queued, Saved};
+use ore_core::{Body, Changes, MailStore, MessageId, Queued, StoreError};
 use rusqlite::Connection;
 use rusqlite::config::DbConfig;
 
@@ -158,12 +158,12 @@ impl Database {
         aside::set_aside(path, stamp)
     }
 
-    /// Everything saved but bodies, as a store is restored from: all of it as one save left it.
-    pub fn load(&self) -> Result<Saved, Error> {
+    /// The store that everything saved but bodies makes, all of it as one save left it.
+    pub fn load(&self) -> Result<MailStore, Error> {
         let tx = self.connection.unchecked_transaction()?;
-        let saved = load::saved(&tx)?;
+        let store = load::store(&tx)?;
         tx.finish()?;
-        Ok(saved)
+        Ok(store)
     }
 
     /// `message`'s body, or `None` when none was saved.
@@ -285,6 +285,8 @@ pub enum Error {
     Newer(i64),
     /// The file holds what no Ore writes.
     Corrupt(String),
+    /// The file holds mail no store takes in.
+    Refused(StoreError),
     /// The database couldn't be set aside: what went wrong, and what became of its files, in
     /// sentences.
     Move(String),
@@ -298,6 +300,12 @@ impl From<rusqlite::Error> for Error {
     }
 }
 
+impl From<StoreError> for Error {
+    fn from(err: StoreError) -> Self {
+        Self::Refused(err)
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -307,6 +315,7 @@ impl fmt::Display for Error {
             Self::Sqlite(err) => write!(f, "{err}"),
             Self::Newer(version) => write!(f, "the mail database is from a newer Ore (version {version})"),
             Self::Corrupt(what) => write!(f, "the mail database is damaged: {what}"),
+            Self::Refused(err) => write!(f, "it holds mail that can’t be: {err}"),
             Self::Move(why) => f.write_str(why),
             Self::Output(err) => write!(f, "{err}"),
         }

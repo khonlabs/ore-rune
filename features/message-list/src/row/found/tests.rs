@@ -14,7 +14,7 @@ fn searched(typed: &str, body: &str, file: &str) -> (Runtime<Host>, MessageId) {
     let message = NewMessage {
         account: fixture::WORK,
         mailboxes: vec![fixture::WORK_INBOX],
-        from: Address::new("Siam Cement", "sales@siam.example"),
+        from: Address::new("Siam Cement", "sales@siam.example").into(),
         subject: "Please see attached".to_owned(),
         preview: "Dear all".to_owned(),
         received: format::now(),

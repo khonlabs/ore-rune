@@ -19,7 +19,7 @@ pub(crate) fn column(enclosure: Option<&Enclosure>) -> Option<String> {
 /// The enclosure [`column`] wrote, its pictures still to come.
 pub(crate) fn read(column: Option<String>) -> Result<Option<Enclosure>, Error> {
     let Some(column) = column else { return Ok(None) };
-    let mut fields = items(&column)?.into_iter();
+    let mut fields = items::<String>(&column)?.into_iter();
     let (Some(kind), Some(head), Some(said)) = (fields.next(), fields.next(), fields.next()) else {
         return Err(Error::Corrupt("an enclosed message cut short".to_owned()));
     };

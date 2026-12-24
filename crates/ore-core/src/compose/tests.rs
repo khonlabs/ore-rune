@@ -35,13 +35,13 @@ fn received() -> NewMessage {
     NewMessage {
         account: ME,
         mailboxes: vec![INBOX],
-        from: ploy(),
-        to: vec![Address::new("Me", "me@home.example")],
+        from: ploy().into(),
+        to: [Address::new("Me", "me@home.example")].into(),
         subject: "Lunch on Friday".to_owned(),
         received: Timestamp::from_second(1_796_403_600).unwrap(),
-        message_id: Some("m3@example.com".to_owned()),
-        in_reply_to: Some("m2@example.com".to_owned()),
-        references: vec!["m1@example.com".to_owned(), "m2@example.com".to_owned()],
+        message_id: Some("m3@example.com".into()),
+        in_reply_to: Some("m2@example.com".into()),
+        references: ["m1@example.com".into(), "m2@example.com".into()].into(),
         ..NewMessage::default()
     }
 }
@@ -72,19 +72,19 @@ fn a_reply_goes_back_to_the_sender_quoting_them() {
 #[test]
 fn a_reply_goes_where_the_message_asks_replies_to_go() {
     let list = Address::new("Lunch Club", "club@lists.example");
-    let new = NewMessage { reply_to: vec![list.clone(), Address::email("CLUB@lists.example")], ..received() };
+    let new = NewMessage { reply_to: [list.clone(), Address::email("CLUB@lists.example")].into(), ..received() };
     assert_eq!(answered(&mut store(), new, "", Answer::Reply).to, [list]);
 }
 
 #[test]
 fn a_reply_goes_from_the_address_the_message_came_to() {
     let new = NewMessage {
-        to: vec![Address::email("friends@example.com")],
-        cc: vec![Address::email("Me@Alias.example")],
+        to: [Address::email("friends@example.com")].into(),
+        cc: [Address::email("Me@Alias.example")].into(),
         ..received()
     };
     assert_eq!(answered(&mut store(), new, "", Answer::Reply).from.as_deref(), Some("me@alias.example"));
-    let elsewhere = NewMessage { to: vec![Address::email("friends@example.com")], ..received() };
+    let elsewhere = NewMessage { to: [Address::email("friends@example.com")].into(), ..received() };
     let reply = answered(&mut store(), elsewhere, "", Answer::Reply);
     assert_eq!(reply.from.as_deref(), Some("me@home.example"), "the account's own, when it came to none of them");
 }
@@ -96,14 +96,16 @@ fn replying_to_all_copies_everyone_else_once_and_never_the_person() {
             Address::new("Me", "me@home.example"),
             Address::email("anan@example.com"),
             Address::email("PLOY@example.com"),
-        ],
+        ]
+        .into(),
         cc: vec![
             Address::email("me@alias.example"),
             Address::email("help@home.example"),
             Address::email("Anan@example.com"),
             Address::email(" "),
             Address::email("nok@example.com"),
-        ],
+        ]
+        .into(),
         ..received()
     };
     let reply = answered(&mut store(), new, "", Answer::ReplyAll);
@@ -117,8 +119,10 @@ fn replying_to_all_leaves_out_the_person_at_an_address_with_a_tag() {
     let mut store = MailStore::new();
     let account = Account::new(ME, Provider::Gmail, "me@gmail.com", "Me");
     store.add_account(account, vec![Mailbox::new(INBOX, ME, MailboxRole::Inbox, "INBOX")]).unwrap();
-    let new =
-        NewMessage { to: vec![Address::email("me+trips@gmail.com"), Address::email("anan@example.com")], ..received() };
+    let new = NewMessage {
+        to: [Address::email("me+trips@gmail.com"), Address::email("anan@example.com")].into(),
+        ..received()
+    };
     let reply = answered(&mut store, new, "", Answer::ReplyAll);
     assert_eq!((emails(&reply.to), emails(&reply.cc)), (vec!["ploy@example.com"], vec!["anan@example.com"]));
 }
@@ -127,9 +131,9 @@ fn replying_to_all_leaves_out_the_person_at_an_address_with_a_tag() {
 fn a_reply_to_the_persons_own_message_goes_to_whoever_it_went_to() {
     let mine = NewMessage {
         mailboxes: vec![SENT],
-        from: Address::new("Me", "me@alias.example"),
-        to: vec![Address::email("me@home.example"), ploy()],
-        cc: vec![Address::email("anan@example.com")],
+        from: Address::new("Me", "me@alias.example").into(),
+        to: [Address::email("me@home.example"), ploy()].into(),
+        cc: [Address::email("anan@example.com")].into(),
         ..received()
     };
     let reply = answered(&mut store(), mine.clone(), "", Answer::Reply);
@@ -139,8 +143,8 @@ fn a_reply_to_the_persons_own_message_goes_to_whoever_it_went_to() {
     assert_eq!(emails(&all.cc), ["anan@example.com"]);
 
     let note = NewMessage {
-        from: Address::email("me@home.example"),
-        to: vec![Address::email("me@home.example")],
+        from: Address::email("me@home.example").into(),
+        to: [Address::email("me@home.example")].into(),
         ..received()
     };
     assert_eq!(emails(&answered(&mut store(), note, "", Answer::Reply).to), ["me@home.example"], "a note to themself");
@@ -160,9 +164,9 @@ fn store_answered_at(reply_to: &str) -> MailStore {
 fn a_reply_to_mail_the_person_sent_goes_on_to_whom_it_went_wherever_it_asked_for_replies() {
     let sent = |reply_to: &str| NewMessage {
         mailboxes: vec![SENT],
-        from: Address::new("Me", "me@alias.example"),
-        to: vec![ploy()],
-        reply_to: vec![Address::email(reply_to)],
+        from: Address::new("Me", "me@alias.example").into(),
+        to: [ploy()].into(),
+        reply_to: [Address::email(reply_to)].into(),
         ..received()
     };
     let to_alias = answered(&mut store_answered_at("desk@home.example"), sent("Desk@home.example"), "", Answer::Reply);
@@ -175,9 +179,9 @@ fn a_reply_to_mail_the_person_sent_goes_on_to_whom_it_went_wherever_it_asked_for
 fn a_reply_to_mail_the_person_sent_from_an_address_they_share_goes_on_to_whom_it_went() {
     let shared = |mailbox: MailboxId| NewMessage {
         mailboxes: vec![mailbox],
-        from: Address::new("Help", "help@home.example"),
-        to: vec![ploy()],
-        cc: vec![Address::email("me@home.example")],
+        from: Address::new("Help", "help@home.example").into(),
+        to: [ploy()].into(),
+        cc: [Address::email("me@home.example")].into(),
         ..received()
     };
     let sent = answered(&mut store(), shared(SENT), "", Answer::Reply);
@@ -191,9 +195,9 @@ fn a_reply_to_mail_the_person_sent_from_an_address_they_share_goes_on_to_whom_it
 fn a_reply_to_mail_the_person_sent_to_copies_alone_goes_to_those() {
     let copied = |to: Vec<Address>| NewMessage {
         mailboxes: vec![SENT],
-        from: Address::email("me@home.example"),
-        to,
-        cc: vec![ploy(), Address::email("anan@example.com")],
+        from: Address::email("me@home.example").into(),
+        to: to.into(),
+        cc: [ploy(), Address::email("anan@example.com")].into(),
         ..received()
     };
     for to in [Vec::new(), vec![Address::email("me@home.example")]] {
@@ -206,8 +210,8 @@ fn a_reply_to_mail_the_person_sent_to_copies_alone_goes_to_those() {
 #[test]
 fn a_message_asking_for_replies_elsewhere_is_not_the_persons_own() {
     let shared = NewMessage {
-        from: Address::email("me@home.example"),
-        reply_to: vec![Address::email("team@example.com")],
+        from: Address::email("me@home.example").into(),
+        reply_to: [Address::email("team@example.com")].into(),
         ..received()
     };
     assert_eq!(emails(&answered(&mut store(), shared, "", Answer::Reply).to), ["team@example.com"]);
@@ -222,10 +226,10 @@ fn a_reply_to_junk_continues_no_conversation_it_claims() {
 #[test]
 fn references_fall_back_to_in_reply_to_and_hold_each_id_once() {
     let mut store = store();
-    let id = store.ingest(NewMessage { references: Vec::new(), ..received() }).unwrap();
+    let id = store.ingest(NewMessage { references: [].into(), ..received() }).unwrap();
     let message = store.message(id).unwrap().clone();
     assert_eq!(references(&message, false), ["m2@example.com", "m3@example.com"]);
-    let looped = Message { references: vec!["m1".into(), "m3@example.com".into(), "m1".into()], ..message.clone() };
+    let looped = Message { references: ["m1".into(), "m3@example.com".into(), "m1".into()].into(), ..message.clone() };
     assert_eq!(references(&looped, false), ["m1", "m3@example.com"]);
     let unnamed = Message { message_id: None, ..message };
     assert_eq!(references(&unnamed, false), ["m2@example.com"]);
@@ -255,10 +259,10 @@ fn quotes_nest_and_leave_no_line_ending_in_a_space() {
 
 #[test]
 fn an_attribution_names_the_sender_by_name_else_address() {
-    let unnamed = NewMessage { from: Address::email("ploy@example.com"), ..received() };
+    let unnamed = NewMessage { from: Address::email("ploy@example.com").into(), ..received() };
     let reply = answered(&mut store(), unnamed, "Hi", Answer::Reply);
     assert!(quoted(&reply).starts_with("On Fri 4 Dec 2026 at 17:00, ploy@example.com wrote:\n"), "{}", quoted(&reply));
-    let nobody = NewMessage { from: Address::default(), ..received() };
+    let nobody = NewMessage { from: Address::default().into(), ..received() };
     let reply = answered(&mut store(), nobody, "Hi", Answer::Reply);
     assert!(quoted(&reply).contains(", (No Sender) wrote:"), "{}", quoted(&reply));
     assert!(reply.to.is_empty(), "no one to reply to");
@@ -267,8 +271,8 @@ fn an_attribution_names_the_sender_by_name_else_address() {
 #[test]
 fn a_forward_carries_the_message_under_who_it_was_from_and_to() {
     let new = NewMessage {
-        to: vec![Address::new("Me", "me@alias.example"), Address::new("Doe, Jane", "jane@example.com")],
-        cc: vec![Address::email("anan@example.com")],
+        to: [Address::new("Me", "me@alias.example"), Address::new("Doe, Jane", "jane@example.com")].into(),
+        cc: [Address::email("anan@example.com")].into(),
         subject: String::new(),
         ..received()
     };
@@ -318,8 +322,8 @@ fn quoted(prefill: &Prefill) -> String {
 #[test]
 fn a_reply_names_the_message_it_answers_as_its_sender_wrote_it() {
     let new = NewMessage {
-        message_id: Some("<CAF+Xy9Z@mail.gmail.com>".to_owned()),
-        references: vec!["caf+xy9z@mail.gmail.com".to_owned(), "Root@Example.com".to_owned()],
+        message_id: Some("<CAF+Xy9Z@mail.gmail.com>".into()),
+        references: ["caf+xy9z@mail.gmail.com".into(), "Root@Example.com".into()].into(),
         ..received()
     };
     let reply = answered(&mut store(), new, "", Answer::Reply);

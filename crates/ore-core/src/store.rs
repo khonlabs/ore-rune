@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::Arc;
 
 use foldhash::HashMap;
 use jiff::Timestamp;
@@ -10,6 +11,7 @@ use crate::{
 };
 
 mod accounts;
+mod alike;
 mod apply;
 mod contents;
 mod conversations;
@@ -54,16 +56,17 @@ pub use conversations::{Gathered, Gathering};
 pub use deeds::{Deed, DeedId};
 pub use journal::{AccountRecord, Changes};
 pub use moving::Seen;
-pub use saving::Saved;
+pub use saving::{Saved, SavedMessage};
 pub use sorting::TabCounts;
 pub use threading::{base_subject, normalize_message_id};
 
+use alike::Alike;
 use deeds::Deeds;
 use index::{Index, Listing, Shelf};
 use journal::Journal;
 use servers::Servers;
-pub(crate) use threading::same_message_id;
-use threading::{Named, Threads, bare_message_id};
+use threading::{Named, Threads, read_out_of};
+pub(crate) use threading::{bare_message_id, same_message_id};
 
 /// Why the store refused a change. The store is unchanged after an error.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -169,7 +172,10 @@ pub struct MailStore {
     accounts: Vec<Account>,
     /// In sidebar order: by account, then role, then path.
     mailboxes: Vec<Mailbox>,
-    messages: HashMap<MessageId, Message>,
+    /// Shared with whatever is saving it, and changed as a copy of it while it is.
+    messages: HashMap<MessageId, Arc<Message>>,
+    /// The people many of them name, each kept once.
+    alike: Alike,
     /// The drafts written here, by the message each is filed as.
     drafts: HashMap<MessageId, Draft>,
     /// The messages sent and not yet gone, oldest first.
@@ -223,7 +229,7 @@ impl MailStore {
 
     /// The messages that came here after `last` and are here still, in the order they came.
     pub fn came_after(&self, last: MessageId) -> impl Iterator<Item = &Message> {
-        (last.0 + 1..=self.last_message).filter_map(|id| self.messages.get(&MessageId(id)))
+        (last.0 + 1..=self.last_message).filter_map(|id| self.message(MessageId(id)))
     }
 
     /// Stores a message that arrived, filing it and putting it in its conversation.
@@ -235,12 +241,17 @@ impl MailStore {
 
     /// Stores `new` as message `id`, filing it and putting it in its conversation.
     fn insert(&mut self, id: MessageId, new: NewMessage) -> Result<(), StoreError> {
+        self.check(&new)?;
+        self.insert_checked(id, new);
+        Ok(())
+    }
+
+    /// Refuses a message of an account that isn't here, or filed where it can't be.
+    fn check(&self, new: &NewMessage) -> Result<(), StoreError> {
         if self.account(new.account).is_none() {
             return Err(StoreError::UnknownAccount(new.account));
         }
-        self.check_filing(new.account, &new.mailboxes)?;
-        self.insert_checked(id, new);
-        Ok(())
+        self.check_filing(new.account, &new.mailboxes)
     }
 
     /// Refuses mailboxes a message of `account` can't be filed in: another account's, or one
@@ -260,14 +271,26 @@ impl MailStore {
 
     /// [`insert`](Self::insert), once its account and mailboxes are known to take it.
     fn insert_checked(&mut self, id: MessageId, new: NewMessage) {
-        let mailboxes = filing(new.mailboxes.clone());
+        self.take_in(id, new);
+        self.reindex(id);
+        self.journal.messages.insert(id);
+        self.revision += 1;
+        self.text_revision += 1;
+    }
+
+    /// Keeps `new` as message `id`, in its conversation and in no list yet.
+    fn take_in(&mut self, id: MessageId, mut new: NewMessage) {
+        new.message_id = message_id(new.message_id);
+        self.threads.share_names(&mut new);
+        self.alike.share(&mut new);
+        new.attachments.shrink_to_fit();
+        let mailboxes = self.alike.filing(&filing(new.mailboxes));
         self.last_message = self.last_message.max(id.0);
         let trusted = !mailboxes.iter().any(|m| self.discarded_in(*m) == Some(Discarded::Junk));
-        let thread = self.join_conversation(id, Named::from(&new), trusted);
-        let message = Message {
+        let mut message = Message {
             id,
             account: new.account,
-            thread,
+            thread: ThreadId::default(),
             mailboxes,
             from: new.from,
             to: new.to,
@@ -278,7 +301,7 @@ impl MailStore {
             preview: new.preview,
             received: new.received,
             flags: new.flags,
-            message_id: message_id(new.message_id),
+            message_id: new.message_id,
             in_reply_to: new.in_reply_to,
             references: new.references,
             thread_hint: new.thread_hint,
@@ -287,7 +310,8 @@ impl MailStore {
             attachments: new.attachments,
             category: new.category,
         };
-        self.put(message);
+        message.thread = self.join_conversation(id, Named::from(&message), trusted);
+        self.messages.insert(id, Arc::new(message));
     }
 
     /// Puts message `id` in its conversation, and gives that. Mail of the conversations it joined
@@ -299,7 +323,7 @@ impl MailStore {
             let shelves = self.shelves_of(message);
             self.index.remove(message, &shelves);
             if let Some(message) = self.messages.get_mut(&moved) {
-                message.thread = joined.thread;
+                Arc::make_mut(message).thread = joined.thread;
                 self.index.insert(message, &shelves);
             }
         }
@@ -359,7 +383,7 @@ impl MailStore {
     }
 
     pub fn message(&self, id: MessageId) -> Option<&Message> {
-        self.messages.get(&id)
+        self.messages.get(&id).map(|message| &**message)
     }
 
     /// What `scope` shows, newest first. Put together on each call, so a view keeps the answer for a
@@ -490,23 +514,22 @@ impl MailStore {
         shelves
     }
 
-    /// Stores `message`, replacing the one with its id, and files it. Out of Junk, it is taken at
+    /// Changes message `id` as `change` does, and lists it as it is then. Out of Junk, it is taken at
     /// its word on what it answers, and joins the conversation it says it belongs to.
-    fn put(&mut self, mut message: Message) {
-        let old = self.messages.remove(&message.id);
-        if old.as_ref().is_none_or(|old| old.preview != message.preview) {
-            self.text_revision += 1;
-        }
-        if let Some(old) = old {
-            self.index.remove(&old, &self.shelves_of(&old));
-            if self.is_junk(&old) && !self.is_junk(&message) {
-                self.threads.leave(&old);
-                message.thread = self.join_conversation(message.id, Named::from(&message), true);
-            }
+    fn change(&mut self, id: MessageId, change: impl FnOnce(&mut Message)) {
+        // Out of the store while it changes, for that to be asked about it.
+        let Some(mut message) = self.messages.remove(&id) else { return };
+        self.index.remove(&message, &self.shelves_of(&message));
+        let was_junk = self.is_junk(&message);
+        let changed = Arc::make_mut(&mut message);
+        change(changed);
+        if was_junk && !self.is_junk(changed) {
+            self.threads.leave(changed);
+            changed.thread = self.join_conversation(id, Named::from(&*changed), true);
         }
         self.index.insert(&message, &self.shelves_of(&message));
-        self.journal.messages.insert(message.id);
-        self.messages.insert(message.id, message);
+        self.messages.insert(id, message);
+        self.journal.messages.insert(id);
         self.revision += 1;
     }
 
@@ -514,9 +537,12 @@ impl MailStore {
     fn show_as(&mut self, id: MessageId, placement: Placement) {
         let Some(message) = self.messages.get(&id) else { return };
         let Placement { mailboxes, flags } = placement;
-        let only_marks = message.mailboxes == mailboxes;
-        self.put(Message { mailboxes, flags, ..message.clone() });
-        self.marks += u64::from(only_marks);
+        self.marks += u64::from(*message.mailboxes == *mailboxes);
+        let mailboxes = self.alike.filing(&mailboxes);
+        self.change(id, |message| {
+            message.mailboxes = mailboxes;
+            message.flags = flags;
+        });
     }
 
     /// Forgets `id` entirely: its filing, conversation, body, draft and copy on its server.
@@ -535,6 +561,13 @@ impl MailStore {
     fn reindex(&mut self, id: MessageId) {
         let Some(message) = self.messages.get(&id) else { return };
         self.index.insert(message, &self.shelves_of(message));
+    }
+
+    /// Puts every message in every list it shows in, all at once: they come out smaller than lists that
+    /// grew by one message after another.
+    fn index_all(&mut self) {
+        let shelved = |message| self.shelves_of(message).into_iter().map(move |shelf| (shelf, message));
+        self.index = Index::of(self.messages.values().map(|message| &**message).flat_map(shelved));
     }
 
     /// [`remove`](Self::remove), for a message already out of every list.
@@ -570,6 +603,6 @@ fn filing(mut mailboxes: Vec<MailboxId>) -> Vec<MailboxId> {
 
 /// A `Message-ID` as the store keeps it: as its message wrote it, for an answer to name it so,
 /// without angle brackets, and none for a blank one. Compared by [`same_message_id`].
-fn message_id(raw: Option<String>) -> Option<String> {
-    raw.map(|id| bare_message_id(&id).to_owned()).filter(|id| !id.is_empty())
+fn message_id(raw: Option<Arc<str>>) -> Option<Arc<str>> {
+    raw.map(|raw| read_out_of(&raw, bare_message_id(&raw))).filter(|id| !id.is_empty())
 }

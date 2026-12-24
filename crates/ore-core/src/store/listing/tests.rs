@@ -1,7 +1,7 @@
 use crate::store::sync::tests::{
     HOME, WORK, at, header, home_listing, inbox, listed, mailbox, name, named, reference, store, upserts, work_listing,
 };
-use crate::store::tests::saved;
+use crate::store::tests::{open_from, saved};
 use crate::{
     Account, AccountId, Action, ChangeSet, Directory, Discarded, Flags, Header, MailIntent, MailStore, Mailbox,
     MailboxId, MailboxRole, MessageId, NewMessage, Outcome, Provider, Refile, RemoteMailbox, Scope, StoreError,
@@ -174,7 +174,7 @@ fn an_archive_made_by_the_first_message_filed_there_is_the_one_the_rest_go_to() 
     let filed: Vec<MessageId> = store.messages_in(Scope::Mailbox(archive));
     assert_eq!(filed, [snoozed, waiting, asked, first]);
     assert_eq!(store.snoozed_until(snoozed), Some(at(900)));
-    let restored = MailStore::restore(saved(&store.clone().take_changes())).unwrap();
+    let restored = open_from(saved(&store.clone().take_changes())).unwrap();
     assert_eq!(restored.messages_in(Scope::Mailbox(archive)), filed);
 
     // What was on its way when the Archive was made is asked again, by its name now: that does no more.
@@ -191,7 +191,7 @@ fn an_archive_made_by_the_first_message_filed_there_is_the_one_the_rest_go_to() 
     assert_eq!(store.unsent_changes(OUTLOOK), 0);
 
     store.undo(&undo, at(62));
-    assert_eq!(store.message(first).unwrap().mailboxes, [mailbox(&store, OUTLOOK, "INBOX")]);
+    assert_eq!(*store.message(first).unwrap().mailboxes, [mailbox(&store, OUTLOOK, "INBOX")]);
 }
 
 /// A folder of the person's own, say, now called as an Archive is.
@@ -237,9 +237,9 @@ fn mail_on_its_way_to_a_folder_thrown_away_meanwhile_stays_where_it_was() {
     });
     store.replace_mailboxes(OUTLOOK, thrown_away).unwrap();
 
-    assert_eq!(store.message(new).unwrap().mailboxes, [mailbox(&store, OUTLOOK, "INBOX")]);
+    assert_eq!(*store.message(new).unwrap().mailboxes, [mailbox(&store, OUTLOOK, "INBOX")]);
     assert!(store.message(new).unwrap().is_read(), "the rest of what was done to it stands");
-    assert_eq!(store.message(filed).unwrap().mailboxes, [projects], "what lay there lies there");
+    assert_eq!(*store.message(filed).unwrap().mailboxes, [projects], "what lay there lies there");
 }
 
 /// Emptied out of the Trash: it is not to come back among the mail kept, as mail filed nowhere would.
@@ -286,7 +286,7 @@ fn mail_in_a_folder_gone_whose_name_outlives_it_waits_for_its_server_to_say_wher
 
     assert_eq!(named(&store, OUTLOOK, "moved"), moved, "the same message, as it was here");
     let message = store.message(moved).unwrap();
-    assert_eq!(message.mailboxes, vec![mailbox(&store, OUTLOOK, "Archive")]);
+    assert_eq!(*message.mailboxes, [mailbox(&store, OUTLOOK, "Archive")]);
     assert!(message.is_flagged(), "what the person did to it meanwhile still to be asked");
     assert!(store.message(gone).is_none());
     assert_eq!(store.claim_doubtful(OUTLOOK, at(9_000)), []);
@@ -325,7 +325,7 @@ fn mail_in_a_folder_thrown_away_shows_as_thrown_away_until_the_folder_is_put_bac
     assert_eq!(shown(&store), (vec![other], 0, 1), "in the folder alone");
     assert!(!takes_other(&store), "nothing is filed among what is thrown away");
     assert_eq!(store.discarded(store.message(filed).unwrap()), Some(Discarded::Trash));
-    let restored = MailStore::restore(saved(&store.clone().take_changes())).unwrap();
+    let restored = open_from(saved(&store.clone().take_changes())).unwrap();
     assert_eq!(shown(&restored), shown(&store));
 
     store.replace_mailboxes(HOME, home_listing()).unwrap();
@@ -345,8 +345,8 @@ fn a_label_gone_leaves_its_mail_in_the_rest() {
     listing.retain(|m| m.id != name("Label_1"));
     store.replace_mailboxes(WORK, listing).unwrap();
 
-    assert_eq!(store.message(both).unwrap().mailboxes, vec![inbox]);
-    assert_eq!(store.server_copy(both).unwrap().mailboxes, vec![inbox]);
+    assert_eq!(*store.message(both).unwrap().mailboxes, [inbox]);
+    assert_eq!(*store.server_copy(both).unwrap().mailboxes, [inbox]);
     assert!(store.message(only).unwrap().mailboxes.is_empty(), "archived: in All Mail alone");
     assert_eq!(store.messages_in(Scope::AllMail).len(), 2);
 }
@@ -371,8 +371,8 @@ fn mail_known_here_alone_moves_to_the_mailbox_now_playing_its_part() {
 
     let new_drafts = mailbox(&store, HOME, "Entwürfe");
     assert_ne!(new_drafts, drafts);
-    assert_eq!(store.message(draft).unwrap().mailboxes, vec![new_drafts]);
-    assert_eq!(store.message(filed).unwrap().mailboxes, vec![mailbox(&store, HOME, "INBOX")], "never lost");
+    assert_eq!(*store.message(draft).unwrap().mailboxes, [new_drafts]);
+    assert_eq!(*store.message(filed).unwrap().mailboxes, [mailbox(&store, HOME, "INBOX")], "never lost");
     assert_eq!(store.messages_in(Scope::Mailbox(new_drafts)), [draft]);
 }
 
@@ -418,15 +418,15 @@ fn mail_leaves_a_mailbox_recast_as_one_whose_contents_follow_from_the_rest() {
 
     let inbox = mailbox(&store, WORK, "INBOX");
     assert_eq!(store.mailbox(travel).unwrap().role, MailboxRole::AllMail);
-    assert_eq!(store.message(id).unwrap().mailboxes, vec![inbox]);
-    assert_eq!(store.server_copy(id).unwrap().mailboxes, vec![inbox]);
+    assert_eq!(*store.message(id).unwrap().mailboxes, [inbox]);
+    assert_eq!(*store.server_copy(id).unwrap().mailboxes, [inbox]);
     assert_eq!(store.messages_in(Scope::Mailbox(travel)), [id], "All Mail holds it by itself");
 }
 
 #[test]
 fn mailboxes_are_saved_and_restored_under_their_servers_names() {
     let store = listed();
-    let restored = MailStore::restore(saved(&store.clone().take_changes())).unwrap();
+    let restored = open_from(saved(&store.clone().take_changes())).unwrap();
     assert_eq!(restored.mailboxes(), store.mailboxes());
 
     let mut twice = MailStore::new();

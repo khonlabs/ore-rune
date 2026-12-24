@@ -420,7 +420,7 @@ pub enum Rest {
 pub struct ServerCopy {
     pub reference: RemoteRef,
     /// Sorted, without repeats, as a message's own mailboxes are.
-    pub mailboxes: Vec<MailboxId>,
+    pub mailboxes: Arc<[MailboxId]>,
     pub flags: Flags,
     /// What it says, in its server's words, of a draft written here that the server would change in
     /// place ([`Provider::changes_drafts_in_place`](crate::Provider::changes_drafts_in_place)): none
@@ -458,13 +458,13 @@ impl Wording {
 impl ServerCopy {
     /// Where the server has the message filed, and how flagged.
     pub fn placement(&self) -> Placement {
-        Placement { mailboxes: self.mailboxes.clone(), flags: self.flags }
+        Placement { mailboxes: self.mailboxes.to_vec(), flags: self.flags }
     }
 
     /// The copy once the server has made `change` to it.
     pub fn changed_by(&self, change: &Change) -> Self {
         let Placement { mailboxes, flags } = change.applied_to(&self.placement());
-        Self { mailboxes, flags, ..self.clone() }
+        Self { mailboxes: mailboxes.into(), flags, ..self.clone() }
     }
 }
 

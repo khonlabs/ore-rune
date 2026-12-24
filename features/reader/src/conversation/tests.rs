@@ -294,7 +294,7 @@ fn a_reply_that_came_back_through_a_list_shows_once() {
             from: reply.from,
             to: reply.to,
             cc: reply.cc,
-            bcc: Vec::new(),
+            bcc: Vec::new().into(),
             reply_to: reply.reply_to,
             subject: reply.subject,
             preview: reply.preview,
@@ -305,7 +305,7 @@ fn a_reply_that_came_back_through_a_list_shows_once() {
             references: reply.references,
             thread_hint: reply.thread_hint,
             size: None,
-            list_id: Some("Design <design.ore.example>".to_owned()),
+            list_id: Some("Design <design.ore.example>".into()),
             attachments: reply.attachments,
             category: reply.category,
         })

@@ -240,7 +240,7 @@ fn clearing_the_calendars_leaves_the_mail() {
 
     db.clear_calendars().unwrap();
     assert_eq!(load(&mut db), SavedCalendars::default());
-    assert_eq!(db.load().unwrap(), saved(&mail));
+    assert_eq!(db.kept().unwrap(), saved(&mail));
 }
 
 /// What is left of the calendars of [`synced`] once `damage` is done to the file, and how many
@@ -324,6 +324,6 @@ fn a_file_from_before_calendars_were_kept_takes_them_once_opened() {
     assert_eq!(load(&mut db), kept(&[changes]));
     let mut held = saved(&mail);
     // A file that old held no senders sorted into the Inbox's tabs.
-    held.accounts.iter_mut().for_each(|(account, _)| account.sorted.clear());
-    assert_eq!(db.load().unwrap(), held);
+    held.beside.accounts.iter_mut().for_each(|(account, _)| account.sorted.clear());
+    assert_eq!(db.kept().unwrap(), held);
 }

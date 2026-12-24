@@ -89,7 +89,7 @@ impl MailStore {
     /// Whether `message` is written to the person and no one else.
     fn to_them_alone(&self, message: &Message) -> bool {
         let Some(account) = self.account(message.account) else { return false };
-        message.cc.is_empty() && matches!(message.to.as_slice(), [only] if account.owns(&only.email))
+        message.cc.is_empty() && matches!(&message.to[..], [only] if account.owns(&only.email))
     }
 }
 

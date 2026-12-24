@@ -68,7 +68,7 @@ fn new(account: AccountId, mailboxes: &[MailboxId], seconds: i64) -> NewMessage 
     NewMessage {
         account,
         mailboxes: mailboxes.to_vec(),
-        from: Address::new("Ploy", "ploy@example.com"),
+        from: Address::new("Ploy", "ploy@example.com").into(),
         subject: format!("Message at {seconds}"),
         received: at(seconds),
         ..NewMessage::default()
@@ -289,23 +289,23 @@ fn folders_move_a_message_from_one_to_another() {
     let mut store = store();
     let m = add(&mut store, FOLDERS, &[INBOX], 100);
     apply(&mut store, Action::Archive, &[m]);
-    assert_eq!(store.message(m).unwrap().mailboxes, [ARCHIVE]);
+    assert_eq!(*store.message(m).unwrap().mailboxes, [ARCHIVE]);
     assert!(shown(&store, mailbox(INBOX)).is_empty());
     assert_eq!(store.unread_count(mailbox(INBOX)), 0);
     assert_eq!(store.unread_count(mailbox(ARCHIVE)), 1);
 
     apply(&mut store, Action::Trash, &[m]);
-    assert_eq!(store.message(m).unwrap().mailboxes, [TRASH]);
+    assert_eq!(*store.message(m).unwrap().mailboxes, [TRASH]);
     assert!(shown(&store, Scope::AllMail).is_empty());
 
     apply(&mut store, Action::MoveToInbox, &[m]);
     assert_eq!(shown(&store, mailbox(INBOX)), [m]);
 
     apply(&mut store, Action::Move { to: PROJECTS, from: Some(INBOX) }, &[m]);
-    assert_eq!(store.message(m).unwrap().mailboxes, [PROJECTS]);
+    assert_eq!(*store.message(m).unwrap().mailboxes, [PROJECTS]);
 
     apply(&mut store, Action::MarkJunk, &[m]);
-    assert_eq!(store.message(m).unwrap().mailboxes, [JUNK]);
+    assert_eq!(*store.message(m).unwrap().mailboxes, [JUNK]);
 }
 
 #[test]
@@ -323,7 +323,7 @@ fn archiving_takes_the_inbox_label_off() {
     let mut store = store();
     let m = add(&mut store, LABELS, &[L_INBOX, DESIGN], 100);
     apply(&mut store, Action::Archive, &[m]);
-    assert_eq!(store.message(m).unwrap().mailboxes, [DESIGN]);
+    assert_eq!(*store.message(m).unwrap().mailboxes, [DESIGN]);
     assert_eq!(shown(&store, mailbox(DESIGN)), [m]);
     assert_eq!(shown(&store, mailbox(L_ALL)), [m]);
     assert!(shown(&store, mailbox(L_INBOX)).is_empty());
@@ -334,17 +334,17 @@ fn trash_and_spam_keep_labels_but_show_only_there() {
     let mut store = store();
     let m = add(&mut store, LABELS, &[L_INBOX, DESIGN], 100);
     apply(&mut store, Action::Trash, &[m]);
-    assert_eq!(store.message(m).unwrap().mailboxes, [L_TRASH, DESIGN]);
+    assert_eq!(*store.message(m).unwrap().mailboxes, [L_TRASH, DESIGN]);
     assert_eq!(shown(&store, mailbox(L_TRASH)), [m]);
     assert!(shown(&store, mailbox(DESIGN)).is_empty());
     assert!(shown(&store, mailbox(L_ALL)).is_empty());
     assert_eq!(store.unread_count(mailbox(DESIGN)), 0);
 
     apply(&mut store, Action::MarkJunk, &[m]);
-    assert_eq!(store.message(m).unwrap().mailboxes, [L_SPAM, DESIGN]);
+    assert_eq!(*store.message(m).unwrap().mailboxes, [L_SPAM, DESIGN]);
 
     apply(&mut store, Action::MoveToInbox, &[m]);
-    assert_eq!(store.message(m).unwrap().mailboxes, [L_INBOX, DESIGN]);
+    assert_eq!(*store.message(m).unwrap().mailboxes, [L_INBOX, DESIGN]);
     assert_eq!(shown(&store, mailbox(DESIGN)), [m]);
 }
 
@@ -353,10 +353,10 @@ fn moving_a_labelled_message_relabels_it() {
     let mut store = store();
     let m = add(&mut store, LABELS, &[L_INBOX, DESIGN], 100);
     apply(&mut store, Action::Move { to: TRAVEL, from: Some(DESIGN) }, &[m]);
-    assert_eq!(store.message(m).unwrap().mailboxes, [TRAVEL]);
+    assert_eq!(*store.message(m).unwrap().mailboxes, [TRAVEL]);
 
     apply(&mut store, Action::Labels { add: vec![DESIGN, L_INBOX], remove: vec![TRAVEL] }, &[m]);
-    assert_eq!(store.message(m).unwrap().mailboxes, [L_INBOX, DESIGN]);
+    assert_eq!(*store.message(m).unwrap().mailboxes, [L_INBOX, DESIGN]);
 }
 
 #[test]
@@ -382,7 +382,7 @@ fn nothing_is_filed_where_it_cannot_be() {
         assert_eq!(store.apply(&MailIntent::one(action, m), DAY0), Err(error));
     }
     assert_eq!(store.revision(), revision);
-    assert_eq!(store.message(m).unwrap().mailboxes, [L_INBOX]);
+    assert_eq!(*store.message(m).unwrap().mailboxes, [L_INBOX]);
 }
 
 #[test]
@@ -393,7 +393,7 @@ fn a_batch_that_fails_for_one_message_changes_none() {
     let intent = MailIntent::new(Action::Archive, [m, MessageId(99)]);
     assert_eq!(store.apply(&intent, DAY0), Err(StoreError::UnknownMessage(MessageId(99))));
     assert_eq!(store.revision(), revision);
-    assert_eq!(store.message(m).unwrap().mailboxes, [INBOX]);
+    assert_eq!(*store.message(m).unwrap().mailboxes, [INBOX]);
 }
 
 #[test]
@@ -437,7 +437,7 @@ fn undo_takes_back_only_its_own_change() {
     apply(&mut store, Action::Flag(true), &[m]);
     store.undo(&archived, DAY0);
     let message = store.message(m).unwrap();
-    assert_eq!(message.mailboxes, [INBOX]);
+    assert_eq!(*message.mailboxes, [INBOX]);
     assert!(message.is_flagged(), "a flag set since survives");
 
     let read = apply(&mut store, Action::MarkRead(true), &[m]);
@@ -453,7 +453,7 @@ fn undo_leaves_a_message_moved_again_where_it_is() {
     let archived = apply(&mut store, Action::Archive, &[m]);
     apply(&mut store, Action::Move { to: PROJECTS, from: None }, &[m]);
     store.undo(&archived, DAY0);
-    assert_eq!(store.message(m).unwrap().mailboxes, [PROJECTS]);
+    assert_eq!(*store.message(m).unwrap().mailboxes, [PROJECTS]);
 }
 
 #[test]
@@ -463,7 +463,7 @@ fn undo_puts_labels_back_whatever_other_label_changed_since() {
     let snoozed = apply(&mut store, Action::Snooze { until: at(9_000) }, &[m]);
     apply(&mut store, Action::Labels { add: vec![TRAVEL], remove: vec![DESIGN] }, &[m]);
     store.undo(&snoozed, DAY0);
-    assert_eq!(store.message(m).unwrap().mailboxes, [L_INBOX, TRAVEL], "back in the Inbox, as it is labelled now");
+    assert_eq!(*store.message(m).unwrap().mailboxes, [L_INBOX, TRAVEL], "back in the Inbox, as it is labelled now");
     assert_eq!(store.snoozed_until(m), None);
 }
 
@@ -485,11 +485,9 @@ fn undo_of_a_snooze_keeps_it_where_the_message_isnt_put_back() {
     let m = add(&mut store, FOLDERS, &[INBOX], 100);
     let snoozed = apply(&mut store, Action::Snooze { until: at(9_000) }, &[m]);
     // Moved from elsewhere, as its server tells.
-    let mut moved = store.message(m).unwrap().clone();
-    moved.mailboxes = vec![PROJECTS];
-    store.put(moved);
+    store.change(m, |message| message.mailboxes = [PROJECTS].into());
     store.undo(&snoozed, DAY0);
-    assert_eq!(store.message(m).unwrap().mailboxes, [PROJECTS]);
+    assert_eq!(*store.message(m).unwrap().mailboxes, [PROJECTS]);
     assert_eq!(store.snoozed_until(m), Some(at(9_000)));
 }
 
@@ -544,7 +542,7 @@ fn the_id_of_a_message_gone_for_good_is_never_given_again() {
     changes.merge(store.take_changes());
     assert_eq!(changes.last_message(), Some(gone));
 
-    let mut restored = MailStore::restore(saved(&changes)).unwrap();
+    let mut restored = open_from(saved(&changes)).unwrap();
     let next = add(&mut restored, FOLDERS, &[INBOX], 300);
     assert!(next > gone && gone > kept, "{next:?} after {gone:?}");
 }
@@ -561,9 +559,9 @@ fn reply(
 ) -> NewMessage {
     NewMessage {
         subject: subject.to_owned(),
-        message_id: Some(id.to_owned()),
-        in_reply_to: (!parent.is_empty()).then(|| parent.to_owned()),
-        references: if parent.is_empty() { Vec::new() } else { vec![parent.to_owned()] },
+        message_id: Some(id.into()),
+        in_reply_to: (!parent.is_empty()).then(|| parent.into()),
+        references: if parent.is_empty() { [].into() } else { [parent.into()].into() },
         ..new(account, mailboxes, seconds)
     }
 }
@@ -595,7 +593,7 @@ fn ids_alone_never_join_conversations_about_something_else() {
 fn the_providers_conversation_id_wins() {
     let mut store = store();
     let hinted = |seconds, subject: &str, id: &str, hint: &str| NewMessage {
-        thread_hint: Some(hint.to_owned()),
+        thread_hint: Some(hint.into()),
         size: None,
         ..reply(LABELS, &[L_INBOX], seconds, subject, id, "")
     };
@@ -611,7 +609,7 @@ fn the_providers_conversation_id_wins() {
 fn split_by_the_provider(store: &mut MailStore) -> [MessageId; 3] {
     let mut hinted = |seconds, id: &str, parent: &str, hint: &str| {
         let message = reply(LABELS, &[L_INBOX], seconds, "Plans", id, parent);
-        store.ingest(NewMessage { thread_hint: Some(hint.to_owned()), ..message }).unwrap()
+        store.ingest(NewMessage { thread_hint: Some(hint.into()), ..message }).unwrap()
     };
     [hinted(100, "<a@x>", "", "t1"), hinted(200, "<b@x>", "<a@x>", "t2"), hinted(300, "<c@x>", "<b@x>", "t2")]
 }
@@ -620,7 +618,7 @@ fn split_by_the_provider(store: &mut MailStore) -> [MessageId; 3] {
 fn an_answer_joins_the_conversation_it_answers_and_no_other_the_provider_keeps_apart() {
     let mut store = store();
     let [a, b, c] = split_by_the_provider(&mut store);
-    let ancestors = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+    let ancestors = |ids: &[&str]| ids.iter().map(|id| Arc::from(*id)).collect::<Arc<[Arc<str>]>>();
 
     // Written here, it has no conversation id of the provider's yet.
     let answer = NewMessage {
@@ -656,7 +654,7 @@ fn a_reply_that_arrives_first_waits_for_its_parent() {
     let child = store.ingest(reply(FOLDERS, &[INBOX], 200, "Re: Plan", "<2@x>", "<1@x>")).unwrap();
     let other_half = store.ingest(reply(FOLDERS, &[INBOX], 300, "Re: Plan", "<3@x>", "<0@x>")).unwrap();
     let parent =
-        NewMessage { references: vec!["<0@x>".to_owned()], ..reply(FOLDERS, &[INBOX], 100, "Plan", "<1@x>", "<0@x>") };
+        NewMessage { references: ["<0@x>".into()].into(), ..reply(FOLDERS, &[INBOX], 100, "Plan", "<1@x>", "<0@x>") };
     let parent = store.ingest(parent).unwrap();
     assert_eq!(store.conversation(child), [parent, child, other_half]);
     let thread = store.message(child).unwrap().thread;
@@ -783,7 +781,7 @@ fn changes_hold_each_record_as_it_last_stood() {
 fn a_restored_store_is_the_store_that_was_saved() {
     let mut store = crate::fixture::demo();
     let saved = saved(&store.take_changes());
-    let restored = MailStore::restore(saved).unwrap();
+    let restored = open_from(saved).unwrap();
     assert!(restored.clone().take_changes().is_empty(), "nothing in it is a change to save");
     assert_eq!(restored.accounts(), store.accounts());
     assert_eq!(restored.mailboxes(), store.mailboxes());
@@ -804,7 +802,7 @@ fn a_restored_store_numbers_new_mail_after_the_saved() {
     let mut store = store();
     let first = add(&mut store, FOLDERS, &[INBOX], 100);
     let last = add(&mut store, FOLDERS, &[INBOX], 200);
-    let mut restored = MailStore::restore(saved(&store.take_changes())).unwrap();
+    let mut restored = open_from(saved(&store.take_changes())).unwrap();
     assert_eq!(shown(&restored, mailbox(INBOX)), [last, first]);
     let next = restored.ingest(new(FOLDERS, &[INBOX], 300)).unwrap();
     assert!(next > last);
@@ -816,13 +814,13 @@ fn a_saved_store_naming_a_message_twice_is_refused() {
     let m = add(&mut store, FOLDERS, &[INBOX], 100);
     let mut saved = saved(&store.take_changes());
     saved.messages.push(saved.messages[0].clone());
-    assert_eq!(MailStore::restore(saved).err(), Some(StoreError::DuplicateMessage(m)));
+    assert_eq!(open_from(saved).err(), Some(StoreError::DuplicateMessage(m)));
 }
 
 #[test]
 fn a_store_put_in_anothers_place_is_newer_than_both() {
     let mut shown = MailStore::new();
-    let mut restored = MailStore::restore(saved(&store().take_changes())).unwrap();
+    let mut restored = open_from(saved(&store().take_changes())).unwrap();
     for _ in 0..3 {
         restored.ingest(new(FOLDERS, &[INBOX], 100)).unwrap();
     }
@@ -839,16 +837,38 @@ pub(super) fn delete_forever(store: &mut MailStore, messages: &[MessageId], now:
     }
 }
 
+/// A store as it was saved: its messages, and all that is beside them.
+#[derive(Clone)]
+pub(super) struct Kept {
+    pub messages: Vec<SavedMessage>,
+    pub beside: Saved,
+}
+
+impl From<Saved> for Kept {
+    fn from(beside: Saved) -> Self {
+        Self { messages: Vec::new(), beside }
+    }
+}
+
+/// The store that `kept` comes back as.
+pub(super) fn open_from(kept: impl Into<Kept>) -> Result<MailStore, StoreError> {
+    let kept = kept.into();
+    MailStore::restore(kept.beside, kept.messages.into_iter().map(Ok::<_, StoreError>))
+}
+
 /// What `changes` saved, as a store would read it back.
-pub(super) fn saved(changes: &Changes) -> Saved {
-    Saved {
+pub(super) fn saved(changes: &Changes) -> Kept {
+    let message = |m: &Message| SavedMessage {
+        id: m.id,
+        message: NewMessage::from(m.clone()),
+        server: changes.server_copy(m.id).cloned(),
+    };
+    let beside = Saved {
         accounts: changes.accounts().map(|record| (record.account.clone(), record.mailboxes.clone())).collect(),
-        messages: changes.messages().map(|m| (m.id, NewMessage::from(m.clone()))).collect(),
         drafts: changes.messages().filter_map(|m| Some((m.id, changes.draft(m.id)?.clone()))).collect(),
         outbox: changes.queued().cloned().collect(),
         sent_copies: changes.sent_copies().cloned().collect(),
         leftovers: changes.leftovers().cloned().collect(),
-        servers: changes.messages().filter_map(|m| Some((m.id, changes.server_copy(m.id)?.clone()))).collect(),
         progress: changes
             .progress()
             .map(|(account, scope, progress)| (account, scope.clone(), progress.clone()))
@@ -864,5 +884,6 @@ pub(super) fn saved(changes: &Changes) -> Saved {
         deeds: changes.deeds().map(|(id, deed)| (id, deed.clone())).collect(),
         last_mailbox: changes.last_mailbox(),
         last_message: changes.last_message(),
-    }
+    };
+    Kept { messages: changes.messages().map(message).collect(), beside }
 }

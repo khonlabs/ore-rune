@@ -53,12 +53,12 @@ fn mail_filed_where_it_has_settled_waits_for_nothing() {
 
 #[test]
 fn only_the_persons_own_mail_waits_and_only_where_sent_mail_is_labelled_so() {
-    let (store, id) = holding(8, |answer| answer.from = Address::email("ploy@ore.example"));
+    let (store, id) = holding(8, |answer| answer.from = Address::email("ploy@ore.example").into());
     assert_eq!(goes(&store, id, 0), None, "someone else’s, dated ahead");
 
     let (store, id) = holding(8, |answer| {
         answer.account = fixture::PERSONAL;
-        answer.from = Address::email("nok@example.com");
+        answer.from = Address::email("nok@example.com").into();
         answer.mailboxes = vec![fixture::PERSONAL_ARCHIVE];
     });
     assert_eq!(goes(&store, id, 0), None, "a folder of the person’s may hold mail sent");

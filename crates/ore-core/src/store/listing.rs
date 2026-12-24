@@ -11,6 +11,8 @@
 //! more; where none plays its part, the message stays where it was. What becomes of a mailbox is said in
 //! one place, its [`Fate`].
 
+use std::sync::Arc;
+
 use crate::{
     AccountId, MailStore, Mailbox, MailboxId, MailboxRole, MessageId, Organization, Placement, RemoteMailbox,
     RemoteMailboxId, Request, ServerCopy, Stage, StoreError, SyncScope,
@@ -209,7 +211,8 @@ impl MailStore {
         if let Some(message) = self.messages.get_mut(&id)
             && Placement::of(message) != placement
         {
-            message.mailboxes = placement.mailboxes;
+            let message = Arc::make_mut(message);
+            message.mailboxes = placement.mailboxes.into();
             message.flags = placement.flags;
             self.journal.messages.insert(id);
         }

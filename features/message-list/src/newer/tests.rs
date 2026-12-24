@@ -147,7 +147,7 @@ fn arrives(rt: &mut Runtime<Host>, subject: &str, from: Address) -> MessageId {
         let new = NewMessage {
             account: fixture::WORK,
             mailboxes: vec![fixture::WORK_INBOX],
-            from,
+            from: from.into(),
             subject: subject.to_owned(),
             received: format::now(),
             ..NewMessage::default()

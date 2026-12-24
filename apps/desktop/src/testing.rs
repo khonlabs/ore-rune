@@ -34,7 +34,7 @@ pub(crate) fn kept_at(path: &Path) -> MailStore {
     if log.exists() {
         std::fs::copy(log, copy.with_extension("sqlite-wal")).unwrap();
     }
-    MailStore::restore(Database::open(&copy).unwrap().load().unwrap()).unwrap()
+    Database::open(&copy).unwrap().load().unwrap()
 }
 
 /// The account beside the demo's that [`served`] keeps in step with a server.

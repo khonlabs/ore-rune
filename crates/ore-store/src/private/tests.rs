@@ -42,5 +42,5 @@ fn mail_an_older_ore_left_open_to_others_is_closed_to_them() {
     drop(working);
     let db = Database::open(&path).unwrap();
     assert_eq!([mode(&path), mode(&log)], [0o600; 2]);
-    assert!(!db.load().unwrap().messages.is_empty(), "and it is all there");
+    assert!(!db.kept().unwrap().messages.is_empty(), "and it is all there");
 }

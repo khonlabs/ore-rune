@@ -14,11 +14,11 @@ fn a_mute_reads_back_and_goes_when_it_ends_or_its_message_does() {
     store.apply(&MailIntent::one(Action::Mute(true), id), at(0)).unwrap();
     let mut db = Database::in_memory().unwrap();
     db.save(&store.take_changes()).unwrap();
-    assert_eq!(db.load().unwrap().mutes, [id]);
+    assert_eq!(db.kept().unwrap().mutes, [id]);
 
     store.apply(&MailIntent::one(Action::Mute(false), id), at(1)).unwrap();
     db.save(&store.take_changes()).unwrap();
-    assert!(db.load().unwrap().mutes.is_empty(), "unmuted");
+    assert!(db.kept().unwrap().mutes.is_empty(), "unmuted");
 
     store.apply(&MailIntent::one(Action::Mute(true), id), at(2)).unwrap();
     db.save(&store.take_changes()).unwrap();

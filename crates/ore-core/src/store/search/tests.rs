@@ -10,7 +10,7 @@ use crate::store::sync::tests::{
 };
 use crate::{
     Action, Address, Category, ChangeSet, Cursors, Flags, Header, MailIntent, MailStore, MailboxRole, MessageId,
-    Reading, RemoteMailbox, Scope, SearchQuery, SearchToken, SyncCursor, SyncScope,
+    Reading, RemoteMailbox, Scope, SearchQuery, SearchToken, SyncCursor, SyncScope, fixture,
 };
 
 fn query(input: &str) -> SearchQuery {
@@ -372,4 +372,30 @@ fn what_many_threads_find_stays_in_order() {
     let even = |id: MessageId| id.0.is_multiple_of(2);
     let found = those_that(&ids, even);
     assert_eq!(found, ids.into_iter().filter(|&id| even(id)).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_query_that_narrows_another_finds_nothing_the_other_did_not() {
+    let store = fixture::plenty(600);
+    let everything = store.messages_in(Scope::AllMail);
+    let mut bodies = BodyTexts::default();
+    everything.iter().for_each(|id| bodies.insert(*id, &store.message(*id).unwrap().preview));
+    let typed = "b|bu|budget|budget r|budget review|budget review notes|\"budget\"|\"budget review\"|-budget|review -budget|\
+        budget OR notes|notes|from:p|from:person1|from:person12|to:nok|subject:launch|subject:\"launch notes\"|filename:n|\
+        filename:notes|filename:notes-1|ประ|ประชุม|งาน|ตารางงาน|\"ใบแจ้งหนี้ budget\"|is:unread|budget is:unread|\
+        budget is:unread from:person1|has:attachment|has:attachment budget|larger:10K|budget in:inbox|budget review in:inbox";
+    let queries: Vec<SearchQuery> = typed.split('|').map(|typed| query(typed.trim())).collect();
+    let find = |query: &SearchQuery, among: &[MessageId]| {
+        store.search_among(among, query, at(1_000), &TimeZone::UTC, &bodies, ServerHits::default())
+    };
+    let all: Vec<Vec<MessageId>> =
+        queries.iter().map(|query| find(query, &store.looked_in(query, Scope::AllMail))).collect();
+    let mut narrowed = 0;
+    for (earlier, found) in queries.iter().zip(&all) {
+        for (query, whole) in queries.iter().zip(&all).filter(|(query, _)| query.narrows(earlier)) {
+            assert_eq!(find(query, found), *whole, "{query:?} among what {earlier:?} found");
+            narrowed += 1;
+        }
+    }
+    assert!(narrowed > 2 * queries.len(), "beside each of itself: {narrowed}");
 }

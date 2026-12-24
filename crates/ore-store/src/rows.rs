@@ -1,9 +1,10 @@
 //! Writing and reading a table's rows. Every column is written beside what it holds, so none is counted.
 //! What a table holds already isn't written again: a record is saved whole whatever of it changed, and a
-//! message read, say, leaves the pages its addresses are on as they were.
+//! message read, say, leaves the pages its addresses are on as they were. A message new to the file is only
+//! put in ([`Record`]).
 
 use rusqlite::types::{ToSqlOutput, ValueRef};
-use rusqlite::{Connection, Row, Rows, ToSql, params_from_iter};
+use rusqlite::{Connection, Row, Rows, ToSql, Transaction, params_from_iter};
 
 use crate::Error;
 
@@ -13,14 +14,14 @@ pub(crate) type Cell<'a> = (&'static str, &'a dyn ToSql);
 /// Has the row of `table` that `key` names hold `rest`: a new one, or the one there changed where it is,
 /// never deleted and made again, so what hangs off it stays.
 pub(crate) fn put(connection: &Connection, table: &str, key: &[Cell<'_>], rest: &[Cell<'_>]) -> Result<(), Error> {
-    let (keys, held, new) = (names(key, ""), names(rest, ""), names(rest, "excluded."));
-    let places = places(key.len() + rest.len());
+    let (keys, places) = (names(key).join(", "), places(key.len() + rest.len()));
     let sql = if rest.is_empty() {
         format!("INSERT INTO {table} ({keys}) VALUES ({places}) ON CONFLICT ({keys}) DO NOTHING")
     } else {
+        let (held, new) = (names(rest).join(", "), names(rest).join(", excluded."));
         format!(
             "INSERT INTO {table} ({keys}, {held}) VALUES ({places})
-             ON CONFLICT ({keys}) DO UPDATE SET ({held}) = ({new}) WHERE ({held}) IS NOT ({new})"
+             ON CONFLICT ({keys}) DO UPDATE SET ({held}) = (excluded.{new}) WHERE ({held}) IS NOT (excluded.{new})"
         )
     };
     connection.prepare_cached(&sql)?.execute(params_from_iter(key.iter().chain(rest).map(|(_, value)| value)))?;
@@ -53,13 +54,64 @@ pub(crate) fn put_list<const N: usize>(
         Held::List => return Ok(false),
         Held::Another => remove(connection, table, &[(owner, &id)])?,
     }
-    let mut insert =
-        connection.prepare_cached(&format!("INSERT INTO {table} ({owner}, {names}) VALUES ({})", places(1 + N)))?;
+    insert_list(connection, table, (owner, id), columns, list)?;
+    Ok(true)
+}
+
+/// Puts `list` into `table` as the record that `owner` names holds it, the table holding nothing of that
+/// record.
+fn insert_list<const N: usize>(
+    connection: &Connection,
+    table: &str,
+    (owner, id): (&'static str, i64),
+    columns: [&'static str; N],
+    list: &[[ValueRef<'_>; N]],
+) -> Result<(), Error> {
+    if list.is_empty() {
+        return Ok(());
+    }
+    let sql = format!("INSERT INTO {table} ({owner}, {}) VALUES ({})", columns.join(", "), places(1 + N));
+    let mut insert = connection.prepare_cached(&sql)?;
     for item in list {
         let id = std::iter::once(ValueRef::Integer(id));
         insert.execute(params_from_iter(id.chain(item.iter().copied()).map(ToSqlOutput::Borrowed)))?;
     }
-    Ok(true)
+    Ok(())
+}
+
+/// A message as a save writes it: its row, and what hangs off that in the tables that name it `message`.
+/// Nothing hangs off one new to the file, so there is nothing to look for there, or to take out.
+pub(crate) struct Record<'t> {
+    pub tx: &'t Transaction<'t>,
+    pub id: i64,
+    pub is_new: bool,
+}
+
+impl Record<'_> {
+    /// Has the message's row of `table` hold `rest`.
+    pub(crate) fn put(&self, table: &str, rest: &[Cell<'_>]) -> Result<(), Error> {
+        put(self.tx, table, &[("message", &self.id)], rest)
+    }
+
+    /// Has `list` be all that `table` holds of the message. Whether it held anything else.
+    pub(crate) fn put_list<const N: usize>(
+        &self,
+        table: &str,
+        columns: [&'static str; N],
+        list: &[[ValueRef<'_>; N]],
+    ) -> Result<bool, Error> {
+        let owner = ("message", self.id);
+        if !self.is_new {
+            return put_list(self.tx, table, owner, columns, list);
+        }
+        insert_list(self.tx, table, owner, columns, list)?;
+        Ok(false)
+    }
+
+    /// Takes the message's rows out of `table`.
+    pub(crate) fn remove(&self, table: &str) -> Result<(), Error> {
+        if self.is_new { Ok(()) } else { remove(self.tx, table, &[("message", &self.id)]) }
+    }
 }
 
 /// What a table holds, beside a list it is to hold.
@@ -100,14 +152,14 @@ pub(crate) fn each(
     connection.prepare(select)?.query_and_then([], take)?.collect()
 }
 
-/// The names of `cells`' columns, `before` before each.
-fn names(cells: &[Cell<'_>], before: &str) -> String {
-    let mut names = String::new();
-    for (nth, (name, _)) in cells.iter().enumerate() {
-        let comma = if nth == 0 { "" } else { ", " };
-        names.extend([comma, before, name]);
-    }
-    names
+/// What a column of text holds in `row`, as it stands there.
+pub(crate) fn text<'r>(row: &'r Row<'_>, column: usize) -> Result<&'r str, Error> {
+    Ok(row.get_ref(column)?.as_str().map_err(rusqlite::Error::from)?)
+}
+
+/// The names of `cells`' columns.
+fn names(cells: &[Cell<'_>]) -> Vec<&'static str> {
+    cells.iter().map(|(name, _)| *name).collect()
 }
 
 /// Places for `count` values in a statement.

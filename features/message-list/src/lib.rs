@@ -175,6 +175,7 @@ pub struct MessageList {
     /// What the search field holds.
     field: TextEdit,
     search: Search,
+    trail: search::Trail,
     /// Where a search looks; back to All Mail when the search ends.
     within: Within,
     excerpts: Excerpts,
@@ -283,8 +284,7 @@ pub fn rows<H: MessageListHost>(host: &H) -> Rc<Gathering> {
             let progress = servers.map(|search| (search.number(), search.hits().len(), search.frontier()));
             let listing = Listing::Search { query: &found.query, found_at: found.found_at, area, servers: progress };
             list.rows.get_or_compute(((listing, grouped), store.revision()), || {
-                let hits = servers.map(server_search::Search::server_hits).unwrap_or_default();
-                rows(store.search(&found.query, area, format::now(), &format::zone(), &*found.hits, hits))
+                rows(list.trail.find(found, area, store, servers.map(server_search::Search::server_hits)))
             })
         }
     }
@@ -297,8 +297,8 @@ fn lines<H: MessageListHost>(host: &H) -> Rc<Lines> {
     let (list, store) = (host.message_list(), host.store());
     list.lines.get_or_compute((list.rows.revision(), list.dates_until), || {
         let now = format::now();
-        let newest = |members: &Vec<MessageId>| members.last().and_then(|id| store.message(*id));
-        Lines::of(rows.members(), |members| newest(members).map_or(Period::Today, |m| Period::of(m.received, now)))
+        let newest: Vec<MessageId> = rows.members().filter_map(|members| members.last().copied()).collect();
+        Lines::of(&newest, |id| store.message(*id).map_or(Period::Today, |m| Period::of(m.received, now)))
     })
 }
 
@@ -446,33 +446,14 @@ pub fn count<H: MessageListHost>(host: &H) -> String {
 /// The rows, or what an empty list says. A list scrolls on its own: another scope, or starting
 /// or ending a search, starts at the top.
 fn listing<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
-    let k = &scheme.kit;
-    let store = host.store();
-    let scope = host.scope();
-    let list = host.message_list();
     let ids = rows(host);
     if ids.is_empty() {
-        // Older mail the servers hold stands in for what an empty scope says.
-        if list.search.shown().is_none()
-            && let Some(older) = older::empty(host, scheme)
-        {
-            return older;
-        }
-        return match (list.search.shown(), tabs::filter(host)) {
-            (Some(found), _) => servers::empty(host, scheme, no_results_detail(host, &found.query)),
-            (None, Some((category, _))) => {
-                widgets::empty_state(k, &format!("{} is empty", category.title()), category.detail())
-            }
-            (None, None) => {
-                widgets::empty_state(k, &format!("{} is empty", store.title(scope)), empty_detail(store, scope))
-            }
-        }
-        .key("message-list-empty");
+        return empty(host, scheme);
     }
 
     // The row in view: the open message, or the end of the run ⇧ last drew.
     let focus = host.selection().focus();
-    let in_view = focus.and_then(|focus| ids.row_of(store, focus)).filter(|row| chosen_in(host, *row) == focus);
+    let in_view = focus.and_then(|focus| ids.row_of(host.store(), focus)).filter(|row| chosen_in(host, *row) == focus);
     let focus = in_view.map(row::key);
     let row_scheme = Rc::new(scheme.clone());
     let now = format::now();
@@ -480,7 +461,7 @@ fn listing<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
     // While the servers hold older mail, or have something to say of a search, a footer row
     // follows the last message's.
     let count = laid_out.len() + usize::from(older::has_footer(host) || servers::has_footer(host));
-    let footer_key = if list.search.shown().is_some() { servers::FOOTER } else { older::FOOTER };
+    let footer_key = if host.message_list().search.shown().is_some() { servers::FOOTER } else { older::FOOTER };
     let density = host.density();
     let rows_el = col()
         .key("message-rows")
@@ -692,6 +673,7 @@ fn run<H: MessageListHost>(host: &mut H, event: Event) {
     let effect = search::step(&mut list.search, event);
     if matches!(list.search, Search::Off) {
         list.within = Within::default();
+        list.trail = search::Trail::default();
         list.excerpts = Excerpts::default();
     }
     match effect {
@@ -738,7 +720,23 @@ fn ask_excerpts<H: MessageListHost>(host: &mut H) {
     }
 }
 
-/// What an empty list says comes here.
+/// What a list with no rows says: that the search found nothing, or, in place of what the open
+/// scope or the tab shown says, the older mail its servers hold.
+fn empty<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
+    let (k, store, scope) = (&scheme.kit, host.store(), host.scope());
+    let says = if let Some(found) = host.message_list().search.shown() {
+        servers::empty(host, scheme, no_results_detail(host, &found.query))
+    } else if let Some(older) = older::empty(host, scheme) {
+        return older;
+    } else if let Some((category, _)) = tabs::filter(host) {
+        widgets::empty_state(k, &format!("{} is empty", category.title()), category.detail())
+    } else {
+        widgets::empty_state(k, &format!("{} is empty", store.title(scope)), empty_detail(store, scope))
+    };
+    says.key("message-list-empty")
+}
+
+/// What an empty scope says comes here.
 fn empty_detail(store: &MailStore, scope: Scope) -> &'static str {
     let role = match scope {
         Scope::Flagged => return "Flag a message to keep it here.",

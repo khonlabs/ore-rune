@@ -21,7 +21,7 @@ pub(crate) fn load(connection: &Connection) -> Result<Vec<KeptChat>, Error> {
         let accounts = read
             .query_and_then([chat], |row| Ok::<_, Error>(AccountId(id(row.get(0)?)?)))?
             .collect::<Result<_, _>>()?;
-        chat_of(id(chat)?, accounts, &json::parse(&row.get::<_, String>(1)?, "chat")?)
+        chat_of(id(chat)?, accounts, &json::parse(rows::text(row, 1)?, "chat")?)
     })
 }
 

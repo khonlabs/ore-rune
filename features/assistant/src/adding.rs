@@ -132,7 +132,7 @@ pub(crate) fn people_of(store: &MailStore, about: Option<&Source>) -> Vec<Addres
     let own = |email: &str| store.accounts().iter().any(|account| account.owns(email));
     let mut met: Vec<(Address, usize)> = Vec::new();
     for message in messages.iter().filter_map(|&id| store.message(id)) {
-        for address in std::iter::once(&message.from).chain(&message.to).chain(&message.cc) {
+        for address in std::iter::once(&*message.from).chain(message.recipients()) {
             if own(&address.email) {
                 continue;
             }

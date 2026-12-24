@@ -125,7 +125,7 @@ fn a_file_from_before_ids_were_kept_goes_on_past_every_one_its_chats_name() {
         db.save_chats(&[ChatChange::Keep(chat)]).unwrap();
         drop(db);
         as_left_by(&path, 27);
-        Database::open(&path).unwrap().load().unwrap().last_message
+        Database::open(&path).unwrap().kept().unwrap().last_message
     };
     // Its one answer leaves out 99 messages, which is no message's id, nor is the time it came.
     let plain = KeptChat { exchanges: vec![KeptExchange { left_out: 99, ..asked("?", "", 0) }], ..chat(1, &[HOME]) };
@@ -149,6 +149,6 @@ fn a_chat_that_cant_be_read_keeps_no_mail_from_coming_up_to_date() {
     drop(connection);
 
     let db = Database::open(&path).unwrap();
-    assert_eq!(db.load().unwrap().last_message, Some(MessageId(9)), "by the one that can");
+    assert_eq!(db.kept().unwrap().last_message, Some(MessageId(9)), "by the one that can");
     assert!(matches!(db.chats(), Err(Error::Corrupt(_))), "which is for who reads the chats to see to");
 }

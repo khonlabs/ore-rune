@@ -48,7 +48,7 @@ fn the_database_and_its_companions_move_into_a_backup_and_a_new_one_opens_in_the
     );
 
     let mut database = Database::open(&path).unwrap();
-    assert!(database.load().unwrap().accounts.is_empty(), "a new database, empty");
+    assert!(database.kept().unwrap().accounts.is_empty(), "a new database, empty");
     database.save(&fixture::demo().take_changes()).unwrap();
 }
 

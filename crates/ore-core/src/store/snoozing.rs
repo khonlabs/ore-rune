@@ -124,7 +124,7 @@ impl MailStore {
     /// there, out of Archive, where snoozing puts it: filed elsewhere, as filing it here does. A label
     /// put on mail or taken off leaves it set aside.
     pub(super) fn end_snooze_if_refiled(&mut self, id: MessageId, had: &[MailboxId]) {
-        if !self.snoozes.contains_key(&id) || self.servers.copy(id).is_none_or(|copy| copy.mailboxes == had) {
+        if !self.snoozes.contains_key(&id) || self.servers.copy(id).is_none_or(|copy| *copy.mailboxes == *had) {
             return;
         }
         let elsewhere = |message: &&Message| {

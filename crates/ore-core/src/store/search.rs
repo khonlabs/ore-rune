@@ -44,11 +44,8 @@ fn those_that(ids: &[MessageId], is: impl Fn(MessageId) -> bool + Sync) -> Vec<M
 }
 
 impl MailStore {
-    /// The messages `query` finds, newest first: in `scope`, or wherever its `in:` says, asking
-    /// `bodies` for the words of their bodies. Relative dates count back from `now`, and days
-    /// start at midnight in `tz`. With them, the hits `servers` found that are still where the
-    /// search looks and meet what the store can judge of the query (all but its words, which were
-    /// the server's to judge), and none older than their frontier.
+    /// The messages `query` finds, newest first, in `scope`, or wherever its `in:` says: of those
+    /// [`looked_in`](Self::looked_in), what [`search_among`](Self::search_among) finds.
     pub fn search(
         &self,
         query: &SearchQuery,
@@ -58,8 +55,12 @@ impl MailStore {
         bodies: &dyn BodyIndex,
         servers: ServerHits<'_>,
     ) -> Vec<MessageId> {
-        let matcher = query.matcher(now, tz);
-        let looked_in = match &query.location {
+        self.search_among(&self.looked_in(query, scope), query, now, tz, bodies, servers)
+    }
+
+    /// The messages a search for `query` from `scope` looks among, newest first.
+    pub fn looked_in(&self, query: &SearchQuery, scope: Scope) -> Vec<MessageId> {
+        match &query.location {
             None => self.messages_in(scope),
             Some(Location::Role(role)) => self.in_any_of(self.with_role(*role)),
             Some(Location::Snoozed) => self.messages_in(Scope::Snoozed),
@@ -67,9 +68,25 @@ impl MailStore {
             Some(Location::Label(label)) => {
                 self.in_any_of(self.mailboxes.iter().filter(|mailbox| search::names(label, mailbox)))
             }
-        };
+        }
+    }
+
+    /// Those of `messages` that `query` finds, wherever they lie, in their order, asking `bodies` for the
+    /// words of their bodies. Relative dates count back from `now`, and days start at midnight in `tz`.
+    /// With them, those of the hits `servers` found that meet what the store can judge of the query (all
+    /// but its words, which were the server's to judge), and none older than their frontier.
+    pub fn search_among(
+        &self,
+        messages: &[MessageId],
+        query: &SearchQuery,
+        now: Timestamp,
+        tz: &TimeZone,
+        bodies: &dyn BodyIndex,
+        servers: ServerHits<'_>,
+    ) -> Vec<MessageId> {
+        let matcher = query.matcher(now, tz);
         let hits: HashSet<MessageId> = servers.hits.iter().copied().collect();
-        those_that(&looked_in, |id| {
+        those_that(messages, |id| {
             self.message(id).is_some_and(|m| {
                 servers.frontier.is_none_or(|frontier| m.received >= frontier)
                     && self.stands(query, m)

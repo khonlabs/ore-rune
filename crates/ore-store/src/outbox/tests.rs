@@ -38,7 +38,7 @@ fn count(db: &Database, sql: &str) -> i64 {
 
 /// Where the one message in the outbox stands, as the database reads it back.
 fn phase(db: &Database) -> Phase {
-    let loaded = db.load().unwrap();
+    let loaded = db.kept().unwrap();
     assert_eq!(loaded.outbox.len(), 1);
     loaded.outbox[0].phase.clone()
 }
@@ -46,11 +46,11 @@ fn phase(db: &Database) -> Phase {
 #[test]
 fn a_message_sent_reads_back_as_it_was_sent_files_and_all() {
     let (store, id, db) = sent(&[("plan.txt", b"plan"), ("map.txt", b"map")]);
-    let loaded = db.load().unwrap();
+    let loaded = db.kept().unwrap();
     assert_eq!(loaded.outbox, [store.queued(id).unwrap().clone()]);
     assert!(loaded.drafts.is_empty() && loaded.messages.is_empty(), "it left Drafts");
 
-    let restored = MailStore::restore(loaded).unwrap();
+    let restored = db.load().unwrap();
     assert_eq!(restored.queued(id).map(|queued| &queued.phase), Some(&Phase::Held { until: at(5) }));
 }
 
@@ -129,7 +129,7 @@ fn a_message_scheduled_reads_back_with_its_time_and_is_dated_again_when_it_goes(
 
     store.send_due(at(4000));
     db.save(&store.take_changes()).unwrap();
-    let loaded = db.load().unwrap();
+    let loaded = db.kept().unwrap();
     assert_eq!(loaded.outbox[0].stamp, Stamp { date: at(4000), ..STAMP }, "the date it went with");
     assert_eq!(loaded.outbox, [store.queued(id).unwrap().clone()]);
 }
@@ -141,7 +141,7 @@ fn a_messages_files_are_written_once() {
     store.not_delivered(id, Failure::Later("No connection.".to_owned()), at(6));
     db.save(&store.take_changes()).unwrap();
     assert_eq!(count(&db, "SELECT COUNT(*) FROM outbox_file"), 1);
-    assert_eq!(db.load().unwrap().outbox[0].draft.files, store.queued(id).unwrap().draft.files);
+    assert_eq!(db.kept().unwrap().outbox[0].draft.files, store.queued(id).unwrap().draft.files);
 }
 
 /// A message just sent has a Message-ID of its server's own once its copy there comes, and an answer
@@ -165,7 +165,7 @@ fn what_a_waiting_answer_names_anew_reads_back_so() {
     let copy = Header { message_id: Some("<theirs@x>".to_owned()), ..header("sent-1", "Sent") };
     store.apply_changes(HOME, ChangeSet { upserts: vec![copy], ..ChangeSet::new(SyncScope::Account) }).unwrap();
     db.save(&store.take_changes()).unwrap();
-    let loaded = db.load().unwrap().outbox.into_iter().find(|queued| queued.id == answer).unwrap();
+    let loaded = db.kept().unwrap().beside.outbox.into_iter().find(|queued| queued.id == answer).unwrap();
     assert_eq!(loaded.draft.in_reply_to.as_deref(), Some("theirs@x"));
     assert_eq!(loaded.draft.references, ["a@x", "theirs@x"]);
 }
@@ -177,7 +177,7 @@ fn a_message_gone_from_the_outbox_leaves_nothing_behind() {
     db.save(&store.take_changes()).unwrap();
     assert_eq!(count(&db, "SELECT COUNT(*) FROM outbox"), 0);
     assert_eq!(count(&db, "SELECT COUNT(*) FROM outbox_file"), 0, "its files go with it");
-    assert!(db.load().unwrap().outbox.is_empty());
+    assert!(db.kept().unwrap().outbox.is_empty());
 }
 
 #[test]
@@ -203,7 +203,7 @@ fn the_outbox_is_saved_as_the_store_changed() {
     let changes = store.take_changes();
     let mut db = Database::in_memory().unwrap();
     db.save(&changes).unwrap();
-    assert_eq!(db.load().unwrap(), saved(&changes));
+    assert_eq!(db.kept().unwrap(), saved(&changes));
 }
 
 #[test]
@@ -220,11 +220,11 @@ fn a_file_from_before_the_outbox_takes_it_once_opened() {
     assert_eq!(tables, 0, "as an older Ore left it");
 
     let mut db = Database::open(&path).unwrap();
-    assert!(db.load().unwrap().outbox.is_empty());
+    assert!(db.kept().unwrap().outbox.is_empty());
     draft.to = "Ploy <ploy@x.com>".to_owned();
     let id = store.queue(draft, STAMP, at(5)).unwrap();
     db.save(&store.take_changes()).unwrap();
-    assert_eq!(db.load().unwrap().outbox, [store.queued(id).unwrap().clone()]);
+    assert_eq!(db.kept().unwrap().outbox, [store.queued(id).unwrap().clone()]);
 }
 
 /// An IMAP account, whose server keeps no copy of what it sends, with a Sent on its server, and
@@ -255,27 +255,27 @@ fn a_copy_for_sent_keeps_its_row_and_files_until_it_is_filed() {
     let (mut store, id, mut db) = sending_to_file(&[("plan.txt", b"plan")]);
     store.delivered(id, &unnamed("abc@home.example"), at(1)).unwrap();
     db.save(&store.take_changes()).unwrap();
-    let loaded = db.load().unwrap();
+    let loaded = db.kept().unwrap();
     assert!(loaded.outbox.is_empty(), "gone");
     assert_eq!(loaded.sent_copies, [store.sent_copy(id).unwrap().clone()], "files and all");
     assert_eq!(count(&db, "SELECT COUNT(*) FROM outbox_file"), 1);
 
     store.file_due(at(1));
     db.save(&store.take_changes()).unwrap();
-    assert_eq!(db.load().unwrap().sent_copies[0].stage, Stage::Asked { since: at(1), tries: 1 });
-    let restored = MailStore::restore(db.load().unwrap()).unwrap();
+    assert_eq!(db.kept().unwrap().sent_copies[0].stage, Stage::Asked { since: at(1), tries: 1 });
+    let restored = db.load().unwrap();
     assert_eq!(restored.sent_copy(id).unwrap().stage, Stage::Due { at: at(1), tries: 1 }, "asked again");
 
     store.copy_not_filed(id, &ServerError::Unavailable("No connection.".to_owned()), at(2));
     db.save(&store.take_changes()).unwrap();
-    assert_eq!(db.load().unwrap().sent_copies[0].stage, Stage::Due { at: at(17), tries: 1 });
+    assert_eq!(db.kept().unwrap().sent_copies[0].stage, Stage::Due { at: at(17), tries: 1 });
 
     store.file_due(at(17));
     store.copy_filed(id);
     db.save(&store.take_changes()).unwrap();
     assert_eq!(count(&db, "SELECT COUNT(*) FROM outbox"), 0);
     assert_eq!(count(&db, "SELECT COUNT(*) FROM outbox_file"), 0, "its files go with it");
-    assert!(db.load().unwrap().sent_copies.is_empty());
+    assert!(db.kept().unwrap().sent_copies.is_empty());
 }
 
 #[test]
@@ -285,7 +285,7 @@ fn a_message_sent_and_gone_between_saves_is_written_whole_as_its_copy() {
     let changes = store.take_changes();
     let mut db = Database::in_memory().unwrap();
     db.save(&changes).unwrap();
-    let loaded = db.load().unwrap();
+    let loaded = db.kept().unwrap();
     assert_eq!(loaded.sent_copies, [store.sent_copy(id).unwrap().clone()], "files and all");
     assert_eq!(loaded, saved(&changes));
 }
@@ -364,11 +364,11 @@ fn what_a_message_left_on_its_server_is_kept_without_what_it_says_until_it_is_ta
     let changes = store.take_changes();
     db.save(&changes).unwrap();
     assert_eq!(count(&db, "SELECT COUNT(*) FROM outbox") + count(&db, "SELECT COUNT(*) FROM outbox_file"), 0);
-    assert_eq!(db.load().unwrap().leftovers, [store.leftover(id).unwrap().clone()]);
+    assert_eq!(db.kept().unwrap().leftovers, [store.leftover(id).unwrap().clone()]);
 
     store.clear_due(at(2));
     db.save(&store.take_changes()).unwrap();
-    assert_eq!(db.load().unwrap().leftovers, [store.leftover(id).unwrap().clone()]);
+    assert_eq!(db.kept().unwrap().leftovers, [store.leftover(id).unwrap().clone()]);
     store.cleared(id);
     db.save(&store.take_changes()).unwrap();
     assert_eq!(count(&db, "SELECT COUNT(*) FROM leftover"), 0);
