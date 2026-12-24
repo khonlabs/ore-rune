@@ -40,6 +40,8 @@ sources:
 - ไม่มี DTSTART ใช้ RECURRENCE-ID: RFC 5546 ไม่บังคับให้ CANCEL กับ REPLY มี
 - เที่ยงคืนถึงเที่ยงคืนของ event ที่ Exchange บอกว่า `X-MICROSOFT-CDO-ALLDAYEVENT:TRUE` คือทั้งวัน
 - `zone` คือที่ที่ series นับวัน อาจเป็นนิยามในไฟล์เอง จึงแยกจาก `EventTime` ซึ่งจำได้แค่ชื่อ IANA
+- **คน** — email ที่ value บอก ไม่งั้นที่ `EMAIL` บอก ([RFC 7986 §6.2](https://www.rfc-editor.org/rfc/rfc7986#section-6.2)): ไฟล์ที่ iCloud ส่งออกเรียกคนด้วย
+  path ของมันเอง. ชื่อที่ Outlook ครอบด้วย `'…'` คือ email ของคนที่มันไม่รู้ชื่อ แสดงโดยไม่มีเครื่องหมาย
 - `others` นับ event อื่นในไฟล์เดียวกัน (ตั๋วไป–กลับ) ไม่นับ instance ที่แก้แยกของ series เดียวกัน
 - `Invitation::reply` เขียน iTIP REPLY สำหรับส่งคำตอบทางเมลให้ปฏิทินที่รับคำตอบแบบนั้น
 

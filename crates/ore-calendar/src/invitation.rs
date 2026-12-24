@@ -219,19 +219,28 @@ fn person_property(name: &str, email: &str, common_name: Option<&str>) -> Proper
     }
 }
 
-/// The email address a person property names: `mailto:` taken off.
+/// The email address a person property names: `mailto:` taken off; the one its `EMAIL` says (RFC
+/// 7986) when it names them otherwise, as iCloud does in a file it exports.
 fn address(property: &Property) -> Option<String> {
     let value = property.value.trim();
-    let email = match value.get(..7) {
+    let named = match value.get(..7) {
         Some(scheme) if scheme.eq_ignore_ascii_case("mailto:") => &value[7..],
         _ => value,
     };
-    let email = email.trim();
-    email.contains('@').then(|| email.to_owned())
+    [Some(named), property.param_value("EMAIL")]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|email| email.contains('@'))
+        .map(str::to_owned)
 }
 
+/// The name a person property gives, without the single quotes Outlook wraps an address in when it
+/// knows no name for it.
 fn common_name(property: &Property) -> Option<String> {
-    property.param_value("CN").map(str::trim).filter(|name| !name.is_empty()).map(str::to_owned)
+    let name = property.param_value("CN")?.trim();
+    let name = name.strip_prefix('\'').and_then(|inner| inner.strip_suffix('\'')).unwrap_or(name);
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 fn read_attendee(property: &Property, organizer: Option<&str>) -> Option<Attendee> {
