@@ -223,7 +223,8 @@ fn a_new_account_has_its_mailboxes_made_as_mail_is_first_filed_there() {
 
         let mut held = Held::default();
         let read = held.sync(&mut session, &SyncScope::Mailbox(archive.clone()));
-        assert_eq!(read, ChangeSet::new(SyncScope::Mailbox(archive.clone())), "nothing is there to read yet");
+        let nothing = ChangeSet { is_through: true, ..ChangeSet::new(SyncScope::Mailbox(archive.clone())) };
+        assert_eq!(read, nothing, "nothing is there to read yet");
         assert!(!server.take_commands().iter().any(|command| command.starts_with("CREATE")), "nor made for it");
 
         let refile = Some(Refile::To(vec![archive.clone()]));

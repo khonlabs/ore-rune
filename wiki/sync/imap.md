@@ -9,7 +9,7 @@ sources:
 
 `ImapSession<D: Dial>` คือ `Session` ของ account ที่เก็บเมลบน IMAP: อ่านทีละ mailbox (`SyncScope::Mailbox`; `Account` =
 Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (`names::Name`, อ่านจากขวาเพราะชื่อ mailbox มี `:` ได้) —
-เมลที่ย้ายจึงได้ชื่อใหม่
+เมลที่ย้ายจึงได้[ชื่อใหม่](names.md)
 
 - **connection (`link`)** — `Dial` ทำ connection ที่เข้ารหัสและ sign in แล้ว (`ImapServer`: TLS หรือ STARTTLS ตาม `Server`,
   รหัสผ่านอ่านจาก keychain ผ่าน `Credentials` ก่อนต่อทุกครั้ง ไม่ค้างใน memory); ทำเมื่อใช้ครั้งแรกแล้วเก็บไว้; ตัวที่เก็บไว้หลุด
@@ -46,25 +46,25 @@ Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (
   ไม่มี = `-`) การเปลี่ยนหนึ่งจึงถูกอ่านสอง pass แล้ว mailbox ที่บอกเลขเดิมสองครั้งไม่ถูกอ่านอีก
 - **`\Deleted` = ไม่มีแล้ว** — client จำนวนมาก (Thunderbird, Outlook, script) ลบด้วยการติด `\Deleted` แล้ว EXPUNGE ทีหลังหรือไม่เลย และ
   iCloud เองย้ายแบบ COPY + `\Deleted`: ทุก SEARCH จึงมี `UNDELETED` และ FETCH ที่ติดมาถูกข้าม; เอา `\Deleted` ออก = เมลกลับมา
-- **sync (`reading`, `pass`)** — ครั้งแรก `UID SEARCH UNDELETED` เอา 200 ฉบับใหม่สุด (ที่เก่ากว่ารอ Load Older; `reached_end` เมื่ออ่านถึง UID 1);
+- **sync (`reading`, `pass`)** — ครั้งแรก `UID SEARCH UNDELETED` เอา 200 ฉบับใหม่สุด บวกเท่าที่[ค้นอยู่](names.md) (ที่เก่ากว่ารอ Load Older; `reached_end` เมื่ออ่านถึง UID 1);
   อ่านย้อน (`older`): `UID SEARCH UID 1:<oldest−1> UNDELETED` เอา 50 ฉบับใหม่สุด, `oldest` ลงไปที่ UID ต่ำสุดที่ list (หรือ 1 เมื่อไม่เหลือ
   ข้างล่าง); UIDVALIDITY เปลี่ยนหรือ cursor อ่านไม่ออก → ชุดว่าง;
   ครั้งต่อไปถามครั้งเดียวว่า mailbox มีอะไร (`Pass::begin`: `UID SEARCH UID <ที่มีซึ่งเก่ากว่า oldest>,<oldest>:4294967295 UNDELETED`) แล้วใช้คำตอบ
   เดียวนั้นสองทาง: ที่ใหม่ตั้งแต่ `next` list ใหม่สุดก่อนครั้งละ 50 (`more` จนหมด) และเมื่อจบ pass เทียบกับที่ Ore มี (`Pass::recheck`): ที่ Ore มีแต่ไม่อยู่ใน
-  คำตอบ หรือชื่ออยู่ใต้ mailbox/UIDVALIDITY อื่น → vanished, ที่อยู่แต่ Ore ไม่มี → list 50 ฉบับใหม่สุดใน pass นั้นเอง (ที่เหลือ pass ถัดไป).
+  คำตอบ → vanished, ที่อยู่แต่ Ore ไม่มี → list 50 ฉบับใหม่สุดใน pass นั้นเอง (ที่เหลือ pass ถัดไป; ค้นอยู่ → ทั้งหมด).
   ทางหลังจำเป็นเพราะ cursor เดินหน้าผ่าน UID ไปแล้ว: เมลที่ตอนนั้น server ยังไม่แสดง,
   ไม่ยอมบอก, หรือติด `\Deleted` อยู่ จะไม่มีวันถูกถามอีก. ฉบับที่เจอทางนี้ UID ไม่ใหม่ จึงไม่ใช่ทุกฉบับที่เพิ่งมา: `came` ระบุเฉพาะที่ server ได้รับหลัง
   `new_since` (`add_missing`) เมลเก่าที่ถูกเอา `\Deleted` ออกจึงไม่ถูกแจ้งเป็นเมลใหม่; flag:
   CONDSTORE อ่านเฉพาะที่เปลี่ยนตั้งแต่ `ModSeqs::read` (`CHANGEDSINCE`; mailbox ไม่เปลี่ยน = ไม่อ่าน; ยังไม่มี หรือเลขถอยหลังอย่าง server
-  ที่กู้จาก backup = อ่านทั้งหมด), ไม่มี CONDSTORE อ่านทั้งหมด; mailbox ที่ถูกลบหลัง LIST → ชุดว่าง ให้ LIST ครั้งถัดไปบอก
+  ที่กู้จาก backup = อ่านทั้งหมด), ไม่มี CONDSTORE อ่านทั้งหมด; mailbox ที่ไม่มีแล้ว → เมลของมัน vanished
 - **mailbox ที่ไม่มีอะไรเปลี่ยน (`pass::Settled`)** — mailbox ที่ pass ก่อนไม่เหลืออะไรให้อ่าน (mod-sequence เดิมสองครั้ง, ไม่ขาดฉบับไหน, UIDNEXT ไม่เลย
   `next`) และ SELECT ครั้งนี้ตอบเหมือนเดิมทุกข้อ ถูกข้ามโดยไม่ค้น: pass ที่เงียบจึงเป็น LIST หนึ่งกับ SELECT mailbox ละหนึ่ง ไม่ว่ามีเมลเท่าไร. UIDNEXT ที่เลย
   `next` คือเมลใหม่ที่ server นับแล้วแต่ยังไม่แสดง หรือฉบับใหม่สุดที่ถูกลบก่อน Ore เห็น ซึ่งแยกกันไม่ออก → ค้นทุก pass จนเจอฉบับที่ใหม่กว่า. ไม่มี CONDSTORE →
-  ไม่ข้าม เพราะไม่มีอะไรบอกว่า flag เปลี่ยน. มีเมลที่ Ore ย้ายเข้ามาโดยไม่ได้ชื่อใหม่ (ชื่อยังเป็นของ mailbox เดิม) → ไม่ข้าม: ถ้ามันถูกลบหรือย้ายมาจากที่อื่นก่อนแล้ว
-  server ไม่ได้ย้ายอะไร SELECT จึงตอบเหมือนเดิม และมีแต่การอ่านที่บอกว่าไม่มีฉบับนั้นหรือมีอยู่แล้วใต้ชื่ออื่น. server ที่ลบเมลโดยไม่นับเป็นการเปลี่ยนยังบอกด้วยจำนวนเมล
+  ไม่ข้าม เพราะไม่มีอะไรบอกว่า flag เปลี่ยน. มีเมลที่ค้นอยู่ → ไม่ข้าม: ถ้ามันถูกลบหรือย้ายมาจากที่อื่นก่อนแล้ว
+  server ไม่ได้ย้ายอะไร SELECT จึงตอบเหมือนเดิม และมีแต่การอ่านที่บอกได้. server ที่ลบเมลโดยไม่นับเป็นการเปลี่ยนยังบอกด้วยจำนวนเมล
   (EXISTS); ที่นับผิด หรือแสดงการเปลี่ยนอย่างอื่นช้ากว่าที่นับเกินสอง pass ไม่มีเลขไหนบอก → ข้ามติดกันได้ไม่เกิน `PASSED_OVER` (11 pass ราวหนึ่งชั่วโมง) และจำไว้แค่ใน
   session: เปิด Ore ใหม่หรือ worker เริ่มใหม่ = อ่านเต็มทุก mailbox. Gmail ผ่าน IMAP ไม่ข้าม: ที่นั่นนับก่อนแสดงเป็นเรื่องปกติ และมีแค่สาม folder
-- **อ่านใหม่ (`refetch`)** — mailbox ที่หายไป → เมลของมัน vanished; ที่ server ไม่ยอมเปิด → `Refused` ให้เมลที่นี่คงไว้; ฉบับที่ FETCH ไม่บอก
+- **อ่านใหม่ (`refetch`)** — mailbox ที่หายไป → เมลของมัน vanished; ชื่อใต้ UIDVALIDITY เก่า → `reset`; ที่ server ไม่ยอมเปิด → `Refused` ให้เมลที่นี่คงไว้; ฉบับที่ FETCH ไม่บอก
   ถูกถามด้วย `UID SEARCH` ก่อนว่ายังอยู่ไหม (`gone`): ไม่บอก ≠ ไม่มี — server ที่อ่านฉบับหนึ่งไม่ออกเคยทำให้ฉบับนั้นหายจาก Ore
 - **list โดยไม่อ่านทั้งฉบับ** — FETCH `UID FLAGS INTERNALDATE BODYSTRUCTURE` + header field ที่แถวใช้ (รวม `LIST-ID LIST-POST
   LIST-UNSUBSCRIBE PRECEDENCE AUTO-SUBMITTED` ที่บอกหมวดของเมล) → `ore_mime::listing::listed`
@@ -76,11 +76,10 @@ Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (
 - **ทั้ง account เป็นอย่างไร (`surveying`)** — ต่อ mailbox: `UNSEEN UNDELETED`, `FLAGGED UNDELETED`, `UNDELETED` → `Standing` ของทุกฉบับ
   (IMAP ไม่จัดหมวด: `category: None`); ให้ flag ที่ server เปลี่ยนแต่ไม่เคยบอกผ่าน mod-sequence ไม่ผิดค้าง; `lacking` = ที่ติด flag แต่
   Ore ไม่มี (เก่ากว่าที่อ่านย้อนถึง) เว้น Junk/Trash ให้ Flagged ครบ; mailbox ที่ server ไม่ยอมเปิด → เมลของมันอยู่ใน `unsaid`
-- **ทำ call (`changing`)** — ทีละ mailbox; ชื่อใต้ UIDVALIDITY เก่าหรือใน mailbox ที่หายไปข้าม (sync ครั้งหน้าบอกเอง); server ปฏิเสธ
+- **ทำ call (`changing`)** — ทีละ mailbox; mailbox ที่หายไป → `Gone`; ชื่อใต้ UIDVALIDITY เก่า → `Elsewhere` ทำเมื่อรู้ชื่อใหม่ เว้นการลบ ซึ่งเลิก (RFC 4549 §4.1: เลขเดิมอาจเป็นเมลอื่น); server ปฏิเสธ
   ทั้ง command เพราะเมลบางฉบับถูกลบหรือย้ายจากที่อื่นไปแล้ว (Dovecot, iCloud: "no longer exist") → ดูว่าฉบับไหนยังอยู่แล้วทำเฉพาะนั้น
   (`on_those_there`; อยู่ครบ = ปฏิเสธจริง, ไม่เหลือ = เสร็จแล้ว): ไม่งั้นหนึ่งฉบับที่หายทำให้ทุกฉบับที่เลือกเด้งกลับ; keyword ที่ mailbox
-  ไม่เก็บ (`PERMANENTFLAGS`: `$Forwarded` บน iCloud) ไม่ขอ; STORE +/− flag แล้วย้ายเมื่อ `Refile::To` มีที่เดียว (labels/หลายที่ = Refused); ชื่อใหม่จาก COPYUID (UIDPLUS), ไม่มี = sync เห็นเมล
-  ออกจากที่หนึ่งเข้าอีกที่; ไม่มี MOVE = COPY แล้วลบ — ลองซ้ำ (`tries > 1` หรือ connection หลุดกลางทาง) หาสำเนาที่ครั้งก่อนทำไว้
+  ไม่เก็บ (`PERMANENTFLAGS`: `$Forwarded` บน iCloud) ไม่ขอ; STORE +/− flag แล้วย้ายเมื่อ `Refile::To` มีที่เดียว (labels/หลายที่ = Refused); ชื่อใหม่จาก COPYUID (UIDPLUS), ไม่มี = ค้น; ไม่มี MOVE = COPY แล้วลบ — ลองซ้ำ (`tries > 1` หรือ connection หลุดกลางทาง) หาสำเนาที่ครั้งก่อนทำไว้
   ด้วย Message-ID และขนาด (SEARCH HEADER หาแค่ text ข้างใน จึงตรวจ id ทั้งตัวของทุกอันที่เจอ; ขนาดแยกสำเนาจากเมลอื่นที่ id เดียวกัน
   เช่นเมลที่ส่งถึงตัวเองใน Inbox กับใน Sent; สำเนาหนึ่งคู่กับต้นฉบับเดียวตลอด call ไม่ว่าต้นฉบับอยู่ mailbox ไหน: `Copies`) จึงไม่ copy
   ซ้ำและไม่ลบต้นฉบับที่ไม่มีสำเนาจริง; DeleteForever = `\Deleted` + UID EXPUNGE เฉพาะที่ขอ

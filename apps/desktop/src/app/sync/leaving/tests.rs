@@ -71,7 +71,7 @@ fn closing_has_the_server_take_the_draft_just_written() {
     let (mut rt, woken) = synced(&server);
     let kept = save_plans(&mut rt);
     settle(&mut rt, &woken);
-    let first = rt.state.store.server_copy(kept).expect("kept on the server").reference.clone();
+    let first = rt.state.store.server_copy(kept).expect("kept on the server").reference.clone().unwrap();
 
     // Written on, and saved as the composer is left: the hold on that save has only begun.
     let mut draft = rt.state.store.draft(kept).unwrap().clone();
@@ -79,7 +79,7 @@ fn closing_has_the_server_take_the_draft_just_written() {
     rt.state.store.save_draft(draft, None, stamp(format::now())).unwrap();
     rt.update(|app, tx| app.close(tx));
 
-    let copy = rt.state.store.server_copy(kept).unwrap().reference.clone();
+    let copy = rt.state.store.server_copy(kept).unwrap().reference.clone().unwrap();
     assert_eq!(server.message(&copy).unwrap().subject, "Plans for Friday", "for their other devices to go on with");
     assert_eq!(server.message(&first), None, "in place of the copy it had");
     assert_eq!(rt.state.store.upload(kept), None, "and its answer is kept");

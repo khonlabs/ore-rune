@@ -5,9 +5,9 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
 use ore_core::{
-    Account, AccountId, Attachment, Attachments, Body, ChangeSet, Draft, DraftId, DraftVersion, Header, MailStore,
-    MailboxRole, Message, MessageId, NewMessage, Prefill, Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope,
-    ServerError, SyncScope, Timestamp, fixture,
+    Account, AccountId, Action, Attachment, Attachments, Body, ChangeSet, Draft, DraftId, DraftVersion, Header,
+    MailIntent, MailStore, MailboxRole, Message, MessageId, NewMessage, Outcome, Prefill, Provider, RemoteMailbox,
+    RemoteMailboxId, RemoteRef, Scope, Security, Server, ServerError, Servers, SyncScope, Timestamp, fixture,
 };
 use ore_mime::message::ParsedMessage;
 use ore_sync::demo::DemoServer;
@@ -36,8 +36,15 @@ struct Downloading {
 
 /// Downloads from a server with `messages`, each called so and as long as it says.
 fn downloading(messages: &[(&str, u64)]) -> Downloading {
+    downloading_from(Provider::Demo, messages)
+}
+
+/// [`downloading`], from an account of `provider`'s.
+fn downloading_from(provider: Provider, messages: &[(&str, u64)]) -> Downloading {
     let inbox = RemoteMailbox::new(RemoteMailboxId::new("INBOX"), MailboxRole::Inbox, "INBOX");
-    let server = DemoServer::new(vec![inbox.clone()]);
+    let archive = RemoteMailbox::new(RemoteMailboxId::new("Archive"), MailboxRole::Archive, "Archive");
+    let listing = vec![inbox.clone(), archive];
+    let server = DemoServer::new(listing.clone());
     let mut changes = ChangeSet::new(SyncScope::Account);
     for &(remote, size) in messages {
         let listed = ParsedMessage::parse(WHOLE).listed(RemoteRef::new(remote), Timestamp::UNIX_EPOCH);
@@ -46,8 +53,8 @@ fn downloading(messages: &[(&str, u64)]) -> Downloading {
         changes.upserts.push(header);
     }
     let mut store = MailStore::new();
-    store.add_account(Account::new(ACCOUNT, Provider::Demo, "me@demo.example", "Me"), Vec::new()).unwrap();
-    store.replace_mailboxes(ACCOUNT, vec![inbox]).unwrap();
+    store.add_account(Account::new(ACCOUNT, provider, "me@demo.example", "Me"), Vec::new()).unwrap();
+    store.replace_mailboxes(ACCOUNT, listing).unwrap();
     store.apply_changes(ACCOUNT, changes).unwrap();
     let (wake, (wakes, woken)) = (Wake::default(), mpsc::channel());
     // Once a test is over, nobody listens.
@@ -72,7 +79,7 @@ impl Downloading {
         };
         self.downloads.poll(&mut self.store, self.synced, session, &mut finished).unwrap();
         let named = |message, failure: Option<String>| {
-            let remote = self.store.server_copy(message).unwrap().reference.as_str();
+            let remote = self.store.server_copy(message).unwrap().reference.as_ref().unwrap().as_str();
             failure.map_or_else(|| remote.to_owned(), |why| format!("{remote}: {why}"))
         };
         let bodies = finished.downloaded.into_iter().map(|d| named(d.message, d.body.err().map(|why| why.to_string())));
@@ -294,6 +301,35 @@ fn a_draft_its_server_changed_while_it_downloaded_is_downloaded_again() {
     drop(hold);
     assert_eq!(mail.rest(), ["draft"], "told once");
     assert_eq!(mail.server.calls(), 2, "what came first may be from before");
+}
+
+#[test]
+fn a_message_moved_while_it_downloads_is_downloaded_by_the_name_it_has_since() {
+    let there = Server::new("mail.example.com", 993, Security::Tls, "me");
+    let mut mail =
+        downloading_from(Provider::Imap(Servers { imap: there.clone(), smtp: there }), &[("INBOX:1:1", 900)]);
+    let was = RemoteRef::new("INBOX:1:1");
+    let message = mail.store.message_named(ACCOUNT, &was).unwrap();
+    let hold = mail.server.hold(was.clone());
+    mail.want("INBOX:1:1", Wanted::Now);
+    assert_eq!(mail.look(), [""; 0]);
+
+    let now = Timestamp::UNIX_EPOCH;
+    mail.store.apply(&MailIntent::one(Action::Archive, message), now).unwrap();
+    mail.store.end_hold(now);
+    let call = mail.store.claim(ACCOUNT, now).remove(0);
+    let header = Header { mailboxes: vec![RemoteMailboxId::new("Archive")], ..mail.server.message(&was).unwrap() };
+    mail.server.delete(&was);
+    drop(hold);
+    assert_eq!(mail.until(|mail, _| mail.downloads.main.at.is_none()), [""; 0], "it may only have moved");
+    mail.store.answer(&call, Outcome::Done { renamed: Vec::new() }, now);
+    assert_eq!(mail.look(), [""; 0], "its name is yet to be known");
+
+    let header = Header { reference: RemoteRef::new("Archive:1:1"), ..header };
+    mail.server.put_whole(header.clone(), WHOLE);
+    let archive = SyncScope::Mailbox(RemoteMailboxId::new("Archive"));
+    mail.store.apply_changes(ACCOUNT, ChangeSet { upserts: vec![header], ..ChangeSet::new(archive) }).unwrap();
+    assert_eq!(mail.next(), ["Archive:1:1"]);
 }
 
 #[test]

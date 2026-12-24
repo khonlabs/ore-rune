@@ -295,7 +295,7 @@ fn server_copy(record: &Record<'_>, copy: Option<&ServerCopy>) -> Result<(), Err
     record.put(
         "server_copy",
         &[
-            ("name", &copy.reference.as_str()),
+            ("name", &copy.reference.as_ref().map(|name| name.as_str())),
             ("flags", &copy.flags.bits()),
             ("wording", &copy.wording.as_ref().map(|wording| wording.as_str())),
             ("version", &copy.version.as_ref().map(|version| version.as_str())),

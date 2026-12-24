@@ -133,10 +133,10 @@ fn a_change_taken_back_once_asked_asks_the_server_to_change_it_back() {
     let one = named(&store, HOME, "1");
     let undo = store.apply(&MailIntent::one(Action::Archive, one), at(0)).unwrap();
     let calls = store.claim(HOME, at(5));
-    store.answer(&calls[0], done(), at(6));
+    store.answer(&calls[0], Outcome::Done { renamed: vec![(reference("1"), reference("A1"))] }, at(6));
     store.undo(&undo, at(7));
 
-    assert_eq!(store.claim(HOME, at(12)), [call(HOME, move_to("INBOX"), &["1"], 1)]);
+    assert_eq!(store.claim(HOME, at(12)), [call(HOME, move_to("INBOX"), &["A1"], 1)]);
 }
 
 #[test]
@@ -425,14 +425,14 @@ fn a_message_whose_move_may_have_been_made_is_looked_for_where_it_went() {
 
     let (mut store, one) = gone_from_inbox();
     let renamed = Header { message_id: Some("<1@example.com>".to_owned()), ..header("Archive/7", &["Archive"], 10) };
-    let found = ChangeSet { upserts: vec![renamed], vanished: vec![reference("1")], ..ChangeSet::new(archive()) };
+    let found = ChangeSet { is_through: true, ..upserts(archive(), vec![renamed]) };
     let applied = store.apply_changes(HOME, found).unwrap();
     assert_eq!((applied.inserted, applied.arrived), (Vec::new(), Vec::new()), "no other message");
     assert_eq!(store.message_named(HOME, &reference("Archive/7")), Some(one));
     assert_eq!(store.snoozed_until(one), Some(until), "to come back at its time all the same");
 
     let (mut store, one) = gone_from_inbox();
-    let not_there = ChangeSet { vanished: vec![reference("1")], ..ChangeSet::new(archive()) };
+    let not_there = ChangeSet { is_through: true, ..ChangeSet::new(archive()) };
     store.apply_changes(HOME, not_there).unwrap();
     assert!(store.message(one).is_none(), "deleted elsewhere, then");
 }

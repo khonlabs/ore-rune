@@ -10,7 +10,8 @@ use super::MailStore;
 use super::journal::{AccountRecord, Changes, Journal, MessageRecord, OutboxRecord};
 use crate::{
     Account, AccountId, Deed, DeedId, Deletion, Draft, Leftover, Mailbox, MailboxId, MessageId, NewMessage, OutboxId,
-    Progress, Queued, RemoteRef, Request, SentCopy, ServerCopy, StoreError, SyncScope, Upload, UploadTry,
+    Progress, Queued, RemoteRef, Request, SentCopy, ServerCopy, SoughtDeletion, StoreError, SyncScope, Upload,
+    UploadTry,
 };
 
 /// Everything a store keeps beside its messages, as it was saved: what [`MailStore::restore`] builds one
@@ -35,6 +36,8 @@ pub struct Saved {
     pub waiting: Vec<(MessageId, Timestamp)>,
     /// The messages deleted for good here that their servers may have still, by their names there.
     pub doomed: Vec<(AccountId, RemoteRef, Deletion)>,
+    /// Those deleted before their names were known, by the messages they were here.
+    pub sought: Vec<(MessageId, SoughtDeletion)>,
     /// Where uploading each draft written here stood whose latest save its server lacked.
     pub uploads: Vec<(MessageId, Upload)>,
     /// The drafts an upload of may have left a copy on their account's server that no one here was
@@ -129,6 +132,9 @@ impl MailStore {
         for (account, reference, deletion) in saved.doomed {
             self.restore_doom(account, reference, deletion)?;
         }
+        for (id, sought) in saved.sought {
+            self.restore_sought(id, sought)?;
+        }
         for (id, upload) in saved.uploads {
             self.restore_upload(id, upload)?;
         }
@@ -182,6 +188,7 @@ impl MailStore {
             files: journal.files.into_iter().filter(|((id, _), _)| is_here(id)).collect(),
             progress: recorded(journal.progress, |(account, scope)| self.servers.progress(*account, scope).cloned()),
             doomed: recorded(journal.doomed, |name| self.servers.doomed.get(name).cloned()),
+            sought: recorded(journal.sought, |id| self.servers.sought.get(id).cloned()),
             strays: recorded(journal.strays, |upload| self.servers.strays.get(upload).map(|stray| stray.since())),
             deeds: recorded(journal.deeds, |id| self.deeds.kept.get(id).cloned()),
             secrets_to_forget: recorded(journal.secrets_to_forget, |id| self.secrets_to_forget.contains(id)),

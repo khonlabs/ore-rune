@@ -138,6 +138,8 @@ impl Kept for Syncing {
         let mut news = News::default();
         let mut more_may_come = true;
         let handed_over = mem::take(&mut self.handing_over);
+        let is_answers = matches!(done, Done::Performed(_) | Done::Reread(_));
+        let sought_before = is_answers.then(|| store.sought(self.account));
         let event = match done {
             Done::Listed(Ok(listing)) => match self.take_listing(store, listing.mailboxes, listing.senders, now) {
                 Ok(()) => Event::Listed(listing.scopes),
@@ -162,6 +164,9 @@ impl Kept for Syncing {
             Done::Performed(performed) => self.take_answers(store, performed, &mut news, now),
             Done::Reread(reread) => self.take_reread(store, reread, now),
         };
+        if let Some(before) = sought_before {
+            self.seek(store, &before, now);
+        }
         let failure = match &event {
             Event::Failed(error) => Some(error.clone()),
             Event::Did(mail::Answer::Unlisted) => Some(ServerError::unlisted()),
@@ -269,18 +274,30 @@ impl Syncing {
         }
     }
 
-    /// Takes the server's answers to the calls and drafts handed over: how the job went.
+    /// Has each mailbox that more mail is sought in than `before`, its new name there not said, read
+    /// next: what the person does to that mail meanwhile waits for it.
+    fn seek(&mut self, store: &MailStore, before: &BTreeMap<SyncScope, usize>, now: Timestamp) {
+        for (scope, sought) in store.sought(self.account) {
+            if before.get(&scope).is_none_or(|before| sought > *before) {
+                step(&mut self.state, Event::Asked(Ask::Pushed(scope)), now);
+            }
+        }
+    }
+
+    /// Takes the server's answers to the calls and drafts handed over: how the job went. What it says
+    /// of the messages it left as they were comes after every answer: that may take the names from mail
+    /// that others are of.
     fn take_answers(&mut self, store: &mut MailStore, performed: Performed, news: &mut News, now: Timestamp) -> Event {
         let mut failure = performed.failure;
+        let mut read = Vec::new();
         for Answer { call, reply } in performed.answers {
-            let mut read = None;
             match reply {
                 Reply::Done(renamed) => store.answer(&call, Outcome::Done { renamed }, now),
                 Reply::Gone => store.answer(&call, Outcome::Gone, now),
                 Reply::Later => store.answer(&call, Outcome::Later, now),
                 Reply::Elsewhere { read_back } => {
                     store.answer(&call, Outcome::Elsewhere, now);
-                    read = read_back;
+                    read.extend(read_back);
                 }
                 Reply::Refused { why, read_back } => {
                     store.answer(&call, Outcome::Refused, now);
@@ -288,12 +305,12 @@ impl Syncing {
                     if !matches!(call.work, Work::LetGo(_)) {
                         news.refused.push((call, why));
                     }
-                    read = read_back;
+                    read.extend(read_back);
                 }
             }
-            if let Some(read_back) = read
-                && let Err(error) = self.show(store, read_back, now)
-            {
+        }
+        for read_back in read {
+            if let Err(error) = self.show(store, read_back, now) {
                 failure.get_or_insert(not_taken(error));
             }
         }

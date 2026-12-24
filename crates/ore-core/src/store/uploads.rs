@@ -129,10 +129,8 @@ impl MailStore {
     /// Lets go, at `now`, of the copy on its server of message `id`, a draft that goes from here or
     /// from the account.
     pub(super) fn let_go_of_copy(&mut self, id: MessageId, now: Timestamp) {
-        let (Some(message), Some(copy)) = (self.messages.get(&id), self.servers.copy(id)) else { return };
-        let (account, reference) = (message.account, copy.reference.clone());
-        let deletion = Deletion::letting_go(copy.version.clone(), now);
-        self.doom_named(account, reference, deletion);
+        let Some(copy) = self.servers.copy(id) else { return };
+        self.delete_copy(id, Deletion::letting_go(copy.version.clone(), now));
     }
 
     /// Lets go, at `now`, of `copy`, which `account`'s server saved of a draft that no longer is one
@@ -201,10 +199,10 @@ impl MailStore {
         };
         let SavedCopy { reference, version, wording } = kept;
         // The copy it takes the place of goes. One sync found left by a try before may be this one.
-        let had = self.servers.forget_copy(account, id);
-        if let Some(had) = had.filter(|had| had.reference != reference) {
-            self.doom_named(account, had.reference, Deletion::letting_go(had.version, now));
+        if self.servers.copy(id).is_some_and(|had| had.reference.as_ref() != Some(&reference)) {
+            self.let_go_of_copy(id, now);
         }
+        self.servers.forget_copy(account, id);
         // Listed before its upload was answered, it was taken for a draft written elsewhere.
         if let Some(listed) = self.servers.named(account, &reference) {
             self.remove(listed);
@@ -212,7 +210,8 @@ impl MailStore {
         // Or, an upload before it never having been answered, for a copy that one left there.
         self.undoom(account, &reference);
         let flags = self.account(account).map_or(save.flags, |account| account.provider.flags_kept(save.flags));
-        self.keep_copy(account, id, ServerCopy { reference, mailboxes: [mailbox].into(), flags, wording, version });
+        let copy = ServerCopy { reference: Some(reference), mailboxes: [mailbox].into(), flags, wording, version };
+        self.keep_copy(account, id, copy);
         if stamp == save.stamp {
             self.drop_upload(id);
         } else {

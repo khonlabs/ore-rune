@@ -222,3 +222,34 @@ ALTER TABLE upload_try RENAME TO stray;
 pub(super) const V38: &str = "
 ALTER TABLE mailbox ADD COLUMN within TEXT;
 ";
+
+/// What a server calls each message it holds is NULL while Ore doesn't know (ore_core's
+/// `ServerCopy::reference`), and what is deleted for good here meanwhile is sought by what it says
+/// (`SoughtDeletion`). An IMAP server calls a message by the mailbox it is in: one called by another than
+/// it is filed in was moved, and what it is called since was never heard.
+pub(super) const V40: &str = "
+ALTER TABLE server_copy ADD COLUMN called TEXT;
+UPDATE server_copy SET called = server_copy.name
+WHERE NOT EXISTS (
+    SELECT 1 FROM server_filed
+        JOIN mailbox ON mailbox.id = server_filed.mailbox
+        JOIN account ON account.id = mailbox.account
+    WHERE server_filed.message = server_copy.message
+        AND account.provider IN ('icloud', 'imap')
+        AND substr(server_copy.name, 1, length(mailbox.remote) + 1) <> mailbox.remote || ':'
+);
+ALTER TABLE server_copy DROP COLUMN name;
+ALTER TABLE server_copy RENAME COLUMN called TO name;
+
+CREATE TABLE sought (
+    -- The message it was here.
+    message INTEGER PRIMARY KEY,
+    account INTEGER NOT NULL REFERENCES account (id) ON DELETE CASCADE,
+    -- Where it is to be found, and by what (ore_core::Likeness).
+    mailbox INTEGER NOT NULL REFERENCES mailbox (id) ON DELETE CASCADE,
+    likeness TEXT NOT NULL,
+    -- What its server called it where it was being moved from, NULL once that was answered.
+    was TEXT,
+    since INTEGER NOT NULL
+) STRICT;
+";

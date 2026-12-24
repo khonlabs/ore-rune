@@ -52,25 +52,31 @@ pub(super) fn sync<D: Dial>(
     state: &SyncState,
 ) -> Result<ChangeSet, ServerError> {
     let mut changes = ChangeSet::new(SyncScope::Mailbox(mailbox.clone()));
-    // Yet to be made, it has no mail. Deleted since the mailboxes were listed, listing them again
-    // takes it and its mail away.
-    let Some(selected) = link.open(mailbox, Choose::Afresh)? else { return Ok(changes) };
+    let Some(selected) = link.open(mailbox, Choose::Afresh)? else {
+        // Yet to be made, or deleted elsewhere: it has no mail.
+        let vanished = state.known.iter().cloned().collect();
+        return Ok(ChangeSet { vanished, is_through: true, ..changes });
+    };
     let before = state.progress.cursor.as_ref();
     if settled.passes_over(mailbox, &selected, state) {
         return Ok(ChangeSet { cursor: before.cloned(), ..changes });
     }
     let validity = selected.uid_validity;
-    let read = before.and_then(Cursor::of).filter(|cursor| cursor.validity == validity);
+    let holds = |known| Name::of(known).is_some_and(|name| name.is_in(mailbox, validity));
+    let names_hold = state.known.iter().all(holds);
+    let read = before.and_then(Cursor::of).filter(|cursor| cursor.validity == validity && names_hold);
     // Read before, under UIDs that no longer hold or in words this session doesn't write: what the
-    // scope holds is forgotten, and the mailbox read anew.
-    changes.reset = before.is_some() && read.is_none();
-    let mut pass = Pass::begin(link, mailbox.clone(), selected, read, &state.known)?;
+    // scope holds has other names, which reading the mailbox anew finds.
+    changes.reset = read.is_none() && (before.is_some() || !names_hold);
+    let sought = state.sought + if changes.reset { state.known.iter().count() } else { 0 };
+    let mut pass = Pass::begin(link, mailbox.clone(), selected, read, &state.known, sought)?;
     let batch = pass.cursor.take_batch(BATCH);
     changes.upserts = list(link, mailbox, validity, &batch)?;
     let mut is_settled = false;
     if pass.cursor.unlisted.is_empty() {
-        // What the scope held before a reset is forgotten: it is no more to be checked.
-        if !changes.reset {
+        if changes.reset {
+            changes.is_through = true;
+        } else {
             is_settled = recheck(link, &mut changes, &pass, state)?;
         }
         pass.cursor.modseq.passed(pass.selected.highest_modseq);
@@ -101,9 +107,7 @@ fn recheck<D: Dial>(
             changes.flags.push((pass.named(uid), outline::flags(flags)));
         }
     }
-    // Named under another mailbox or UIDVALIDITY, a message isn't this mailbox's now.
-    let is_strange = |reference: &&RemoteRef| Name::of(reference).is_none_or(|name| !pass.numbers(&name));
-    changes.vanished.extend(state.known.iter().filter(is_strange).cloned());
+    changes.is_through = rechecked.is_through;
     changes.vanished.sort_unstable();
     Ok(rechecked.is_settled)
 }
@@ -184,9 +188,10 @@ pub(super) fn matching<D: Dial>(
 }
 
 /// The messages `references` names, read again: for each mailbox, a change set with each one the
-/// server has as an upsert and each one it hasn't as vanished. A name this session never wrote
-/// names nothing on the server. A mailbox it lists and won't have chosen refuses it all, as a message
-/// it has and won't say what it is does: whether it holds them can't be told.
+/// server has as an upsert and each one it hasn't as vanished, or, of a mailbox numbered anew since,
+/// one that says so alone. A name this session never wrote names nothing on the server. A mailbox it
+/// lists and won't have chosen refuses it all, as a message it has and won't say what it is does: whether
+/// it holds them can't be told.
 pub(super) fn refetch<D: Dial>(link: &mut Link<D>, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError> {
     let (by_mailbox, nameless) = by_mailbox(references);
     let mut sets = Vec::new();
@@ -194,8 +199,11 @@ pub(super) fn refetch<D: Dial>(link: &mut Link<D>, references: &[RemoteRef]) -> 
         let mut changes = ChangeSet::new(SyncScope::Mailbox(mailbox.clone()));
         if let Some(selected) = link.open(&mailbox, Choose::Afresh)? {
             let validity = selected.uid_validity;
-            changes.upserts = list(link, &mailbox, validity, &Name::uids(&names, validity))?;
-            changes.vanished = gone(link, validity, &names, &changes.upserts)?;
+            changes.reset = names.iter().any(|name| name.validity != validity);
+            if !changes.reset {
+                changes.upserts = list(link, &mailbox, validity, &Name::uids(&names, validity))?;
+                changes.vanished = gone(link, validity, &names, &changes.upserts)?;
+            }
         } else {
             changes.vanished = names.iter().map(Name::reference).collect();
         }

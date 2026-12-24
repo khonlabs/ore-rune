@@ -2,7 +2,7 @@
 //! (which gives them new names there) or deleted for good, drafts filed in Drafts, and the copy of
 //! each message sent filed in Sent.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use ore_core::{Call, Change, DraftSave, Flags, Refile, RemoteMailboxId, RemoteRef, ServerError, Timestamp, Work};
 use ore_imap::{Appended, Fetch, SearchKey, Selected, Store, UidSet};
@@ -14,26 +14,36 @@ use super::link::{Choose, Dial, Link};
 use super::names::{Name, by_mailbox};
 use super::outline;
 use super::reading::{header_block, matching};
+use crate::Fate;
 
-/// Does what `call` asks of each message it names, mailbox by mailbox: the messages it moved,
-/// each with its new name, where the server says. A message named under a UIDVALIDITY that no
-/// longer holds, or in a mailbox that is gone, or gone itself, is passed over: the next sync says
-/// what became of it. One in a mailbox the server has and won't have chosen refuses the call.
-/// `retried`: the call may have been done in part already.
+/// Does what `call` asks of each message it names, mailbox by mailbox: what became of each, one it
+/// moved with its new name, where the server says. One gone from its mailbox is taken for done, as the
+/// server doesn't tell: the next sync says what became of it. One in a mailbox that is gone went with
+/// it. One named under a UIDVALIDITY that no longer holds has another name, and can be asked nothing by
+/// this one: a deletion of it is over (RFC 4549 §4.1), for it to show again, and a change waits for its
+/// name. One in a mailbox the server has and won't have chosen refuses the call. `retried`: the call may
+/// have been done in part already.
 pub(super) fn perform<D: Dial>(
     link: &mut Link<D>,
     call: &Call,
     retried: bool,
-) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
+) -> Result<Vec<(RemoteRef, Fate)>, ServerError> {
     let target = match &call.work {
         Work::Change(change) => target(change)?,
         Work::DeleteForever | Work::LetGo(_) => None,
     };
     let mut copies = Copies::of(retried);
-    let mut renamed = Vec::new();
-    for (mailbox, names) in by_mailbox(&call.references).0 {
-        let Some(selected) = link.open(&mailbox, Choose::AsItWas)? else { continue };
+    let (by_mailbox, nameless) = by_mailbox(&call.references);
+    let mut fates: Vec<(RemoteRef, Fate)> = nameless.into_iter().map(|name| (name, Fate::Gone)).collect();
+    for (mailbox, names) in by_mailbox {
+        let Some(selected) = link.open(&mailbox, Choose::AsItWas)? else {
+            fates.extend(names.iter().map(|name| (name.reference(), Fate::Gone)));
+            continue;
+        };
         let validity = selected.uid_validity;
+        let (names, stale): (Vec<Name>, Vec<Name>) = names.into_iter().partition(|name| name.validity == validity);
+        let stale_fate = if call.work.deletes() { Fate::Gone } else { Fate::Elsewhere };
+        fates.extend(stale.iter().map(|name| (name.reference(), stale_fate.clone())));
         let set = UidSet::of(Name::uids(&names, validity));
         if set.is_empty() {
             continue;
@@ -44,13 +54,19 @@ pub(super) fn perform<D: Dial>(
             copies.retried |= work.is_err();
             work
         })?;
-        renamed.extend(moved);
+        let mut renamed: HashMap<RemoteRef, RemoteRef> = moved.into_iter().collect();
+        let done = |name: &Name| {
+            let reference = name.reference();
+            let renamed = renamed.remove(&reference);
+            (reference, Fate::Done { renamed })
+        };
+        fates.extend(names.iter().map(done));
     }
-    Ok(renamed)
+    Ok(fates)
 }
 
 /// Does `work` on the messages of `set` in `mailbox`, chosen as `selected`, moving them to
-/// `target` if that is elsewhere: the messages it moved, as [`perform`] gives them.
+/// `target` if that is elsewhere: the messages it moved, each with its new name, where the server says.
 fn perform_in<D: Dial>(
     link: &mut Link<D>,
     work: &Work,

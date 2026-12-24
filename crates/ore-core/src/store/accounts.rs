@@ -144,6 +144,7 @@ impl MailStore {
         self.journal.outbox.extend(queued);
         self.journal.progress.extend(forgotten.scopes);
         self.journal.doomed.extend(forgotten.doomed);
+        self.journal.sought.extend(forgotten.sought);
         self.journal.strays.extend(forgotten.strays);
         self.journal.secrets_to_forget.insert(id);
         let messages = &self.messages;

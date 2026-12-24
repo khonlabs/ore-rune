@@ -136,6 +136,7 @@ impl MailStore {
             *of == account && matches!(scope, SyncScope::Mailbox(remote) if !listed.contains(remote))
         });
         self.journal.progress.extend(forgotten);
+        self.forget_sought(|sought| gone.contains(&sought.mailbox));
         self.journal.accounts.insert(account);
         self.revision += 1;
         Ok(())

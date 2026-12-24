@@ -1,14 +1,14 @@
 //! What each server is yet to be asked or sent, on disk: each synced message's request (a
 //! `request` row and the mailboxes it names), when each was last changed beyond it (`waiting`),
-//! the messages gone for good that their servers may have still (`doomed`), where uploading each
-//! draft written here stands (`upload`, or `refused_draft` once its server refused it), and the
-//! drafts whose uploads may have left a copy there that Ore wasn't told of (`stray`). A message's are
-//! written with it, as they now stand; a request and a change that waits go with its copy on its
-//! server, an upload with its draft.
+//! the messages gone for good that their servers may have still, by their names there (`doomed`) or,
+//! where Ore doesn't know those, by what they say (`sought`), where uploading each draft written here
+//! stands (`upload`, or `refused_draft` once its server refused it), and the drafts whose uploads may
+//! have left a copy there that Ore wasn't told of (`stray`). A message's are written with it, as they
+//! now stand; a request and a change that waits go with its copy on its server, an upload with its draft.
 
 use ore_core::{
-    AccountId, Change, Changes, Deletion, DraftId, DraftVersion, Flags, Hold, MailboxId, MessageId, Refile, RemoteRef,
-    Request, Stage, Stamp, Timestamp, Upload, UploadTry,
+    AccountId, Change, Changes, Deletion, DraftId, DraftVersion, Flags, Hold, Likeness, MailboxId, MessageId, Refile,
+    RemoteRef, Request, SoughtDeletion, Stage, Stamp, Timestamp, Upload, UploadTry,
 };
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, Transaction};
@@ -54,6 +54,24 @@ pub(crate) fn save(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error>
     }
     for (account, reference) in changes.undoomed() {
         remove(tx, "doomed", &[("account", &key(account.0)?), ("name", &reference.as_str())])?;
+    }
+    for (message, sought) in changes.sought() {
+        let SoughtDeletion { account, mailbox, likeness, was, since } = sought;
+        put(
+            tx,
+            "sought",
+            &[("message", &key(message.0)?)],
+            &[
+                ("account", &key(account.0)?),
+                ("mailbox", &key(mailbox.0)?),
+                ("likeness", &likeness.as_str()),
+                ("was", &was.as_ref().map(|was| was.as_str())),
+                ("since", &micros(*since)),
+            ],
+        )?;
+    }
+    for message in changes.no_longer_sought() {
+        remove(tx, "sought", &[("message", &key(message.0)?)])?;
     }
     for (UploadTry { account, draft, message_id }, since) in changes.strays() {
         let tried: [Cell<'_>; 3] =
@@ -194,6 +212,21 @@ pub(crate) fn doomed(connection: &Connection) -> Result<Vec<(AccountId, RemoteRe
             },
         };
         Ok((AccountId(id(row.get(0)?)?), RemoteRef::new(row.get::<_, String>(1)?), deletion))
+    })
+}
+
+/// The messages gone for good whose names on their servers Ore was yet to know, by the messages they were.
+pub(crate) fn sought(connection: &Connection) -> Result<Vec<(MessageId, SoughtDeletion)>, Error> {
+    let sought = "SELECT message, account, mailbox, likeness, was, since FROM sought ORDER BY message";
+    rows::read(connection, sought, |row| {
+        let deletion = SoughtDeletion {
+            account: AccountId(id(row.get(1)?)?),
+            mailbox: MailboxId(id(row.get(2)?)?),
+            likeness: Likeness::new(row.get::<_, String>(3)?),
+            was: row.get::<_, Option<String>>(4)?.map(RemoteRef::new),
+            since: timestamp(row.get(5)?)?,
+        };
+        Ok((MessageId(id(row.get(0)?)?), deletion))
     })
 }
 

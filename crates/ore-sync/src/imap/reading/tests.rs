@@ -4,6 +4,7 @@ use ore_core::{
 
 use super::super::names::Name;
 use super::super::testing::{Held, TestServer, Trouble, named, note, scope};
+use super::BATCH;
 use crate::Session;
 use crate::session::{known, learn};
 
@@ -188,12 +189,59 @@ fn mail_deleted_elsewhere_vanishes() {
 }
 
 #[test]
-fn what_ore_holds_under_another_mailbox_or_numbering_isnt_this_mailboxs() {
-    let (server, mut held) = read_through(1);
-    let strays = [named("Archive", 104, 1), named("INBOX", 99, 1)];
-    learn(&mut held.state.known, strays.iter().cloned());
-    let synced = held.sync(&mut server.session(), &scope("INBOX"));
-    assert_eq!(synced.vanished, strays.to_vec());
+fn a_name_of_another_mailbox_or_numbering_has_the_mailbox_read_anew() {
+    for stale in [named("Archive", 104, 1), named("INBOX", 99, 1)] {
+        let (server, mut held) = read_through(1);
+        learn(&mut held.state.known, [stale]);
+        let synced = held.sync(&mut server.session(), &scope("INBOX"));
+        assert!(synced.reset && synced.is_through, "each message is found again by what it is");
+        assert_eq!(uids(&synced.upserts), vec![1]);
+    }
+}
+
+#[test]
+fn a_mailbox_mail_is_sought_in_is_read_through_whatever_changed() {
+    let (server, mut held) = read_through(2);
+    let mut session = server.session();
+    for _ in 0..2 {
+        held.sync(&mut session, &scope("INBOX"));
+    }
+    server.take_commands();
+    assert!(!held.sync(&mut session, &scope("INBOX")).is_through);
+    assert_eq!(server.take_commands().len(), 1, "nothing changed in it");
+    held.state.sought = 1;
+    assert!(held.sync(&mut session, &scope("INBOX")).is_through);
+}
+
+#[test]
+fn mail_a_mailbox_was_read_past_is_listed_whole_where_some_is_sought_among_it() {
+    let (server, mut held) = read_through(BATCH as u32 + 10);
+    held.messages.clear();
+    held.state.known = known([]);
+    let listed = |state: &SyncState| {
+        let synced = server.session().sync(&scope("INBOX"), state).unwrap();
+        (synced.upserts.len(), synced.is_through)
+    };
+    assert_eq!(listed(&held.state), (BATCH, false));
+    held.state.sought = 1;
+    assert_eq!(listed(&held.state), (BATCH + 10, true));
+}
+
+#[test]
+fn a_mailbox_numbered_afresh_is_read_back_past_all_ore_had_of_it() {
+    let server = TestServer::new();
+    (1..=250).for_each(|n| {
+        server.deliver("INBOX", &note(n), &[]);
+    });
+    let (mut session, mut held) = (server.session(), Held::default());
+    held.sync_through(&mut session, &scope("INBOX"));
+    held.older(&mut session, &scope("INBOX"));
+    assert_eq!(held.messages.len(), 250);
+    server.renumber("INBOX");
+    let read = held.sync_through(&mut session, &scope("INBOX"));
+    assert_eq!((held.messages.len(), read.len()), (250, 5));
+    let is_through: Vec<bool> = read.iter().map(|changes| changes.is_through).collect();
+    assert_eq!(is_through, [false, false, false, false, true], "once every batch is in");
 }
 
 #[test]
@@ -228,10 +276,11 @@ fn a_cursor_the_session_didnt_write_has_the_mailbox_read_anew() {
 }
 
 #[test]
-fn a_mailbox_deleted_since_it_was_listed_says_nothing_and_one_that_wont_open_is_refused() {
+fn a_mailbox_deleted_elsewhere_has_no_mail_and_one_that_wont_open_is_refused() {
     let (server, held) = read_through(1);
     let gone = server.session().sync(&scope("Gone"), &held.state).unwrap();
-    assert_eq!(gone, ChangeSet::new(scope("Gone")), "listing the mailboxes again says so");
+    let vanished = vec![named("INBOX", 101, 1)];
+    assert_eq!(gone, ChangeSet { vanished, is_through: true, ..ChangeSet::new(scope("Gone")) });
     server.break_mailbox("INBOX");
     let broken = server.session().sync(&scope("INBOX"), &held.state);
     assert!(matches!(broken, Err(ServerError::Refused(_))), "{broken:?}");
@@ -471,13 +520,7 @@ fn a_message_whose_structure_cant_be_read_is_listed_from_its_header_and_costs_th
 fn messages_are_read_again_by_name() {
     let (server, _) = read_through(3);
     server.expunge("INBOX", 3);
-    let asked = [
-        named("INBOX", 101, 1),
-        named("INBOX", 99, 2),
-        named("INBOX", 101, 3),
-        named("Gone", 7, 1),
-        RemoteRef::new("not a name"),
-    ];
+    let asked = [named("INBOX", 101, 1), named("INBOX", 101, 3), named("Gone", 7, 1), RemoteRef::new("not a name")];
     let sets = server.session().refetch(&asked).unwrap();
     let read: Vec<(String, Vec<u32>, Vec<RemoteRef>)> = sets
         .into_iter()
@@ -485,10 +528,17 @@ fn messages_are_read_again_by_name() {
         .collect();
     let expected = vec![
         (format!("{:?}", scope("Gone")), Vec::new(), vec![named("Gone", 7, 1)]),
-        (format!("{:?}", scope("INBOX")), vec![1], vec![named("INBOX", 99, 2), named("INBOX", 101, 3)]),
+        (format!("{:?}", scope("INBOX")), vec![1], vec![named("INBOX", 101, 3)]),
         (format!("{:?}", ore_core::SyncScope::Account), Vec::new(), vec![RemoteRef::new("not a name")]),
     ];
     assert_eq!(read, expected);
+}
+
+#[test]
+fn messages_read_again_by_names_that_no_longer_hold_have_their_mailbox_read_anew() {
+    let (server, _) = read_through(3);
+    let sets = server.session().refetch(&[named("INBOX", 101, 1), named("INBOX", 99, 2)]).unwrap();
+    assert_eq!(sets, [ChangeSet { reset: true, ..ChangeSet::new(scope("INBOX")) }], "none of them is gone for it");
 }
 
 #[test]

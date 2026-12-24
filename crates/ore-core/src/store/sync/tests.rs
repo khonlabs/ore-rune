@@ -139,7 +139,7 @@ fn a_change_set_brings_mail_filed_where_its_server_files_it() {
     assert_eq!(
         store.server_copy(one),
         Some(&ServerCopy {
-            reference: reference("1"),
+            reference: Some(reference("1")),
             mailboxes: [inbox].into(),
             flags: Flags::empty(),
             wording: None,
@@ -557,7 +557,7 @@ fn each_scope_is_read_up_to_the_present_apart() {
 }
 
 #[test]
-fn a_reset_forgets_what_its_scope_held_and_how_far_it_was_read() {
+fn a_reset_forgets_what_its_server_calls_the_mail_of_its_scope_and_how_far_it_was_read() {
     let mut store = store();
     let first =
         ChangeSet { cursor: cursor("A"), reached_end: true, ..upserts(inbox(), vec![header("1", &["INBOX"], 10)]) };
@@ -567,12 +567,11 @@ fn a_reset_forgets_what_its_scope_held_and_how_far_it_was_read() {
     store.apply_changes(HOME, kept).unwrap();
     let (stale, archived) = (named(&store, HOME, "1"), named(&store, HOME, "9"));
 
-    let reset = ChangeSet { reset: true, ..upserts(inbox(), vec![header("1b", &["INBOX"], 10)]) };
+    let reset = ChangeSet { reset: true, is_through: true, ..upserts(inbox(), vec![header("1b", &["INBOX"], 11)]) };
     let applied = store.apply_changes(HOME, reset).unwrap();
 
-    assert!(store.message(stale).is_none(), "its name went stale with it");
-    let renamed = named(&store, HOME, "1b");
-    assert_eq!(applied.inserted, vec![renamed]);
+    assert!(store.message(stale).is_none(), "there no more, by any name");
+    assert_eq!(applied.inserted, vec![named(&store, HOME, "1b")]);
     assert_eq!(store.sync_state(HOME, &inbox()).progress, Progress::default(), "read again from the top");
     assert_eq!(store.message(archived).map(|m| m.id), Some(archived), "another scope's mail stays");
     assert_eq!(store.sync_state(HOME, &archive).progress.cursor, cursor("X"));
@@ -719,7 +718,11 @@ fn a_draft_on_a_server_discarded_here_goes_from_it_and_one_taken_up_is_replaced_
     let saved = store.save_draft(draft, Some(taken), fixture::stamp(at(20)));
     assert_eq!(saved, Ok(taken), "the one message, written here now");
 
-    assert_eq!(store.server_copy(taken).map(|copy| &copy.reference), Some(&reference("2")), "until it is replaced");
+    assert_eq!(
+        store.server_copy(taken).and_then(|copy| copy.reference.as_ref()),
+        Some(&reference("2")),
+        "until it is replaced"
+    );
     let delete =
         Call { account: HOME, work: Work::LetGo(None), references: vec![reference("1")], from: None, tries: 1 };
     assert_eq!(store.claim(HOME, at(25)), [delete]);
@@ -810,9 +813,9 @@ fn a_saved_store_giving_two_messages_one_name_is_refused() {
     let mut saved = saved(&store.take_changes());
     let copies: Vec<_> = saved.messages.iter_mut().filter_map(|saved| saved.server.as_mut()).collect();
     let [one, other] = copies.try_into().unwrap();
-    let first = one.reference.clone();
-    other.reference = first.clone();
-    assert_eq!(open_from(saved).err(), Some(StoreError::DuplicateRemoteRef { account: HOME, reference: first }));
+    other.reference.clone_from(&one.reference);
+    let reference = one.reference.clone().unwrap();
+    assert_eq!(open_from(saved).err(), Some(StoreError::DuplicateRemoteRef { account: HOME, reference }));
 }
 
 #[test]

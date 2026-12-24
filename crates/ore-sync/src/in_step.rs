@@ -296,8 +296,9 @@ impl<'s, S: Elsewhere> Run<'s, S> {
         }
         if self.contested.contains(subject)
             && let Some(copy) = self.store.server_copy(id)
+            && let Some(name) = &copy.reference
         {
-            let known = (copy.reference.to_string(), self.placed(&copy.placement()));
+            let known = (name.to_string(), self.placed(&copy.placement()));
             if self.server.held().into_iter().any(|held| (held.name, held.standing) == known) {
                 self.contested.remove(subject);
             }
@@ -445,7 +446,8 @@ impl<'s, S: Elsewhere> Run<'s, S> {
         there.sort();
         let mut here: Vec<Held> = (self.shown().into_iter())
             .map(|(subject, id)| {
-                let name = self.store.server_copy(id).map(|copy| copy.reference.to_string()).unwrap_or_default();
+                let name = self.store.server_copy(id).and_then(|copy| copy.reference.as_ref()).map(ToString::to_string);
+                let name = name.unwrap_or_default();
                 Held { subject, name, standing: self.standing(self.store.message(id).unwrap()) }
             })
             .collect();

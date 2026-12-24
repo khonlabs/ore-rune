@@ -63,7 +63,8 @@ state machine กับ store; worker ของ account ทำงานที่
   ไม่ได้ → `Later` (ขอลบใหม่ ถูกปฏิเสธอีก แล้วค่อยอ่านกลับ) เมลจึงไม่หายจากที่นี่เงียบ ๆ; `Reread(refs)` อ่านเมลที่สงสัยใหม่พร้อมกันทีเดียว ถูกปฏิเสธ → ทีละฉบับ ให้ฉบับที่ server
   ไม่ยอมบอกไม่ขวางฉบับอื่น (`Reread { answers: Vec<DoubtAnswer>, failure }`: `Read(ReadBack)` | `Later` | `Refused`)
 - **`Syncing`** — `wake(store, now)` (request ที่ถึงเวลา แล้ว `Tick`), `handle` (ทำสิ่งที่ step ขอจาก store: `hurry`,
-  `claim` + `claim_saves` → `Perform`, ว่างทั้งคู่ → `claim_doubtful` → `Reread`, ว่างอีกก็ `Performed` ทันที, `read_on`),
+  `claim` + `claim_saves` → `Perform`, ว่างทั้งคู่ → `claim_doubtful` → `Reread`, ว่างอีกก็ `Performed` ทันที, `read_on`; คำตอบที่ทำให้มีเมล[ไม่รู้ชื่อ](names.md)เพิ่ม
+  ขออ่าน mailbox ของมันเป็นงานถัดไป; คำตอบทุกข้อของชุดเข้า store ก่อนสิ่งที่อ่านกลับ ซึ่งอาจเอาชื่อที่คำตอบอื่นเอ่ยถึงไป),
   `finished(store, done, now) -> Turn` (เอาผลเข้า store: `take_listing` (`replace_mailboxes`, `doubt_unfiled`, `list_senders` เมื่อ listing มี senders), `answer`, `answer_save`; ทุก change set ไม่ว่าจากการอ่านต่อ
   อ่านกลับ หรืออ่านที่สงสัยใหม่ เข้าทางเดียว (`Syncing::take`: `apply_changes` → `keep_muted_out` → `apply_filters` → `wake_answered`) — `UnknownRemoteMailbox` ของการอ่าน scope คือ
   `Unlisted`; สิ่งที่ store ไม่รับเป็น `Garbled`; request ที่ถึงเวลาระหว่าง job ถูกจดไว้ให้ไปก่อนงานถัดไป แต่หลังส่งไปแล้ว

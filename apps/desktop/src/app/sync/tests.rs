@@ -582,7 +582,7 @@ fn a_draft_saved_here_is_kept_in_its_servers_drafts() {
     let draft = save_plans(&mut rt);
     settle(&mut rt, &woken);
 
-    let copy = rt.state.store.server_copy(draft).expect("kept on the server").reference.clone();
+    let copy = rt.state.store.server_copy(draft).expect("kept on the server").reference.clone().unwrap();
     let on_server = server.message(&copy).unwrap();
     assert_eq!((on_server.subject.as_str(), on_server.mailboxes), ("Plans", vec![name("Drafts")]));
     assert_eq!(rt.state.store.upload(draft), None, "answered");
@@ -615,7 +615,7 @@ fn a_draft_open_here_that_its_server_let_go_is_asked_about_and_put_back_only_if_
         rt.update(|app, _| assert!(composer::open(app, composer::Request::Edit(draft))));
         settle(&mut rt, &woken);
 
-        let sent = rt.state.store.server_copy(draft).expect("on the server").reference.clone();
+        let sent = rt.state.store.server_copy(draft).expect("on the server").reference.clone().unwrap();
         server.delete(&sent);
         assert!(rt.update_if(|app, _| app.get_mail()));
         settle(&mut rt, &woken);
