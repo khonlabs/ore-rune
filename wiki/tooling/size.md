@@ -66,6 +66,8 @@ sources:
 v0.33.0 เปลี่ยน `opt-level` และ Rune โค้ดเครื่องจึงใหม่เกือบทั้งไฟล์: release ที่เปลี่ยน profile, toolchain หรือ rev ของ Rune ได้ patch ใหญ่หรือไม่ได้เลย ส่วน release
 ธรรมดาเล็กลงสี่ถึงหกเท่า แม้ข้ามไปหลาย release
 
+- **DMG บีบด้วย LZMA** (`ULMO`, macOS 10.15 ขึ้นไป) แทน zlib ของ create-dmg: บีบ block ของ v0.33.0 ใหม่ได้ 16.9 MB จาก 22.7 MB. ขนาดจริงดูใน log ของ workflow เพราะ
+  `hdiutil` มีแต่บน Mac
 - **zip** อยู่ที่สุดของ deflate แล้ว: 7-Zip แบบช้าที่สุดได้คืน 0.04%, zlib ระดับ 9 ใน zip ของ Mac ได้ 0.2%. `setup.exe` คือ zip เดียวกันกับโปรแกรมเล็ก ๆ อีก 1 MB
 - **AppImage** บีบด้วย zstd ระดับ 19 ใน block 1 MiB; ระดับ 22 เล็กลงไม่ถึง 0.02%
 

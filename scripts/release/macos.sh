@@ -145,7 +145,8 @@ mkdir -p "$STAGING"
 ditto "$APP" "$STAGING/Ore.app"
 # Positions match scripts/dmg/make-background.swift. create-dmg arranges the window through Finder, so the
 # first run on a Mac asks for permission to control Finder; on a CI runner Finder can be slow to answer, so
-# it gets three tries.
+# it gets three tries. Compressed with LZMA (ULMO), which a Mac opens since 10.15: about a quarter smaller
+# than create-dmg's own zlib.
 for try in 1 2 3; do
   rm -f "$WORK"/*.dmg
   if create-dmg \
@@ -159,6 +160,7 @@ for try in 1 2 3; do
     --icon "Ore.app" 170 180 \
     --hide-extension "Ore.app" \
     --app-drop-link 490 180 \
+    --format ULMO \
     --hdiutil-quiet \
     "$WORK/$DMG" "$STAGING"; then
     break

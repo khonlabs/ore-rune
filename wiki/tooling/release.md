@@ -22,7 +22,7 @@ sources:
     `apps/desktop/bundle/`, sign แบบ ad hoc (`UNSIGNED=1`) หรือด้วย Developer ID ที่หมดอายุช้าสุด (hardened runtime; CI import
     .p12 ลง keychain ชั่วคราว) และ
     เช็กว่าเป็น Ore ของ Khon Labs, notarize (API key, Apple ID หรือ keychain profile) + staple app, zip ให้ updater,
-    DMG (create-dmg, `scripts/dmg/`), notarize + staple DMG
+    DMG (create-dmg, `scripts/dmg/`, บีบด้วย LZMA), notarize + staple DMG
     - runner เป็น Mac แบบ Intel เพราะ GitHub มีเครื่อง Apple silicon ไม่พอ และยกเลิก job ที่รอเครื่องครบ 15 นาที (`The job was not acquired by Runner`:
       [community #211885](https://github.com/orgs/community/discussions/211885)) release จึงล้มทั้งที่โค้ดไม่ผิด. ไม่เสียอะไร: script บอก target เอง และไม่มีขั้นไหนเปิดแอป
       — ที่ลองคือการติดตั้ง ไม่ใช่การเปิด (เครื่อง Intel เปิดแอป arm64 ไม่ได้)
