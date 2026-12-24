@@ -91,6 +91,23 @@ fn a_double_press_shows_the_day_pressed_though_its_list_moves_the_months_from_un
 }
 
 #[test]
+fn a_second_press_is_a_double_one_only_as_soon_as_the_person_has_double_presses_be() {
+    // Half a second here, by the window's clock: how long the machine takes to draw is no part of it.
+    for (apart, kind) in [(0.4, Kind::Day), (0.6, Kind::Year)] {
+        let mut rt = window(host(Kind::Year));
+        let [x, y, width, height] = element(&rt, "year-2026-06-30").rect;
+        let (x, y) = (x + width / 2.0, y + height / 2.0);
+        for _ in 0..2 {
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(apart);
+        }
+        settle(&mut rt);
+        assert_eq!(rt.state.half.browsing().kind(), kind, "{apart} s apart");
+    }
+}
+
+#[test]
 fn a_press_elsewhere_after_one_on_a_day_presses_what_is_there() {
     let mut rt = window(host(Kind::Year));
     click(&mut rt, "year-2026-12-11");
