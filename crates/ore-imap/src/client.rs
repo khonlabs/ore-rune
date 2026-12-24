@@ -123,6 +123,19 @@ impl<S: Read + Write> Client<S> {
         Ok(&self.capabilities)
     }
 
+    /// Tells a server that takes it which program this is (ID, RFC 2971): `name`, in `version`. What
+    /// it answers changes nothing, a no included.
+    pub fn identify(&mut self, name: &str, version: &str) -> Result<(), Error> {
+        if !self.offers("ID") {
+            return Ok(());
+        }
+        let fields = format!("(\"name\" \"{name}\" \"version\" \"{version}\" \"vendor\" \"{name}\")");
+        match self.run(&Command::new("ID").arg(&fields)) {
+            Ok(_) | Err(Error::Refused(_) | Error::Rejected(_)) => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Asks the server to make the connection private, and gives the connection back to be made
     /// so ([`Plain::secure`](ore_net::stream::Plain::secure)), and carried on with
     /// [`after_start_tls`](Self::after_start_tls).

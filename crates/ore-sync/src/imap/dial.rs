@@ -52,7 +52,8 @@ impl Dial for ImapServer {
     }
 }
 
-/// `client`, signed in as `username` with `password`, and told what the server offers them.
+/// `client`, signed in as `username` with `password`, told what the server offers them, and having
+/// told it which program it is: some won't open a mailbox before (NetEase's 163.com and 126.com).
 pub(super) fn sign_in<S: Private>(
     mut client: Client<S>,
     username: &str,
@@ -61,6 +62,7 @@ pub(super) fn sign_in<S: Private>(
     client.sign_in(username, password.expose()).map_err(sign_in_failure)?;
     // Asked before any other command: iCloud's front misreads the literals that come before it.
     client.capabilities().map_err(failure)?;
+    client.identify("Ore", env!("CARGO_PKG_VERSION")).map_err(failure)?;
     Ok(client)
 }
 

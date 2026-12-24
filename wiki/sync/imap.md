@@ -19,6 +19,10 @@ Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (
 
 ## connection (`link`, `dial`)
 
+sign in แล้วถาม CAPABILITY ใหม่ แล้วบอก server ว่าเป็นโปรแกรมอะไร (`ID`, RFC 2971: ชื่อกับ version เท่านั้น) ถ้ามันรับ คำตอบไม่มีผลอะไร: Gmail
+[ขอให้ทำ](https://developers.google.com/workspace/gmail/imap/imap-extensions) และ NetEase (163.com, 126.com) ไม่ยอมเปิด mailbox ให้ connection ที่ไม่บอก
+([`NO SELECT Unsafe Login`](https://sourceforge.net/p/isync/bugs/73)) ทั้งที่ RFC ห้าม server ทำอย่างนั้น
+
 `Dial` ทำ connection ที่เข้ารหัสและ sign in แล้ว (`ImapServer`: TLS หรือ STARTTLS ตาม `Server`,
 รหัสผ่านอ่านจาก keychain ผ่าน `Credentials` ก่อนต่อทุกครั้ง ไม่ค้างใน memory); ทำเมื่อใช้ครั้งแรกแล้วเก็บไว้; ตัวที่เก็บไว้หลุด
 (server ตัด connection ที่นิ่ง) → ทำใหม่แล้วทำ call ซ้ำ *ครั้งเดียว* บอก call ว่าเป็นครั้งที่สอง (connection ใหม่ที่หลุดไม่ลองซ้ำ);

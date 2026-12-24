@@ -71,7 +71,7 @@ pub(super) fn answer(state: &mut State, connection: &mut Connection, tokens: &[T
         "UID EXPUNGE" if state.offers("UIDPLUS") => expunge(state, connection, Some(&set(&args[0].text()))),
         "EXPUNGE" => expunge(state, connection, None),
         "APPEND" => append(state, args),
-        "NOOP" => Ok(String::new()),
+        "NOOP" | "ID" => Ok(String::new()),
         "LOGOUT" => {
             out.line("* BYE Logging out");
             connection.close();
