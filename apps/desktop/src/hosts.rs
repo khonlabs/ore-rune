@@ -31,7 +31,6 @@ use ore_feature_message_list::{
     self as message_list, BodySearch, ExcerptRequest, MessageList, MessageListHost, OlderMail, RowAct,
 };
 use ore_feature_outbox::{Outbox, OutboxHost};
-use ore_feature_overview::{Overview, OverviewHost};
 use ore_feature_reader::{self as reader, FileState, Invited, Picture, Reader, ReaderHost, Reading, WrittenIn};
 use ore_feature_settings::{Choice, Choices, MailApp, NotificationAccess, Removal, Settings, SettingsHost, Updates};
 use ore_ui::keys::ShortcutGroup;
@@ -390,28 +389,6 @@ impl MessageListHost for App {
 
     fn density(&self) -> Density {
         self.choices.list_density
-    }
-}
-
-impl OverviewHost for App {
-    fn store(&self) -> &MailStore {
-        &self.store
-    }
-
-    fn scope(&self) -> Scope {
-        self.scope
-    }
-
-    fn overview(&self) -> &Overview {
-        &self.overview
-    }
-
-    fn open(&mut self, message: MessageId) {
-        App::choose(self, Event::Choose(message));
-    }
-
-    fn logo(&self, email: &str) -> Option<&Image> {
-        App::logo(self, email)
     }
 }
 

@@ -561,7 +561,7 @@ pub(crate) fn face_of<H: ReaderHost>(host: &H, person: &Address, size: f32, sche
 /// What the reader shows: the open message's conversation, coming in as it arrived
 /// ([`Arrival`]), with the answer being written under it ([`ReaderHost::answer_here`]) or else
 /// under the bar that answers it; or how many messages are chosen. What it showed before goes at
-/// once. Nothing while no message is chosen: the host shows what it will in the reader's place.
+/// once. Nothing while no message is chosen: the host has no place for the reader then.
 /// What the answer lays over the window goes into `layer`.
 pub fn view<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> Option<El> {
     let frame = motion::stepping(col().key("reader").w_full().h_full());

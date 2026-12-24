@@ -23,7 +23,6 @@ pub mod filename;
 pub mod filter;
 pub mod fixture;
 pub mod formatting;
-pub mod glance;
 mod ids;
 mod intent;
 pub mod later;

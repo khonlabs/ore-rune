@@ -27,15 +27,14 @@ sources:
   ไม่ถึง 4.5:1 บนแถวที่เลือก); เส้นขอบ `border_muted` ink 8 % (`hairline`) และ `border_base` ink 12 % (`theme::settle`); `Theme::ore()` = `Theme::new(Accent::Ore)`
   - **`Pages`** — `Scheme::pages` คือ Kit สว่างและ Kit มืดที่เมลวาดบนตามสีที่หน้าออกแบบไว้ ไม่ว่า appearance ไหน (ทั้งสองแบบมีใน
     ทุก `Scheme` และตาม contrast ของมัน)
-  - **`tints`** — `Scheme::tints`: 8 สี OKLCH (`Tint { fill, ink }`: สีเรียบของวงกลม + สีตัวอักษรบนมัน) สำหรับ face, การ์ดของคนคนนั้น
-    ใน overview (สีเดียวกับ face ของเขา ระดับเดียวจาง ๆ ทับ `layer_01`) และชนิดไฟล์ เท่านั้น;
+  - **`tints`** — `Scheme::tints`: 8 สี OKLCH (`Tint { fill, ink }`: สีเรียบของวงกลม + สีตัวอักษรบนมัน) สำหรับ face และชนิดไฟล์ เท่านั้น;
     `Scheme::tint_of(name)` เลือกจากชื่อ (FNV-1a ของชื่อที่ trim และเป็น ASCII ตัวเล็ก) คนเดิมจึงได้สีเดิม
     ทุกที่ทุกครั้ง — `ore-ui` ไม่รู้ว่าชื่อนั้นคือ email; `Scheme::tint_of_kind(extension)` ให้ชนิดไฟล์ที่คนจำเป็นสีได้สีนั้น (PDF แดง, ตาราง
     เขียว, เอกสารฟ้า, สไลด์อำพัน, รูปม่วง, zip คราม, เสียงและวิดีโอชมพู) นามสกุลอื่นได้สีแบบเดียวกับชื่อ
   - **รูปทรง** — `RADIUS` xs 6 (badge, ปุ่มไอคอน) · sm 10 (ปุ่ม, แท็บ, segmented, แถว, `cluster`) · md 12 (การ์ด, ช่องกรอก, `raised`) ·
     lg 20 (pane) · xl 28 (dialog): การ์ดใน pane ห่าง 8, ใน dialog ห่าง 16 จึงร่วมศูนย์กลางมุมกันพอดี; `theme::shapes` ตั้ง metrics ของ rune-kit
     (ไม่มีอะไรมนเกินครึ่งความสูง); popup เป็นกระจกฝ้า (blur 24, สีของมัน 88 %); `theme::soften` ให้ทุก elevation ของ kit เหลือขอบ + `lift`
-  - **signal** ใช้เฉพาะ unread (วงแหวนรอบ face ที่มีของรอ, ตัวเลขของ overview, แท่ง "วันนี้"), flag และ "ตอนนี้" ของปฏิทิน (เส้นเวลาปัจจุบัน, วงกลมของวันนี้ในหัววัน mini month และ Year,
+  - **signal** ใช้เฉพาะ unread (วงแหวนรอบ face ที่มีของรอ), flag และ "ตอนนี้" ของปฏิทิน (เส้นเวลาปัจจุบัน, วงกลมของวันนี้ในหัววัน mini month และ Year,
     ชื่อเดือนนี้ใน Year) เท่านั้น: control ที่เปิดอยู่ (switch, เครื่องหมายถูก) เป็นหมึก (`Accent::fills` → `bg_accent` ของ kit, สิ่งที่อยู่บนมันคือ
     `knob_on`) เว้นแต่ผู้ใช้เลือก accent ของเครื่องเอง ซึ่งใช้กับทั้งสองอย่างเหมือนแอปอื่น; ตัวอักษรบน signal
     เป็นสีขาว (`alternateSelectedControlTextColor` ของต้นฉบับ) จึงอ่านได้บน accent ทุกสี
@@ -50,10 +49,9 @@ sources:
     (demo, scene, test) ก็คง ember. scene `reading-accent` / `calendar-week-accent` ใช้ `AlwaysChosen` (ไม่มีหน้าต่างจริง
     จึงเป็นน้ำเงินของ macOS); test ใน `theme/tests.rs` และ `app/accent/tests.rs`
 - **ตัวอักษร** — ใช้ `k.ty.*` ของ rune-kit (`ui` 13/20, `ui_medium`, `small` 11/16, `body` 14, `body_medium`); `ui_compact` ของ Ore
-  เป็น 14/18 (ช่องกรอก, sidebar, เมนู, แท็บ: `theme::words`); ขนาดใหญ่มาจาก `ore_ui::display`:
-  `hero` 72 (ตัวเลขเดียวที่หน้าพูดถึง), `title` 16 (ชื่อ pane, หัวเรื่องเมล, คำทักทาย), `figure` 22 (ตัวนับ), `heading` 15 (หัวของส่วน),
-  `eyebrow` 11 ตัวพิมพ์ใหญ่ห่างตัว (ป้ายเหนือหัวข้อ) — ทุกตัวเป็น medium (`display::MEDIUM` 500) ไม่มีตัวหนา, ยิ่งใหญ่ยิ่งบีบช่องไฟ,
-  โตตามขนาดที่ผู้ใช้อ่าน; test ใน `display/tests.rs`
+  เป็น 14/18 (ช่องกรอก, sidebar, เมนู, แท็บ: `theme::words`); ขนาดใหญ่มีอย่างเดียวคือ
+  `ore_ui::display::title` 16 (หัวเรื่องของ conversation): medium (`display::MEDIUM` 500) ไม่ใช่ตัวหนา บีบช่องไฟเล็กน้อย และโตตามขนาดที่ผู้ใช้อ่าน;
+  test ใน `display/tests.rs`
 - **surface** — `ore_ui::surface`: `pane(k, content)` (pane หนึ่งในหลายอันบนหน้าต่าง: `bg_base` + เส้นบาง `hairline` + `clip_soft(0.0)`),
   `card` (ผิวของตัวเองบน pane: `layer_01` + `hairline`), `raised` (ช่องเดียวที่หน้านั้นมีไว้เพื่อมัน เช่นช่องถามของผู้ช่วย: สว่างกว่า card),
   `tile` (การ์ดไม่มีขอบ หนึ่งในหลายอันที่เหมือนกัน), `glass(k, content, height, radius)`
@@ -91,9 +89,6 @@ sources:
   - `short_date` (แถวใน list) นับเป็นวันบนปฏิทินใน zone ของผู้ใช้ ไม่ใช่ช่วง 24 ชั่วโมง: วันนี้ → เวลา ("09:41"), เมื่อวาน →
     "Yesterday", 2–6 วันก่อน → วันในสัปดาห์แบบสั้น ("Fri"), ก่อนนั้นในปีนี้ → "3 Dec", ปีก่อน → "3 Dec 2025"; เวลาในอนาคต
     (นาฬิกาตั้งผิด) แสดงวันที่
-  - `last_days::<N>(now)` คือเที่ยงคืนที่เริ่ม N วันล่าสุดใน zone (นับถอยบนปฏิทิน จึงถูกแม้วันที่เปลี่ยนเวลาออมแสง) — สัปดาห์ของ
-    overview; `weekday` / `weekday_initial` / `full_day` ("Saturday 5 December") และ `part_of_day(now).greeting()`
-    ("Good morning" / "Good afternoon" / "Good evening")
   - `day_end` คือเที่ยงคืนถัดไปใน zone: list จำไว้ (`dates_until`) — `refresh` คืน true เมื่อวันที่นับจากเปลี่ยน (เที่ยงคืน, ตั้ง
     นาฬิกา, ย้าย zone) และ `dates_due` บอก app ให้ปลุกหน้าต่างตอนนั้น แถวจึงไม่ค้าง "09:41" ของเมื่อวาน
 - **widgets** — `ore_ui::widgets`: `selectable` (ข้อความที่ลากเลือกและ copy ได้ แถบคลุมเป็น `Kit::selection` ของ Kit ที่วาดมัน —

@@ -5,13 +5,12 @@ use ore_core::{MessageId, Scope, Selection};
 use ore_feature_assistant as assistant;
 use ore_feature_calendar as calendar;
 use ore_feature_message_list as message_list;
-use ore_feature_overview as overview;
 use ore_feature_reader as reader;
 use ore_feature_sidebar as sidebar;
 use ore_feature_workspace::{Face, Place, Shows, Tab, TabId, Workspace, WorkspaceHost};
 use ore_ui::face::Face as Person;
 use ore_ui::{Scheme, icons, space};
-use rune::{El, Icon, Transition, Tx, el, icon, row};
+use rune::{El, Icon, Tx, el, icon, row};
 
 use crate::App;
 
@@ -39,7 +38,7 @@ impl WorkspaceHost for App {
                 Face { title: message_list::title(self).to_owned(), detail: Some(message_list::count(self)), ..of }
             }
             // What each of these shows is headed by its name already.
-            Shows::Page => Face { named: false, ..self.page_face(&self.selection, scheme) },
+            Shows::Page => Face { named: false, ..self.page_face(&self.selection, self.scope, scheme) },
             Shows::Calendar => Face { named: false, ..named("Calendar", &icons::CALENDAR) },
             Shows::Chat => named("Assistant", &icons::SPARKLES),
         }
@@ -53,20 +52,18 @@ impl WorkspaceHost for App {
 
     fn tools(&self, shows: Shows, scheme: &Scheme, layer: &mut Vec<El>) -> Option<El> {
         match shows {
-            Shows::Page if !self.selection.is_empty() => Some(reader::actions(self, scheme)),
+            Shows::Page => Some(reader::actions(self, scheme)),
             Shows::Chat => Some(assistant::tools(self, scheme, layer)),
             Shows::Calendar => Some(self.calendar_tools(scheme, layer)),
-            Shows::List | Shows::Page => None,
+            Shows::List => None,
         }
     }
 
     fn body(&self, shows: Shows, scheme: &Scheme, layer: &mut Vec<El>) -> El {
         match shows {
             Shows::List => message_list::view(self, scheme),
-            // A message opens at once, as fast as it was chosen; closed, the overview fades up in its
-            // place.
-            Shows::Page => reader::view(self, scheme, layer)
-                .unwrap_or_else(|| overview::view(self, scheme).transition(Transition::opacity())),
+            // There is no page while there is nothing for it to show.
+            Shows::Page => reader::view(self, scheme, layer).unwrap_or_else(el),
             Shows::Chat => assistant::view(self, scheme, layer),
             Shows::Calendar => calendar::view(self, scheme, layer),
         }
@@ -102,9 +99,8 @@ impl App {
     /// mailbox it is on, else what its pane used last is.
     fn named_by(&self, tab: &Tab, place: &Place, scheme: &Scheme) -> Face {
         let has = |shows| tab.pane_showing(shows).is_some();
-        let opens_mail = has(Shows::Page) && !place.selection.is_empty();
-        if opens_mail {
-            return self.page_face(&place.selection, scheme);
+        if has(Shows::Page) && !place.selection.is_empty() {
+            return self.page_face(&place.selection, place.scope, scheme);
         }
         match tab.focused() {
             Some(pane) if !has(Shows::List) && !has(Shows::Page) => self.face(pane.shows, scheme),
@@ -118,18 +114,16 @@ impl App {
     }
 
     /// What the page is called with `selection` chosen: the message open, by its sender's face, or
-    /// the overview it shows while none is.
-    fn page_face(&self, selection: &Selection, scheme: &Scheme) -> Face {
-        let overview =
-            || Face { title: "Overview".to_owned(), mark: mark(&icons::MAIL, scheme), detail: None, named: true };
-        match selection {
-            Selection::None | Selection::Closed(_) => overview(),
-            Selection::One(open) => self.message_face(*open, scheme).unwrap_or_else(overview),
+    /// how many are chosen; and `scope`, where they are, once the open one is gone.
+    fn page_face(&self, selection: &Selection, scope: Scope, scheme: &Scheme) -> Face {
+        let open = selection.open().and_then(|open| self.message_face(open, scheme));
+        open.unwrap_or_else(|| match selection {
             Selection::Several(_) => {
-                let title = format!("{} selected", selection.messages().count());
+                let title = format!("{} selected", selection.len());
                 Face { title, mark: mark(&icons::MESSAGE_LIST, scheme), detail: None, named: true }
             }
-        }
+            Selection::None | Selection::Closed(_) | Selection::One(_) => self.scope_face(scope, scheme),
+        })
     }
 
     fn message_face(&self, message: MessageId, scheme: &Scheme) -> Option<Face> {

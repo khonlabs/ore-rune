@@ -24,7 +24,6 @@ members = [
     "features/composer",
     "features/message-list",
     "features/outbox",
-    "features/overview",
     "features/reader",
     "features/settings",
     "features/sidebar",
@@ -61,7 +60,6 @@ ore-feature-calendar = { path = "features/calendar" }
 ore-feature-composer = { path = "features/composer" }
 ore-feature-message-list = { path = "features/message-list" }
 ore-feature-outbox = { path = "features/outbox" }
-ore-feature-overview = { path = "features/overview" }
 ore-feature-reader = { path = "features/reader" }
 ore-feature-settings = { path = "features/settings" }
 ore-feature-sidebar = { path = "features/sidebar" }

@@ -114,8 +114,8 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
 }
 
 /// The panes of the tab that shows, or what stands in their place before there is mail to show
-/// in them. One alone lies on the window; several set apart stand off its edges, and off the
-/// sidebar where it isn't `beside` them, while joined ones reach them.
+/// in them. One alone lies on the window; the list, and several set apart, stand off its edges, and
+/// off the sidebar where it isn't `beside` them, while joined ones reach them.
 fn stage(s: &App, fit: &Fit, beside: bool, scheme: &Scheme, layer: &mut Vec<El>) -> El {
     let k = &scheme.kit;
     match &s.mail {
@@ -123,7 +123,7 @@ fn stage(s: &App, fit: &Fit, beside: bool, scheme: &Scheme, layer: &mut Vec<El>)
         Mail::Open if s.welcomes() => accounts::welcome(s, scheme, s.mark.image()),
         Mail::Open => {
             let panes = workspace::panes(s, fit, scheme, layer);
-            let stands_off = if fit.shown.len() > 1 { scheme.panes.margin() } else { 0.0 };
+            let stands_off = if fit.alone { 0.0 } else { scheme.panes.margin() };
             let before = if beside { 0.0 } else { stands_off };
             // A pane comes in from the edge of this room, never over the sidebar beside it.
             let room = el().w_full().h_full().min_h(0.0).clip_x();
@@ -165,7 +165,8 @@ fn top_bar(s: &App, fit: &Fit, width: f32, scheme: &Scheme, layer: &mut Vec<El>)
     asks.into_iter().fold(bar, Toolbar::trailing).trailing(new_message(s, scheme))
 }
 
-/// The panes the tab that shows can have beside those it has.
+/// The panes the tab that shows can have beside those it has. The page isn't one to ask for: it
+/// comes with the message opened in it.
 fn additions(s: &App) -> Vec<Addition> {
     let each = |shows, title, glyph| Addition { shows, title, glyph, hint: None };
     let chat = Addition {
@@ -174,7 +175,6 @@ fn additions(s: &App) -> Vec<Addition> {
     };
     let every = [
         Some(each(Shows::List, "Message List", &icons::MESSAGE_LIST)),
-        Some(each(Shows::Page, "Message", &icons::MAIL)),
         assistant::offered(s).then_some(chat),
         Some(each(Shows::Calendar, "Calendar", &icons::CALENDAR)),
     ];

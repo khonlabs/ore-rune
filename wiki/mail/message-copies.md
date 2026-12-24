@@ -41,7 +41,7 @@ sources:
   (`MailStore::unread_conversations`: `Index` เก็บเมลไม่อ่านของแต่ละ list ไว้ตาม conversation; conversation ที่ถูกเมลใหม่เชื่อมรวมกัน
   ถูกนับใหม่ตอน insert; `SidebarHost::conversations`), notice นับ conversation ("Archived 2 conversations", `notices::Counted`),
   และ `message_list::lists` ให้ `App::scope_showing` เห็นข้อความเก่าของ conversation ใน list (เปิดจาก notification ไม่เปลี่ยน scope).
-  ไอคอนของแอปและ Overview ยังนับเป็นข้อความ. แถวไม่อ่าน ติดธง important หรือติด label เมื่อมีฉบับไหนของ conversation ที่อยู่ที่เดียวกับแถวเป็น
+  ไอคอนของแอปยังนับเป็นข้อความ. แถวไม่อ่าน ติดธง important หรือติด label เมื่อมีฉบับไหนของ conversation ที่อยู่ที่เดียวกับแถวเป็น
   (`ReaderHost::whole_rows`) ปุ่มและคีย์ของแถวจึงกลับสิ่งที่แถวแสดงแบบ Gmail: สิ่งที่*จบ*เครื่องหมาย (Mark as Read, Unflag, Not Important, เอา label ออก)
   ทำกับทุกฉบับ, สิ่งที่*เริ่ม* ทำเท่าที่ Gmail ทำ — Mark as Unread ที่ฉบับใหม่สุดที่มาถึงผู้ใช้ (ไม่ใช่ที่เขาเขียนเองหรือ draft เว้นแต่ไม่มี
   ฉบับอื่น), ธงที่ฉบับใหม่สุด, Important และ label ที่ทุกฉบับยกเว้น draft (`MailStore::reach`). Archive, Move to…, Snooze และ Mute ของแถวพาทั้ง conversation ออกจาก Inbox

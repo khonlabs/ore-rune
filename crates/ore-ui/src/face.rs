@@ -14,8 +14,6 @@ use crate::{Scheme, Tint, space};
 pub const SIZE: f32 = 5.0 * space::GRID;
 /// A face small enough to stand in a line of text.
 pub const SMALL: f32 = 3.0 * space::GRID;
-/// A face that leads a page.
-pub const LARGE: f32 = 7.0 * space::GRID;
 
 /// How thick the ring round a face is, and how far it stands off the disc.
 const RING: f32 = 2.0;
@@ -43,7 +41,7 @@ pub fn stack(faces: impl IntoIterator<Item = El>, size: f32, ground: Color) -> E
     row().center_y().a11y_hidden().children(places)
 }
 
-/// A face being put together: `Face::new("NC").tint(tint).logo(logo).size(face::LARGE).build(scheme)`.
+/// A face being put together: `Face::new("NC").tint(tint).logo(logo).size(face::SMALL).build(scheme)`.
 #[derive(Clone, Copy)]
 pub struct Face<'a> {
     initials: &'a str,

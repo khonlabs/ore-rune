@@ -11,7 +11,6 @@ fn faces(theme: &Theme, cx: &mut Cx<Theme>) -> El {
         .child(Face::new("NC").build(scheme).key("quiet"))
         .child(Face::new("NC").tint(scheme.tints[3]).build(scheme).key("tinted"))
         .child(Face::new("NC").tint(scheme.tints[3]).ringed(true).build(scheme).key("ringed"))
-        .child(Face::new("NC").size(LARGE).build(scheme).key("large"))
         .child(
             stack(
                 ["first", "second", "third"].map(|key| Face::new("NC").size(SMALL).build(scheme).key(key)),
@@ -36,7 +35,6 @@ fn a_face_is_a_disc_of_its_size_whatever_it_shows() {
     assert_eq!(size("quiet"), Some([SIZE, SIZE]));
     assert_eq!(size("tinted"), Some([SIZE, SIZE]));
     assert_eq!(size("ringed"), Some([SIZE, SIZE]), "a ring stands round the disc without moving what is beside it");
-    assert_eq!(size("large"), Some([LARGE, LARGE]));
 }
 
 #[test]
@@ -59,7 +57,7 @@ fn faces_in_a_stack_each_cover_the_edge_of_the_one_before() {
 
 #[test]
 fn faces_sit_on_the_grid() {
-    for size in [SMALL, SIZE, LARGE] {
+    for size in [SMALL, SIZE] {
         assert_eq!(size % space::GRID, 0.0);
     }
 }

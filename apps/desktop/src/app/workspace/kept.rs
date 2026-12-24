@@ -107,7 +107,7 @@ impl KeptWorkspace {
         let shown = workspace.shown_at();
         let tabs = workspace.tabs().iter().enumerate().map(|(at, tab)| {
             let place = if at == shown { place } else { tab.left() };
-            let panes = tab.panes().iter().map(|pane| PaneKept {
+            let panes = tab.kept().map(|pane| PaneKept {
                 shows: pane_name(pane.shows).to_owned(),
                 share: pane.share,
                 minimized: pane.stand == Stand::Minimized,

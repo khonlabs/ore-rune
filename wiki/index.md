@@ -23,7 +23,6 @@
 - [ค้นหาเมลในเครื่อง](mail/search.md) — ช่องค้น operator แบบ Gmail, filter และ excerpt
 - [แท็บของ Inbox](mail/inbox-tabs.md) — หมวด Primary/Promotions/… เดาหรืออ่านจาก Gmail อย่างไร และการจัดผู้ส่งเอง
 - [เลือกเมล](mail/selection.md) — state machine ของแถวที่เลือก, reader ที่ตามไป และ context menu
-- [Overview](mail/overview.md) — สรุป scope ที่เปิดเมื่อยังไม่เลือกเมล
 - [จัดการเมล](mail/triage.md) — toolbar, `Command`, Move to, Label as, ปุ่มของแถว, Delete Forever และคีย์เดี่ยว
 - [สำเนาของข้อความเดียวกัน](mail/message-copies.md) — ข้อความเดียวหลายฉบับใน account เดียว และ list แบบ conversation
 - [Snooze, Mute, Filters, Block, Unsubscribe](mail/snooze-mute-filters.md) — สิ่งที่ทำให้เมลเงียบหรือกลับมาทีหลัง แบบ Gmail

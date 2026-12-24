@@ -1,5 +1,9 @@
-//! The tabs a window has open and the panes in each. A tab is never empty: it opens on the mail, its
-//! list beside the page ([`MAIL`]), and when its last pane closes it is that again.
+//! The tabs a window has open and the panes in each. A tab always shows something: it opens on the
+//! mail's list, and when its last pane closes it is on that again.
+//!
+//! The page has something to show only while a message is chosen, so it comes and goes with what is
+//! ([`Workspace::follow`]): with none, its pane is [`Stand::Idle`] and the list lies over its place
+//! as well. It comes back where it lay and as wide as it was, and nothing but the list moves for it.
 
 use ore_core::{MessageId, OpenConversation, Scope, Selection};
 use ore_ui::panes::Carry;
@@ -33,15 +37,12 @@ impl PaneId {
 pub enum Shows {
     /// The messages of the scope chosen in the sidebar.
     List,
-    /// The message open, or the scope at a glance while none is.
+    /// The message open, or the several chosen. There is none while nothing is.
     Page,
     /// The assistant's chat about the mail in the tab.
     Chat,
     Calendar,
 }
-
-/// What a tab opens with: the mail, its list beside the page.
-const MAIL: [Shows; 2] = [Shows::List, Shows::Page];
 
 impl Shows {
     /// The narrowest a pane of it gets beside others, in points.
@@ -81,6 +82,9 @@ pub enum Stand {
     Open,
     /// The person put it away, to call back from the top bar.
     Minimized,
+    /// It has nothing to show, and is nowhere in the window until it does: the page, while nothing is
+    /// chosen.
+    Idle,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -94,6 +98,14 @@ pub struct Pane {
     pub(crate) used: u64,
     /// Whether it came beside the others while the tab showed, rather than with the tab.
     pub(crate) joined: bool,
+}
+
+impl Pane {
+    /// Whether it takes its width from what `other` spans: its own, and the idle page's from the
+    /// list's.
+    fn lies_within(&self, other: &Pane) -> bool {
+        self.id == other.id || (self.stand == Stand::Idle && other.shows == Shows::List)
+    }
 }
 
 /// Where the person is in a tab's mail: what its list shows, what they search it for, and what is
@@ -123,24 +135,46 @@ impl Default for Place {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tab {
     pub id: TabId,
-    /// In the order they lie.
+    /// In the order they lie, the idle page among them.
     panes: Vec<Pane>,
     /// Where the person left its mail: the host has where they are while the tab shows.
     left: Place,
 }
 
 impl Tab {
-    pub fn panes(&self) -> &[Pane] {
-        &self.panes
+    /// Its panes in the order they lie, open or minimized.
+    pub fn panes(&self) -> impl Iterator<Item = &Pane> {
+        self.panes.iter().filter(|pane| pane.stand != Stand::Idle)
     }
 
     pub fn pane(&self, id: PaneId) -> Option<&Pane> {
-        self.panes.iter().find(|pane| pane.id == id)
+        self.panes().find(|pane| pane.id == id)
     }
 
     /// The pane that shows `shows`, if one does, minimized or not.
     pub fn pane_showing(&self, shows: Shows) -> Option<PaneId> {
-        self.panes.iter().find(|pane| pane.shows == shows).map(|pane| pane.id)
+        self.panes().find(|pane| pane.shows == shows).map(|pane| pane.id)
+    }
+
+    /// The share of the width `pane` has as the tab stands: the list lies over the idle page's place
+    /// as well.
+    pub fn span(&self, pane: &Pane) -> f32 {
+        self.panes.iter().filter(|other| other.lies_within(pane)).map(|other| other.share).sum()
+    }
+
+    /// The panes the window keeps room for: the open ones, and the page beside the list while it is
+    /// idle too, so that what stands round them stays where it is as messages open and close.
+    pub(crate) fn kept_room_for(&self) -> impl Iterator<Item = &Pane> {
+        self.panes.iter().filter(|pane| match pane.stand {
+            Stand::Open => true,
+            Stand::Minimized => false,
+            Stand::Idle => self.has_open(Shows::List),
+        })
+    }
+
+    /// Its panes as they are kept from one run to the next.
+    pub fn kept(&self) -> impl Iterator<Item = KeptPane> {
+        self.panes.iter().map(|&Pane { shows, share, stand, .. }| KeptPane { shows, share, stand })
     }
 
     /// The open pane the person used last: what the window's keys and menus act on.
@@ -158,10 +192,25 @@ impl Tab {
         self.panes.iter().any(|pane| pane.shows == shows && pane.stand == Stand::Open)
     }
 
+    fn of_mut(&mut self, shows: Shows) -> Option<&mut Pane> {
+        self.panes.iter_mut().find(|pane| pane.shows == shows)
+    }
+
+    /// Has the page idle: nothing is chosen for it to show. The person is back in the list, which
+    /// takes its place among the panes they used.
+    fn idle_page(&mut self) {
+        let Some(page) = self.of_mut(Shows::Page).filter(|page| page.stand != Stand::Idle) else { return };
+        page.stand = Stand::Idle;
+        let used = page.used;
+        if let Some(list) = self.of_mut(Shows::List) {
+            list.used = list.used.max(used);
+        }
+    }
+
     fn use_pane(&mut self, id: PaneId) {
         let latest = self.panes.iter().map(|pane| pane.used).max().unwrap_or(0);
         if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == id) {
-            pane.joined |= pane.stand == Stand::Minimized;
+            pane.joined |= pane.stand != Stand::Open;
             pane.stand = Stand::Open;
             pane.used = latest + 1;
         }
@@ -189,7 +238,7 @@ impl Default for Workspace {
     /// One tab, on the mail.
     fn default() -> Self {
         let mut workspace = Self::empty();
-        workspace.add_tab(&MAIL, Place::default());
+        workspace.add_tab(&[], Place::default());
         workspace
     }
 }
@@ -232,14 +281,14 @@ impl Workspace {
         self.made
     }
 
-    /// Adds a tab of `shows`, the mail where that is none, at `place` after the one that shows, and
+    /// Adds a tab of `shows`, the mail's list where that is none, at `place` after the one that shows, and
     /// shows it.
     fn add_tab(&mut self, shows: &[Shows], place: Place) -> TabId {
         let id = TabId(self.number());
         let at = if self.tabs.is_empty() { 0 } else { self.at() + 1 };
         self.tabs.insert(at, Tab { id, panes: Vec::new(), left: place });
         self.shown = id;
-        for &shows in if shows.is_empty() { &MAIL } else { shows } {
+        for &shows in if shows.is_empty() { &[Shows::List] } else { shows } {
             self.open(shows);
         }
         self.show(id);
@@ -252,7 +301,7 @@ impl Workspace {
         self.tab_mut().panes.iter_mut().for_each(|pane| pane.joined = false);
     }
 
-    /// Opens a tab of `shows`, the mail where that is none, after the one that shows, which the
+    /// Opens a tab of `shows`, the mail's list where that is none, after the one that shows, which the
     /// person leaves at `leaving`. The new tab's mail is at `place`.
     pub fn open_tab(&mut self, shows: &[Shows], place: Place, leaving: Place) -> TabId {
         self.tab_mut().left = leaving;
@@ -337,19 +386,41 @@ impl Workspace {
     }
 
     /// Shows `shows` in the tab that shows, for the person to use: in the pane it has there, back
-    /// among the others if it was minimized, or in a new one beside them.
+    /// among the others if it was away, or in a new one beside them. The list comes with the page
+    /// beside it, idle until a message is chosen.
     pub fn open(&mut self, shows: Shows) -> PaneId {
-        if let Some(id) = self.tab().pane_showing(shows) {
-            self.use_pane(id);
-            return id;
+        let id = self.pane_for(shows);
+        if shows == Shows::List {
+            self.pane_for(Shows::Page);
+        }
+        self.use_pane(id);
+        id
+    }
+
+    /// The pane the tab that shows has for `shows`: a new one, idle where it usually lies, if it had
+    /// none.
+    fn pane_for(&mut self, shows: Shows) -> PaneId {
+        if let Some(pane) = self.tab().panes.iter().find(|pane| pane.shows == shows) {
+            return pane.id;
         }
         let id = PaneId(self.number());
         let tab = self.tab_mut();
         let at = tab.panes.iter().position(|pane| pane.shows.rank() > shows.rank()).unwrap_or(tab.panes.len());
         let share = tab.opening_share(shows);
-        tab.panes.insert(at, Pane { id, shows, share, stand: Stand::Open, used: 0, joined: true });
-        tab.use_pane(id);
+        tab.panes.insert(at, Pane { id, shows, share, stand: Stand::Idle, used: 0, joined: true });
         id
+    }
+
+    /// Has the page of the tab that shows follow `selection`, what is chosen in its mail: there for
+    /// as long as anything is, and idle while nothing is. The host says so as what is chosen changes,
+    /// and as it takes up the mail of a tab.
+    pub fn follow(&mut self, selection: &Selection) {
+        if selection.is_empty() {
+            self.tab_mut().idle_page();
+            self.show_something();
+        } else if self.tab().pane_showing(Shows::Page).is_none() {
+            self.open(Shows::Page);
+        }
     }
 
     /// The person used pane `id` of the tab that shows, which opens it where it was minimized.
@@ -367,21 +438,25 @@ impl Workspace {
         }
     }
 
-    /// Closes the pane of the tab that shows that has `shows`. Where it was the last, the tab is on
-    /// the mail again; where those left were all put away, the one used last comes back.
+    /// Closes the pane of the tab that shows that has `shows`.
     pub fn close(&mut self, shows: Shows) {
         self.tab_mut().panes.retain(|pane| pane.shows != shows);
-        if self.tab().panes.is_empty() {
-            for shows in MAIL {
-                self.open(shows);
-            }
-            self.show(self.shown);
+        self.show_something();
+    }
+
+    /// Has the tab that shows show something once none of its panes is open: the one used last of
+    /// those put away, and where there is none, the mail's list.
+    fn show_something(&mut self) {
+        let tab = self.tab();
+        if tab.focused().is_some() {
+            return;
         }
-        let tab = self.tab_mut();
-        if tab.focused().is_none()
-            && let Some(last) = tab.panes.iter().max_by_key(|pane| pane.used).map(|pane| pane.id)
-        {
-            tab.use_pane(last);
+        match tab.panes().max_by_key(|pane| pane.used).map(|pane| pane.id) {
+            Some(last) => self.use_pane(last),
+            None => {
+                self.open(Shows::List);
+                self.show(self.shown);
+            }
         }
     }
 
@@ -398,12 +473,13 @@ impl Workspace {
     /// Shares the width the panes called by `shares` have between them as it says, against the
     /// rest of the tab's.
     pub fn share(&mut self, shares: &[(PaneId, f32)]) {
-        let panes = &mut self.tab_mut().panes;
-        let among = |pane: &Pane| shares.iter().any(|(id, _)| *id == pane.id);
-        let whole: f32 = panes.iter().filter(|pane| among(pane)).map(|pane| pane.share).sum();
-        for pane in panes {
-            if let Some((_, share)) = shares.iter().find(|(id, _)| *id == pane.id) {
-                pane.share = share * whole;
+        let tab = self.tab_mut();
+        let named = shares.iter().filter_map(|&(id, share)| Some((tab.pane(id)?.clone(), share)));
+        let spans: Vec<(Pane, f32, f32)> = named.map(|(pane, share)| (pane.clone(), tab.span(&pane), share)).collect();
+        let whole: f32 = spans.iter().map(|(_, span, _)| span).sum();
+        for pane in &mut tab.panes {
+            if let Some((_, span, share)) = spans.iter().find(|(other, ..)| pane.lies_within(other)) {
+                pane.share = share * whole * (pane.share / span);
             }
         }
     }
@@ -418,6 +494,7 @@ impl Workspace {
         let mut ids = Vec::new();
         for KeptTab { panes, place } in kept {
             let shows: Vec<Shows> = panes.iter().map(|pane| pane.shows).collect();
+            let selection = place.selection.clone();
             ids.push(workspace.add_tab(&shows, place));
             let tab = workspace.tab_mut();
             for kept in &panes {
@@ -428,12 +505,12 @@ impl Workspace {
                     pane.stand = kept.stand;
                 }
             }
-            // They were kept in the order they lay, which the person may have changed.
-            tab.panes.sort_by_key(|pane| shows.iter().position(|shows| *shows == pane.shows));
-            if tab.focused().is_none() {
-                let first = tab.panes[0].id;
-                tab.use_pane(first);
-            }
+            // They were kept in the order they lay, which the person may have changed; a page that
+            // wasn't kept lies after the list it came with.
+            let lay = |shows| panes.iter().position(|kept| kept.shows == shows);
+            tab.panes.sort_by_key(|pane| lay(pane.shows).or_else(|| lay(Shows::List)));
+            workspace.follow(&selection);
+            workspace.show_something();
         }
         workspace.show(ids[shown.min(ids.len() - 1)]);
         workspace

@@ -57,7 +57,6 @@ use ore_feature_accounts::Sheet;
 use ore_feature_composer::{self as composer, Dock};
 use ore_feature_message_list::{self as message_list, MessageList};
 use ore_feature_outbox::Outbox;
-use ore_feature_overview::Overview;
 use ore_feature_reader::Reader;
 use ore_feature_settings::{Appearance, Choice, Choices, Settings};
 use ore_feature_sidebar::Arrangement;
@@ -174,7 +173,6 @@ pub struct App {
     /// The first key of a two-key shortcut (g, *) while it waits for the second.
     pub(crate) lead: Lead,
     pub(crate) message_list: MessageList,
-    pub(crate) overview: Overview,
     pub(crate) reader: Reader,
     /// The bodies the reader shows, read and with their pictures.
     pub(crate) bodies: Bodies,
@@ -391,7 +389,6 @@ impl App {
             selection: Selection::None,
             lead: Lead::Idle,
             message_list: MessageList::default(),
-            overview: Overview::default(),
             reader: Reader::default(),
             history: History::default(),
             notices: Notices::default(),

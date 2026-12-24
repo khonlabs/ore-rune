@@ -3,9 +3,9 @@
 //! search and what is chosen in it ([`Place`]); turning to another tab leaves that with the tab
 //! left, and takes up where the person was in the other ([`App::arrive`]).
 //!
-//! A tab opens on the mail, its list beside the page, and panes come as they are needed: a message
-//! opened shows in the page, a mailbox chosen in the list. What each shows is its feature's; what
-//! opening and closing one means for it is here.
+//! A tab opens on the mail's list, and panes come as they are needed: the page beside it for as long
+//! as a message is open, or several are chosen, and the list for a mailbox chosen. What each shows is
+//! its feature's; what opening and closing one means for it is here.
 //!
 //! The person can work without tabs ([`App::has_tabs`]): the window then has the one tab, and what
 //! would open another opens its panes there instead, or isn't offered.
@@ -70,9 +70,9 @@ impl App {
         if self.half() == half {
             return;
         }
-        let (wanted, opens): (&[Shows], &[Shows]) = match half {
-            Half::Mail => (&[Shows::Page, Shows::List], &[Shows::List, Shows::Page]),
-            Half::Calendar => (&[Shows::Calendar], &[Shows::Calendar]),
+        let (wanted, opens): (&[Shows], Shows) = match half {
+            Half::Mail => (&[Shows::Page, Shows::List], Shows::List),
+            Half::Calendar => (&[Shows::Calendar], Shows::Calendar),
         };
         let here = wanted.iter().copied().find(|&shows| self.workspace.tab().pane_showing(shows).is_some());
         if let Some(shows) = here {
@@ -80,9 +80,7 @@ impl App {
             return;
         }
         if !self.has_tabs() {
-            for &shows in opens {
-                self.workspace.open(shows);
-            }
+            self.workspace.open(opens);
             return;
         }
         if let Some((tab, shows)) = wanted.iter().find_map(|&shows| Some((self.workspace.tab_showing(shows)?, shows))) {
@@ -90,7 +88,7 @@ impl App {
             self.workspace.open(shows);
             return;
         }
-        self.open_tab(opens, Place::default());
+        self.open_tab(&[opens], Place::default());
     }
 
     /// Whether the window works in tabs, as the person chose: a strip of them across its top. Off,
@@ -144,10 +142,11 @@ impl App {
             self.selection = selection;
             self.reader.take_up(conversation);
         }
+        self.workspace.follow(&self.selection);
     }
 
-    /// Opens a tab of `panes`, the list beside the page where that is none, on the mail at `place`,
-    /// and shows it. False, and nothing opens, where the person works without tabs.
+    /// Opens a tab of `panes`, the mail's list where that is none, on the mail at `place`, and shows
+    /// it. False, and nothing opens, where the person works without tabs.
     fn open_tab(&mut self, panes: &[Shows], place: Place) -> bool {
         if !self.has_tabs() {
             return false;
@@ -167,7 +166,8 @@ impl App {
     /// nor where the person works without tabs.
     pub(crate) fn open_in_tab(&mut self, message: MessageId) {
         let Some(scope) = self.scope_showing(message) else { return };
-        if self.open_tab(&[Shows::Page], Place { scope, ..Place::default() }) {
+        let place = Place { scope, selection: Selection::One(message), ..Place::default() };
+        if self.open_tab(&[Shows::Page], place) {
             self.open_message(message);
         }
     }
@@ -206,14 +206,12 @@ impl App {
         }
     }
 
-    /// Closes the pane of `shows` and what it holds: the page's message closes with it.
+    /// Closes the pane of `shows` and what it holds. The page goes with the message open in it, as
+    /// Escape closes that.
     pub(crate) fn close_pane(&mut self, shows: Shows) {
         match shows {
             Shows::Chat => assistant::close(self),
-            Shows::Page => {
-                self.choose(Event::Clear);
-                self.workspace.close(shows);
-            }
+            Shows::Page => self.choose(Event::Close),
             Shows::List | Shows::Calendar => self.workspace.close(shows),
         }
     }

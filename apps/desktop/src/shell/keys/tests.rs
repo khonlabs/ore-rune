@@ -4,6 +4,7 @@ use std::sync::mpsc;
 use ore_core::{Action as Filed, MailIntent, MailboxId, MessageId, Scope, fixture};
 use ore_feature_calendar::Kind;
 use ore_feature_settings::{Choice, Page};
+use ore_feature_workspace::Shows;
 use ore_ui::keys::{Keys, Shortcut};
 use rune::{Chord, Key, KeyEvent, KeyPlatform, Mods, PhysicalInput, PhysicalKeyCode, Runtime};
 use rune_kit::shell;
@@ -318,7 +319,10 @@ fn escape_during_a_drag_of_the_divider_puts_it_back_and_the_message_stays_open()
     let (mut rt, _woken, open) = reading_inbox();
     rt.settle_all();
     rt.frame(1.0 / 60.0);
-    let list_share = |rt: &Runtime<App>| rt.state.workspace.tab().panes()[0].share;
+    let list_share = |rt: &Runtime<App>| {
+        let tab = rt.state.workspace.tab();
+        tab.panes().find(|pane| pane.shows == Shows::List).expect("the list").share
+    };
     let share = list_share(&rt);
     let [x, y, w, h] = rt.presented("panes-divider-0").expect("the divider beside the open message").0;
     let (x, y) = (x + w / 2.0, y + h / 2.0);
