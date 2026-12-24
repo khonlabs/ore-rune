@@ -37,7 +37,7 @@ fn speed() {
     let changes = store.take_changes();
     timed("save a page's bodies", || database.save(&changes).unwrap());
 
-    timed("load it all", || database.load().unwrap());
+    timed("load it all", || database.kept().unwrap());
 }
 
 /// Does `what`, and prints how long it took.

@@ -65,8 +65,22 @@ impl Listing {
         self.messages.iter().take_while(move |(received, _)| received.0 > at).map(|(_, id)| id.0)
     }
 
+    fn of(messages: &[&Message]) -> Self {
+        let keys = messages.iter().map(|message| order_key(message)).collect();
+        let mut listing = Self { messages: keys, ..Self::default() };
+        messages.iter().for_each(|message| listing.count_unread(message));
+        listing
+    }
+
     fn insert(&mut self, message: &Message) {
-        if self.messages.insert(order_key(message)) && !message.is_read() {
+        if self.messages.insert(order_key(message)) {
+            self.count_unread(message);
+        }
+    }
+
+    /// Counts `message`, put here, among the unread where it is.
+    fn count_unread(&mut self, message: &Message) {
+        if !message.is_read() {
             self.unread.entry(message.thread).or_default().push(message.id);
             self.unread_count += 1;
         }
@@ -98,6 +112,13 @@ pub(super) fn together<'a>(listings: impl IntoIterator<Item = &'a Listing>) -> V
 pub(super) struct Index(HashMap<Shelf, Listing>);
 
 impl Index {
+    /// Every message of `shelved` on its shelf, each there once.
+    pub fn of<'a>(shelved: impl Iterator<Item = (Shelf, &'a Message)>) -> Self {
+        let mut shelves: HashMap<Shelf, Vec<&Message>> = HashMap::default();
+        shelved.for_each(|(shelf, message)| shelves.entry(shelf).or_default().push(message));
+        Self(shelves.into_iter().map(|(shelf, messages)| (shelf, Listing::of(&messages))).collect())
+    }
+
     /// What `shelf` holds; none while it holds nothing.
     pub fn get(&self, shelf: Shelf) -> Option<&Listing> {
         self.0.get(&shelf)

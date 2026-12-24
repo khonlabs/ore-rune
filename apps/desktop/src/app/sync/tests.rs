@@ -994,7 +994,7 @@ fn the_message_open_stays_open_as_its_server_says_it_anew_and_what_was_done_to_i
     rt.update(|app, _| assert!(app.undo(0.0)));
     settle(&mut rt, &woken);
     let inbox = rt.state.store.mailbox_with_role(SYNCED, MailboxRole::Inbox).unwrap().id;
-    assert_eq!(rt.state.store.message(last).unwrap().mailboxes, [inbox]);
+    assert_eq!(*rt.state.store.message(last).unwrap().mailboxes, [inbox]);
     assert_eq!(rt.state.selection.open(), Some(last), "back, and open where it was");
 }
 

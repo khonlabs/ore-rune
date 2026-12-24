@@ -44,8 +44,7 @@ pub(super) fn load(path: &Path) -> Result<(Database, Loaded), Unloaded> {
         ore_store::Error::InUse => Unloaded::InUse,
         err => couldnt(&err),
     })?;
-    let saved = database.load().map_err(|err| couldnt(&err))?;
-    let mail = MailStore::restore(saved).map_err(|err| couldnt(&format!("it holds mail that can’t be: {err}")))?;
+    let mail = database.load().map_err(|err| couldnt(&err))?;
     let (calendars, calendars_unread) = match database.load_calendars() {
         Ok((saved, unreadable)) => (CalendarStore::load(saved), unreadable.as_ref().map(calendars_let_go)),
         Err(err) => (CalendarStore::new(), Some(let_calendars_go(&mut database, &err))),

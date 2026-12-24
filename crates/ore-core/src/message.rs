@@ -130,6 +130,14 @@ impl Attachments {
         }
     }
 
+    /// Gives back the room its list was grown with, for a list that is kept.
+    pub(crate) fn shrink_to_fit(&mut self) {
+        match self {
+            Self::Listed(listed) | Self::Read(listed) => listed.shrink_to_fit(),
+            Self::Unlisted { .. } => {}
+        }
+    }
+
     /// Whether it carries files a person would save, listed or not.
     pub fn has_files(&self) -> bool {
         match self {
@@ -186,7 +194,7 @@ pub struct Message {
     pub thread: ThreadId,
     /// Where it is filed: one folder, or any number of labels. Never a mailbox whose role
     /// [`is_derived`](crate::MailboxRole::is_derived). Sorted, without repeats.
-    pub mailboxes: Vec<MailboxId>,
+    pub mailboxes: Arc<[MailboxId]>,
     pub from: Arc<Address>,
     pub to: Arc<[Address]>,
     pub cc: Arc<[Address]>,
@@ -325,7 +333,7 @@ impl From<Message> for NewMessage {
     fn from(message: Message) -> Self {
         Self {
             account: message.account,
-            mailboxes: message.mailboxes,
+            mailboxes: message.mailboxes.to_vec(),
             from: message.from,
             to: message.to,
             cc: message.cc,

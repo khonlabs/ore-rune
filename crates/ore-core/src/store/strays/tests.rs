@@ -1,5 +1,5 @@
 use crate::store::sync::tests::{HOME, WORK, at, header, home_listing, inbox, listed, name, named, reference, upserts};
-use crate::store::tests::saved;
+use crate::store::tests::{open_from, saved};
 use crate::{
     Account, Directory, Draft, DraftId, DraftSave, Flags, Header, MailStore, Outcome, Prefill, Provider, SaveOutcome,
     SyncScope, UploadTry, Work, fixture,
@@ -78,11 +78,11 @@ fn an_account_removed_takes_what_was_in_doubt_with_it() {
 #[test]
 fn what_is_in_doubt_is_so_for_an_account_that_is_here() {
     let mut kept = saved(&in_doubt().take_changes());
-    assert_eq!(kept.strays, [(lost(), at(6))]);
-    assert!(!shows_a_copy(&mut MailStore::restore(kept.clone()).unwrap()));
-    kept.accounts.retain(|(account, _)| account.id != HOME);
-    kept.progress.clear();
-    assert!(MailStore::restore(kept).is_err());
+    assert_eq!(kept.beside.strays, [(lost(), at(6))]);
+    assert!(!shows_a_copy(&mut open_from(kept.clone()).unwrap()));
+    kept.beside.accounts.retain(|(account, _)| account.id != HOME);
+    kept.beside.progress.clear();
+    assert!(open_from(kept).is_err());
 }
 
 /// HOME on a server that changes drafts in place, "D-1" written there and `tries` tries at uploading it

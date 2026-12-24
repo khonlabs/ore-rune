@@ -23,7 +23,7 @@ fn let_go(store: &MailStore, message: MessageId, to: MailboxId, open: MailboxId)
 fn filed(store: &MailStore, message: MessageId, action: Action) -> Vec<MailboxId> {
     let mut store = store.clone();
     store.apply(&MailIntent::one(action, message), DAY0).unwrap();
-    store.message(message).unwrap().mailboxes.clone()
+    store.message(message).unwrap().mailboxes.to_vec()
 }
 
 #[test]
@@ -176,7 +176,7 @@ fn moving_or_junking_a_conversation_from_its_reply_in_sent_takes_it_out_of_the_i
         let mut store = fixture::demo();
         let reached = store.reach(&action, &[reply], &[store.conversation_at(reply)]);
         store.apply(&MailIntent::new(action.clone(), reached), DAY0).unwrap();
-        let filed = |id| store.message(id).unwrap().mailboxes.clone();
+        let filed = |id| store.message(id).unwrap().mailboxes.to_vec();
         assert!(!filed(received).contains(&WORK_INBOX), "{action:?} leaves none of it in the Inbox");
         assert!(!filed(reply).contains(&WORK_SPAM), "{action:?}: what the person wrote is no junk");
         assert!(filed(reply).contains(&WORK_SENT));
@@ -243,7 +243,7 @@ fn where_mail_lives_in_folders_what_the_person_wrote_goes_back_to_sent_and_draft
     };
     let (sent, draft) = (wrote("sent", PERSONAL_SENT, Flags::SEEN), wrote("draft", PERSONAL_DRAFTS, Flags::DRAFT));
     let (sent, draft) = (store.ingest(sent).unwrap(), store.ingest(draft).unwrap());
-    let filed = |store: &MailStore| [received, sent, draft].map(|id| store.message(id).unwrap().mailboxes.clone());
+    let filed = |store: &MailStore| [received, sent, draft].map(|id| store.message(id).unwrap().mailboxes.to_vec());
     let homes = [vec![PERSONAL_INBOX], vec![PERSONAL_SENT], vec![PERSONAL_DRAFTS]];
 
     store.apply(&MailIntent::new(Action::Trash, [received, sent, draft]), DAY0).unwrap();

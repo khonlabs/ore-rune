@@ -72,7 +72,7 @@ impl MailStore {
         self.text_revision += 1;
         if let Some(reference) = receipt.kept_as.clone() {
             let copy =
-                ServerCopy { reference, mailboxes: vec![sent], flags: Flags::SEEN, wording: None, version: None };
+                ServerCopy { reference, mailboxes: [sent].into(), flags: Flags::SEEN, wording: None, version: None };
             self.keep_copy(queued.account(), id, copy);
         }
         Some(id)

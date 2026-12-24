@@ -56,7 +56,7 @@ pub use conversations::{Gathered, Gathering};
 pub use deeds::{Deed, DeedId};
 pub use journal::{AccountRecord, Changes};
 pub use moving::Seen;
-pub use saving::Saved;
+pub use saving::{Saved, SavedMessage};
 pub use sorting::TabCounts;
 pub use threading::{base_subject, normalize_message_id};
 
@@ -241,12 +241,17 @@ impl MailStore {
 
     /// Stores `new` as message `id`, filing it and putting it in its conversation.
     fn insert(&mut self, id: MessageId, new: NewMessage) -> Result<(), StoreError> {
+        self.check(&new)?;
+        self.insert_checked(id, new);
+        Ok(())
+    }
+
+    /// Refuses a message of an account that isn't here, or filed where it can't be.
+    fn check(&self, new: &NewMessage) -> Result<(), StoreError> {
         if self.account(new.account).is_none() {
             return Err(StoreError::UnknownAccount(new.account));
         }
-        self.check_filing(new.account, &new.mailboxes)?;
-        self.insert_checked(id, new);
-        Ok(())
+        self.check_filing(new.account, &new.mailboxes)
     }
 
     /// Refuses mailboxes a message of `account` can't be filed in: another account's, or one
@@ -265,11 +270,21 @@ impl MailStore {
     }
 
     /// [`insert`](Self::insert), once its account and mailboxes are known to take it.
-    fn insert_checked(&mut self, id: MessageId, mut new: NewMessage) {
+    fn insert_checked(&mut self, id: MessageId, new: NewMessage) {
+        self.take_in(id, new);
+        self.reindex(id);
+        self.journal.messages.insert(id);
+        self.revision += 1;
+        self.text_revision += 1;
+    }
+
+    /// Keeps `new` as message `id`, in its conversation and in no list yet.
+    fn take_in(&mut self, id: MessageId, mut new: NewMessage) {
         new.message_id = message_id(new.message_id);
         self.threads.share_names(&mut new);
         self.alike.share(&mut new);
-        let mailboxes = filing(new.mailboxes);
+        new.attachments.shrink_to_fit();
+        let mailboxes = self.alike.filing(&filing(new.mailboxes));
         self.last_message = self.last_message.max(id.0);
         let trusted = !mailboxes.iter().any(|m| self.discarded_in(*m) == Some(Discarded::Junk));
         let mut message = Message {
@@ -296,11 +311,7 @@ impl MailStore {
             category: new.category,
         };
         message.thread = self.join_conversation(id, Named::from(&message), trusted);
-        self.index.insert(&message, &self.shelves_of(&message));
         self.messages.insert(id, Arc::new(message));
-        self.journal.messages.insert(id);
-        self.revision += 1;
-        self.text_revision += 1;
     }
 
     /// Puts message `id` in its conversation, and gives that. Mail of the conversations it joined
@@ -526,7 +537,8 @@ impl MailStore {
     fn show_as(&mut self, id: MessageId, placement: Placement) {
         let Some(message) = self.messages.get(&id) else { return };
         let Placement { mailboxes, flags } = placement;
-        self.marks += u64::from(message.mailboxes == mailboxes);
+        self.marks += u64::from(*message.mailboxes == *mailboxes);
+        let mailboxes = self.alike.filing(&mailboxes);
         self.change(id, |message| {
             message.mailboxes = mailboxes;
             message.flags = flags;
@@ -549,6 +561,13 @@ impl MailStore {
     fn reindex(&mut self, id: MessageId) {
         let Some(message) = self.messages.get(&id) else { return };
         self.index.insert(message, &self.shelves_of(message));
+    }
+
+    /// Puts every message in every list it shows in, all at once: they come out smaller than lists that
+    /// grew by one message after another.
+    fn index_all(&mut self) {
+        let shelved = |message| self.shelves_of(message).into_iter().map(move |shelf| (shelf, message));
+        self.index = Index::of(self.messages.values().map(|message| &**message).flat_map(shelved));
     }
 
     /// [`remove`](Self::remove), for a message already out of every list.

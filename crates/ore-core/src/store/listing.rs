@@ -212,7 +212,7 @@ impl MailStore {
             && Placement::of(message) != placement
         {
             let message = Arc::make_mut(message);
-            message.mailboxes = placement.mailboxes;
+            message.mailboxes = placement.mailboxes.into();
             message.flags = placement.flags;
             self.journal.messages.insert(id);
         }

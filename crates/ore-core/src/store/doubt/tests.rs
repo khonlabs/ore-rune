@@ -66,7 +66,7 @@ fn a_message_sync_may_have_passed_over_is_asked_for_again() {
     store.apply_changes(HOME, upserts(inbox(), vec![read])).unwrap();
     store.answer_doubtful(HOME, &old(), &done(), at(11));
     let message = store.message(named(&store, HOME, "old")).unwrap();
-    assert!(message.is_read() && message.mailboxes == [mailbox(&store, HOME, "Archive")], "{message:?}");
+    assert!(message.is_read() && *message.mailboxes == [mailbox(&store, HOME, "Archive")], "{message:?}");
     assert_eq!(store.requests_due(HOME), None);
 }
 

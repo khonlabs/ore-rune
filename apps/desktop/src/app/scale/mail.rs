@@ -3,9 +3,7 @@
 //!
 //! `ORE_SCALE` says how many messages, [`MESSAGES`] unless it does.
 
-use ore_core::{
-    Action, ChangeSet, Header, MailIntent, MailStore, MessageId, RemoteMailboxId, Scope, SyncScope, fixture,
-};
+use ore_core::{Action, ChangeSet, Header, MailIntent, MessageId, RemoteMailboxId, Scope, SyncScope, fixture};
 use ore_feature_message_list as message_list;
 use ore_store::Database;
 use rune::{Key, Mods};
@@ -34,8 +32,7 @@ fn scale_of_mail() {
     once("save", || Database::open(&path).unwrap().save(&changes).unwrap());
     drop((mail, changes));
 
-    let saved = once("load the file", || Database::open(&path).unwrap().load().unwrap());
-    drop(once("restore the store", || MailStore::restore(saved).unwrap()));
+    drop(once("load the file", || Database::open(&path).unwrap().load().unwrap()));
 
     let started = now();
     let (mut rt, woken) =

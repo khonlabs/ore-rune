@@ -104,11 +104,11 @@ fn what_a_server_is_asked_reads_back_as_it_was_saved() {
     let changes = store.take_changes();
     let mut db = Database::in_memory().unwrap();
     db.save(&changes).unwrap();
-    let loaded = db.load().unwrap();
+    let loaded = db.kept().unwrap();
     assert_eq!(loaded, saved(&changes));
     assert_eq!((loaded.requests.len(), loaded.waiting.len(), loaded.doomed.len()), (2, 2, 1));
 
-    let restored = MailStore::restore(loaded).unwrap();
+    let restored = db.load().unwrap();
     for id in [one, w1] {
         assert_eq!(restored.request(id).map(|r| &r.change), store.request(id).map(|r| &r.change), "{id:?}");
         assert_eq!(restored.waiting_since(id), store.waiting_since(id), "{id:?}");
@@ -166,8 +166,8 @@ fn what_is_taken_back_once_a_label_is_gone_is_saved_with_the_rest() {
     store.replace_mailboxes(WORK, listing).unwrap();
     store.undo(&undo, at(2));
     db.save(&store.take_changes()).unwrap();
-    let restored = MailStore::restore(db.load().unwrap()).unwrap();
-    assert_eq!(restored.message(w1).unwrap().mailboxes, [inbox]);
+    let restored = db.load().unwrap();
+    assert_eq!(*restored.message(w1).unwrap().mailboxes, [inbox]);
 }
 
 #[test]
@@ -182,7 +182,7 @@ fn a_message_gmail_keeps_in_its_trash_is_remembered_as_deleted() {
 
     let mut db = Database::in_memory().unwrap();
     db.save(&store.take_changes()).unwrap();
-    assert_eq!(db.load().unwrap().doomed, vec![(WORK, RemoteRef::new("w1"), Deletion::Trashed { since: at(1) })]);
+    assert_eq!(db.kept().unwrap().doomed, vec![(WORK, RemoteRef::new("w1"), Deletion::Trashed { since: at(1) })]);
 }
 
 #[test]
@@ -197,11 +197,11 @@ fn the_copy_of_a_draft_let_go_of_is_remembered_in_the_version_last_known() {
     let changes = store.take_changes();
     db.save(&changes).unwrap();
 
-    let loaded = db.load().unwrap();
+    let loaded = db.kept().unwrap();
     let let_go = Deletion::letting_go(Some(version.clone()), at(17));
     assert_eq!(loaded.doomed, [(HOME, RemoteRef::new("d2"), let_go)]);
     assert_eq!(loaded.doomed, saved(&changes).doomed);
-    let calls = MailStore::restore(loaded).unwrap().claim(HOME, at(17));
+    let calls = db.load().unwrap().claim(HOME, at(17));
     assert_eq!(calls.iter().map(|call| &call.work).collect::<Vec<_>>(), [&Work::LetGo(Some(version))]);
 }
 
@@ -212,7 +212,7 @@ fn a_file_from_before_copies_were_let_go_of_deletes_what_it_was_to() {
     let path = folder.path().join("Mail.sqlite");
     Database::open(&path).unwrap().save(&asking().take_changes()).unwrap();
     as_left_by(&path, 35);
-    let doomed = Database::open(&path).unwrap().load().unwrap().doomed;
+    let doomed = Database::open(&path).unwrap().kept().unwrap().beside.doomed;
     let asked = Deletion::Asked(Stage::Asked { since: at(5), tries: 1 });
     assert_eq!(doomed, [(HOME, RemoteRef::new("2"), asked)]);
 }
@@ -226,12 +226,12 @@ fn a_file_from_before_requests_were_kept_takes_them_once_opened() {
     as_left_by(&path, 6);
 
     let mut db = Database::open(&path).unwrap();
-    let loaded = db.load().unwrap();
+    let loaded = db.kept().unwrap();
     assert!(loaded.requests.is_empty() && loaded.waiting.is_empty() && loaded.doomed.is_empty());
     let two = named(&store, HOME, "2");
     delete_forever(&mut store, two, at(0));
     db.save(&store.take_changes()).unwrap();
-    assert_eq!(db.load().unwrap().doomed, vec![(HOME, RemoteRef::new("2"), Deletion::first(at(0)))]);
+    assert_eq!(db.kept().unwrap().doomed, vec![(HOME, RemoteRef::new("2"), Deletion::first(at(0)))]);
 }
 
 #[test]
@@ -240,13 +240,13 @@ fn where_uploading_each_draft_stands_reads_back_as_it_was_saved() {
     let changes = store.take_changes();
     let mut db = Database::in_memory().unwrap();
     db.save(&changes).unwrap();
-    let loaded = db.load().unwrap();
+    let loaded = db.kept().unwrap();
     // The person writes none of them as Ore opens.
     let going = |saved: i64, stage| Upload::Going { stamp: fixture::stamp(at(saved)), hold: Hold::Done, stage };
     let (asked, due) = (going(0, Stage::Asked { since: at(5), tries: 1 }), going(10, Stage::first(at(15))));
     assert_eq!(loaded.uploads, [(one, asked), (two, due.clone())]);
 
-    let restored = MailStore::restore(loaded).unwrap();
+    let restored = db.load().unwrap();
     let reopened = going(0, Stage::Due { at: at(5), tries: 1 });
     assert_eq!((restored.upload(one), restored.upload(two)), (Some(&reopened), Some(&due)));
 }
@@ -258,12 +258,12 @@ fn a_draft_whose_upload_may_have_left_a_copy_is_remembered_until_none_may_have()
     let mut db = Database::in_memory().unwrap();
     let changes = store.take_changes();
     db.save(&changes).unwrap();
-    let loaded = db.load().unwrap();
+    let loaded = db.kept().unwrap();
     let message_id = fixture::stamp(at(0)).message_id("me@home.example");
     assert_eq!(loaded.strays, [(tried(&message_id), at(5))], "gone since, its answer is yet to come");
     assert_eq!(loaded.strays, saved(&changes).strays);
 
-    let mut store = MailStore::restore(loaded).unwrap();
+    let mut store = db.load().unwrap();
     store.settle_strays(HOME, &SyncScope::Account, at(4_000));
     db.save(&store.take_changes()).unwrap();
     assert_eq!(rows(&db, "stray"), 0);
@@ -277,7 +277,7 @@ fn a_file_from_before_strays_were_kept_takes_those_its_uploads_may_have_left() {
     let (mut store, _, _) = uploading();
     Database::open(&path).unwrap().save(&store.take_changes()).unwrap();
     as_left_by(&path, 32);
-    let loaded = Database::open(&path).unwrap().load().unwrap();
+    let loaded = Database::open(&path).unwrap().kept().unwrap();
     assert_eq!(loaded.strays, [(tried(""), at(5))]);
 }
 
@@ -297,9 +297,9 @@ fn a_file_from_before_each_try_was_told_apart_keeps_what_it_knew_to_be_in_doubt(
     as_left_by(&path, 35);
 
     let mut db = Database::open(&path).unwrap();
-    let loaded = db.load().unwrap();
+    let loaded = db.kept().unwrap();
     assert_eq!(loaded.strays, [(tried(""), at(60))]);
-    let mut store = MailStore::restore(loaded).unwrap();
+    let mut store = db.load().unwrap();
     store.settle_strays(HOME, &SyncScope::Account, at(4_000));
     db.save(&store.take_changes()).unwrap();
     assert_eq!(rows(&db, "stray"), 0);
@@ -315,7 +315,7 @@ fn a_draft_its_server_refused_reads_back_refused_until_it_is_saved_again_or_let_
     store.answer_save(&save, SaveOutcome::Refused("Too large.".to_owned()), at(16));
     db.save(&store.take_changes()).unwrap();
     assert_eq!((rows(&db, "upload"), rows(&db, "refused_draft")), (1, 1), "one on its way, one refused");
-    let loaded = db.load().unwrap().uploads;
+    let loaded = db.kept().unwrap().beside.uploads;
     assert!(matches!(&loaded[0], (id, Upload::Going { stage: Stage::Asked { .. }, .. }) if *id == one), "{loaded:?}");
     assert_eq!(loaded[1..], [(two, Upload::Refused { why: "Too large.".to_owned() })]);
 
@@ -354,9 +354,9 @@ fn a_file_from_before_uploads_were_kept_takes_them_once_opened() {
     as_left_by(&path, 7);
 
     let mut db = Database::open(&path).unwrap();
-    assert!(db.load().unwrap().uploads.is_empty());
+    assert!(db.kept().unwrap().uploads.is_empty());
     db.save(&first).unwrap();
-    assert_eq!(db.load().unwrap().uploads.len(), 2);
+    assert_eq!(db.kept().unwrap().uploads.len(), 2);
 }
 
 #[test]
@@ -379,14 +379,9 @@ fn a_request_no_ore_writes_is_refused() {
     for corruption in corruptions {
         let mut db = Database::in_memory().unwrap();
         db.save(&changes).unwrap();
-        assert!(MailStore::restore(db.load().unwrap()).is_ok(), "as Ore writes it");
+        assert!(db.load().is_ok(), "as Ore writes it");
         assert!(db.connection.execute(corruption, []).unwrap() > 0, "{corruption} changes nothing");
-        let refused = match db.load() {
-            Err(Error::Corrupt(_)) => true,
-            Ok(saved) => MailStore::restore(saved).is_err(),
-            Err(_) => false,
-        };
-        assert!(refused, "{corruption}");
+        assert!(matches!(db.load(), Err(Error::Corrupt(_) | Error::Refused(_))), "{corruption}");
     }
 }
 
@@ -398,7 +393,7 @@ fn a_message_saved_as_deleted_and_here_is_here() {
     let mut db = Database::in_memory().unwrap();
     db.save(&store.take_changes()).unwrap();
     db.connection.execute("UPDATE doomed SET name = '1'", []).unwrap();
-    let mut restored = MailStore::restore(db.load().unwrap()).unwrap();
+    let mut restored = db.load().unwrap();
     assert!(restored.message_named(HOME, &RemoteRef::new("1")).is_some());
     assert!(restored.claim(HOME, at(60)).iter().all(|call| call.work != Work::DeleteForever));
 }

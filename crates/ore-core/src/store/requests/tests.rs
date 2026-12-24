@@ -8,7 +8,7 @@ use crate::{
 use crate::store::sync::tests::{
     HOME, WORK, at, header, home_listing, inbox, listed, mailbox, name, named, reference, upserts, work_listing,
 };
-use crate::store::tests::{delete_forever, saved};
+use crate::store::tests::{delete_forever, open_from, saved};
 
 /// Both accounts with their servers' mail: HOME's server holds "1", "2" and "3" in its Inbox,
 /// and WORK's holds "w1" with the Design label in its Inbox. Its changes not yet taken, they save
@@ -59,7 +59,7 @@ fn done() -> Outcome {
 }
 
 fn shown_in(store: &MailStore, id: MessageId) -> Vec<MailboxId> {
-    store.message(id).unwrap().mailboxes.clone()
+    store.message(id).unwrap().mailboxes.to_vec()
 }
 
 #[test]
@@ -111,7 +111,7 @@ fn the_name_a_server_gives_a_message_it_moves_is_its_name_from_then_on() {
     assert_eq!(store.message_named(HOME, &reference("1")), None);
     assert_eq!(store.message_named(HOME, &reference("Archive/7")), Some(one));
     let copy = store.server_copy(one).unwrap();
-    assert_eq!((&copy.mailboxes, copy.flags), (&vec![archive], Flags::empty()));
+    assert_eq!((&*copy.mailboxes, copy.flags), (&[archive][..], Flags::empty()));
     assert_eq!(shown_in(&store, one), [archive]);
     assert_eq!(store.requests_due(HOME), None, "nothing is left to ask");
 }
@@ -295,7 +295,7 @@ fn a_refused_change_shows_again_what_the_server_has_with_what_waits_over_it() {
     store.answer(&calls[0], Outcome::Refused, at(7));
     assert_eq!(store.request(w1), None);
     let message = store.message(w1).unwrap();
-    assert_eq!((message.mailboxes.clone(), message.flags), (vec![inbox, design], Flags::FLAGGED));
+    assert_eq!((&*message.mailboxes, message.flags), (&[inbox, design][..], Flags::FLAGGED));
     assert_eq!(store.claim(WORK, at(11)), [call(WORK, flags(Flags::FLAGGED), &["w1"], 1)]);
 }
 
@@ -486,7 +486,7 @@ fn a_message_gmail_keeps_in_its_trash_stays_deleted_here_until_it_is_taken_out_o
     let trashed = || upserts(SyncScope::Account, vec![header("w1", &["TRASH"], 40)]);
     store.apply_changes(WORK, trashed()).unwrap();
     assert_eq!(store.message_named(WORK, &reference("w1")), None, "deleted for good, as the person asked");
-    let mut store = MailStore::restore(saved(&{
+    let mut store = open_from(saved(&{
         let mut all = unsaved().take_changes();
         all.merge(store.take_changes());
         all
@@ -638,7 +638,7 @@ fn what_a_server_was_being_asked_is_asked_again_when_ore_opens() {
     assert_eq!(changes.request(one), store.request(one));
     assert_eq!(changes.waiting(two), Some(at(6)));
 
-    let mut reopened = MailStore::restore(saved(&changes)).unwrap();
+    let mut reopened = open_from(saved(&changes)).unwrap();
     assert_eq!(reopened.request(one).unwrap().stage, Stage::Due { at: at(5), tries: 1 });
     assert_eq!(reopened.waiting_since(two), Some(at(6)));
     assert_eq!(
@@ -662,21 +662,21 @@ fn a_saved_request_must_be_for_a_synced_message_in_its_own_mailboxes() {
     };
 
     let mut unknown = written.clone();
-    unknown.requests = vec![(MessageId(99), request(mailbox(&store, HOME, "Archive")))];
-    assert_eq!(MailStore::restore(unknown).err(), Some(StoreError::UnknownMessage(MessageId(99))));
+    unknown.beside.requests = vec![(MessageId(99), request(mailbox(&store, HOME, "Archive")))];
+    assert_eq!(open_from(unknown).err(), Some(StoreError::UnknownMessage(MessageId(99))));
 
     let other = mailbox(&store, WORK, "Label_1");
     let mut elsewhere = written;
-    elsewhere.requests = vec![(one, request(other))];
-    assert_eq!(MailStore::restore(elsewhere).err(), Some(StoreError::UnknownMailbox(other)));
+    elsewhere.beside.requests = vec![(one, request(other))];
+    assert_eq!(open_from(elsewhere).err(), Some(StoreError::UnknownMailbox(other)));
 }
 
 /// Mail that opens as it was saved is worth more than a deletion that contradicts it.
 #[test]
 fn a_message_saved_both_here_and_as_deleted_is_here_and_isnt_deleted_from_its_server() {
     let mut written = saved(&unsaved().take_changes());
-    written.doomed = vec![(HOME, reference("1"), Deletion::first(at(0)))];
-    let mut store = MailStore::restore(written).unwrap();
+    written.beside.doomed = vec![(HOME, reference("1"), Deletion::first(at(0)))];
+    let mut store = open_from(written).unwrap();
     assert!(store.message_named(HOME, &reference("1")).is_some());
     assert_eq!(store.claim(HOME, at(10)), []);
 }

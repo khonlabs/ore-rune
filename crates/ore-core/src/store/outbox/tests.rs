@@ -3,6 +3,7 @@ use std::sync::Arc;
 use super::*;
 use crate::fixture::{self, PERSONAL, PERSONAL_DRAFTS, PERSONAL_INBOX, PERSONAL_SENT};
 use crate::store::sync::tests::{HOME, WORK, header, named, upserts};
+use crate::store::tests::open_from;
 use crate::{
     AccountId, Address, ChangeSet, DraftId, Flags, Header, OutgoingAttachment, Phase, Prefill, RemoteMailbox, Saved,
     Scope, SyncScope, Unsendable, outbox::Failure,
@@ -390,7 +391,7 @@ fn the_outbox_is_saved_and_a_try_cut_short_waits_for_the_person() {
         ..Saved::default()
     };
 
-    let mut restored = MailStore::restore(saved.clone()).unwrap();
+    let mut restored = open_from(saved.clone()).unwrap();
     assert!(restored.take_changes().is_empty(), "nothing to save");
     assert_eq!(phase(&restored, held), Phase::Held { until: at(50) });
     let Phase::Unsent { tries: 1, maybe_sent: true, .. } = phase(&restored, sending_id) else {
@@ -402,10 +403,10 @@ fn the_outbox_is_saved_and_a_try_cut_short_waits_for_the_person() {
 
     let mut twice = saved.clone();
     twice.outbox.push(saved.outbox[0].clone());
-    assert_eq!(MailStore::restore(twice).err(), Some(StoreError::DuplicateQueued(sending_id)));
+    assert_eq!(open_from(twice).err(), Some(StoreError::DuplicateQueued(sending_id)));
     let mut orphan = saved;
     orphan.outbox[0].draft.account = AccountId(99);
-    assert_eq!(MailStore::restore(orphan).err(), Some(StoreError::UnknownAccount(AccountId(99))));
+    assert_eq!(open_from(orphan).err(), Some(StoreError::UnknownAccount(AccountId(99))));
 }
 
 #[test]
@@ -593,7 +594,7 @@ fn a_copy_to_file_is_saved_and_one_on_its_way_is_tried_again_when_ore_opens() {
         ..Saved::default()
     };
 
-    let mut restored = MailStore::restore(saved.clone()).unwrap();
+    let mut restored = open_from(saved.clone()).unwrap();
     assert!(restored.take_changes().is_empty(), "nothing to save");
     assert_eq!(stage(&restored, id), Stage::Due { at: at(6), tries: 1 }, "it may have been filed");
     assert_eq!(restored.file_due(at(7)), [id]);
@@ -602,14 +603,14 @@ fn a_copy_to_file_is_saved_and_one_on_its_way_is_tried_again_when_ore_opens() {
 
     let mut twice = saved.clone();
     twice.sent_copies.push(saved.sent_copies[0].clone());
-    assert_eq!(MailStore::restore(twice).err(), Some(StoreError::DuplicateQueued(id)));
+    assert_eq!(open_from(twice).err(), Some(StoreError::DuplicateQueued(id)));
     let mut queued_too = saved.clone();
     let draft = saved.sent_copies[0].draft.clone();
     queued_too.outbox.push(Queued { id, draft, stamp: stamp(), phase: Phase::Held { until: at(0) } });
-    assert_eq!(MailStore::restore(queued_too).err(), Some(StoreError::DuplicateQueued(id)));
+    assert_eq!(open_from(queued_too).err(), Some(StoreError::DuplicateQueued(id)));
     let mut orphan = saved;
     orphan.sent_copies[0].draft.account = AccountId(99);
-    assert_eq!(MailStore::restore(orphan).err(), Some(StoreError::UnknownAccount(AccountId(99))));
+    assert_eq!(open_from(orphan).err(), Some(StoreError::UnknownAccount(AccountId(99))));
 }
 
 #[test]

@@ -238,7 +238,7 @@ impl MailStore {
     /// change of its own, which leaves this one standing, unless the message was thrown away.
     fn lies_as_left(&self, message: &Message, after: &Placement, account: &Account) -> bool {
         match account.organization {
-            Organization::Folders => message.mailboxes == after.mailboxes,
+            Organization::Folders => *message.mailboxes == *after.mailboxes,
             Organization::Labels => {
                 let thrown =
                     [MailboxRole::Trash, MailboxRole::Junk].map(|role| self.mailbox_with_role(account.id, role));
@@ -254,8 +254,8 @@ impl MailStore {
         let Some(message) = self.message(id) else { return };
         let filing = self.check_filing(message.account, &placement.mailboxes);
         debug_assert_eq!(filing, Ok(()), "mail is filed in mailboxes that are there");
-        let mailboxes = if filing.is_ok() { &placement.mailboxes } else { &message.mailboxes };
-        self.show_as(id, Placement { mailboxes: mailboxes.clone(), flags: placement.flags });
+        let mailboxes = if filing.is_ok() { &*placement.mailboxes } else { &*message.mailboxes };
+        self.show_as(id, Placement { mailboxes: mailboxes.to_vec(), flags: placement.flags });
         self.changed_here(id, now);
     }
 
@@ -352,7 +352,7 @@ impl MailStore {
         let stays = self.is_own_outside_inbox(message, now);
         match account.organization {
             // What they sent themselves came as a copy of its own.
-            Organization::Folders if stays => Ok(message.mailboxes.clone()),
+            Organization::Folders if stays => Ok(message.mailboxes.to_vec()),
             Organization::Folders => {
                 let written = self.written_in(message, account).filter(|_| self.is_discarded(message));
                 let kept = written.and_then(|role| self.mailbox_with_role(account.id, role));

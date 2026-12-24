@@ -3,10 +3,10 @@ use std::sync::Arc;
 use super::*;
 use crate::fixture::{self, PERSONAL, PERSONAL_DRAFTS, PERSONAL_INBOX, WORK, WORK_DRAFTS, WORK_INBOX};
 use crate::search::BodyHits;
-use crate::store::tests::delete_forever;
+use crate::store::tests::{delete_forever, open_from, saved};
 use crate::{
-    Account, AccountId, Action, Address, Answer, MailIntent, Mailbox, MailboxId, Prefill, Provider, Saved, Scope,
-    SearchQuery, ServerHits, TimeZone,
+    Account, AccountId, Action, Address, Answer, MailIntent, Mailbox, MailboxId, Prefill, Provider, Scope, SearchQuery,
+    ServerHits, TimeZone,
 };
 
 fn at(seconds: i64) -> Timestamp {
@@ -272,11 +272,12 @@ fn drafts_come_back_with_the_store() {
     }
     let written = draft(&store, "D-1");
     let id = store.save_draft(written.clone(), None, fixture::stamp(at(60))).unwrap();
-    let saved = crate::store::tests::saved(&store.take_changes());
-    let restored = MailStore::restore(saved.clone()).unwrap();
+    let kept = saved(&store.take_changes());
+    let restored = open_from(kept.clone()).unwrap();
     assert_eq!(restored.draft(id), Some(&written));
     assert_eq!(restored.message(id).map(|m| &m.subject), store.message(id).map(|m| &m.subject));
 
-    let orphan = Saved { drafts: vec![(MessageId(999), written)], ..saved };
-    assert_eq!(MailStore::restore(orphan).err(), Some(StoreError::UnknownMessage(MessageId(999))));
+    let mut orphan = kept;
+    orphan.beside.drafts = vec![(MessageId(999), written)];
+    assert_eq!(open_from(orphan).err(), Some(StoreError::UnknownMessage(MessageId(999))));
 }

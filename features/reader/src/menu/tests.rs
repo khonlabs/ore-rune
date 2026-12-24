@@ -38,7 +38,7 @@ fn apply(rt: &mut Runtime<Host>, action: Action, message: MessageId) {
 }
 
 fn mailboxes(rt: &Runtime<Host>, message: MessageId) -> Vec<ore_core::MailboxId> {
-    rt.state.store.message(message).map(|m| m.mailboxes.clone()).unwrap_or_default()
+    rt.state.store.message(message).map(|m| m.mailboxes.to_vec()).unwrap_or_default()
 }
 
 #[test]

@@ -35,7 +35,7 @@ fn asked(store: &mut MailStore, account: AccountId, seconds: i64) -> Vec<Call> {
 }
 
 fn shown_in(store: &MailStore, id: MessageId) -> Vec<MailboxId> {
-    store.message(id).unwrap().mailboxes.clone()
+    store.message(id).unwrap().mailboxes.to_vec()
 }
 
 fn unread() -> Work {
@@ -99,7 +99,7 @@ fn a_message_taken_out_of_trash_here_or_put_there_goes_as_the_person_had_it() {
         assert_eq!(shown_in(&store, id), [inbox], "{remote}: taken back here since");
         store.answer(&calls[0], Outcome::Done { renamed: Vec::new() }, at(7));
         asked(&mut store, account, 11);
-        assert_eq!(store.server_copy(id).unwrap().mailboxes, [inbox], "{remote}");
+        assert_eq!(*store.server_copy(id).unwrap().mailboxes, [inbox], "{remote}");
 
         act(&mut store, Action::MarkJunk, id, 20);
         placed(&mut store, account, remote, &[trash]);

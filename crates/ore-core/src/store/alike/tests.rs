@@ -28,6 +28,7 @@ fn what_one_message_after_another_says_is_kept_once() {
     assert!(Arc::ptr_eq(list, same));
     let [Some(own), Some(answered)] = [&first.message_id, &second.in_reply_to] else { panic!("both are named") };
     assert!(Arc::ptr_eq(own, answered) && Arc::ptr_eq(own, &second.references[0]));
+    assert!(Arc::ptr_eq(&first.mailboxes, &second.mailboxes));
 }
 
 #[test]

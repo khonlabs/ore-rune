@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use foldhash::HashMap;
 
+use crate::search::is_thai;
 use crate::{AccountId, Message, MessageId, NewMessage, ThreadId};
 
 /// Message ids beyond this many in a `References` header are ignored, except the root: a long
@@ -39,8 +40,14 @@ impl PartialEq for Name {
 impl Eq for Name {}
 
 impl Hash for Name {
+    /// The cases of a letter differ in one bit, which is set here in every byte: a hash may take more to
+    /// be alike than are.
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.0.bytes().for_each(|byte| state.write_u8(byte.to_ascii_lowercase()));
+        for bytes in self.0.as_bytes().chunks(8) {
+            let mut word = [0; 8];
+            word[..bytes.len()].copy_from_slice(bytes);
+            state.write_u64(u64::from_ne_bytes(word) | u64::from_ne_bytes([0x20; 8]));
+        }
     }
 }
 
@@ -191,16 +198,15 @@ impl Threads {
             }
         };
         for name in named {
-            let is_taken = comes_first && own.as_ref() == Some(&name);
-            self.lead(message.account, name, winner, is_taken);
-        }
-        let names = self.names.entry(message.account).or_default();
-        if let Some(own) = own {
-            names.know(&own, |known| push_exactly(&mut known.carriers, id));
+            let is_own = own.as_ref() == Some(&name);
+            let known = self.lead(message.account, name, winner, is_own && comes_first);
+            if is_own {
+                push_exactly(&mut known.carriers, id);
+            }
         }
         if let Some(thread) = self.threads.get_mut(&winner) {
             if let Some(hint) = hint.filter(|_| thread.hint.is_none()) {
-                names.hints.insert(Arc::clone(&hint), winner);
+                self.names.entry(message.account).or_default().hints.insert(Arc::clone(&hint), winner);
                 thread.hint = Some(hint);
             }
             push_exactly(&mut thread.members, id);
@@ -210,19 +216,19 @@ impl Threads {
     }
 
     /// Has `name` lead to `thread`, and to no other: where it leads to one already, only when it is
-    /// `taken` from that.
-    fn lead(&mut self, account: AccountId, name: Name, thread: ThreadId, taken: bool) {
+    /// `taken` from that. Gives what is known of it.
+    fn lead(&mut self, account: AccountId, name: Name, thread: ThreadId, taken: bool) -> &mut Known {
         let known = self.names.entry(account).or_default().messages.entry(name.clone()).or_default();
-        if known.thread == Some(thread) || (known.thread.is_some() && !taken) {
-            return;
+        if known.thread.is_none() || (taken && known.thread != Some(thread)) {
+            let was = known.thread.replace(thread);
+            if let Some(was) = was.and_then(|was| self.threads.get_mut(&was)) {
+                was.names.retain(|known| *known != name);
+            }
+            if let Some(thread) = self.threads.get_mut(&thread) {
+                push_exactly(&mut thread.names, name);
+            }
         }
-        let was = known.thread.replace(thread);
-        if let Some(was) = was.and_then(|was| self.threads.get_mut(&was)) {
-            was.names.retain(|known| *known != name);
-        }
-        if let Some(thread) = self.threads.get_mut(&thread) {
-            push_exactly(&mut thread.names, name);
-        }
+        known
     }
 
     /// Takes `message` out of its conversation, forgetting that once it is empty.
@@ -323,7 +329,8 @@ fn push_exactly<T>(items: &mut Vec<T>, item: T) {
 
 /// A `Message-ID` without the angle brackets and space around it, as its message wrote it.
 pub(crate) fn bare_message_id(raw: &str) -> &str {
-    raw.trim().trim_start_matches('<').trim_end_matches('>').trim()
+    let is_around = |c: char, bracket: char| c == bracket || c.is_whitespace();
+    raw.trim_start_matches(|c| is_around(c, '<')).trim_end_matches(|c| is_around(c, '>'))
 }
 
 /// A `Message-ID` as compared: no angle brackets or surrounding space, any case. Only to compare by:
@@ -374,6 +381,11 @@ pub fn base_subject(subject: &str) -> String {
             base.push(' ');
         }
         base.push_str(word);
+    }
+    // Thai has no case, and most mail has no letters but it and ASCII's.
+    if base.chars().all(|c| c.is_ascii() || is_thai(c)) {
+        base.make_ascii_lowercase();
+        return base;
     }
     base.to_lowercase()
 }

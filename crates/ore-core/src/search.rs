@@ -25,8 +25,8 @@ pub use bodies::{BodyHits, BodyIndex, BodyTexts};
 pub use excerpt::excerpt;
 pub use index::{IndexText, Lookup};
 pub use matcher::{Matcher, Searchable};
-pub(crate) use text::words;
 pub use text::{Folded, Needle, Reach, fold, word_ranges};
+pub(crate) use text::{is_thai, words};
 
 use crate::{Categories, Mailbox, MailboxRole};
 

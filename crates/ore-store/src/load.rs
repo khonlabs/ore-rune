@@ -1,16 +1,16 @@
-//! Reading back what [`save`](crate::save) wrote: everything a store is restored from, and one
+//! Reading back what [`save`](crate::save) wrote: the store everything saved but bodies makes, and one
 //! body at a time. A row that names a record not there, or a value no Ore writes, is
 //! [`Error::Corrupt`]: the store would be built wrong from it, so it isn't built at all.
 
-use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::io::{self, Write};
+use std::sync::Arc;
 
 use ore_core::{
-    Account, AccountId, Address, Attachment, Attachments, Body, Draft, DraftVersion, Mailbox, MailboxId, MessageId,
-    NewMessage, Progress, RemoteMailboxId, RemoteRef, Saved, SenderAlias, Server, ServerCopy, Servers, SyncCursor,
-    SyncScope, Wording,
+    Account, AccountId, Address, Attachment, Attachments, Body, Draft, DraftVersion, MailStore, Mailbox, MailboxId,
+    MessageId, NewMessage, Progress, RemoteMailboxId, RemoteRef, Saved, SavedMessage, SenderAlias, Server, ServerCopy,
+    Servers, SyncCursor, SyncScope, Wording,
 };
 use rusqlite::fallible_streaming_iterator::FallibleStreamingIterator;
 use rusqlite::{Connection, MAIN_DB, OptionalExtension, Row, Rows, params};
@@ -19,16 +19,21 @@ use crate::codec::{Field, IMAP, SMTP, flags, id, items, key, provider, scope_of,
 use crate::drafts::{self, Holder};
 use crate::{Error, deeds, filters, mutes, outbox, requests, rows, secrets, snoozes, sorted};
 
+/// The store that everything saved but bodies makes.
+pub(crate) fn store(connection: &Connection) -> Result<MailStore, Error> {
+    let saved = saved(connection)?;
+    messages(connection, |messages| MailStore::restore(saved, messages))
+}
+
+/// Everything saved but bodies and the messages themselves.
 pub(crate) fn saved(connection: &Connection) -> Result<Saved, Error> {
     let outbox::Loaded { outbox, sent_copies, leftovers } = outbox::load(connection)?;
     Ok(Saved {
         accounts: accounts(connection)?,
-        messages: messages(connection)?,
         drafts: drafts(connection)?,
         outbox,
         sent_copies,
         leftovers,
-        servers: servers(connection)?,
         progress: progress(connection)?,
         requests: requests::requests(connection)?,
         waiting: requests::waiting(connection)?,
@@ -136,9 +141,12 @@ fn account_servers(connection: &Connection) -> Result<HashMap<AccountId, Servers
         .collect()
 }
 
-/// Every message with the id it was given, with its filings, addresses and attachments: the tables that hold
-/// them are read side by side, each in the order of its messages.
-fn messages(connection: &Connection) -> Result<Vec<(MessageId, NewMessage)>, Error> {
+/// What `take` makes of every message in the order they came, each read as it is asked for. The tables
+/// that hold their filings, addresses, attachments and copies on their servers are read beside theirs.
+pub(crate) fn messages<T>(
+    connection: &Connection,
+    take: impl FnOnce(&mut dyn Iterator<Item = Result<SavedMessage, Error>>) -> Result<T, Error>,
+) -> Result<T, Error> {
     let mut filed = connection.prepare("SELECT message, mailbox FROM filed ORDER BY message, mailbox")?;
     let mut filed = Beside::new(filed.query([])?, "a filing")?;
     let mut addresses =
@@ -149,30 +157,48 @@ fn messages(connection: &Connection) -> Result<Vec<(MessageId, NewMessage)>, Err
          FROM attachment ORDER BY message, position",
     )?;
     let mut attachments = Beside::new(attachments.query([])?, "an attachment")?;
+    let mut copies =
+        connection.prepare("SELECT message, name, flags, wording, version FROM server_copy ORDER BY message")?;
+    let mut copies = Beside::new(copies.query([])?, "a copy on a server")?;
+    let mut server_filed = connection.prepare("SELECT message, mailbox FROM server_filed ORDER BY message, mailbox")?;
+    let mut server_filed = Beside::new(server_filed.query([])?, "a server's filing")?;
 
-    let messages = rows::read(
-        connection,
+    let mut messages = connection.prepare(
         "SELECT id, account, subject, preview, received, flags, message_id, in_reply_to, refs, thread_hint,
              unlisted_files, size, category, list_id, files_read
          FROM message ORDER BY id",
-        |row| {
-            let key = row.get(0)?;
-            let mut message = message(row)?;
-            message.mailboxes = filed.of(key, |row| Ok(MailboxId(id(row.get(1)?)?)))?;
-            address(
-                &mut message,
-                addresses.of(key, |row| {
-                    Ok((Field::from_code(row.get(1)?)?, Address { name: row.get(2)?, email: row.get(3)? }))
-                })?,
-            );
-            attach(&mut message, attachments.of(key, attachment)?)?;
-            Ok((MessageId(id(key)?), message))
-        },
     )?;
-    filed.done()?;
-    addresses.done()?;
-    attachments.done()?;
-    Ok(messages)
+    let mut messages = messages.query_and_then([], |row| {
+        let key = row.get(0)?;
+        let mut message = message(row)?;
+        message.mailboxes = filed.of(key, mailbox)?;
+        let [mut to, mut cc, mut bcc, mut reply_to] = [const { Vec::new() }; 4];
+        addresses.each(key, |row| {
+            let address = Address { name: row.get(2)?, email: row.get(3)? };
+            match Field::from_code(row.get(1)?)? {
+                Field::From => message.from = address.into(),
+                Field::To => to.push(address),
+                Field::Cc => cc.push(address),
+                Field::Bcc => bcc.push(address),
+                Field::ReplyTo => reply_to.push(address),
+            }
+            Ok(())
+        })?;
+        [message.to, message.cc, message.bcc, message.reply_to] = [to, cc, bcc, reply_to].map(Arc::from);
+        attach(&mut message, attachments.of(key, attachment)?)?;
+        let mut server = None;
+        copies.each(key, |row| {
+            server = Some(server_copy(row, server_filed.of(key, mailbox)?)?);
+            Ok(())
+        })?;
+        Ok(SavedMessage { id: MessageId(id(key)?), message, server })
+    })?;
+    let taken = take(&mut messages)?;
+    drop(messages);
+    for beside in [&filed, &addresses, &attachments, &copies, &server_filed] {
+        beside.none_before(i64::MAX)?;
+    }
+    Ok(taken)
 }
 
 /// A message's own row, the lists inside it still to come.
@@ -199,24 +225,6 @@ fn message(row: &Row<'_>) -> Result<NewMessage, Error> {
     })
 }
 
-/// Puts each of `addresses` in its field of `message`.
-fn address(message: &mut NewMessage, addresses: Vec<(Field, Address)>) {
-    let [mut to, mut cc, mut bcc, mut reply_to] = [const { Vec::new() }; 4];
-    for (field, address) in addresses {
-        match field {
-            Field::From => message.from = address.into(),
-            Field::To => to.push(address),
-            Field::Cc => cc.push(address),
-            Field::Bcc => bcc.push(address),
-            Field::ReplyTo => reply_to.push(address),
-        }
-    }
-    message.to = to.into();
-    message.cc = cc.into();
-    message.bcc = bcc.into();
-    message.reply_to = reply_to.into();
-}
-
 /// Lists `files` as those of `message`.
 fn attach(message: &mut NewMessage, files: Vec<Attachment>) -> Result<(), Error> {
     match &mut message.attachments {
@@ -227,6 +235,21 @@ fn attach(message: &mut NewMessage, files: Vec<Attachment>) -> Result<(), Error>
         }
     }
     Ok(())
+}
+
+fn mailbox(row: &Row<'_>) -> Result<MailboxId, Error> {
+    Ok(MailboxId(id(row.get(1)?)?))
+}
+
+/// A message's copy on its server, which files it in `mailboxes`.
+fn server_copy(row: &Row<'_>, mailboxes: Vec<MailboxId>) -> Result<ServerCopy, Error> {
+    Ok(ServerCopy {
+        reference: RemoteRef::new(row.get::<_, String>(1)?),
+        mailboxes: mailboxes.into(),
+        flags: flags(row.get(2)?)?,
+        wording: row.get::<_, Option<String>>(3)?.map(Wording::new),
+        version: row.get::<_, Option<String>>(4)?.map(DraftVersion::new),
+    })
 }
 
 fn attachment(row: &Row<'_>) -> Result<Attachment, Error> {
@@ -245,26 +268,6 @@ fn attachment(row: &Row<'_>) -> Result<Attachment, Error> {
 fn drafts(connection: &Connection) -> Result<Vec<(MessageId, Draft)>, Error> {
     let drafts = drafts::load(connection, Holder::Drafts)?;
     drafts.into_iter().map(|(message, draft)| Ok((MessageId(id(message)?), draft))).collect()
-}
-
-/// Each synced message's copy on its server, with the mailboxes the server files it in.
-fn servers(connection: &Connection) -> Result<Vec<(MessageId, ServerCopy)>, Error> {
-    let mut filed = connection.prepare("SELECT message, mailbox FROM server_filed ORDER BY message, mailbox")?;
-    let mut filed = Beside::new(filed.query([])?, "a server's filing")?;
-    let copies = "SELECT message, name, flags, wording, version FROM server_copy ORDER BY message";
-    let copies = rows::read(connection, copies, |row| {
-        let key = row.get(0)?;
-        let copy = ServerCopy {
-            reference: RemoteRef::new(row.get::<_, String>(1)?),
-            mailboxes: filed.of(key, |row| Ok(MailboxId(id(row.get(1)?)?)))?,
-            flags: flags(row.get(2)?)?,
-            wording: row.get::<_, Option<String>>(3)?.map(Wording::new),
-            version: row.get::<_, Option<String>>(4)?.map(DraftVersion::new),
-        };
-        Ok((MessageId(id(key)?), copy))
-    })?;
-    filed.done()?;
-    Ok(copies)
 }
 
 /// How far each scope of each account's server has been read.
@@ -341,35 +344,50 @@ pub(crate) fn place<K: Hash + Eq + std::fmt::Debug>(
 /// The rows of a table that belong to the records of another, read beside those: both in the order of the
 /// records' keys, which each row starts with.
 struct Beside<'s> {
-    /// Stands at the row that is next.
     rows: Rows<'s>,
+    /// The key of the row that `rows` stands at; none past the last.
+    key: Option<i64>,
     /// What a row is, for [`Error::Corrupt`] to say.
     what: &'static str,
 }
 
 impl<'s> Beside<'s> {
-    fn new(mut rows: Rows<'s>, what: &'static str) -> Result<Self, Error> {
-        rows.advance()?;
-        Ok(Self { rows, what })
+    fn new(rows: Rows<'s>, what: &'static str) -> Result<Self, Error> {
+        let mut beside = Self { rows, key: None, what };
+        beside.step()?;
+        Ok(beside)
+    }
+
+    fn step(&mut self) -> Result<(), Error> {
+        self.key = self.rows.next()?.map(|row| row.get(0)).transpose()?;
+        Ok(())
+    }
+
+    /// Gives `take` each row of the record that `key` names, the next one read.
+    fn each(&mut self, key: i64, mut take: impl FnMut(&Row<'_>) -> Result<(), Error>) -> Result<(), Error> {
+        while self.key == Some(key) {
+            self.rows.get().map_or(Ok(()), &mut take)?;
+            self.step()?;
+        }
+        self.none_before(key)
     }
 
     /// What `make` makes of each row of the record that `key` names, the next one read.
     fn of<T>(&mut self, key: i64, mut make: impl FnMut(&Row<'_>) -> Result<T, Error>) -> Result<Vec<T>, Error> {
         let mut made = Vec::new();
-        while let Some(row) = self.rows.get() {
-            match row.get::<_, i64>(0)?.cmp(&key) {
-                Ordering::Less => return self.done().map(|()| made),
-                Ordering::Equal => made.push(make(row)?),
-                Ordering::Greater => break,
-            }
-            self.rows.advance()?;
-        }
+        self.each(key, |row| {
+            made.push(make(row)?);
+            Ok(())
+        })?;
         Ok(made)
     }
 
-    /// That no row is left, of a record that isn't there.
-    fn done(&self) -> Result<(), Error> {
-        let Some(row) = self.rows.get() else { return Ok(()) };
-        Err(Error::Corrupt(format!("{} of {}, which isn't there", self.what, row.get::<_, i64>(0)?)))
+    /// That the rows come to are of no record before `key`: those before it that are there have taken
+    /// theirs.
+    fn none_before(&self, key: i64) -> Result<(), Error> {
+        match self.key.filter(|astray| *astray < key) {
+            Some(astray) => Err(Error::Corrupt(format!("{} of {astray}, which isn't there", self.what))),
+            None => Ok(()),
+        }
     }
 }

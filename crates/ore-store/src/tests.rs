@@ -1,3 +1,4 @@
+use std::ops::Deref;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -9,8 +10,8 @@ use ore_core::{
     Account, AccountEdit, AccountId, Action, Address, Attachment, Attachments, Body, Category, ChangeSet, Changes,
     Directory, Discarded, Draft, DraftId, DraftVersion, Enclosed, Enclosure, Flags, Formatting, Header, InlineImage,
     MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, MessageId, NewMessage, OutgoingAttachment, Prefill,
-    Progress, Provider, Reading, RemoteMailbox, RemoteMailboxId, RemoteRef, SaveOutcome, Saved, SearchQuery, Security,
-    Server, Servers, Stamp, SyncCursor, SyncScope, Unsubscribe, fixture,
+    Progress, Provider, Reading, RemoteMailbox, RemoteMailboxId, RemoteRef, SaveOutcome, Saved, SavedMessage,
+    SearchQuery, Security, Server, ServerCopy, Servers, Stamp, SyncCursor, SyncScope, Unsubscribe, fixture,
 };
 use rusqlite::{Connection, StatementStatus};
 
@@ -84,11 +85,43 @@ pub(crate) fn as_left_by(path: &Path, version: usize) {
     connection.pragma_update(None, "user_version", version as i64).unwrap();
 }
 
-/// What `changes` hold, as a store would be restored from them: the accounts in sidebar order.
-pub(crate) fn saved(changes: &Changes) -> Saved {
+/// All the mail a database holds, as it reads it: the messages, their copies on their servers, and what
+/// is beside them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Kept {
+    pub messages: Vec<(MessageId, NewMessage)>,
+    pub servers: Vec<(MessageId, ServerCopy)>,
+    pub beside: Saved,
+}
+
+impl Deref for Kept {
+    type Target = Saved;
+
+    fn deref(&self) -> &Saved {
+        &self.beside
+    }
+}
+
+impl Database {
+    /// What [`load`](Self::load) makes its store of.
+    pub(crate) fn kept(&self) -> Result<Kept, Error> {
+        let mut kept = Kept { beside: load::saved(&self.connection)?, ..Kept::default() };
+        load::messages(&self.connection, |messages| {
+            for saved in messages {
+                let SavedMessage { id, message, server } = saved?;
+                kept.messages.push((id, message));
+                kept.servers.extend(server.map(|copy| (id, copy)));
+            }
+            Ok(kept)
+        })
+    }
+}
+
+/// What `changes` hold, as a database would read it back: the accounts in sidebar order.
+pub(crate) fn saved(changes: &Changes) -> Kept {
     let mut accounts: Vec<_> = changes.accounts().collect();
     accounts.sort_by_key(|record| record.position);
-    Saved {
+    let beside = Saved {
         // The file keeps mailboxes by id; a restored store puts them back in sidebar order.
         accounts: accounts
             .into_iter()
@@ -98,12 +131,10 @@ pub(crate) fn saved(changes: &Changes) -> Saved {
                 (record.account.clone(), mailboxes)
             })
             .collect(),
-        messages: changes.messages().map(|m| (m.id, NewMessage::from(m.clone()))).collect(),
         drafts: changes.messages().filter_map(|m| Some((m.id, changes.draft(m.id)?.clone()))).collect(),
         outbox: changes.queued().cloned().collect(),
         sent_copies: changes.sent_copies().cloned().collect(),
         leftovers: changes.leftovers().cloned().collect(),
-        servers: changes.messages().filter_map(|m| Some((m.id, changes.server_copy(m.id)?.clone()))).collect(),
         progress: changes
             .progress()
             .map(|(account, scope, progress)| (account, scope.clone(), progress.clone()))
@@ -119,6 +150,11 @@ pub(crate) fn saved(changes: &Changes) -> Saved {
         deeds: changes.deeds().map(|(id, deed)| (id, deed.clone())).collect(),
         last_mailbox: changes.last_mailbox(),
         last_message: changes.last_message(),
+    };
+    Kept {
+        messages: changes.messages().map(|m| (m.id, NewMessage::from(m.clone()))).collect(),
+        servers: changes.messages().filter_map(|m| Some((m.id, changes.server_copy(m.id)?.clone()))).collect(),
+        beside,
     }
 }
 
@@ -197,7 +233,7 @@ fn the_demo_mail_reads_back_as_it_was_saved() {
     let mut db = Database::in_memory().unwrap();
     db.save(&changes).unwrap();
 
-    let loaded = db.load().unwrap();
+    let loaded = db.kept().unwrap();
     assert_eq!(loaded, saved(&changes));
     for (id, body) in changes.bodies() {
         assert_eq!(db.body(id).unwrap().as_ref(), Some(body), "the body of {id:?}");
@@ -205,7 +241,7 @@ fn the_demo_mail_reads_back_as_it_was_saved() {
     for (id, part, data) in changes.files() {
         assert_eq!(written(&db, id, part).as_deref(), Some(data), "file {part} of {id:?}");
     }
-    let restored = MailStore::restore(loaded).unwrap();
+    let restored = db.load().unwrap();
     assert_eq!(restored.accounts(), store.accounts());
     assert_eq!(restored.mailboxes(), store.mailboxes());
 }
@@ -296,7 +332,7 @@ fn a_message_saved_again_keeps_its_body_and_files() {
     assert_eq!(changes.bodies().count(), 0);
     db.save(&changes).unwrap();
 
-    let loaded = db.load().unwrap();
+    let loaded = db.kept().unwrap();
     assert_eq!(loaded.messages, [(m, NewMessage::from(store.message(m).unwrap().clone()))]);
     assert_eq!(db.body(m).unwrap(), Some(Body::text("Noon?")));
     assert_eq!(written(&db, m, "2").as_deref(), Some(&b"%PDF"[..]), "and its file");
@@ -361,8 +397,7 @@ fn a_draft_changed_on_its_server_leaves_nothing_of_what_was_read_of_it() {
         db.search_bodies(&needles).unwrap().has(draft, &needles[0])
     };
     assert!(!finds("terms") && finds("Dear"), "search reads how it starts until it is read again");
-    let loaded = db.load().unwrap();
-    assert_eq!(MailStore::restore(loaded).unwrap().message(draft), store.message(draft));
+    assert_eq!(db.load().unwrap().message(draft), store.message(draft));
 }
 
 #[test]
@@ -378,7 +413,7 @@ fn a_message_gone_for_good_leaves_nothing_behind() {
     apply(&mut store, Action::DeleteForever, m);
     db.save(&store.take_changes()).unwrap();
 
-    let ids: Vec<MessageId> = db.load().unwrap().messages.into_iter().map(|(id, _)| id).collect();
+    let ids: Vec<MessageId> = db.kept().unwrap().messages.into_iter().map(|(id, _)| id).collect();
     assert_eq!(ids, [kept]);
     assert_eq!(db.body(m).unwrap(), None);
     for table in ["filed", "address", "attachment", "body", "inline_image", "file"] {
@@ -395,7 +430,7 @@ fn accounts_read_back_in_sidebar_order() {
     let mut db = Database::in_memory().unwrap();
     db.save(&store.take_changes()).unwrap();
 
-    let order: Vec<AccountId> = db.load().unwrap().accounts.iter().map(|(account, _)| account.id).collect();
+    let order: Vec<AccountId> = db.kept().unwrap().accounts.iter().map(|(account, _)| account.id).collect();
     assert_eq!(order, [AccountId(9), AccountId(2), AccountId(5)]);
 }
 
@@ -419,7 +454,7 @@ fn a_mailbox_an_account_no_longer_has_goes_with_its_filings() {
         .unwrap();
     db.save(&after.take_changes()).unwrap();
 
-    let loaded = db.load().unwrap();
+    let loaded = db.kept().unwrap();
     let mailboxes: Vec<MailboxId> = loaded.accounts[0].1.iter().map(|m| m.id).collect();
     assert_eq!(mailboxes, [INBOX, TRASH]);
     assert_eq!(loaded.messages[0].1.mailboxes, [INBOX], "{m:?} is still filed where it was kept");
@@ -444,7 +479,7 @@ fn an_edited_and_moved_account_reads_back_as_it_now_stands() {
     store.move_account(fixture::WORK, 0).unwrap();
     db.save(&store.take_changes()).unwrap();
 
-    let restored = MailStore::restore(db.load().unwrap()).unwrap();
+    let restored = db.load().unwrap();
     assert_eq!(restored.accounts(), store.accounts());
     assert_eq!(restored.mailboxes(), store.mailboxes());
 }
@@ -469,12 +504,12 @@ fn a_removed_account_leaves_nothing_behind() {
     let mut db = Database::in_memory().unwrap();
     db.save(&store.take_changes()).unwrap();
     let personal: Vec<MessageId> =
-        db.load().unwrap().messages.iter().filter(|(_, m)| m.account == fixture::PERSONAL).map(|(id, _)| *id).collect();
+        db.kept().unwrap().messages.iter().filter(|(_, m)| m.account == fixture::PERSONAL).map(|(id, _)| *id).collect();
 
     store.remove_account(fixture::PERSONAL).unwrap();
     db.save(&store.take_changes()).unwrap();
 
-    let loaded = db.load().unwrap();
+    let loaded = db.kept().unwrap();
     assert_eq!(loaded.accounts.iter().map(|(account, _)| account.id).collect::<Vec<_>>(), [fixture::WORK]);
     assert!(loaded.messages.iter().all(|(_, m)| m.account == fixture::WORK));
     assert_eq!((loaded.drafts.len(), loaded.outbox.len()), (0, 0));
@@ -490,7 +525,7 @@ fn a_removed_account_leaves_nothing_behind() {
         assert_eq!(orphans(&db, index, "rowid"), 0, "{index}");
     }
     assert!(personal.iter().all(|&id| db.search_text(id).unwrap().is_none()));
-    let restored = MailStore::restore(loaded).unwrap();
+    let restored = db.load().unwrap();
     assert_eq!(restored.accounts(), store.accounts());
     assert_eq!(restored.mailboxes(), store.mailboxes());
 }
@@ -508,7 +543,7 @@ fn a_save_that_fails_writes_nothing() {
     let mut db = Database::in_memory().unwrap();
 
     assert!(matches!(db.save(&store.take_changes()), Err(Error::Sqlite(_))));
-    assert_eq!(db.load().unwrap(), Saved::default(), "not even the account that could be written");
+    assert_eq!(db.kept().unwrap(), Kept::default(), "not even the account that could be written");
 }
 
 #[test]
@@ -520,7 +555,7 @@ fn a_file_keeps_the_mail_between_runs() {
     Database::open(&path).unwrap().save(&changes).unwrap();
 
     let db = Database::open(&path).unwrap();
-    assert_eq!(db.load().unwrap(), saved(&changes));
+    assert_eq!(db.kept().unwrap(), saved(&changes));
     let (id, body) = changes.bodies().next().unwrap();
     assert_eq!(db.body(id).unwrap().as_ref(), Some(body));
 }
@@ -538,12 +573,12 @@ fn what_is_known_of_a_messages_files_reads_back_as_it_was() {
         .unwrap();
     let mut db = Database::in_memory().unwrap();
     db.save(&store.take_changes()).unwrap();
-    assert_eq!(db.load().unwrap().messages[0].1.attachments, Attachments::Unlisted { files: true });
+    assert_eq!(db.kept().unwrap().messages[0].1.attachments, Attachments::Unlisted { files: true });
 
     let file = Attachment { part: "2".to_owned(), name: "plan.pdf".to_owned(), ..Attachment::default() };
     store.read_files(m, vec![file.clone()]).unwrap();
     db.save(&store.take_changes()).unwrap();
-    assert_eq!(db.load().unwrap().messages[0].1.attachments, Attachments::Read(vec![file]));
+    assert_eq!(db.kept().unwrap().messages[0].1.attachments, Attachments::Read(vec![file]));
 }
 
 #[test]
@@ -557,7 +592,7 @@ fn the_files_an_earlier_ore_read_are_known_only_as_listed() {
     Database::open(&path).unwrap().save(&store.take_changes()).unwrap();
     as_left_by(&path, 33);
 
-    let loaded = Database::open(&path).unwrap().load().unwrap();
+    let loaded = Database::open(&path).unwrap().kept().unwrap();
     assert_eq!(loaded.messages[0].1.attachments, Attachments::Listed(listed), "to be read again");
 }
 
@@ -571,7 +606,7 @@ fn a_file_from_before_files_were_kept_takes_them_once_opened() {
     as_left_by(&path, 2);
 
     let mut db = Database::open(&path).unwrap();
-    let loaded = db.load().unwrap();
+    let loaded = db.kept().unwrap();
     assert_eq!(loaded.messages[0].1.attachments.listed()[0].sent_as, None, "nobody knew");
     store.set_file(m, "2", Arc::from(&b"%PDF"[..])).unwrap();
     db.save(&store.take_changes()).unwrap();
@@ -604,6 +639,31 @@ fn a_file_holding_what_no_ore_writes_is_refused() {
 }
 
 #[test]
+fn what_belongs_to_no_message_is_refused() {
+    let astray = [
+        ("a filing", "filed", "(?1, 1)"),
+        ("an address", "address", "(?1, 0, 0, '', 'nok@ore.example')"),
+        ("a copy on a server", "server_copy (message, name, flags)", "(?1, 'INBOX/1', 0)"),
+        ("a server's filing", "server_filed", "(?1, 1)"),
+    ];
+    for (what, table, row) in astray {
+        for gone_is_newest in [false, true] {
+            let mut store = store();
+            let messages = [TRASH, TRASH].map(|mailbox| add(&mut store, &[mailbox], "Gone"));
+            let gone = messages[usize::from(gone_is_newest)];
+            apply(&mut store, Action::DeleteForever, gone);
+            let mut db = Database::in_memory().unwrap();
+            db.save(&store.take_changes()).unwrap();
+            assert!(db.load().is_ok(), "as Ore writes it");
+            db.connection.pragma_update(None, "foreign_keys", false).unwrap();
+            db.connection.execute(&format!("INSERT INTO {table} VALUES {row}"), [gone.0 as i64]).unwrap();
+            let refused = format!("{what} of {gone}, which isn't there", gone = gone.0);
+            assert!(matches!(db.load(), Err(Error::Corrupt(why)) if why == refused), "{refused}");
+        }
+    }
+}
+
+#[test]
 fn an_accounts_servers_read_back_as_they_were_saved() {
     let mut store = MailStore::new();
     store.add_account(imap_account(AccountId(1)), Vec::new()).unwrap();
@@ -614,7 +674,7 @@ fn an_accounts_servers_read_back_as_they_were_saved() {
     store.edit_account(AccountId(1), AccountEdit::Nickname("Home".to_owned())).unwrap();
     db.save(&store.take_changes()).unwrap();
 
-    let restored = MailStore::restore(db.load().unwrap()).unwrap();
+    let restored = db.load().unwrap();
     assert_eq!(restored.accounts(), store.accounts());
     let rows: i64 = db.connection.query_row("SELECT count(*) FROM account_server", [], |row| row.get(0)).unwrap();
     assert_eq!(rows, 2, "its IMAP server and its SMTP server");
@@ -649,10 +709,10 @@ fn a_file_from_before_accounts_had_servers_takes_them_once_opened() {
     as_left_by(&path, 8);
 
     let mut db = Database::open(&path).unwrap();
-    assert_eq!(db.load().unwrap().accounts[0].0, account(HOME));
+    assert_eq!(db.kept().unwrap().accounts[0].0, account(HOME));
     store.add_account(imap_account(AccountId(2)), Vec::new()).unwrap();
     db.save(&store.take_changes()).unwrap();
-    assert_eq!(MailStore::restore(db.load().unwrap()).unwrap().accounts(), store.accounts());
+    assert_eq!(db.load().unwrap().accounts(), store.accounts());
 }
 
 /// A store with one account and its Drafts, and a draft to it from that account with `files`.
@@ -707,11 +767,11 @@ fn a_draft_reads_back_as_it_was_written_files_and_all() {
     let changes = store.take_changes();
     let mut db = Database::in_memory().unwrap();
     db.save(&changes).unwrap();
-    let loaded = db.load().unwrap();
+    let loaded = db.kept().unwrap();
     assert_eq!(loaded, saved(&changes));
     assert_eq!(loaded.drafts, [(id, draft)]);
     assert_eq!(db.body(id).unwrap().map(|b| b.plain), Some(store.draft(id).unwrap().plain()));
-    let restored = MailStore::restore(loaded).unwrap();
+    let restored = db.load().unwrap();
     assert_eq!(restored.draft_message(&DraftId::new("D-1")), Some(id));
 }
 
@@ -724,7 +784,7 @@ fn a_drafts_files_keep_the_names_the_person_gave_them() {
     assert_ne!(shown, ".env", "shown by a name that is safe to save under");
     let mut db = Database::in_memory().unwrap();
     db.save(&store.take_changes()).unwrap();
-    assert_eq!(db.load().unwrap().drafts, [(id, draft)], "sent once Ore opens again, they go as they are named");
+    assert_eq!(db.kept().unwrap().drafts, [(id, draft)], "sent once Ore opens again, they go as they are named");
 }
 
 #[test]
@@ -752,7 +812,7 @@ fn what_a_server_said_a_draft_says_reads_back() {
     let changes = store.take_changes();
     let mut db = Database::in_memory().unwrap();
     db.save(&changes).unwrap();
-    assert_eq!(db.load().unwrap(), saved(&changes));
+    assert_eq!(db.kept().unwrap(), saved(&changes));
 }
 
 #[test]
@@ -762,7 +822,7 @@ fn a_draft_without_a_signature_ore_placed_reads_back_without_one() {
     let id = store.save_draft(draft.clone(), None, fixture::stamp(Timestamp::UNIX_EPOCH)).unwrap();
     let mut db = Database::in_memory().unwrap();
     db.save(&store.take_changes()).unwrap();
-    assert_eq!(db.load().unwrap().drafts, [(id, draft)]);
+    assert_eq!(db.kept().unwrap().drafts, [(id, draft)]);
 }
 
 #[test]
@@ -778,7 +838,7 @@ fn a_draft_saved_again_keeps_only_the_files_it_still_has() {
     db.save(&store.take_changes()).unwrap();
     assert_eq!(rows(&db, "file", id), 1);
     assert_eq!(written(&db, id, "1").as_deref(), Some(&b"plan"[..]));
-    assert_eq!(db.load().unwrap().drafts, [(id, draft)]);
+    assert_eq!(db.kept().unwrap().drafts, [(id, draft)]);
 }
 
 #[test]
@@ -798,7 +858,7 @@ fn a_draft_saved_again_keeps_the_pictures_set_in_it_and_no_others() {
     store.save_draft(draft.clone(), None, fixture::stamp(Timestamp::UNIX_EPOCH)).unwrap();
     db.save(&store.take_changes()).unwrap();
     assert_eq!(rows(&db, "draft_picture", id), 1, "the one taken out is gone");
-    assert_eq!(db.load().unwrap().drafts, [(id, draft)]);
+    assert_eq!(db.kept().unwrap().drafts, [(id, draft)]);
 }
 
 #[test]
@@ -812,8 +872,8 @@ fn a_discarded_draft_leaves_nothing_behind() {
     for table in ["draft", "file", "body", "draft_picture"] {
         assert_eq!(rows(&db, table, id), 0, "{table}");
     }
-    assert!(db.load().unwrap().messages.is_empty());
-    assert!(db.load().unwrap().drafts.is_empty());
+    assert!(db.kept().unwrap().messages.is_empty());
+    assert!(db.kept().unwrap().drafts.is_empty());
 }
 
 #[test]
@@ -824,17 +884,17 @@ fn a_draft_whose_file_was_lost_opens_with_the_rest() {
     db.save(&store.take_changes()).unwrap();
     db.connection.execute("DELETE FROM file WHERE message = ?1 AND part = '1'", [id.0 as i64]).unwrap();
     draft.files.remove(0);
-    let saved = db.load().unwrap();
+    let saved = db.kept().unwrap();
     assert_eq!(saved.drafts, [(id, draft.clone())]);
 
     // Gone on with, it keeps the one that is left, though that one's place among them changed.
-    let mut store = MailStore::restore(saved).unwrap();
+    let mut store = db.load().unwrap();
     assert_eq!(store.message(id).unwrap().attachments.listed().len(), 1, "it lists what it has");
     db.save(&store.take_changes()).unwrap();
     draft.text = "The map, then.".to_owned();
     store.save_draft(draft.clone(), None, fixture::stamp(Timestamp::UNIX_EPOCH)).unwrap();
     db.save(&store.take_changes()).unwrap();
-    assert_eq!(db.load().unwrap().drafts, [(id, draft)]);
+    assert_eq!(db.kept().unwrap().drafts, [(id, draft)]);
 }
 
 /// Work, an account beside home's with a Drafts of its own.
@@ -858,7 +918,7 @@ fn a_draft_that_left_an_account_before_it_was_removed_keeps_its_files() {
     store.save_draft(draft.clone(), None, stamp).unwrap();
     store.remove_account(HOME).unwrap();
     db.save(&store.take_changes()).unwrap();
-    let loaded = db.load().unwrap();
+    let loaded = db.kept().unwrap();
     assert_eq!(loaded.accounts.len(), 1);
     assert_eq!(loaded.drafts, [(id, draft)], "its files among it");
 }
@@ -875,7 +935,7 @@ fn a_draft_gone_and_back_between_two_saves_is_written() {
     store.discard_draft(&draft.id, None, Timestamp::UNIX_EPOCH);
     let id = store.save_draft(draft.clone(), None, stamp).unwrap();
     db.save(&store.take_changes()).unwrap();
-    assert_eq!(db.load().unwrap().drafts, [(id, draft)]);
+    assert_eq!(db.kept().unwrap().drafts, [(id, draft)]);
 }
 
 #[test]
@@ -887,10 +947,10 @@ fn a_file_from_before_drafts_were_kept_takes_them_once_opened() {
     as_left_by(&path, 3);
 
     let mut db = Database::open(&path).unwrap();
-    assert!(db.load().unwrap().drafts.is_empty());
+    assert!(db.kept().unwrap().drafts.is_empty());
     let id = store.save_draft(draft.clone(), None, fixture::stamp(Timestamp::UNIX_EPOCH)).unwrap();
     db.save(&store.take_changes()).unwrap();
-    assert_eq!(db.load().unwrap().drafts, [(id, draft)]);
+    assert_eq!(db.kept().unwrap().drafts, [(id, draft)]);
 }
 
 pub(crate) fn remote(name: &str) -> RemoteMailboxId {
@@ -973,10 +1033,10 @@ fn what_a_server_holds_reads_back_as_it_was_saved() {
     let mut db = Database::in_memory().unwrap();
     db.save(&changes).unwrap();
 
-    let loaded = db.load().unwrap();
+    let loaded = db.kept().unwrap();
     assert_eq!(loaded, saved(&changes));
     assert_eq!((loaded.servers.len(), loaded.progress.len()), (2, 2));
-    let restored = MailStore::restore(loaded).unwrap();
+    let restored = db.load().unwrap();
     assert_eq!(restored.mailboxes(), store.mailboxes(), "each under the server's name for it");
     for scope in [SyncScope::Account, projects_scope(), SyncScope::Mailbox(remote("INBOX"))] {
         assert_eq!(restored.sync_state(HOME, &scope), store.sync_state(HOME, &scope), "{scope:?}");
@@ -1000,7 +1060,7 @@ fn what_a_server_no_longer_holds_leaves_nothing_behind() {
     store.replace_mailboxes(HOME, vec![inbox]).unwrap();
     db.save(&store.take_changes()).unwrap();
 
-    let loaded = db.load().unwrap();
+    let loaded = db.kept().unwrap();
     assert!(loaded.messages.is_empty() && loaded.servers.is_empty());
     let account = Progress {
         cursor: Some(SyncCursor::new("A")),
@@ -1023,15 +1083,15 @@ fn a_file_from_before_servers_were_kept_takes_them_once_opened() {
     as_left_by(&path, 5);
 
     let mut db = Database::open(&path).unwrap();
-    let loaded = db.load().unwrap();
+    let loaded = db.kept().unwrap();
     assert!(loaded.accounts[0].1.iter().all(|mailbox| mailbox.remote.is_none()), "known here alone");
     assert!(loaded.servers.is_empty() && loaded.progress.is_empty());
     store.replace_mailboxes(HOME, vec![RemoteMailbox::new(remote("INBOX"), MailboxRole::Inbox, "INBOX")]).unwrap();
     db.save(&store.take_changes()).unwrap();
 
-    let restored = MailStore::restore(db.load().unwrap()).unwrap();
+    let restored = db.load().unwrap();
     let inbox = restored.mailbox_named(HOME, &remote("INBOX")).unwrap().id;
-    assert_eq!(restored.message(m).unwrap().mailboxes, vec![inbox], "mail known here alone moves along");
+    assert_eq!(*restored.message(m).unwrap().mailboxes, [inbox], "mail known here alone moves along");
 }
 
 #[test]
@@ -1042,7 +1102,7 @@ fn a_file_from_before_scopes_were_known_read_up_to_the_present_takes_none_as_rea
     Database::open(&path).unwrap().save(&store.take_changes()).unwrap();
     as_left_by(&path, 9);
 
-    let loaded = Database::open(&path).unwrap().load().unwrap();
+    let loaded = Database::open(&path).unwrap().kept().unwrap();
     assert_eq!(loaded.progress.len(), 2);
     for (_, scope, progress) in &loaded.progress {
         assert!(progress.cursor.is_some(), "{scope:?} read as far as it was");
@@ -1064,7 +1124,7 @@ fn a_file_from_before_ore_kept_since_when_mail_is_new_takes_its_newest_mail_for_
     Database::open(&path).unwrap().save(&store.take_changes()).unwrap();
     as_left_by(&path, 29);
 
-    let loaded = Database::open(&path).unwrap().load().unwrap();
+    let loaded = Database::open(&path).unwrap().kept().unwrap();
     let new_since: Vec<_> = loaded.progress.iter().map(|(_, scope, read)| (scope, read.new_since)).collect();
     let account = (&SyncScope::Account, Some(on("2020-01-01T09:00:00Z")));
     assert_eq!(new_since, [account, (&projects_scope(), None)], "a scope never read to the present stays so");
@@ -1081,12 +1141,7 @@ fn a_server_record_no_ore_writes_is_refused() {
         let mut db = Database::in_memory().unwrap();
         db.save(&synced().take_changes()).unwrap();
         db.connection.execute(corruption, []).unwrap();
-        let refused = match db.load() {
-            Err(Error::Corrupt(_)) => true,
-            Ok(saved) => MailStore::restore(saved).is_err(),
-            Err(_) => false,
-        };
-        assert!(refused, "{corruption}");
+        assert!(matches!(db.load(), Err(Error::Corrupt(_) | Error::Refused(_))), "{corruption}");
     }
 }
 
@@ -1097,7 +1152,7 @@ fn mail_from_before_sizes_were_kept_has_none_until_its_server_says() {
     Database::open(&path).unwrap().save(&synced().take_changes()).unwrap();
     as_left_by(&path, 22);
 
-    let loaded = Database::open(&path).unwrap().load().unwrap();
+    let loaded = Database::open(&path).unwrap().kept().unwrap();
     assert!(!loaded.messages.is_empty());
     assert!(loaded.messages.iter().all(|(_, message)| message.size.is_none()));
 }
@@ -1115,12 +1170,12 @@ fn an_accounts_filters_and_blocked_addresses_read_back_as_they_were_kept() {
     store.edit_account(HOME, AccountEdit::Blocked(vec!["spam@example.com".to_owned()])).unwrap();
     Database::open(&path).unwrap().save(&store.take_changes()).unwrap();
 
-    let restored = MailStore::restore(Database::open(&path).unwrap().load().unwrap()).unwrap();
+    let restored = Database::open(&path).unwrap().load().unwrap();
     assert_eq!(restored.accounts(), store.accounts());
     assert!(restored.account(HOME).unwrap().blocks("SPAM@example.com"));
 
     as_left_by(&path, 23);
-    let loaded = Database::open(&path).unwrap().load().unwrap();
+    let loaded = Database::open(&path).unwrap().kept().unwrap();
     let (account, _) = &loaded.accounts[0];
     assert!(account.filters.is_empty() && account.blocked.is_empty(), "a file from before filters has none");
 }
@@ -1134,7 +1189,7 @@ fn the_senders_an_account_sorts_into_tabs_read_back_as_they_were_kept() {
     store.edit_account(HOME, AccountEdit::Sorted(sorted.clone())).unwrap();
     Database::open(&path).unwrap().save(&store.take_changes()).unwrap();
 
-    let restored = MailStore::restore(Database::open(&path).unwrap().load().unwrap()).unwrap();
+    let restored = Database::open(&path).unwrap().load().unwrap();
     assert_eq!(restored.account(HOME).unwrap().sorted, sorted);
 }
 
@@ -1159,7 +1214,7 @@ fn mail_from_before_tabs_is_sorted_as_ore_guesses_from_what_was_kept_of_it() {
     Database::open(&path).unwrap().save(&store.take_changes()).unwrap();
     as_left_by(&path, 24);
 
-    let loaded = Database::open(&path).unwrap().load().unwrap();
+    let loaded = Database::open(&path).unwrap().kept().unwrap();
     let category = |id: MessageId| loaded.messages.iter().find(|(m, _)| *m == id).unwrap().1.category;
     assert_eq!(category(person), Category::Primary);
     assert_eq!(category(deals), Category::Promotions);
@@ -1182,7 +1237,7 @@ fn the_mailing_list_a_message_came_through_is_kept_and_unknown_of_mail_from_befo
     let post = store.ingest(post).unwrap();
     Database::open(&path).unwrap().save(&store.take_changes()).unwrap();
     let list = || {
-        let loaded = Database::open(&path).unwrap().load().unwrap();
+        let loaded = Database::open(&path).unwrap().kept().unwrap();
         loaded.messages.into_iter().find(|(id, _)| *id == post).unwrap().1.list_id
     };
     assert_eq!(list().as_deref(), Some("Rust Users <rust-users.lists.example>"));
@@ -1194,24 +1249,24 @@ fn the_mailing_list_a_message_came_through_is_kept_and_unknown_of_mail_from_befo
 fn the_last_id_given_outlives_its_message_in_the_file() {
     let mut store = store();
     let mut db = Database::in_memory().unwrap();
-    assert_eq!(db.load().unwrap().last_message, None, "none was given yet");
+    assert_eq!(db.kept().unwrap().last_message, None, "none was given yet");
     add(&mut store, &[INBOX], "Lunch");
     let gone = add(&mut store, &[TRASH], "Deck");
     db.save(&store.take_changes()).unwrap();
     apply(&mut store, Action::DeleteForever, gone);
     db.save(&store.take_changes()).unwrap();
-    assert_eq!(db.load().unwrap().last_message, Some(gone));
+    assert_eq!(db.kept().unwrap().last_message, Some(gone));
 }
 
 #[test]
 fn the_last_id_given_outlives_its_mailbox_in_the_file() {
     let mut store = store();
     let mut db = Database::in_memory().unwrap();
-    assert_eq!(db.load().unwrap().last_mailbox, None, "none was given yet");
+    assert_eq!(db.kept().unwrap().last_mailbox, None, "none was given yet");
     db.save(&store.take_changes()).unwrap();
     store.remove_account(HOME).unwrap();
     db.save(&store.take_changes()).unwrap();
-    assert_eq!(db.load().unwrap().last_mailbox, Some(PROJECTS));
+    assert_eq!(db.kept().unwrap().last_mailbox, Some(PROJECTS));
 }
 
 #[test]
@@ -1222,7 +1277,7 @@ fn a_file_from_before_mailbox_ids_were_kept_goes_on_past_every_one_its_filters_n
     Database::open(&path).unwrap().save(&store.take_changes()).unwrap();
     let reopened = || {
         as_left_by(&path, 30);
-        Database::open(&path).unwrap().load().unwrap().last_mailbox
+        Database::open(&path).unwrap().kept().unwrap().last_mailbox
     };
     assert_eq!(reopened(), Some(PROJECTS), "by the mailboxes there are");
 

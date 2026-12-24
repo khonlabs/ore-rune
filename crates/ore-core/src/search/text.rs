@@ -215,7 +215,7 @@ pub(super) fn is_word_char(c: char) -> bool {
     c.is_alphanumeric() || is_thai(c)
 }
 
-pub(super) fn is_thai(c: char) -> bool {
+pub(crate) fn is_thai(c: char) -> bool {
     ('\u{0E00}'..='\u{0E7F}').contains(&c)
 }
 

@@ -89,8 +89,8 @@ pub use selection::{Carried, Selection};
 pub use server::{Protocol, Security, Server, Servers};
 pub use server_search::{Reached, SearchArea, SearchHits, SearchPage, ServerHits, ServerSearch};
 pub use store::{
-    AccountRecord, Changes, Deed, DeedId, Gathered, Gathering, MailStore, PendingWork, Saved, Seen, StoreError,
-    TabCounts, Undo, base_subject, normalize_message_id,
+    AccountRecord, Changes, Deed, DeedId, Gathered, Gathering, MailStore, PendingWork, Saved, SavedMessage, Seen,
+    StoreError, TabCounts, Undo, base_subject, normalize_message_id,
 };
 pub use sync::ServerError;
 pub use thread_search::ThreadSearch;

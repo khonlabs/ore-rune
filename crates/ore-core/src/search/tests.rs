@@ -250,7 +250,7 @@ fn message() -> Message {
         id: MessageId(1),
         account: AccountId(1),
         thread: ThreadId(1),
-        mailboxes: Vec::new(),
+        mailboxes: [].into(),
         from: Address::new("Ploy Srisuk", "ploy@ore.example").into(),
         to: [Address::new("Nok", "nok@ore.example")].into(),
         cc: [Address::new("Mika", "mika@ore.example")].into(),

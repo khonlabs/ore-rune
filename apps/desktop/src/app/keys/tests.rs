@@ -227,7 +227,8 @@ fn a_password_the_keychain_wouldnt_forget_is_forgotten_when_ore_next_opens() {
     keychain.lock(false);
     assert_eq!(keychain.read(account.id).unwrap(), Some(Secret::new("pw")), "kept still");
 
-    let listed = || ore_store::Database::open(&path).unwrap().load().unwrap().secrets_to_forget;
+    let listed =
+        || -> Vec<_> { ore_store::Database::open(&path).unwrap().load().unwrap().secrets_to_forget().collect() };
     assert_eq!(listed(), [account.id], "listed in the file with its removal");
 
     let (mut next, woken) = ore();

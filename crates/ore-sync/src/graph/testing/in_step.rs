@@ -83,7 +83,7 @@ impl InStep {
     /// Whether the message Outlook calls `name` is filed in the folder it calls `folder`.
     pub(crate) fn is_in(&self, name: &str, folder: &str) -> bool {
         let folder = self.store.mailbox_named(ACCOUNT, &RemoteMailboxId::new(folder)).unwrap();
-        self.message(name).mailboxes == [folder.id]
+        *self.message(name).mailboxes == [folder.id]
     }
 
     /// The person writes `text` in the draft of theirs, "D-1", which is saved now: the message it is.

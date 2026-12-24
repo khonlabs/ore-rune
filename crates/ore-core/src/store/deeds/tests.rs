@@ -1,6 +1,6 @@
 use super::*;
 use crate::store::sync::tests::{HOME, WORK, at, header, inbox, listed, named, store, upserts};
-use crate::store::tests::{delete_forever, saved};
+use crate::store::tests::{delete_forever, open_from, saved};
 use crate::{Flags, Header, MailboxRole};
 
 /// A message of HOME's inbox, read, which came `seconds` in and answers `answers`.
@@ -26,7 +26,7 @@ fn role_of(store: &MailStore, message: MessageId) -> MailboxRole {
 
 /// The store as Ore opens it again.
 fn reopened(store: &mut MailStore) -> MailStore {
-    MailStore::restore(saved(&store.take_changes())).unwrap()
+    open_from(saved(&store.take_changes())).unwrap()
 }
 
 #[test]

@@ -59,8 +59,8 @@ fn what_was_done_to_a_conversation_is_kept_until_it_is_over() {
     let second = store.note_deed(messages[1], Action::MarkRead(true), Timestamp::from_second(31).unwrap()).unwrap();
     assert_eq!(store.deeds().next().unwrap().1.seen.held.len(), 2);
     let changes = store.take_changes();
-    let kept = saved(&changes).deeds;
-    let load = || Database::open(&path).unwrap().load().unwrap().deeds;
+    let kept = saved(&changes).beside.deeds;
+    let load = || Database::open(&path).unwrap().kept().unwrap().beside.deeds;
     Database::open(&path).unwrap().save(&changes).unwrap();
     assert_eq!(load(), kept);
 

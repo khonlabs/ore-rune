@@ -208,7 +208,7 @@ impl MailStore {
         }
         for (reference, mailboxes) in placements {
             if !self.is_yet_to_be_filed(account, &reference, &mailboxes) {
-                self.restate(account, &reference, |copy| copy.mailboxes = mailboxes);
+                self.restate(account, &reference, |copy| copy.mailboxes = mailboxes.into());
             }
         }
         for (reference, flags) in changes.flags {
@@ -279,7 +279,7 @@ impl MailStore {
     ) -> Option<Inserted> {
         let copy = ServerCopy {
             reference: header.reference.clone(),
-            mailboxes: mailboxes.clone(),
+            mailboxes: mailboxes.as_slice().into(),
             flags: header.flags,
             wording: None,
             version: header.version.clone(),
@@ -470,7 +470,6 @@ impl MailStore {
         let Some(id) = self.servers.named(account, reference) else { return };
         let Some(mut copy) = self.servers.copy(id).cloned() else { return };
         change(&mut copy);
-        copy.mailboxes = filing(copy.mailboxes);
         self.show_server_state(account, id, copy);
     }
 
@@ -503,7 +502,8 @@ impl MailStore {
     }
 
     /// Keeps `copy` as message `id`'s, for whatever saves the store to write.
-    pub(super) fn keep_copy(&mut self, account: AccountId, id: MessageId, copy: ServerCopy) {
+    pub(super) fn keep_copy(&mut self, account: AccountId, id: MessageId, mut copy: ServerCopy) {
+        copy.mailboxes = self.alike.filing(&copy.mailboxes);
         if self.servers.keep(account, id, copy) {
             self.journal.messages.insert(id);
         }
@@ -574,8 +574,8 @@ impl MailStore {
         if self.servers.named(account, &copy.reference).is_some_and(|other| other != id) {
             return Err(StoreError::DuplicateRemoteRef { account, reference: copy.reference });
         }
-        let copy = ServerCopy { mailboxes: filing(copy.mailboxes), ..copy };
-        self.servers.keep(account, id, copy);
+        let mailboxes = self.alike.filing(&filing(copy.mailboxes.to_vec()));
+        self.servers.keep(account, id, ServerCopy { mailboxes, ..copy });
         Ok(())
     }
 

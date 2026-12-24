@@ -1,5 +1,5 @@
-//! The people one message after another names, kept once: years of mail come from a few thousand of
-//! them and go to the same few lists. What messages name each other by is kept once with the
+//! What one message after another says, kept once: years of mail come from a few thousand people, go
+//! to the same few lists and are filed in a few dozen mailboxes. What messages name each other by is kept once with the
 //! conversations ([`Threads::share_names`](super::threading::Threads::share_names)).
 
 use std::hash::Hash;
@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use foldhash::HashSet;
 
-use crate::{Address, NewMessage};
+use crate::{Address, MailboxId, NewMessage};
 
 /// Each thing said, once: a message says it by the same `Arc` as every other that does.
 #[derive(Clone, Debug, Default)]
@@ -16,6 +16,8 @@ pub(super) struct Alike {
     /// Whom messages go to, a header's whole list at a time.
     recipients: HashSet<Arc<[Address]>>,
     mailing_lists: HashSet<Arc<str>>,
+    /// What messages are filed in together, here and on their servers.
+    filings: HashSet<Arc<[MailboxId]>>,
 }
 
 impl Alike {
@@ -29,11 +31,22 @@ impl Alike {
         message.list_id.iter_mut().for_each(|list| once(&mut self.mailing_lists, list));
     }
 
+    /// `mailboxes`, sorted and without repeats, as what a message is filed in.
+    pub fn filing(&mut self, mailboxes: &[MailboxId]) -> Arc<[MailboxId]> {
+        if let Some(same) = self.filings.get(mailboxes) {
+            return Arc::clone(same);
+        }
+        let filing = Arc::from(mailboxes);
+        self.filings.insert(Arc::clone(&filing));
+        filing
+    }
+
     /// Forgets what no message says any more.
     pub fn forget_unsaid(&mut self) {
         self.senders.retain(|sender| Arc::strong_count(sender) > 1);
         self.recipients.retain(|list| Arc::strong_count(list) > 1);
         self.mailing_lists.retain(|list| Arc::strong_count(list) > 1);
+        self.filings.retain(|filing| Arc::strong_count(filing) > 1);
     }
 }
 
