@@ -27,6 +27,10 @@ const FOR_NOW: [&str; 6] = [
 /// for good.
 const AT_THE_DOOR: [&str; 4] = ["too many", "temporar", "unavailable", "server busy"];
 
+/// What the person hears of a server that looks for ASCII words alone, as Exchange does: Ore asks in
+/// UTF-8 only for others.
+const ASCII_ALONE: &str = "This server can only look for words in plain Latin letters.";
+
 /// A kind of failure, to be given what to tell the person.
 type Kind = fn(String) -> ServerError;
 
@@ -34,6 +38,7 @@ type Kind = fn(String) -> ServerError;
 /// without saying that it passes won't do it, ever.
 pub(super) fn failure(error: Error) -> ServerError {
     let kind: Kind = match &error {
+        Error::Refused(State { code: Some(Code::BadCharset), .. }) => |_| ServerError::Refused(ASCII_ALONE.to_owned()),
         Error::Closed(_) => ServerError::Unavailable,
         Error::LetGo(state) => turned_away(state).unwrap_or(ServerError::Unavailable),
         Error::Refused(state) | Error::Rejected(state) => reason(state).unwrap_or(ServerError::Refused),

@@ -305,6 +305,11 @@ impl TestServer {
         self.lock().deliver(mailbox, source, flags)
     }
 
+    /// Files `source` in `mailbox`, having come at `date`: its UID.
+    pub(crate) fn deliver_at(&self, mailbox: &str, source: &str, date: Timestamp) -> u32 {
+        self.lock().file(mailbox, Vec::new(), Some(date), source.as_bytes().to_vec())
+    }
+
     /// Makes `mailbox` list as well, marked with `attributes`.
     pub(crate) fn add_mailbox(&self, name: &str, attributes: &[&str]) {
         self.lock().add_mailbox(name, attributes);

@@ -172,7 +172,7 @@ fn what_the_person_typed_reaches_the_server_as_its_keys() {
         searches[0],
         "UID SEARCH FROM \"ploy\" OR TEXT \"invoice\" TEXT \"receipt\" NOT TEXT \"lunch\" UNSEEN FLAGGED UNDELETED"
     );
-    assert_eq!(searches[1], "UID SEARCH CHARSET UTF-8 TEXT \"ใบแจ้งหนี้\" SINCE 1-Sep-2026 BEFORE 1-Oct-2026 UNDELETED");
+    assert_eq!(searches[1], "UID SEARCH CHARSET UTF-8 TEXT \"ใบแจ้งหนี้\" SINCE 31-Aug-2026 BEFORE 2-Oct-2026 UNDELETED");
     assert_eq!(listed(&parts[0]), ["ใบแจ้งหนี้"], "found as written");
     assert_eq!(searches[2], "UID SEARCH BCC \"tao\" LARGER 1024 UNDELETED");
     assert_eq!(searches[3], "UID SEARCH SMALLER 1048576 UNDELETED");
@@ -181,6 +181,22 @@ fn what_the_person_typed_reaches_the_server_as_its_keys() {
         searches[4], "UID SEARCH HEADER LIST-ID \"rust-users.lists.example\" UNDELETED",
         "as the header writes it"
     );
+}
+
+/// The server's days are those of UTC, which it doesn't say.
+#[test]
+fn mail_of_the_day_asked_for_is_found_whatever_day_the_server_calls_it() {
+    for (hours, came, asked) in
+        [(7, "2026-08-31T17:30:00Z", "after:2026/09/01"), (-8, "2026-09-01T02:00:00Z", "before:2026/09/01")]
+    {
+        let server = TestServer::new();
+        server.deliver_at("INBOX", &mail("Close to midnight", "Hello."), came.parse().unwrap());
+        let mut session = server.session();
+        let mut asked = asking(&mut session, asked, SearchArea::AllMail, &[], None, 25);
+        asked.tz = TimeZone::fixed(jiff::tz::offset(hours));
+        let (parts, _) = search(&mut session, &asked);
+        assert_eq!(parts.iter().flat_map(listed).collect::<Vec<_>>(), ["Close to midnight"], "{hours} from UTC");
+    }
 }
 
 #[test]

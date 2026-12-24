@@ -99,7 +99,7 @@ fn codes_ore_doesnt_read_are_named_and_passed_over() {
     let Data::State(state) = untagged("* NO [BADCHARSET (UTF-8 US-ASCII)] Unknown charset\r\n") else {
         panic!("a state")
     };
-    assert_eq!(state.code, Some(Code::Other("BADCHARSET".into())));
+    assert_eq!(state.code, Some(Code::BadCharset));
     assert_eq!(state.text, "Unknown charset");
     let Data::State(state) = untagged("* OK [REFERRAL imap://other/] go there\r\n") else { panic!("a state") };
     assert_eq!(state.code, Some(Code::Other("REFERRAL".into())));
@@ -325,7 +325,7 @@ fn a_code_ore_cant_follow_goes_by_its_name_and_costs_nothing_else() {
     let known = state("a1 OK [COPYUID 7 * 9:*] Moved\r\n");
     assert_eq!((known.condition, known.code), (Condition::Ok, Some(Code::Other("COPYUID".into()))));
     let carrying = state("a1 NO [BADCHARSET (\"a]b\" {)] No\r\n");
-    assert_eq!((carrying.code, carrying.text), (Some(Code::Other("BADCHARSET".into())), "No".to_owned()));
+    assert_eq!((carrying.code, carrying.text), (Some(Code::BadCharset), "No".to_owned()));
     let unopened = state("a1 NO [] Not now\r\n");
     assert_eq!((unopened.code, unopened.text), (None, "[] Not now".to_owned()), "no code is text");
 }

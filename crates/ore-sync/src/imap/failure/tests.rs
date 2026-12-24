@@ -91,6 +91,13 @@ fn a_no_to_anything_else_is_for_good_unless_it_says_that_it_passes() {
 }
 
 #[test]
+fn a_server_that_reads_ascii_alone_is_said_to_in_words_a_person_knows() {
+    let refused = failure(no(Some(Code::BadCharset), "The specified charset is not supported."));
+    let ServerError::Refused(why) = refused else { panic!("{refused:?}") };
+    assert_eq!(why, "This server can only look for words in plain Latin letters.");
+}
+
+#[test]
 fn a_goodbye_is_a_server_gone_for_now() {
     let error = bye(None, "Autologout; idle for too long");
     comes_to(failure(error.clone()), ServerError::Unavailable, &error);

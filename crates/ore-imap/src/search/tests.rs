@@ -36,6 +36,17 @@ fn words_beyond_ascii_go_in_utf8_as_literals() {
 }
 
 #[test]
+fn a_bound_past_any_mail_is_one_a_server_reads() {
+    let mut client = client("", "* SEARCH\r\na1 OK\r\n");
+    let keys = [Larger(u64::MAX), Smaller(1 << 31), Since(date(1, 1, 1)), Before(date(9999, 12, 31))];
+    client.uid_search_keys(&keys).unwrap();
+    assert_eq!(
+        sent(&client),
+        "a1 UID SEARCH LARGER 2147483647 SMALLER 2147483647 SINCE 1-Jan-1900 BEFORE 31-Dec-9999\r\n"
+    );
+}
+
+#[test]
 fn no_keys_find_every_message() {
     let mut client = client("", "* SEARCH\r\na1 OK\r\n");
     let found = client.uid_search_keys(&[]).unwrap();

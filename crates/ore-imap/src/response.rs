@@ -80,6 +80,8 @@ pub enum Code {
     Throttled,
     /// The server failed at a bug of its own (SERVERBUG).
     ServerBug,
+    /// The server searches for no words in the charset they came in (BADCHARSET).
+    BadCharset,
     /// Any other code, its name in capitals.
     Other(String),
 }
@@ -406,6 +408,7 @@ fn known(cursor: &mut Cursor<'_>, name: &str) -> Result<Code, Error> {
         "OVERQUOTA" => Code::OverQuota,
         "THROTTLED" => Code::Throttled,
         "SERVERBUG" => Code::ServerBug,
+        "BADCHARSET" => Code::BadCharset,
         _ => Code::Other(name.to_owned()),
     })
 }
