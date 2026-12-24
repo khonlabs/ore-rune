@@ -57,7 +57,8 @@ sources:
   Apply the Label / Move to Folder (folder ที่ถูกทิ้งไปแล้วเสนอเฉพาะใน filter ที่ชี้ไปที่มันอยู่), Delete it; Also apply to matching mail already here) — ปุ่มกดได้เมื่อถามอะไรสักอย่างและทำอะไรสักอย่าง
 - **Unsubscribe (`ore_core::Unsubscribe`, `reader/unsubscribing`, `app/unsubscribing`)** — แบบ Gmail: `ore-mime` อ่าน
   `List-Unsubscribe` (+ `List-Unsubscribe-Post`) ลง `Body::unsubscribe`; เลือก One-Click (RFC 8058: https + `List-Unsubscribe=One-Click`)
-  → mailto → หน้าเว็บ; รับแค่ link ใน `<…>` ที่เป็น https/mailto. การ์ดที่เปิดอยู่มีปุ่ม Unsubscribe ข้างชื่อผู้ส่ง → dialog ถามก่อน
+  → mailto → หน้าเว็บ; รับแค่ link ใน `<…>` ที่เป็น https/mailto (ช่องว่างข้างในไม่ใช่ของ link แต่มาจากการตัดบรรทัด,
+  RFC 2369 §2). การ์ดที่เปิดอยู่มีปุ่ม Unsubscribe ข้างชื่อผู้ส่ง → dialog ถามก่อน
   (Cancel เป็น default) → `ReaderHost::unsubscribe_from`: One-Click POST บน worker `ore-unsubscribe` ผ่าน `Outside.http` (ไม่ block UI;
   ได้ → `Notice::Done` "Unsubscribed from X", ไม่ได้ → `Notice::Problem`), mailto → เข้า outbox จาก address ที่เมลถูกส่งถึง
   (`to` แรก, subject/body จาก link หรือ "Unsubscribe"), หน้าเว็บ → `open_link`

@@ -31,3 +31,12 @@ fn only_addresses_in_angle_brackets_that_are_private_on_the_way_are_taken() {
         "HTTPS://list.example/u"
     );
 }
+
+#[test]
+fn an_address_is_read_whole_whatever_stands_around_it() {
+    let link = |field: &str| Unsubscribe::read(field, None).map(|way| way.link().to_owned());
+    let said = "(Use this command to get off the list) <mailto:list-manager@host.com?body=unsubscribe%20list>";
+    assert_eq!(link(said).as_deref(), Some("mailto:list-manager@host.com?body=unsubscribe%20list"));
+    assert_eq!(link("<https://list.example/u?id=1,2>").as_deref(), Some("https://list.example/u?id=1,2"));
+    assert_eq!(link("<https://list.example/u?id=1\r\n 2>").as_deref(), Some("https://list.example/u?id=12"));
+}
