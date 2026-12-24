@@ -393,6 +393,9 @@ fn filters_narrow_by_flags_files_and_dates() {
     assert!(!finds("before:2026/12/05", &m, None));
     assert!(finds("newer_than:1d", &m, None));
     assert!(!finds("older_than:1d", &m, None));
+    for unit in ["d", "m", "y"] {
+        assert!(finds(&format!("newer_than:{}{unit}", i32::MAX), &m, None), "since before any time there is");
+    }
     m.attachments = Attachments::default();
     assert!(finds("-has:attachment", &m, None));
 }

@@ -221,6 +221,20 @@ fn a_message_kept_before_sizes_were_learns_its_size_when_listed_again() {
 }
 
 #[test]
+fn a_message_kept_with_a_blank_for_what_it_answers_is_itself_when_listed_again() {
+    let mut store = listed();
+    let blank = Header { in_reply_to: Some(" ".to_owned()), ..header("1", &["INBOX"], 10) };
+    store.apply_changes(HOME, upserts(inbox(), vec![blank.clone()])).unwrap();
+    let id = named(&store, HOME, "1");
+    let mut kept = saved(&store.take_changes());
+    kept.messages[0].message.in_reply_to = Some(" ".into());
+
+    let mut reopened = open_from(kept).unwrap();
+    reopened.apply_changes(HOME, upserts(inbox(), vec![blank])).unwrap();
+    assert_eq!(named(&reopened, HOME, "1"), id);
+}
+
+#[test]
 fn a_message_that_says_something_else_takes_the_old_ones_place() {
     let mut store = store();
     store.apply_changes(HOME, upserts(inbox(), vec![header("1", &["INBOX"], 10)])).unwrap();
