@@ -50,4 +50,6 @@ sources:
   - `testing::Graph` (test เท่านั้น) — Outlook ใน memory หลัง `Http` ที่ **ไม่ใจดีกว่าของจริง**: delta ไม่บอกการเปลี่ยนของ field ที่ไม่ได้ขอ, อ่านแล้ว/ยังไม่อ่านมาแค่ `{id, isRead}`,
     เมลที่ออกแล้วกลับมามาแค่ `@removed`, เวลาเป็นวินาทีเต็ม, เมลที่ลบถาวรยังตอบตาม id อยู่ใน folder ที่ไม่มีรายการไหนบอก, batch ปัดส่วนที่เกิน. test ที่ผ่านกับของปลอมที่ใจดี
     เคยซ่อนบัคห้าตัว จึงอย่าทำให้มันช่วย. ทำให้ล้มด้วย `fail(Failure::…)`: ทั้ง request หรือเฉพาะฉบับใน batch (`at`), กี่ครั้ง (`times`), และทำไปแล้วแต่คำตอบหาย (`though_done`).
-    ที่ Microsoft ไม่บอกว่าเป็นอย่างไรทำได้ทั้งสองทาง (`drop_of_drafts`: header ของ draft ที่ Exchange อาจไม่เก็บ, `keep_properties_of_drafts_only`) และ Ore ต้องถูกทั้งสองทาง
+    ที่ Microsoft ไม่บอกว่าเป็นอย่างไรทำได้ทั้งสองทาง (`drop_of_drafts`: header ของ draft ที่ Exchange อาจไม่เก็บ, `keep_properties_of_drafts_only`) และ Ore ต้องถูกทั้งสองทาง.
+    request ทุกอันที่ test ใดก็ตามทำให้เกิด รวมที่อยู่ใน batch ถูกเทียบกับตาราง `testing/documented.rs` ที่ถอดจากหน้า reference: path, permission ที่ `SCOPES` มี, option ของ query,
+    ทุก property ที่ขอ, field ใน body และ `Prefer` ของ immutable id. ขออะไรที่ไม่มีหน้าไหนบอก test นั้นล้ม; ถามอย่างใหม่ = อ่านหน้านั้นแล้วเพิ่มแถว

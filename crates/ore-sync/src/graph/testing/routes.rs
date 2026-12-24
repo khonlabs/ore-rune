@@ -411,17 +411,21 @@ fn answer_item(state: &mut State, request: &Request) -> Response {
     }
 }
 
-/// The request `item` of a batch is.
-fn item_of(item: &Value) -> Option<Request> {
-    let method = match item["method"].as_str()? {
+/// The method of `item`, a request of a batch.
+pub(super) fn method(item: &Value) -> Option<Method> {
+    Some(match item["method"].as_str()? {
         "GET" => Method::Get,
         "POST" => Method::Post,
         "PATCH" => Method::Patch,
         "PUT" => Method::Put,
         "DELETE" => Method::Delete,
         _ => return None,
-    };
-    let request = Request::new(method, format!("{ROOT}{}", item["url"].as_str().unwrap_or_default()));
+    })
+}
+
+/// The request `item` of a batch is.
+fn item_of(item: &Value) -> Option<Request> {
+    let request = Request::new(method(item)?, format!("{ROOT}{}", item["url"].as_str().unwrap_or_default()));
     Some(match item.get("body") {
         Some(body) => request.body("application/json", body.to_string()),
         None => request,

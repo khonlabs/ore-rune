@@ -2,13 +2,15 @@
 //! are tried against, with Microsoft's token server beside it. It keeps folders, messages (each its
 //! source, folder, flags, the files added to it and when it came), the changes delta rounds are
 //! read from, upload sessions and what it sent ([`sending`]), and answers Graph's requests, and
-//! batches of them, as Graph does, as far as Ore asks ([`routes`]), or as it fails to ([`Failure`]).
+//! batches of them, as Graph does, as far as Ore asks ([`routes`]), or as it fails to ([`Failure`]). It
+//! takes no request that Microsoft doesn't document ([`documented`]).
 //! What tests do to it stands for mail arriving and other devices.
 //!
 //! It is as unhelpful as Graph is known to be: `wiki/sync/outlook.md` says what of that is
 //! Microsoft's word, and what was seen.
 
 mod describing;
+pub(crate) mod documented;
 mod failing;
 mod finding;
 pub(crate) mod in_step;
@@ -577,6 +579,7 @@ pub(super) fn conversation(source: &[u8]) -> Option<String> {
 
 impl Http for Graph {
     fn send(&self, request: &Request) -> Result<Response, FetchError> {
+        documented::hold(request);
         let mut state = self.lock();
         if request.url == client(String::new()).token {
             state.trades += 1;
