@@ -1,5 +1,5 @@
 //! (Tests only.) What the Gmail in memory answers each request: the API under the account's
-//! mailbox, its uploads of whole messages, and batches of requests, as Gmail answers them.
+//! mailbox, and batches of requests, as Gmail answers them.
 
 use std::cmp::Reverse;
 
@@ -13,20 +13,28 @@ use super::{JSON, Kept, Kind, Record, State};
 use crate::gmail::labels::{DRAFT, SENT, SPAM, TRASH};
 use crate::web::testing::Query;
 
-const HOST: &str = "https://gmail.googleapis.com";
+pub(super) const HOST: &str = "https://gmail.googleapis.com";
 
 /// What Gmail answers a request.
-struct Reply {
-    status: u16,
+#[derive(Clone)]
+pub(super) struct Reply {
+    pub status: u16,
     /// None for an answer with nothing in it (204).
     json: Option<Value>,
+}
+
+impl From<Reply> for Response {
+    fn from(reply: Reply) -> Self {
+        let body = reply.json.map(|json| json.to_string().into_bytes()).unwrap_or_default();
+        Self { status: reply.status, content_type: Some(JSON.to_owned()), retry_after: None, body }
+    }
 }
 
 fn ok(json: Value) -> Reply {
     Reply { status: 200, json: Some(json) }
 }
 
-fn refused(status: u16, message: &str) -> Reply {
+pub(super) fn refused(status: u16, message: &str) -> Reply {
     Reply { status, json: Some(json!({ "error": { "code": status, "message": message } })) }
 }
 
@@ -45,15 +53,11 @@ pub(super) fn answer(
     if path == "/batch/gmail/v1" {
         return batch(state, content_type.unwrap_or_default(), body);
     }
-    let reply = if let Some(rest) = path.strip_prefix("/upload/gmail/v1/users/me") {
-        upload(state, rest, &query, content_type.unwrap_or_default(), body)
-    } else if let Some(rest) = path.strip_prefix("/gmail/v1/users/me") {
-        mailbox(state, method, rest, &query, body)
-    } else {
-        refused(404, "No such service.")
-    };
-    let body = reply.json.map(|json| json.to_string().into_bytes()).unwrap_or_default();
-    Response { status: reply.status, content_type: Some(JSON.to_owned()), retry_after: None, body }
+    match path.strip_prefix("/gmail/v1/users/me") {
+        Some(rest) => mailbox(state, method, rest, &query, body),
+        None => refused(404, "No such service."),
+    }
+    .into()
 }
 
 fn mailbox(state: &mut State, method: Method, path: &str, query: &Query, body: &[u8]) -> Reply {
@@ -249,21 +253,13 @@ fn drafts(state: &State, query: &Query) -> Reply {
     ok(answer)
 }
 
-/// A whole message sent in, as `multipart/related`: what to do with it, then the message.
-fn upload(state: &mut State, path: &str, query: &Query, content_type: &str, body: &[u8]) -> Reply {
-    if query.get("uploadType") != Some("multipart") {
-        return refused(400, "Upload type not supported.");
-    }
-    let entity = [b"Content-Type: ", content_type.as_bytes(), b"\r\n\r\n", body].concat();
-    let root = part::parse(&entity);
-    let [metadata, message] = root.children.as_slice() else { return refused(400, "Expected two parts.") };
-    let Ok(metadata) = serde_json::from_slice::<Value>(&metadata.body) else { return refused(400, "Invalid JSON.") };
-    let source = message.body.to_vec();
-    let received = Timestamp::from_second(1_800_000_000 + i64::try_from(state.next).unwrap_or(0)).unwrap();
+/// Does with `source`, a whole message, what it came to `path` for, as `metadata` says.
+pub(super) fn take_in(state: &mut State, path: &str, metadata: &Value, source: Vec<u8>) -> Reply {
     if let Some(message) = state.deleted_before_upload.take() {
         state.delete(&message);
     }
-    let (labels, asked) = match path {
+    let received = Timestamp::from_second(1_800_000_000 + i64::try_from(state.next).unwrap_or(0)).unwrap();
+    let (label, asked) = match path {
         "/messages/send" => (SENT, &metadata["threadId"]),
         "/drafts" => (DRAFT, &metadata["message"]["threadId"]),
         _ => return refused(404, "No such upload."),
@@ -273,10 +269,10 @@ fn upload(state: &mut State, path: &str, query: &Query, content_type: &str, body
         Some(thread) if state.threads.contains_key(thread) => thread.to_owned(),
         Some(_) => return not_found(),
     };
-    let source = if labels == SENT { state.renamed(&source) } else { source };
-    let id = state.add(source, vec![labels.to_owned()], received, thread);
+    let source = if label == SENT { state.renamed(&source) } else { source };
+    let id = state.add(source, vec![label.to_owned()], received, thread);
     let kept = state.describe(&id, "minimal").unwrap_or_default();
-    if labels == SENT {
+    if label == SENT {
         return ok(kept);
     }
     let draft = state.name("r");

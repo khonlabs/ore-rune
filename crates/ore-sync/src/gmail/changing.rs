@@ -40,6 +40,7 @@ use super::api::{Api, asked_again, cost, query, read};
 use super::labels::{self, DRAFT, INBOX, Label, Labels, SPAM, TRASH};
 use super::messages::{self, Message};
 use super::query::message_ids;
+use super::uploading::upload;
 use crate::{Answered, Fate, SendError};
 
 /// How many drafts one page of them lists: the most Gmail lists at once.
@@ -207,7 +208,7 @@ pub(super) fn save_draft(api: &Api, message: &Built) -> Result<RemoteRef, Server
     struct Draft {
         message: Message,
     }
-    let keep = |thread: Value| api.upload("/drafts", &json!({ "message": thread }), message, cost::NEW_DRAFT);
+    let keep = |thread: Value| upload(api, "/drafts", &json!({ "message": thread }), message, cost::NEW_DRAFT);
     let answer = in_its_conversation(api, message, keep).map_err(asked_again)?;
     let draft: Draft = read(&answer)?;
     Ok(RemoteRef::new(draft.message.id))
@@ -267,7 +268,7 @@ fn drafts(api: &Api, messages: &[RemoteRef]) -> Result<HashMap<RemoteRef, String
 /// in the conversation of the message it answers: the name Gmail keeps its copy under.
 pub(super) fn send(api: &Api, message: &Built) -> Result<Option<RemoteRef>, SendError> {
     let copy = message.senders_copy();
-    let send = |thread: Value| api.upload("/messages/send", &thread, &copy, cost::SEND);
+    let send = |thread: Value| upload(api, "/messages/send", &thread, &copy, cost::SEND);
     let answer = in_its_conversation(api, message, send)?;
     // It went, whatever the answer reads as: one that can't be read only leaves the copy unnamed.
     let kept: Option<Message> = read(&answer).ok();

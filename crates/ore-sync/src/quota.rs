@@ -235,6 +235,11 @@ impl Quota {
         }
     }
 
+    /// Waits `how_long` on the thread that asks, for what the quota has no part in.
+    pub fn wait(&self, how_long: Duration) {
+        self.timer.wait(how_long);
+    }
+
     /// The API turned down the request that went at `sent`, for asking too much, and `asked` to be
     /// left alone, where it said for how long.
     pub fn throttled(&self, sent: Sent, asked: Option<Duration>) {

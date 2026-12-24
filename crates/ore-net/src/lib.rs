@@ -21,7 +21,7 @@ mod http;
 mod reaching;
 pub mod stream;
 
-pub use http::{ANSWER, Http, Method, QUIET, Request, Response, STUCK, TAKING_IN, THINKING, seconds};
+pub use http::{ANSWER, Http, Method, Progress, QUIET, Request, Response, STUCK, TAKING_IN, THINKING, seconds};
 
 use std::fmt;
 use std::sync::{PoisonError, RwLock};

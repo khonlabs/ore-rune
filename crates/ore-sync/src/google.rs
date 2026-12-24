@@ -20,8 +20,9 @@
 //!
 //! A request whose answer never came may have been done: asked again, most requests do nothing
 //! more, and their failure is the API unavailable for now ([`Google::send`]). A request that does
-//! more each time it goes says so instead ([`Google::ask`]). An answer that isn't the API's says
-//! nothing of the request ([`web`]).
+//! more each time it goes, a message to send, goes in an upload that can be asked what became of it
+//! ([`Google::upload`]). An answer that isn't the API's says nothing of the request
+//! ([`web`]).
 
 mod refusals;
 
@@ -30,7 +31,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use ore_core::{Secret, ServerError};
-use ore_net::{Http, Request, Response, TAKING_IN};
+use ore_net::{Http, Progress, Request, Response, TAKING_IN};
 use ore_oauth::{AccessTokens, Client};
 use serde::Deserialize;
 
@@ -94,6 +95,15 @@ pub(crate) struct Service {
     pub budget: Budget,
 }
 
+/// How a request goes to an API.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Way {
+    /// On its own, its answer all there is to it.
+    Alone,
+    /// As one of an upload the API takes in parts, its answer saying how far that has come.
+    InParts,
+}
+
 /// The way to one of Google's APIs for an account. Each clone asks with the same access token, and
 /// spends from the same allowance of the API's quota.
 #[derive(Clone)]
@@ -127,33 +137,41 @@ impl Google {
     /// `request`, costing `units` of the quota, sent with the account's access token, for a request
     /// asked again as safely as once.
     pub fn send(&self, request: Request, units: Units) -> Result<Response, ServerError> {
-        self.answer(request, units).map_err(asked_again)
+        self.answer(request, units, Way::Alone).map(|answer| answer.response).map_err(asked_again)
     }
 
-    /// `request`, costing `units` of the quota, sent with the account's access token once the
-    /// quota has room for it. One the API turns down in a way a new token may not be is sent once
-    /// more with a new one ([`Self::outgrown`]); one it turns down for asking too much, again once
-    /// the account may, up to [`TRIES`] times in all. Either was turned down, so wasn't done: sent
-    /// again, it is done at most once. It waits longer for its answer than one asked again as safely
-    /// ([`TAKING_IN`]): given up on, whether it was done would be in doubt.
-    pub fn ask(&self, request: Request, units: Units) -> Result<Response, SendError> {
-        self.answer(request.quiet_for(TAKING_IN), units)
+    /// `request`, costing `units` of the quota, one of an upload the API takes in parts, sent with the
+    /// account's access token, with what the API says of the upload. It waits longer for its answer
+    /// than one asked again as safely ([`TAKING_IN`]): given up on, whether it was done would be in
+    /// doubt.
+    pub fn upload(&self, request: Request, units: Units) -> Result<Progress, SendError> {
+        self.answer(request.quiet_for(TAKING_IN), units, Way::InParts)
     }
 
-    /// What the API answers `request`, costing `units` of the quota, as [`Self::ask`] says.
-    fn answer(&self, request: Request, units: Units) -> Result<Response, SendError> {
-        let (response, sent) = self.ask_when(request, units)?;
-        if limit(response.status, &response.body).is_none() {
+    /// Waits `how_long` on the thread that asks, by the timer the quota keeps time by.
+    pub fn wait(&self, how_long: Duration) {
+        self.quota.wait(how_long);
+    }
+
+    /// What the API answers `request`, costing `units` of the quota, sent with the account's access
+    /// token once the quota has room for it. One the API turns down in a way a new token may not be is
+    /// sent once more with a new one ([`Self::outgrown`]); one it turns down for asking too much, again
+    /// once the account may, up to [`TRIES`] times in all. Either was turned down, so wasn't done: sent
+    /// again, it is done at most once.
+    fn answer(&self, request: Request, units: Units, way: Way) -> Result<Progress, SendError> {
+        let (answer, sent) = self.ask_when(request, units, way)?;
+        if limit(answer.response.status, &answer.response.body).is_none() {
             self.quota.taken(sent);
         }
-        Ok(response)
+        Ok(answer)
     }
 
     /// As [`Self::send`], with when the request went, for one that asks for many: it is left to
     /// the caller to tell the quota how the API took what was asked in it ([`Self::taken`],
     /// [`Self::throttled`]).
     pub fn send_when(&self, request: Request, units: Units) -> Result<(Response, Sent), ServerError> {
-        self.ask_when(request, units).map_err(asked_again)
+        let (answer, sent) = self.ask_when(request, units, Way::Alone).map_err(asked_again)?;
+        Ok((answer.response, sent))
     }
 
     /// The API took what was asked in a request that went at `sent`.
@@ -179,18 +197,18 @@ impl Google {
         Duration::try_from(until.duration_since(self.tokens.now())).ok()
     }
 
-    /// As [`Self::ask`], with when the request went, the quota told of the API turning it down for
+    /// As [`Self::answer`], with when the request went, the quota told of the API turning it down for
     /// asking too much, and of nothing else.
-    fn ask_when(&self, mut request: Request, units: Units) -> Result<(Response, Sent), SendError> {
+    fn ask_when(&self, mut request: Request, units: Units, way: Way) -> Result<(Progress, Sent), SendError> {
         let authorization = request.headers.len();
         request.headers.push(("Authorization", String::new()));
         for _ in 1..TRIES {
-            let (response, sent) = self.exchange(&mut request, authorization, units)?;
-            if !matches!(limit(response.status, &response.body), Some(Limit::Requests { .. })) {
-                return Ok((response, sent));
+            let (answer, sent) = self.exchange(&mut request, authorization, units, way)?;
+            if !matches!(limit(answer.response.status, &answer.response.body), Some(Limit::Requests { .. })) {
+                return Ok((answer, sent));
             }
         }
-        self.exchange(&mut request, authorization, units)
+        self.exchange(&mut request, authorization, units, way)
     }
 
     /// `request` sent once with the account's access token in its header at `authorization`; once
@@ -200,28 +218,36 @@ impl Google {
         request: &mut Request,
         authorization: usize,
         units: Units,
-    ) -> Result<(Response, Sent), SendError> {
+        way: Way,
+    ) -> Result<(Progress, Sent), SendError> {
         let token = self.tokens.token().map_err(SendError::TurnedBack)?;
         request.headers[authorization].1 = bearer(&token);
-        let (response, sent) = self.spend(request, units)?;
-        if !self.outgrown(&token, &response) {
-            return Ok((response, sent));
+        let (answer, sent) = self.spend(request, units, way)?;
+        if !self.outgrown(&token, &answer.response) {
+            return Ok((answer, sent));
         }
         request.headers[authorization].1 = bearer(&self.tokens.token().map_err(SendError::TurnedBack)?);
-        self.spend(request, units)
+        self.spend(request, units, way)
     }
 
     /// `request` sent once the quota has room for `units`, the quota told if the API turned it
     /// down for asking too much. A page in the API's place is no answer: it wasn't asked.
-    fn spend(&self, request: &Request, units: Units) -> Result<(Response, Sent), SendError> {
+    fn spend(&self, request: &Request, units: Units, way: Way) -> Result<(Progress, Sent), SendError> {
         let name = self.service.name;
         let sent = self.quota.spend(units, self.priority).ok_or_else(|| SendError::TurnedBack(self.slow_down()))?;
-        let response = self.http.send(request).map_err(|error| web::unanswered(name, request, error))?;
-        let response = web::answered(name, response)?;
-        if let Some(Limit::Requests { until }) = limit(response.status, &response.body) {
-            self.hold(sent, response.retry_after.or_else(|| self.left(until?)));
+        let answer = match way {
+            Way::Alone => self.http.send(request).map(Progress::from),
+            Way::InParts => self.http.upload(request),
+        };
+        let mut answer = answer.map_err(|error| web::unanswered(name, request, error))?;
+        if way == Way::Alone || !is_of_an_upload(&answer) {
+            answer.response = web::answered(name, answer.response)?;
         }
-        Ok((response, sent))
+        let Response { status, retry_after, body, .. } = &answer.response;
+        if let Some(Limit::Requests { until }) = limit(*status, body) {
+            self.hold(sent, retry_after.or_else(|| self.left(until?)));
+        }
+        Ok((answer, sent))
     }
 
     /// Whether `response` turned `token` down in a way a new one may not be, which is let go: as
@@ -292,6 +318,13 @@ impl Google {
     fn slow_down(&self) -> ServerError {
         ServerError::RateLimited(format!("{} asked Ore to slow down for a while.", self.service.name))
     }
+}
+
+/// Whether `answer` says where an upload is taken, or how much of it the API has: in its header, with
+/// nothing after it that Google's servers may all the same call a page.
+fn is_of_an_upload(answer: &Progress) -> bool {
+    answer.response.body.is_empty()
+        && (answer.response.status == 308 || answer.response.is_success() && answer.place.is_some())
 }
 
 /// `body`, JSON `service` answered, read as `T`.

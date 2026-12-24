@@ -29,6 +29,7 @@ mod surveying;
 #[cfg(test)]
 pub(crate) mod testing;
 mod threads;
+mod uploading;
 mod watching;
 
 use std::sync::Arc;

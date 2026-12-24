@@ -14,8 +14,9 @@
 
 mod finding;
 mod routes;
+mod uploads;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use base64::Engine;
@@ -24,13 +25,15 @@ use ore_core::{Address, OutgoingMessage, RemoteRef, Stamp, Timestamp};
 use ore_mime::builder::{self, Built, Purpose};
 use ore_mime::message::ParsedMessage;
 use ore_mime::part::{self, Part};
-use ore_net::{FetchError, Http, Request, Response};
+use ore_net::{FetchError, Http, Progress, Request, Response};
 use serde_json::{Value, json};
 
 use super::GmailAccount;
 use super::labels::DRAFT;
-use crate::google::testing::{token_server, tokens};
+use crate::google::testing::{answer, authorization, token_server, tokens};
 use crate::quota::testing::Stopwatch;
+pub(crate) use uploads::Break;
+use uploads::Upload;
 
 /// Gmail's own labels, as it lists them for every account.
 const SYSTEM: [&str; 14] = [
@@ -81,8 +84,9 @@ struct State {
     next: u64,
     /// Every request to Gmail itself, batches whole.
     asked: Vec<Request>,
-    /// What requests to Gmail meet instead of their answers, when set.
-    failure: Option<Failure>,
+    /// What requests to Gmail meet instead of their answers, when set: a refusal, or a connection
+    /// that fails.
+    failure: Option<Result<Response, FetchError>>,
     /// The messages Gmail fails to describe, by their ids.
     undescribed: BTreeSet<String>,
     /// The messages Gmail's lists pass over, by their ids.
@@ -91,31 +95,12 @@ struct State {
     listed_first: BTreeSet<String>,
     /// The message deleted as the next upload comes.
     deleted_before_upload: Option<String>,
+    /// The uploads opened, by the names their places have.
+    uploads: BTreeMap<String, Upload>,
+    /// What the next requests at an upload's place meet, one each.
+    breaks: VecDeque<Break>,
     /// How many access tokens the token server has handed out.
     trades: u32,
-}
-
-/// What requests to Gmail meet instead of their answers: a refusal, or a connection that fails.
-struct Failure {
-    meets: Meets,
-    answer: Result<Response, FetchError>,
-}
-
-/// Which requests a failure meets.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Meets {
-    Every,
-    /// Only those uploading a whole message.
-    Uploads,
-}
-
-impl Failure {
-    fn meets(&self, request: &Request) -> bool {
-        match self.meets {
-            Meets::Every => true,
-            Meets::Uploads => request.url.contains("/upload/"),
-        }
-    }
 }
 
 /// A message as Gmail keeps it.
@@ -171,6 +156,8 @@ impl Gmail {
             passed_over: BTreeSet::new(),
             listed_first: BTreeSet::new(),
             deleted_before_upload: None,
+            uploads: BTreeMap::new(),
+            breaks: VecDeque::new(),
             trades: 0,
         };
         Arc::new(Self { state: Mutex::new(state) })
@@ -324,18 +311,18 @@ impl Gmail {
     pub fn fail_with(&self, status: u16, json: &str) {
         let refusal =
             Response { status, content_type: Some(JSON.to_owned()), retry_after: None, body: json.as_bytes().to_vec() };
-        self.lock().failure = Some(Failure { meets: Meets::Every, answer: Ok(refusal) });
+        self.lock().failure = Some(Ok(refusal));
     }
 
     /// Fails every request with `error` from now on, until [`heal`](Self::heal).
     pub fn cut_off(&self, error: FetchError) {
-        self.lock().failure = Some(Failure { meets: Meets::Every, answer: Err(error) });
+        self.lock().failure = Some(Err(error));
     }
 
-    /// Fails each upload of a whole message with `error` from now on, until [`heal`](Self::heal),
-    /// answering the rest as it should.
-    pub fn cut_off_uploads(&self, error: FetchError) {
-        self.lock().failure = Some(Failure { meets: Meets::Uploads, answer: Err(error) });
+    /// Has the next requests at the place of an upload, handing a message over or asking how far it has
+    /// come, each meet the next of `breaks`.
+    pub fn break_uploads(&self, breaks: impl IntoIterator<Item = Break>) {
+        self.lock().breaks.extend(breaks);
     }
 
     /// Fails each request for message `id` alone from now on, until [`heal`](Self::heal), as Gmail
@@ -364,6 +351,7 @@ impl Gmail {
         state.passed_over.clear();
         state.listed_first.clear();
         state.shown_to = None;
+        state.breaks.clear();
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -512,28 +500,42 @@ fn escaped(text: &str) -> String {
 
 impl Http for Gmail {
     fn send(&self, request: &Request) -> Result<Response, FetchError> {
+        self.answer(request, |state, content_type| {
+            Ok(routes::answer(state, request.method, &request.url, content_type, &request.body))
+        })
+    }
+
+    fn upload(&self, request: &Request) -> Result<Progress, FetchError> {
+        self.answer(request, |state, _| uploads::answer(state, request))
+    }
+}
+
+impl Gmail {
+    /// What comes back for `request`, which Gmail does as `does` once nothing stops it: signed in, and
+    /// no failure that a test set in the way.
+    fn answer<T: From<Response>>(
+        &self,
+        request: &Request,
+        does: impl FnOnce(&mut State, Option<&str>) -> Result<T, FetchError>,
+    ) -> Result<T, FetchError> {
         let mut state = self.lock();
         if let Some(traded) = token_server(request, &mut state.trades) {
-            return Ok(traded);
+            return Ok(traded.into());
         }
         state.asked.push(request.clone());
-        if let Some(failure) = state.failure.as_ref().filter(|failure| failure.meets(request)) {
-            return failure.answer.clone();
+        if let Some(failure) = &state.failure {
+            return failure.clone().map(T::from);
         }
-        let signed_in =
-            request.headers.iter().any(|(name, value)| *name == "Authorization" && value.starts_with("Bearer token-"));
-        if !signed_in {
-            return Ok(Response {
-                status: 401,
-                content_type: Some(JSON.to_owned()),
-                retry_after: None,
-                body: b"{}".to_vec(),
-            });
+        if !authorization(request).is_some_and(|value| value.starts_with("Bearer token-")) {
+            return Ok(answer(401, "{}").into());
         }
-        let content_type =
-            request.headers.iter().find(|(name, _)| *name == "Content-Type").map(|(_, value)| value.as_str());
-        Ok(routes::answer(&mut state, request.method, &request.url, content_type, &request.body))
+        does(&mut state, header(request, "Content-Type"))
     }
+}
+
+/// What the header field `name` of `request` says.
+fn header<'a>(request: &'a Request, name: &str) -> Option<&'a str> {
+    request.headers.iter().find(|(named, _)| *named == name).map(|(_, value)| value.as_str())
 }
 
 const JSON: &str = "application/json; charset=UTF-8";

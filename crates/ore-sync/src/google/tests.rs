@@ -152,7 +152,7 @@ fn an_account_that_sent_too_much_mail_is_held_back_from_nothing_else() {
     );
     let api = Scripted::answering(vec![sent, answer(200, "{}")]);
     let (google, stopwatch) = timed(&api);
-    let response = google.ask(get(), 1).unwrap();
+    let response = google.upload(get(), 1).unwrap().response;
     assert_eq!(
         google.found(response),
         Err(ServerError::RateLimited("Tasks lets this account send no more mail for now.".to_owned()))
@@ -265,11 +265,27 @@ fn a_page_in_the_apis_place_is_no_answer_of_its() {
     let api = Scripted::answering(vec![page(200), page(502), answer(204, "")]);
     let google = google(&api);
     assert!(
-        matches!(google.ask(get(), 1), Err(SendError::TurnedBack(ServerError::Unavailable(_)))),
+        matches!(google.upload(get(), 1), Err(SendError::TurnedBack(ServerError::Unavailable(_)))),
         "it never got there"
     );
-    assert_eq!(google.ask(get(), 1).unwrap().status, 502, "Google's own pages say it is down");
-    assert_eq!(google.ask(get(), 1).unwrap().status, 204, "nothing to say is an answer");
+    assert_eq!(google.upload(get(), 1).unwrap().response.status, 502, "Google's own pages say it is down");
+    assert_eq!(google.upload(get(), 1).unwrap().response.status, 204, "nothing to say is an answer");
+}
+
+#[test]
+fn what_an_api_says_of_an_upload_is_no_page_though_it_calls_itself_one() {
+    let page = |status, body: &[u8]| Response {
+        status,
+        content_type: Some("text/html; charset=UTF-8".to_owned()),
+        retry_after: None,
+        body: body.to_vec(),
+    };
+    let at = |place: &str, response| Progress { response, place: Some(place.to_owned()), taken: None };
+    assert!(is_of_an_upload(&at("https://tasks.googleapis.com/upload/1", page(200, b""))));
+    assert!(is_of_an_upload(&Progress { taken: Some(5), ..page(308, b"").into() }));
+    assert!(!is_of_an_upload(&page(200, b"").into()), "said by no one Ore asked");
+    assert!(!is_of_an_upload(&at("https://wifi.example/", page(302, b""))), "a network's own sign-in");
+    assert!(!is_of_an_upload(&at("https://wifi.example/", page(200, b"<html>"))));
 }
 
 #[test]
@@ -277,7 +293,7 @@ fn what_may_be_done_twice_waits_longer_for_its_answer() {
     let api = Scripted::answering(vec![answer(200, "{}"), answer(200, "{}")]);
     let google = google(&api);
     google.send(get(), 1).unwrap();
-    google.ask(get(), 1).unwrap();
+    google.upload(get(), 1).unwrap();
     let waits: Vec<_> = api.asked().iter().map(|request| request.quiet).collect();
     assert_eq!(waits, [ore_net::QUIET, ore_net::TAKING_IN], "given up on, a message sent would be in doubt");
 }
@@ -292,7 +308,7 @@ fn an_answer_that_never_came_may_have_been_done() {
     let google = google(&api);
     let lost = "Tasks’s answer never came: reset".to_owned();
     assert_eq!(
-        google.ask(Request::new(Method::Post, "https://tasks.googleapis.com/x"), 1).unwrap_err(),
+        google.upload(Request::new(Method::Post, "https://tasks.googleapis.com/x"), 1).unwrap_err(),
         SendError::Uncertain(lost.clone())
     );
     assert_eq!(google.send(get(), 1).unwrap_err(), ServerError::Unavailable(lost));

@@ -3,7 +3,6 @@ use std::time::Duration;
 use serde_json::json;
 
 use super::*;
-use crate::gmail::testing::note;
 use crate::google::testing::{Scripted, answer, authorization, tokens};
 use crate::quota::testing::Stopwatch;
 
@@ -145,26 +144,19 @@ fn a_batch_gmail_turns_down_whole_fails_whole() {
 }
 
 #[test]
-fn a_message_is_uploaded_with_what_gmail_is_to_do_with_it() {
-    let google = Scripted::answering(vec![answer(200, r#"{"id":"m1"}"#)]);
-    let message = note("me@gmail.com");
-    let sent = api(&google).upload("/messages/send", &json!({ "threadId": "t1" }), &message, cost::SEND).unwrap();
-    assert_eq!(sent, br#"{"id":"m1"}"#);
-    let asked = google.asked();
-    assert_eq!(
-        asked[0].url,
-        "https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=multipart"
-    );
-    let boundary = message.boundary();
-    let content_type = format!("multipart/related; boundary=\"{boundary}\"");
-    assert!(asked[0].headers.contains(&("Content-Type", content_type)), "{:?}", asked[0].headers);
-    let source = String::from_utf8(message.bytes()).unwrap();
-    assert!(!source.contains(boundary), "the message holds none of the lines between it and what it goes with");
-    assert_eq!(
-        String::from_utf8(asked[0].body.clone()).unwrap(),
-        format!(
-            "--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{{\"threadId\":\"t1\"}}\r\n\
-             --{boundary}\r\nContent-Type: message/rfc822\r\n\r\n{source}\r\n--{boundary}--\r\n"
-        )
-    );
+fn an_upload_is_opened_with_what_gmail_is_to_do_with_the_message() {
+    let google = Scripted::answering(vec![answer(200, "")]);
+    let opened = api(&google).open_upload("/messages/send", &json!({ "threadId": "t1" }), 1234, cost::SEND);
+    assert!(matches!(opened, Err(ServerError::Garbled(_))), "it says nowhere to take it to: {opened:?}");
+    let asked = &google.asked()[0];
+    assert_eq!(asked.method, Method::Post);
+    assert_eq!(asked.url, "https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=resumable");
+    for said in [
+        ("Content-Type", "application/json; charset=UTF-8"),
+        ("X-Upload-Content-Type", "message/rfc822"),
+        ("X-Upload-Content-Length", "1234"),
+    ] {
+        assert!(asked.headers.iter().any(|(name, value)| (*name, value.as_str()) == said), "{:?}", asked.headers);
+    }
+    assert_eq!(asked.body, br#"{"threadId":"t1"}"#);
 }

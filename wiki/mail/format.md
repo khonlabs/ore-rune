@@ -27,8 +27,8 @@ grapheme ที่มี combining mark นับแสน) — test ของ�
 - **เขียน:** `builder::build(&OutgoingMessage, Purpose, Stamp)` — `Stamp { date, unique }` มาจากผู้เรียก builder
   จึงไม่อ่านนาฬิกาหรือสุ่มเอง (bytes เดิมทุกครั้งสำหรับ stamp เดิม); ทุกค่าที่มาจากเมลขาเข้า (ชื่อ, id, ชื่อไฟล์)
   ผ่าน `single_line`/`addr_spec` ก่อนลง header และทุกบรรทัดไม่เกิน 998 octets
-  - **`Built`** ถือ part ไว้เป็นต้นไม้ (`builder/entity.rs`) ที่ยืมไฟล์มา ไม่ใช่ bytes: `bytes()` / `write()` เขียนครั้งเดียวลง buffer
-    ที่รู้ขนาดก่อน (`size()`), Gmail เขียนลง body ของ request เลย, Outlook หยิบไฟล์และรูปออกก่อน (`take_files`, `take_pictures`)
+  - **`Built`** ถือ part ไว้เป็นต้นไม้ (`builder/entity.rs`) ที่ยืมไฟล์มา ไม่ใช่ bytes: `bytes()` เขียนครั้งเดียวลง buffer
+    ที่รู้ขนาดก่อน (`size()`) ซึ่ง Gmail ใช้เป็น body ของ request เลย, Outlook หยิบไฟล์และรูปออกก่อน (`take_files`, `take_pictures`)
     จึงไม่เคย encode มัน. ไฟล์ 100 MB ส่งทาง SMTP ใช้ memory เพิ่ม 137 MB (ตัวข้อความ) ทาง Outlook 4 MB. สำเนาของผู้ส่ง (Sent, และที่
     ให้ Gmail กับ Outlook ซึ่งเอา Bcc ออกเองตอนส่ง) คือ `senders_copy()` ที่มี `Bcc:` พร้อมชื่อ
   - **ชื่อไฟล์** (`builder/names.rs`) เขียนสองที่ เพราะแต่ละ client อ่านคนละที่: `filename*=UTF-8''…` (RFC 2231) ใน

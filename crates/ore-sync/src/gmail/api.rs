@@ -15,14 +15,15 @@
 //! in one: each is one request of its own ([`changing`](super::changing)).
 //!
 //! A request whose answer never came may have been done: asked again, most requests do nothing
-//! more, and their failure is Gmail unavailable for now. A message sent in whole says so instead
-//! ([`Api::upload`]): sent twice, it goes twice.
+//! more, and their failure is Gmail unavailable for now. A whole message, which sent twice goes
+//! twice, goes in an upload that says what became of it ([`uploading`](super::uploading)).
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use ore_core::{ServerError, Timestamp};
 use ore_mime::builder::Built;
-use ore_net::{Http, Method, Request, Response};
+use ore_net::{Http, Method, Progress, Request, Response};
 use ore_oauth::AccessTokens;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -82,10 +83,15 @@ pub(super) mod cost {
 const HOST: &str = "https://gmail.googleapis.com";
 /// The account's mailbox: what every request names what it asks of under.
 pub(super) const MAILBOX: &str = "/gmail/v1/users/me";
-/// The same, for requests that send a whole message.
+/// The same, for a request that opens the upload of a whole message.
 const UPLOAD: &str = "/upload/gmail/v1/users/me";
+/// What a whole message is, as a request that carries one says.
+const MESSAGE: &str = "message/rfc822";
 /// Where a batch of requests goes.
 const BATCH: &str = "/batch/gmail/v1";
+
+/// Why a message isn't taken that Gmail has nothing of the place or the conversation for.
+pub(super) const NOWHERE: &str = "Gmail has nowhere to take the message.";
 
 /// What Gmail answered one request of a batch: what it has there, none when it has nothing, or why
 /// it failed on that one alone.
@@ -138,40 +144,56 @@ impl Api {
         Ok(self.google.found(self.google.send(request, units)?)?.is_some())
     }
 
-    /// Sends `message`, as its bytes, to `path` with `metadata`, what Gmail is to do with it,
-    /// by a method costing `units`: what Gmail answered. Uncertain when the answer never came, or
-    /// Gmail failed on its way: it may have it.
-    pub fn upload(
+    /// Opens the upload of a message of `size` bytes to `path`, by a method costing `units`, with
+    /// `metadata`, what Gmail is to do with it: where Gmail takes it. It does nothing until it has it
+    /// whole.
+    pub fn open_upload(
         &self,
         path: &str,
         metadata: &serde_json::Value,
-        message: &Built,
+        size: usize,
         units: Units,
-    ) -> Result<Vec<u8>, SendError> {
-        let boundary = message.boundary();
-        let before = format!(
-            "--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{metadata}\r\n\
-             --{boundary}\r\nContent-Type: message/rfc822\r\n\r\n"
-        );
-        let after = format!("\r\n--{boundary}--\r\n");
-        // The message is written into the request itself: it may be tens of megabytes.
-        let mut body = Vec::with_capacity(before.len() + message.size() + after.len());
-        body.extend_from_slice(before.as_bytes());
-        message.write(&mut body);
-        body.extend_from_slice(after.as_bytes());
-        let url = format!("{HOST}{UPLOAD}{path}{}", query(&[("uploadType", "multipart")]));
-        let request = Request::post(url).body(&format!("multipart/related; boundary=\"{boundary}\""), body);
-        let response = self.google.ask(request, units)?;
-        if response.status >= 500 && response.status != 503 {
-            return Err(SendError::Uncertain(format!("Gmail failed taking it in ({}).", response.status)));
+    ) -> Result<String, ServerError> {
+        let url = format!("{HOST}{UPLOAD}{path}{}", query(&[("uploadType", "resumable")]));
+        let request = Request::post(url)
+            .header("X-Upload-Content-Type", MESSAGE)
+            .header("X-Upload-Content-Length", size.to_string())
+            .body("application/json; charset=UTF-8", metadata.to_string());
+        let Progress { response, place, .. } = self.google.upload(request, units).map_err(asked_again)?;
+        if self.google.found(response)?.is_none() {
+            return Err(ServerError::Refused(NOWHERE.to_owned()));
         }
-        // Any other refusal, busy for a moment (503) too, came before Gmail did anything.
-        self.google
-            .found(response)
-            .and_then(|answer| {
-                answer.ok_or_else(|| ServerError::Refused("Gmail has nowhere to take the message.".to_owned()))
-            })
-            .map_err(SendError::TurnedBack)
+        place.ok_or_else(|| ServerError::Garbled("Gmail didn’t say where it takes the message.".to_owned()))
+    }
+
+    /// What Gmail answers on being handed `message` at `place`, from its byte `from` on.
+    pub fn put(&self, place: &str, message: &Built, from: usize) -> Result<Progress, SendError> {
+        let mut body = message.bytes();
+        let size = body.len();
+        body.drain(..from);
+        let request = Request::new(Method::Put, place).body(MESSAGE, body);
+        let request = match from {
+            0 => request,
+            from => request.header("Content-Range", format!("bytes {from}-{}/{size}", size - 1)),
+        };
+        self.google.upload(request, 0)
+    }
+
+    /// What Gmail answers on being asked how much it has of the message of `size` bytes it takes at
+    /// `place`, or what became of it.
+    pub fn how_far(&self, place: &str, size: usize) -> Result<Progress, SendError> {
+        let request = Request::new(Method::Put, place).header("Content-Range", format!("bytes */{size}"));
+        self.google.upload(request, 0)
+    }
+
+    /// Waits `how_long` on the thread that asks.
+    pub fn wait(&self, how_long: Duration) {
+        self.google.wait(how_long);
+    }
+
+    /// What Gmail turning a request down in `response` means.
+    pub fn refusal(&self, response: &Response) -> ServerError {
+        self.google.refusal(response.status, &response.body)
     }
 
     /// What Gmail answers each of `items`, asked in batches, in the order asked: none for each it

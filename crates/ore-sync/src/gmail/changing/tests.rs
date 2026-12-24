@@ -8,7 +8,7 @@ use ore_mime::builder::{self, Built, Purpose};
 use ore_net::{FetchError, Http, Method, Request};
 
 use super::*;
-use crate::gmail::testing::{self, Gmail, message, note};
+use crate::gmail::testing::{self, Break, Gmail, message, note};
 use crate::{Answered, Fate, Session, Transport};
 
 fn ids(labels: &[&str]) -> Vec<RemoteMailboxId> {
@@ -444,40 +444,42 @@ fn mail_sent_names_its_bcc_recipients_and_gmail_keeps_it_in_sent() {
     assert!(source.starts_with("Bcc: Anan <anan@example.org>\r\n"), "{source}");
     assert_eq!(transport.file_sent(&message, &RemoteMailboxId::new("SENT")), Ok(()), "nothing left to file");
     assert_eq!(gmail.ids().len(), 1);
-    let upload = gmail.asked().into_iter().find(|request| request.method == Method::Post).unwrap();
-    assert!(upload.url.ends_with("/upload/gmail/v1/users/me/messages/send?uploadType=multipart"));
 }
 
 #[test]
-fn a_message_whose_answer_never_came_may_have_gone() {
+fn a_message_whose_answer_never_came_is_asked_after_and_goes_once() {
+    let gmail = Gmail::new();
+    let mut transport = testing::account(&gmail).transport();
+    gmail.break_uploads([Break::After(usize::MAX)]);
+    let sent = transport.send(&note("me@gmail.com")).unwrap();
+    assert_eq!(gmail.ids(), [sent.unwrap().as_str()]);
+
+    // Nor can it be asked after: it may have gone.
+    gmail.break_uploads([Break::After(usize::MAX), Break::Forgotten]);
+    assert!(matches!(transport.send(&note("me@gmail.com")), Err(SendError::Uncertain(_))));
+}
+
+#[test]
+fn a_message_that_never_got_to_gmail_didnt_go() {
     let gmail = Gmail::new();
     let mut transport = testing::account(&gmail).transport();
     let message = note("me@gmail.com");
-
-    gmail.cut_off_uploads(FetchError::Unanswered("connection reset".to_owned()));
-    assert!(matches!(transport.send(&message), Err(SendError::Uncertain(_))));
-    gmail.cut_off(FetchError::Unreachable("no route to host".to_owned()));
-    assert!(matches!(transport.send(&message), Err(SendError::TurnedBack(ServerError::Unavailable(_)))));
+    for error in ["connection reset", "timed out"].map(|why| FetchError::Unanswered(why.to_owned())) {
+        gmail.cut_off(error);
+        let sent = transport.send(&message);
+        assert!(matches!(sent, Err(SendError::TurnedBack(ServerError::Unavailable(_)))), "{sent:?}");
+    }
+    for status in [500, 502, 503, 504] {
+        gmail.fail_with(status, r#"{"error":{"message":"Internal error encountered."}}"#);
+        let sent = transport.send(&message);
+        assert!(matches!(sent, Err(SendError::TurnedBack(ServerError::Unavailable(_)))), "{status}: {sent:?}");
+    }
     gmail.fail_with(400, r#"{"error":{"code":400,"message":"Invalid To header"}}"#);
     let refused = ServerError::Refused("Invalid To header".to_owned());
     assert_eq!(transport.send(&message), Err(SendError::TurnedBack(refused)));
     gmail.heal();
     transport.send(&message).unwrap();
     assert_eq!(gmail.ids().len(), 1);
-}
-
-#[test]
-fn a_message_gmail_failed_on_may_have_gone_but_one_it_was_too_busy_for_didnt() {
-    let gmail = Gmail::new();
-    let mut transport = testing::account(&gmail).transport();
-    for status in [500, 502, 504] {
-        gmail.fail_with(status, r#"{"error":{"message":"Internal error encountered."}}"#);
-        let sent = transport.send(&note("me@gmail.com"));
-        assert!(matches!(sent, Err(SendError::Uncertain(_))), "{status}: {sent:?}");
-    }
-    gmail.fail_with(503, r#"{"error":{"message":"The service is currently unavailable."}}"#);
-    let sent = transport.send(&note("me@gmail.com"));
-    assert!(matches!(sent, Err(SendError::TurnedBack(ServerError::Unavailable(_)))), "{sent:?}");
 }
 
 #[test]
@@ -493,8 +495,9 @@ fn a_draft_gmail_failed_on_is_saved_again_later() {
 fn a_message_gmail_took_went_though_its_answer_cant_be_read() {
     let gmail = Gmail::new();
     let mut transport = testing::account(&gmail).transport();
-    gmail.fail_with(200, "<html>");
+    gmail.break_uploads([Break::DoneWith(200)]);
     assert_eq!(transport.send(&note("me@gmail.com")), Ok(None), "only its copy's name is missing");
+    assert_eq!(gmail.ids().len(), 1);
 }
 
 #[test]
