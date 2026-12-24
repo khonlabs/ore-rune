@@ -13,8 +13,9 @@ use std::cmp::Reverse;
 use ore_ai::{GivenFile, Source};
 use ore_core::search::BodyHits;
 use ore_core::{Address, MailStore, Message, MessageId, Scope, SearchQuery, ServerHits, ThreadId, TimeZone, Timestamp};
+use ore_ui::suggestions::{ListKey, Suggestions};
 use ore_ui::{format, icons, space};
-use rune::{El, Icon, Key, KeyEvent, Tx, icon};
+use rune::{El, Icon, KeyEvent, Tx, icon};
 use rune_kit::{Kit, Placement, PopupItem, PopupList};
 
 use crate::chat::Chat;
@@ -46,9 +47,9 @@ pub(crate) enum Adding {
     /// No mention is being typed, or none that finds anything.
     #[default]
     Idle,
-    /// The mention whose `@` is at `at` in the field could mean `picks`; Return adds the one at
-    /// `active`. There are none only while nothing follows the `@` yet.
-    Offering { at: usize, picks: Vec<Pick>, active: usize },
+    /// The mention whose `@` is at `at` in the field could mean `picks`. There are none only while
+    /// nothing follows the `@` yet.
+    Offering { at: usize, picks: Option<Suggestions<Pick>> },
     /// The person sent the list away for the mention at `at`: it stays away while that mention
     /// is the one being typed.
     Dismissed { at: usize },
@@ -68,12 +69,12 @@ pub(crate) struct Mention {
 pub(crate) enum Event {
     /// The field reads differently: this mention is being typed, or none is.
     Typed(Option<Mention>),
-    /// The person moves the highlight on, or back; past either end, round to the other.
+    /// The person moves the highlight on, or back.
     Move { forward: bool },
     /// The pointer is over the pick at this place.
     Highlight(usize),
-    /// The person chose the pick at this place, or the one highlighted.
-    Choose(Option<usize>),
+    /// The person chose the pick highlighted.
+    Choose,
     /// The person sent the list away.
     Dismiss,
 }
@@ -84,22 +85,18 @@ pub(crate) fn step(adding: &mut Adding, event: Event) -> Option<(usize, Source)>
     match (&mut *adding, event) {
         (Adding::Dismissed { at }, Event::Typed(Some(mention))) if *at == mention.at => {}
         (_, Event::Typed(Some(mention))) if mention.bare || !mention.picks.is_empty() => {
-            *adding = Adding::Offering { at: mention.at, picks: mention.picks, active: 0 };
+            *adding = Adding::Offering { at: mention.at, picks: Suggestions::of(mention.picks) };
         }
         (_, Event::Typed(_)) => *adding = Adding::Idle,
-        (Adding::Offering { picks, active, .. }, Event::Move { forward }) if !picks.is_empty() => {
-            let count = picks.len();
-            *active = if forward { (*active + 1) % count } else { (*active + count - 1) % count };
-        }
-        (Adding::Offering { picks, active, .. }, Event::Highlight(at)) if at < picks.len() => *active = at,
-        (Adding::Offering { at, picks, active }, Event::Choose(chosen)) => {
-            let pick = picks.get(chosen.unwrap_or(*active))?;
-            let added = (*at, pick.source.clone());
+        (Adding::Offering { picks: Some(picks), .. }, Event::Move { forward }) => picks.step(forward),
+        (Adding::Offering { picks: Some(picks), .. }, Event::Highlight(at)) => picks.highlight(at),
+        (Adding::Offering { at, picks: Some(picks) }, Event::Choose) => {
+            let added = (*at, picks.active().source.clone());
             *adding = Adding::Idle;
             return Some(added);
         }
         (Adding::Offering { at, .. }, Event::Dismiss) => *adding = Adding::Dismissed { at: *at },
-        (_, Event::Move { .. } | Event::Highlight(_) | Event::Choose(_) | Event::Dismiss) => {}
+        (_, Event::Move { .. } | Event::Highlight(_) | Event::Choose | Event::Dismiss) => {}
     }
     None
 }
@@ -272,39 +269,26 @@ pub(crate) fn begin<H: AssistantHost>(host: &mut H, typed: &str) {
     suggest(host);
 }
 
-/// The field's keys while a mention offers mail: the arrows move the highlight, Return adds the
-/// one highlighted, Escape sends the list away, and Tab leaves the field with it gone. The rest
-/// are the field's, as are all while a word is still being composed.
+/// The field's keys while a mention offers mail. Return adds the one highlighted, and Tab leaves the
+/// field with the list gone.
 pub(crate) fn key<H: AssistantHost>(host: &mut H, event: &KeyEvent) -> bool {
     let Some(chat) = host.panel_mut().shown_chat_mut() else { return false };
     let Adding::Offering { picks, .. } = &chat.adding else { return false };
-    if chat.field.preedit().is_some() || event.mods.cmd || event.mods.ctrl || event.mods.alt || event.mods.shift {
-        return false;
-    }
-    match event.key {
-        Key::Down | Key::Up => {
-            step(&mut chat.adding, Event::Move { forward: event.key == Key::Down });
-        }
+    let Some(key) = ListKey::of(&chat.field, event) else { return false };
+    match key {
         // With nothing to add yet, Return asks, as it does without a mention.
-        Key::Enter if picks.is_empty() => return false,
-        Key::Enter => choose(host, None),
-        Key::Escape => {
-            step(&mut chat.adding, Event::Dismiss);
-        }
-        Key::Tab => {
-            step(&mut chat.adding, Event::Dismiss);
-            return false;
-        }
-        _ => return false,
+        ListKey::Choose if picks.is_none() => return false,
+        ListKey::Choose => choose(host),
+        ListKey::Move { forward } => _ = step(&mut chat.adding, Event::Move { forward }),
+        ListKey::Dismiss | ListKey::Tab { .. } => _ = step(&mut chat.adding, Event::Dismiss),
     }
-    true
+    !matches!(key, ListKey::Tab { .. })
 }
 
-/// Adds the pick at `chosen`, or the one highlighted, to what the shown chat reads, in place of
-/// the mention.
-fn choose<H: AssistantHost>(host: &mut H, chosen: Option<usize>) {
+/// Adds the pick highlighted to what the shown chat reads, in place of the mention.
+fn choose<H: AssistantHost>(host: &mut H) {
     let Some(chat) = host.panel_mut().shown_chat_mut() else { return };
-    let Some((at, source)) = step(&mut chat.adding, Event::Choose(chosen)) else { return };
+    let Some((at, source)) = step(&mut chat.adding, Event::Choose) else { return };
     // The mention goes: its mail is a chip now.
     let caret = chat.field.focus.max(at);
     chat.field.set_selection(at, caret);
@@ -313,10 +297,16 @@ fn choose<H: AssistantHost>(host: &mut H, chosen: Option<usize>) {
     crate::add_source(host, source);
 }
 
+fn highlight<H: AssistantHost>(host: &mut H, row: usize) {
+    if let Some(chat) = host.panel_mut().shown_chat_mut() {
+        step(&mut chat.adding, Event::Highlight(row));
+    }
+}
+
 /// The list over the field, while a mention offers mail.
 pub(crate) fn view<H: AssistantHost>(chat: &Chat, k: &Kit, layer: &mut Vec<El>) {
-    let Adding::Offering { picks, active, .. } = &chat.adding else { return };
-    let rows = picks.iter().enumerate().map(|(at, pick)| {
+    let Adding::Offering { picks, .. } = &chat.adding else { return };
+    let rows = picks.iter().flat_map(Suggestions::found).enumerate().map(|(at, pick)| {
         PopupItem::new(at.to_string(), &pick.title)
             .description(&pick.detail)
             .leading(icon(glyph(&pick.source), 16.0).color(k.c.icon_muted))
@@ -328,13 +318,14 @@ pub(crate) fn view<H: AssistantHost>(chat: &Chat, k: &Kit, layer: &mut Vec<El>) 
         .label("Mail and files to add")
         .empty_message("Type a name, a subject or a few words")
         .items(rows)
-        .active((!picks.is_empty()).then_some(*active))
-        .on_active(|host: &mut H, row| {
-            if let Some(chat) = host.panel_mut().shown_chat_mut() {
-                step(&mut chat.adding, Event::Highlight(row));
+        .active(picks.as_ref().map(Suggestions::active_at))
+        .on_active(highlight::<H>)
+        .on_choose(|host: &mut H, row: &str, _: &mut Tx| {
+            if let Ok(row) = row.parse() {
+                highlight(host, row);
+                choose(host);
             }
         })
-        .on_choose(|host: &mut H, row: &str, _: &mut Tx| choose(host, row.parse().ok()))
         .on_close(|host: &mut H| {
             if let Some(chat) = host.panel_mut().shown_chat_mut() {
                 step(&mut chat.adding, Event::Dismiss);

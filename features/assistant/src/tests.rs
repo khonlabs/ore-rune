@@ -1,10 +1,11 @@
 use ore_ai::{Change, Offer, Provider, Turn};
 use ore_core::{Scope, Selection, fixture, selection};
+use ore_ui::suggestions::Suggestions;
 use ore_ui::{Contrast, PaneStyle, Theme};
 use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime};
 
 use super::*;
-use crate::adding::Adding;
+use crate::adding::{Adding, Pick};
 
 pub(crate) struct Host {
     theme: Theme,
@@ -534,16 +535,22 @@ fn the_mail_with_the_people_of_a_conversation_is_added_with_one_press_and_taken_
     assert!(shows(&rt, "assistant-suggest-0"), "and it is suggested again");
 }
 
+/// What the mention being typed could add, from the top.
+pub(crate) fn picks(rt: &Runtime<Host>) -> Vec<Pick> {
+    match &rt.state.panel.shown_chat().unwrap().adding {
+        Adding::Offering { picks, .. } => picks.iter().flat_map(Suggestions::found).cloned().collect(),
+        Adding::Idle | Adding::Dismissed { .. } => Vec::new(),
+    }
+}
+
 #[test]
 fn a_mention_looks_through_the_mail_and_return_adds_what_is_highlighted() {
     let (mut rt, _) = chatting();
     type_text(&mut rt, "@");
     assert!(offers(&rt), "the people of the conversation, before anything is typed");
     type_text(&mut rt, "build");
-    let Adding::Offering { picks, .. } = &rt.state.panel.shown_chat().unwrap().adding else {
-        panic!("the nightly builds are found");
-    };
-    let kinds: Vec<&str> = picks
+    let found = picks(&rt);
+    let kinds: Vec<&str> = found
         .iter()
         .map(|pick| match pick.source {
             Source::Person(_) => "person",
@@ -554,7 +561,7 @@ fn a_mention_looks_through_the_mail_and_return_adds_what_is_highlighted() {
         })
         .collect();
     assert_eq!(kinds, ["person", "conversation", "conversation", "search"], "who, which, then all of it");
-    let first = picks[0].source.title(&rt.state.store);
+    let first = found[0].source.title(&rt.state.store);
 
     press(&mut rt, Key::Enter);
     assert!(rt.state.asked.is_empty(), "Return added the mail; nothing was asked");
@@ -565,11 +572,9 @@ fn a_mention_looks_through_the_mail_and_return_adds_what_is_highlighted() {
     // Typed within a question, the rest of it stays. One conversation found is offered as itself:
     // all the words find would say no more.
     type_text(&mut rt, "compare with @rust");
-    let Adding::Offering { picks, .. } = &rt.state.panel.shown_chat().unwrap().adding else {
-        panic!("the newsletter is found");
-    };
-    assert!(matches!(picks.last().unwrap().source, Source::Conversation(_)), "{picks:?}");
-    let last = picks.len() - 1;
+    let found = picks(&rt);
+    assert!(matches!(found.last().unwrap().source, Source::Conversation(_)), "{found:?}");
+    let last = found.len() - 1;
     press(&mut rt, Key::Up);
     assert!(shows(&rt, &format!("{}-option-{last}", adding::LIST)));
     press(&mut rt, Key::Enter);
@@ -612,10 +617,8 @@ fn the_add_button_begins_a_mention_and_someones_mail_is_found_by_name() {
     assert!(says(&rt, "Type a name, a subject or a few words"));
 
     type_text(&mut rt, "ploy");
-    let Adding::Offering { picks, .. } = &rt.state.panel.shown_chat().unwrap().adding else {
-        panic!("Ploy is found");
-    };
-    let Source::Person(person) = &picks[0].source else { panic!("people come first: {picks:?}") };
+    let found = picks(&rt);
+    let Source::Person(person) = &found[0].source else { panic!("people come first: {found:?}") };
     assert!(person.display_name().contains("Ploy"));
     click(&mut rt, &format!("{}-option-0", adding::LIST));
     assert_eq!(chips(&rt), ["Mail with Ploy Srisuk"]);
@@ -624,10 +627,8 @@ fn the_add_button_begins_a_mention_and_someones_mail_is_found_by_name() {
 
     // The same mail is never read twice.
     type_text(&mut rt, "@ploy");
-    let chat = rt.state.panel.shown_chat().unwrap();
-    if let Adding::Offering { picks, .. } = &chat.adding {
-        assert!(!picks.iter().any(|pick| matches!(pick.source, Source::Person(_))), "{picks:?}");
-    }
+    let found = picks(&rt);
+    assert!(!found.iter().any(|pick| matches!(pick.source, Source::Person(_))), "{found:?}");
 }
 
 #[test]

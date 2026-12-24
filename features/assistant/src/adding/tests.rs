@@ -35,26 +35,14 @@ fn an_at_sign_inside_a_word_or_left_behind_is_the_questions_own() {
 fn a_mention_offers_what_it_finds_and_return_adds_the_one_highlighted() {
     let mut adding = Adding::Idle;
     assert_eq!(step(&mut adding, typed(4, &["one", "two", "three"])), None);
-    assert!(matches!(&adding, Adding::Offering { at: 4, picks, active: 0 } if picks.len() == 3));
+    assert!(matches!(&adding, Adding::Offering { at: 4, picks: Some(picks) } if picks.found().len() == 3));
 
-    step(&mut adding, Event::Move { forward: false });
-    assert!(matches!(adding, Adding::Offering { active: 2, .. }), "past the first, round to the last");
     step(&mut adding, Event::Move { forward: true });
     step(&mut adding, Event::Move { forward: true });
-    assert!(matches!(adding, Adding::Offering { active: 1, .. }));
-    step(&mut adding, Event::Highlight(7));
-    assert!(matches!(adding, Adding::Offering { active: 1, .. }), "no such row");
-
-    assert_eq!(step(&mut adding, Event::Choose(None)), Some((4, Source::Search("two".to_owned()))));
+    step(&mut adding, Event::Highlight(1));
+    assert_eq!(step(&mut adding, Event::Choose), Some((4, Source::Search("two".to_owned()))));
     assert_eq!(adding, Adding::Idle);
-    assert_eq!(step(&mut adding, Event::Choose(None)), None, "nothing is offered now");
-}
-
-#[test]
-fn a_pressed_row_is_added_whichever_is_highlighted() {
-    let mut adding = Adding::Idle;
-    step(&mut adding, typed(0, &["one", "two"]));
-    assert_eq!(step(&mut adding, Event::Choose(Some(1))), Some((0, Source::Search("two".to_owned()))));
+    assert_eq!(step(&mut adding, Event::Choose), None, "nothing is offered now");
 }
 
 #[test]
@@ -64,9 +52,9 @@ fn a_mention_that_finds_nothing_offers_nothing_but_a_bare_one_says_what_to_type(
     assert_eq!(adding, Adding::Idle);
 
     step(&mut adding, Event::Typed(Some(Mention { at: 0, bare: true, picks: Vec::new() })));
-    assert_eq!(adding, Adding::Offering { at: 0, picks: Vec::new(), active: 0 });
+    assert_eq!(adding, Adding::Offering { at: 0, picks: None });
     step(&mut adding, Event::Move { forward: true });
-    assert_eq!(step(&mut adding, Event::Choose(None)), None, "there is nothing to add yet");
+    assert_eq!(step(&mut adding, Event::Choose), None, "there is nothing to add yet");
     assert!(matches!(adding, Adding::Offering { .. }));
 
     step(&mut adding, Event::Typed(None));
@@ -120,7 +108,7 @@ fn a_mention_offers_the_files_of_the_mail_the_chat_reads_and_finds_them_by_name(
     use ore_core::Selection;
     use rune::Key;
 
-    use crate::tests::{click, press, type_text, window};
+    use crate::tests::{click, picks, press, type_text, window};
 
     let store = fixture::demo();
     let all = store.messages_in(Scope::AllMail);
@@ -129,18 +117,14 @@ fn a_mention_offers_the_files_of_the_mail_the_chat_reads_and_finds_them_by_name(
     click(&mut rt, "assistant-button");
 
     type_text(&mut rt, "@");
-    let Adding::Offering { picks, .. } = &rt.state.panel.shown_chat().unwrap().adding else {
-        panic!("the mail's people and its files are offered before anything is typed");
-    };
-    let offered = picks.iter().find(|pick| pick.source == file.source()).expect("the conversation's file");
+    let picked = picks(&rt);
+    let offered = picked.iter().find(|pick| pick.source == file.source()).expect("before anything is typed");
     assert_eq!(offered.title, "sync-notes.pdf");
     assert!(offered.detail.starts_with("PDF · "), "{}", offered.detail);
 
     type_text(&mut rt, "NOTES.p");
-    let Adding::Offering { picks, .. } = &rt.state.panel.shown_chat().unwrap().adding else {
-        panic!("a part of its name finds it, whatever its case");
-    };
-    let at = picks.iter().position(|pick| pick.source == file.source()).expect("the file");
+    let at = picks(&rt).iter().position(|pick| pick.source == file.source());
+    let at = at.expect("a part of its name finds it, whatever its case");
     for _ in 0..at {
         press(&mut rt, Key::Down);
     }
@@ -151,9 +135,5 @@ fn a_mention_offers_the_files_of_the_mail_the_chat_reads_and_finds_them_by_name(
 
     // What the chat reads already is offered no more.
     type_text(&mut rt, "@sync-notes");
-    let picks = match &rt.state.panel.shown_chat().unwrap().adding {
-        Adding::Offering { picks, .. } => picks.clone(),
-        _ => Vec::new(),
-    };
-    assert!(!picks.iter().any(|pick| pick.source == file.source()));
+    assert!(!picks(&rt).iter().any(|pick| pick.source == file.source()));
 }

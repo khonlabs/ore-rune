@@ -97,6 +97,10 @@ sources:
     ("Good morning" / "Good afternoon" / "Good evening")
   - `day_end` คือเที่ยงคืนถัดไปใน zone: list จำไว้ (`dates_until`) — `refresh` คืน true เมื่อวันที่นับจากเปลี่ยน (เที่ยงคืน, ตั้ง
     นาฬิกา, ย้าย zone) และ `dates_due` บอก app ให้ปลุกหน้าต่างตอนนั้น แถวจึงไม่ค้าง "09:41" ของเมื่อวาน
+- **suggestions** — `ore_ui::suggestions`: สิ่งที่ช่องพิมพ์แนะนำในรายการที่ห้อยจากช่อง (To/Cc/Bcc, แขกของ event, `@` ของ assistant).
+  `Suggestions` ไม่เคยว่าง (ไม่มีอะไรแนะนำ = `None`) และมีหนึ่งอันที่ถูกเลือกไว้เสมอ. คีย์บอร์ดอยู่ในช่องตลอด ช่องจึงถาม `ListKey::of` ก่อนว่าปุ่มเป็นของ
+  รายการไหม: ↓/↑ เลื่อน, Return เลือก, Escape ปิดจนกว่าจะพิมพ์อีก, Tab แล้วแต่ช่อง (composer เลือก, แขกของ event และ assistant ปิดแล้วไปต่อ);
+  ระหว่างที่ input method ประกอบคำอยู่ ทุกปุ่มเป็นของช่อง
 - **widgets** — `ore_ui::widgets`: `selectable` (ข้อความที่ลากเลือกและ copy ได้ แถบคลุมเป็น `Kit::selection` ของ Kit ที่วาดมัน —
   แถบของ Rune เองเป็นขาว 20% ซึ่งมองไม่เห็นบนหน้าสว่าง; ทางเดียวที่ทำให้ข้อความเลือกได้ `El::selectable` ตรง ๆ clippy ไม่ให้),
   empty state, unread dot, avatar (initials บนวงกลม `layer_02`, ซ่อนจาก assistive technology เพราะชื่ออยู่ข้าง ๆ),

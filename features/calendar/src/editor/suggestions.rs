@@ -4,10 +4,11 @@
 //! Return invites the one highlighted, Escape sends it away. Choosing someone invites them at
 //! once, under their name, with any guests typed before them.
 
-use ore_core::{Address, choosing_entry, typing_entry};
+use ore_core::{choosing_entry, typing_entry};
 use ore_ui::space;
-use rune::{El, Key, KeyEvent, Tx};
-use rune_kit::{Kit, Placement, PopupItem, PopupList};
+use ore_ui::suggestions::{self, ListKey, Suggestions};
+use rune::{El, KeyEvent, Tx};
+use rune_kit::{Kit, Placement, PopupList};
 
 use super::guests::{add_typed, field_key};
 use super::{Editing, Editor, KEY, WIDTH, edit};
@@ -21,98 +22,36 @@ pub(super) fn list_key() -> String {
     format!("{KEY}-guest-suggestions")
 }
 
-/// Whom the guests field suggests for the guest being typed.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) enum Suggesting {
-    /// No list: nothing typed to suggest for, no one found, or the list sent away until the next
-    /// keystroke.
-    #[default]
-    Hidden,
-    /// `people`, never none, could be the guest being typed; Return invites the one at `active`.
-    Shown { people: Vec<Address>, active: usize },
-}
-
-impl Suggesting {
-    /// A list of `people`, the first highlighted; none when there is no one.
-    fn of(people: Vec<Address>) -> Self {
-        match people.is_empty() {
-            true => Self::Hidden,
-            false => Self::Shown { people, active: 0 },
-        }
-    }
-
-    /// The person highlighted.
-    fn active(&self) -> Option<&Address> {
-        match self {
-            Self::Hidden => None,
-            Self::Shown { people, active } => people.get(*active),
-        }
-    }
-
-    /// The person suggested at `email`.
-    fn person(&self, email: &str) -> Option<&Address> {
-        match self {
-            Self::Hidden => None,
-            Self::Shown { people, .. } => people.iter().find(|person| person.email == email),
-        }
-    }
-
-    /// Highlights the next person, or the previous one; past either end, round to the other.
-    fn step(&mut self, forward: bool) {
-        if let Self::Shown { people, active } = self {
-            let count = people.len();
-            *active = if forward { (*active + 1) % count } else { (*active + count - 1) % count };
-        }
-    }
-
-    /// Highlights the person at `email`.
-    fn highlight(&mut self, email: &str) {
-        if let Self::Shown { people, active } = self
-            && let Some(at) = people.iter().position(|person| person.email == email)
-        {
-            *active = at;
-        }
-    }
-}
-
 /// Suggests people for the guest being typed in the open editor, as its field now reads; or none,
 /// once nothing is being typed.
 pub(super) fn suggest<H: CalendarHost>(host: &mut H) {
     edit(host, |editor, host| {
-        editor.suggesting = match typing_entry(&editor.fields.guests.text) {
-            Some(typing) => {
-                // Asked for more than shown, as some may be on the event already.
-                let found = host.people_matching(typing, SUGGESTED + editor.draft.event().attendees.len());
-                let unlisted = found.into_iter().filter(|person| !editor.draft.lists(&person.email));
-                Suggesting::of(unlisted.take(SUGGESTED).collect())
-            }
-            None => Suggesting::Hidden,
-        };
+        editor.suggesting = typing_entry(&editor.fields.guests.text).and_then(|typing| {
+            // Asked for more than shown, as some may be on the event already.
+            let found = host.people_matching(typing, SUGGESTED + editor.draft.event().attendees.len());
+            let unlisted = found.into_iter().filter(|person| !editor.draft.lists(&person.email));
+            Suggestions::of(unlisted.take(SUGGESTED).collect())
+        });
     });
 }
 
-/// The guests field's keys while people are suggested: the arrows move the highlight, Return
-/// invites the one highlighted, Escape sends the list away, and Tab leaves the field with it gone.
-/// The rest are the field's, as are all while a word is still being composed.
+/// The guests field's keys while people are suggested. Return invites the one highlighted, and Tab
+/// leaves the field with the list gone.
 pub(super) fn key<H: CalendarHost>(host: &mut H, ev: &KeyEvent, _: &mut Tx) -> bool {
-    let Editing::Open(editor) = &host.calendar_half().editor.editing else { return false };
-    let suggesting = editor.suggesting != Suggesting::Hidden && editor.fields.guests.preedit().is_none();
-    if !suggesting || ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
-        return false;
-    }
-    match ev.key {
-        Key::Down | Key::Up if !ev.mods.shift => edit(host, |editor, _| editor.suggesting.step(ev.key == Key::Down)),
-        Key::Enter if !ev.mods.shift => {
-            if let Some(email) = editor.suggesting.active().map(|person| person.email.clone()) {
-                choose(host, &email);
-            }
+    let Editing::Open(editor) = &mut host.calendar_half_mut().editor.editing else { return false };
+    let Some(key) = ListKey::of(&editor.fields.guests, ev) else { return false };
+    let Some(people) = &mut editor.suggesting else { return false };
+    match key {
+        ListKey::Move { forward } => people.step(forward),
+        ListKey::Choose => {
+            let email = people.active().email.clone();
+            choose(host, &email);
         }
-        Key::Escape => hide(host),
-        Key::Tab => {
-            hide(host);
+        ListKey::Dismiss => editor.suggesting = None,
+        ListKey::Tab { .. } => {
+            editor.suggesting = None;
             return false;
         }
-        _ => return false,
     }
     true
 }
@@ -121,47 +60,39 @@ pub(super) fn key<H: CalendarHost>(host: &mut H, ev: &KeyEvent, _: &mut Tx) -> b
 /// typed before them, as Return in the field would.
 fn choose<H: CalendarHost>(host: &mut H, email: &str) {
     edit(host, |editor, host| {
-        let Some(person) = editor.suggesting.person(email) else { return };
+        let Some(people) = editor.suggesting.take() else { return };
+        let Some(person) = people.found().iter().find(|person| person.email == email) else { return };
         let typed = choosing_entry(&editor.fields.guests.text, person);
         super::show(&mut editor.fields.guests, &typed);
-        editor.suggesting = Suggesting::Hidden;
         add_typed(editor, host);
     });
 }
 
-fn hide<H: CalendarHost>(host: &mut H) {
-    edit(host, |editor, _| editor.suggesting = Suggesting::Hidden);
-}
-
 /// The row of the person highlighted, which a screen reader reads from the field.
 pub(super) fn active_row(editor: &Editor) -> Option<String> {
-    editor.suggesting.active().map(|person| format!("{}-option-{}", list_key(), person.email))
+    editor.suggesting.as_ref().map(|people| suggestions::row_key(&list_key(), &people.active().email))
 }
 
-/// The list under the guests field, while it suggests anyone: each person by the name they go by,
-/// with their address beside it.
+/// The list under the guests field, while it suggests anyone.
 pub(super) fn view<H: CalendarHost>(k: &Kit, editor: &Editor, layer: &mut Vec<El>) {
-    let Suggesting::Shown { people, active } = &editor.suggesting else { return };
-    let emails: Vec<String> = people.iter().map(|person| person.email.clone()).collect();
-    let rows = people.iter().map(|person| match person.name.trim() {
-        "" => PopupItem::new(&person.email, &person.email),
-        name => PopupItem::new(&person.email, name).description(&person.email),
-    });
+    let Some(people) = &editor.suggesting else { return };
     PopupList::new(list_key(), field_key())
         .placement(Placement::BottomStart)
         .gutter(space::XS)
         // As wide as the field it hangs from, which spans the editor's fields.
         .width(WIDTH - 2.0 * space::MD)
         .label("Suggested guests")
-        .items(rows)
-        .active(Some(*active))
-        .on_active(move |host: &mut H, row| {
-            if let Some(email) = emails.get(row) {
-                edit(host, |editor, _| editor.suggesting.highlight(email));
-            }
+        .items(people.found().iter().map(|person| suggestions::person(&person.name, &person.email)))
+        .active(Some(people.active_at()))
+        .on_active(|host: &mut H, row| {
+            edit(host, |editor, _| {
+                if let Some(people) = &mut editor.suggesting {
+                    people.highlight(row);
+                }
+            });
         })
         .on_choose(|host: &mut H, email: &str, _: &mut Tx| choose(host, email))
-        .on_close(hide::<H>)
+        .on_close(|host: &mut H| edit(host, |editor, _| editor.suggesting = None))
         .non_blocking_dismiss(true)
         .build(k, layer);
 }
