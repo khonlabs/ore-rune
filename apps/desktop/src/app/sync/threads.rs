@@ -221,12 +221,13 @@ impl Threads {
     /// to it is over once nothing more is to come of any conversation it was done to.
     fn step(&mut self, thread: ThreadId, event: Event) {
         let mut lookup = self.lookups.remove(&thread).unwrap_or_default();
-        let before = lookup.deeds().to_vec();
+        let mut dropped = lookup.deeds().to_vec();
         step(&mut lookup, event);
+        dropped.retain(|deed| !lookup.deeds().contains(deed));
         if lookup != Lookup::Unasked {
             self.lookups.insert(thread, lookup);
         }
-        for deed in before {
+        for deed in dropped {
             if !self.lookups.values().any(|lookup| lookup.deeds().contains(&deed)) {
                 self.changes.remove(&deed);
                 self.over.push(deed);
