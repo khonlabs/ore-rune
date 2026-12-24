@@ -22,7 +22,7 @@ use rune::{El, Key, KeyEvent, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 
 use crate::chat::{self, Unfold};
-use crate::{ReaderHost, Reading, answer, body, card, files, invitation, menu, scheduled, summary, translation};
+use crate::{ReaderHost, answer, body, card, files, menu, scheduled, summary, translation};
 
 /// How many characters a brief bubble shows before Show More, in whole blocks.
 const BRIEF: usize = 1_200;
@@ -143,47 +143,20 @@ fn content<H: ReaderHost>(
     room: Option<f32>,
     scheme: &Scheme,
 ) -> El {
-    let k = &scheme.kit;
-    let id = message.id;
-    let mut content = col().w_full().gap(space::SM).children(crate::blocking::banner(host, message, scheme));
-    if let Some(invited) = host.invitation(id) {
-        content = content.child(invitation::card::<H>(id, invited, scheme));
-    }
-    content = content.children(summary::of_message(host, id, k)).children(translation::line(host, id, k));
-    match (translation::shown(host, id), host.reading(id)) {
-        // In the person's language, once they asked: all of it, in place of its own words.
-        (Some(said), Reading::Read(_) | Reading::Unavailable | Reading::Failed(_)) => {
-            content = content.child(translation::view(id, said, host.text_scale(), k));
+    let (id, k) = (message.id, &scheme.kit);
+    card::said(host, message, col().w_full().gap(space::SM), files::Room::BUBBLE, scheme, |document| {
+        let Some(room) = room else { return Vec::new() };
+        let said = fresh(body::shown(host, document, room, k));
+        if said.is_empty() {
+            let empty = text("No text").key(format!("reader-bubble-{}-empty", id.0)).font(k.ty.small);
+            return if message.has_files() { Vec::new() } else { vec![empty.color(k.c.text_faint)] };
         }
-        (_, Reading::Read(document)) => {
-            if document.has_remote_images() && !crate::loads_remote_images(host, id) {
-                content = content.child(card::remote_images_withheld::<H>(id, scheme));
-            }
-            let Some(room) = room else { return content };
-            let page = body::shown(host, document, room, k);
-            let said = fresh(page);
-            if said.is_empty() && !message.has_files() {
-                content = content.child(
-                    text("No text").key(format!("reader-bubble-{}-empty", id.0)).font(k.ty.small).color(k.c.text_faint),
-                );
-            } else if !said.is_empty() {
-                // Unfolded either way, all it says shows.
-                let brief = if unfold.is_none() { said.brief(BRIEF) } else { None };
-                let amount = brief.map_or(Amount::Fresh, Amount::Brief);
-                content = content.child(body::view(host, id, document, amount, Room::Within(room), scheme));
-                if brief.is_some() {
-                    content = content.child(show_more::<H>(id, k));
-                }
-            }
-        }
-        (_, Reading::Pending) => content = content.child(card::loading(id, scheme)),
-        (_, Reading::Unavailable) => content = content.child(card::preview(message, host.text_scale(), scheme)),
-        (_, Reading::Failed(why)) => {
-            content = content.child(card::download_failed(host, message, why, scheme));
-            content = content.child(card::preview(message, host.text_scale(), scheme));
-        }
-    }
-    content.children(files::view(host, message, files::Room::BUBBLE, scheme))
+        // Unfolded either way, all it says shows.
+        let brief = if unfold.is_none() { said.brief(BRIEF) } else { None };
+        let amount = brief.map_or(Amount::Fresh, Amount::Brief);
+        let page = body::view(host, id, document, amount, Room::Within(room), scheme);
+        [page].into_iter().chain(brief.map(|_| show_more::<H>(id, k))).collect()
+    })
 }
 
 /// The button under a long message's first blocks that shows the rest.
