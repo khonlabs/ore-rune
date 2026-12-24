@@ -124,7 +124,7 @@ fn route(state: &mut State, request: &Request, path: &str, query: &Query, page: 
 /// The folders in `parent` a listing names, a page of `$top` at a time.
 fn children(state: &State, parent: &str, path: &str, query: &Query) -> Reply {
     let children = state.folders.iter().filter(|folder| folder.parent.as_deref() == Some(parent) && !folder.hidden);
-    listing::page(children.map(|folder| state.describe_folder(folder)), path, query)
+    listing::page(state, children.map(|folder| state.describe_folder(folder)), path, query)
 }
 
 /// Makes a folder of the person's at the top, called as `body` says: none may be called so there yet.
@@ -261,7 +261,8 @@ fn attached(state: &State, id: &str, path: &str, query: &Query) -> Reply {
     let source = ParsedMessage::parse(&kept.source);
     let carried = source.attachments().into_iter().map(|part| (part.sent_filename(), part.decoded_len()));
     let added = kept.files.iter().map(|file| (Some(file.name.as_str()), file.data.len()));
-    listing::page(carried.chain(added).map(|(name, size)| json!({ "name": name, "size": size })), path, query)
+    let files = carried.chain(added).map(|(name, size)| json!({ "name": name, "size": size }));
+    listing::page(state, files, path, query)
 }
 
 fn attach(state: &mut State, id: &str, body: &[u8]) -> Reply {

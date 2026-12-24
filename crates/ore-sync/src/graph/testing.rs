@@ -83,6 +83,8 @@ struct State {
     /// How many entries a page of a delta round holds at most, however many were asked for: as many, for
     /// none.
     delta_page: Option<usize>,
+    /// Lists come in pages as short as Graph may make them, and rounds say again what they said.
+    is_sparing: bool,
     /// How many requests of a batch Graph runs, turning the rest away as too many at once: all, for
     /// none.
     at_once: Option<usize>,
@@ -228,6 +230,7 @@ impl Graph {
             asked: Vec::new(),
             failures: Vec::new(),
             delta_page: None,
+            is_sparing: false,
             at_once: None,
             finds: listing::MOST_FOUND,
             only_drafts_properties: false,
@@ -378,6 +381,14 @@ impl Graph {
     /// Has a page of a delta round hold `entries` at most from now on.
     pub fn page_rounds_by(&self, entries: usize) {
         self.lock().delta_page = Some(entries);
+    }
+
+    /// Has lists and rounds be as unhelpful from now on as Microsoft says to expect: a page holds fewer than
+    /// asked for, or none, though more follow (<https://learn.microsoft.com/en-us/graph/paging>), and a
+    /// message changed twice is named twice, and again in the next round
+    /// (<https://learn.microsoft.com/en-us/graph/delta-query-overview#replays>).
+    pub fn answer_sparingly(&self) {
+        self.lock().is_sparing = true;
     }
 
     pub fn folder_of(&self, id: &str) -> Option<String> {
@@ -537,6 +548,17 @@ impl State {
         let Some(kept) = self.messages.remove(id) else { return false };
         self.record(id, What::Left { from: kept.folder, to: None });
         true
+    }
+
+    /// How many of what a list holds the page asked for now has, asked for `top`: none, now and then, on the
+    /// first, which no link led to.
+    fn fits(&self, top: usize, by_link: bool) -> usize {
+        match self.asked.len() % 3 {
+            _ if !self.is_sparing => top,
+            0 if !by_link => 0,
+            1 => top.div_ceil(2),
+            _ => top,
+        }
     }
 
     fn record(&mut self, id: &str, what: What) {

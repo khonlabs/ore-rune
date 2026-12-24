@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use super::describing::Asked;
 use super::finding::finds;
 use super::routes::{Reply, not_found, ok, refused};
-use super::{Kept, State, What, conversation};
+use super::{Change, Kept, State, What, conversation};
 use crate::graph::api::ROOT;
 use crate::web::testing::Query;
 
@@ -25,6 +25,8 @@ use crate::web::testing::Query;
 pub(super) const PAGE: usize = 10;
 /// The most messages a `$search` finds, those sent last.
 pub(super) const MOST_FOUND: usize = 1000;
+/// How many changes back a round starts where Graph says again what it said.
+const REPLAYED: u64 = 3;
 
 /// The messages in `folder` (the account's, for none) that `query` asks for, newest first.
 pub(super) fn list(state: &State, folder: Option<&str>, path: &str, query: &Query) -> Reply {
@@ -70,12 +72,13 @@ pub(super) fn list(state: &State, folder: Option<&str>, path: &str, query: &Quer
         hits.sort_by(|a, b| b.1.received.cmp(&a.1.received).then_with(|| b.0.cmp(a.0)));
     }
     let asked = Asked::by(query);
-    page(hits.iter().filter_map(|(id, _)| state.describe(id, &asked)), path, query)
+    page(state, hits.iter().filter_map(|(id, _)| state.describe(id, &asked)), path, query)
 }
 
 /// The page of what a list at `path` holds, `items`, that `query` asks for, with the link to the next.
-pub(super) fn page(items: impl Iterator<Item = Value>, path: &str, query: &Query) -> Reply {
+pub(super) fn page(state: &State, items: impl Iterator<Item = Value>, path: &str, query: &Query) -> Reply {
     let (skip, top) = (query.number("$skip").unwrap_or(0), query.number("$top").unwrap_or(PAGE));
+    let top = state.fits(top, query.get("$skip").is_some());
     let mut items = items.skip(skip);
     let mut answer = json!({ "value": items.by_ref().take(top).collect::<Vec<_>>() });
     if items.next().is_some() {
@@ -120,7 +123,7 @@ fn unquoted(search: &str) -> String {
 }
 
 /// Where a page of a delta round is: the change the round goes on from, the one it reads up to, the
-/// message the page before ended with, and the fields the round was started for, which a link keeps.
+/// message, or the change, the page before ended with, and the fields the round was started for, which a link keeps.
 struct Place {
     since: u64,
     upto: u64,
@@ -171,41 +174,43 @@ pub(super) fn delta(state: &State, folder: &str, query: &Query, page: Option<usi
     let named = if since == 0 {
         named_first(state, &folder, after.as_deref())
     } else {
-        named_since(state, since, upto, after.as_deref())
+        named_since(state, since, upto, after.as_deref().map_or(since, |after| after.parse().unwrap()))
     };
-    let mut entries = named.into_iter().filter_map(|id| said(id).map(|entry| (id, entry)));
+    let mut entries = named.into_iter().filter_map(|(mark, id)| said(id).map(|entry| (mark, entry)));
     let asked_for = page.unwrap_or(PAGE);
-    let size = state.delta_page.map_or(asked_for, |most| most.min(asked_for));
-    let page: Vec<(&str, Value)> = entries.by_ref().take(size).collect();
+    let most = state.delta_page.map_or(asked_for, |most| most.min(asked_for));
+    let size = state.fits(most, query.get("$skiptoken").is_some());
+    let page: Vec<(String, Value)> = entries.by_ref().take(size).collect();
     let link = format!("{ROOT}/me/mailFolders/{folder}/messages/delta");
     let fields = fields.unwrap_or_default();
-    let last = page.last().map(|(id, _)| *id).filter(|_| entries.next().is_some());
-    let next = match last {
-        Some(last) => ("@odata.nextLink", format!("{link}?$skiptoken={since}.{upto}.{last}.{fields}")),
-        None => ("@odata.deltaLink", format!("{link}?$deltatoken={upto}.-..{fields}")),
+    let next = if entries.next().is_some() {
+        let last = page.last().map(|(mark, _)| mark.clone()).or(after).unwrap_or_default();
+        ("@odata.nextLink", format!("{link}?$skiptoken={since}.{upto}.{last}.{fields}"))
+    } else {
+        // The next round may say again what this one did.
+        let from = if state.is_sparing { upto.saturating_sub(REPLAYED).max(state.forgotten).max(1) } else { upto };
+        ("@odata.deltaLink", format!("{link}?$deltatoken={from}.-..{fields}"))
     };
     let mut answer = json!({ "value": page.into_iter().map(|(_, entry)| entry).collect::<Vec<_>>() });
     answer[next.0] = json!(next.1);
     ok(answer)
 }
 
-/// The messages in `folder` a first round names past `after`, by their ids.
-fn named_first<'s>(state: &'s State, folder: &str, after: Option<&str>) -> Vec<&'s str> {
+/// The messages in `folder` a first round names past `after`, by their ids: each with what marks its place.
+fn named_first<'s>(state: &'s State, folder: &str, after: Option<&str>) -> Vec<(String, &'s str)> {
     let in_folder = state.messages.iter().filter(|(_, kept)| kept.folder == folder).map(|(id, _)| id.as_str());
     let mut ids: Vec<&str> = in_folder.filter(|id| after.is_none_or(|after| *id > after)).collect();
     ids.sort_unstable();
-    ids
+    ids.into_iter().map(|id| (id.to_owned(), id)).collect()
 }
 
-/// The messages changed after change `since` and up to `upto`, past `after`, the last changed last.
-fn named_since<'s>(state: &'s State, since: u64, upto: u64, after: Option<&str>) -> Vec<&'s str> {
-    let mut ids: Vec<&str> = Vec::new();
-    for change in state.changes.iter().filter(|change| change.seq > since && change.seq <= upto) {
-        ids.retain(|id| *id != change.id);
-        ids.push(&change.id);
-    }
-    let start = after.and_then(|after| ids.iter().position(|id| *id == after)).map_or(0, |at| at + 1);
-    ids.split_off(start)
+/// The messages changed after change `since` and up to `upto`, by the changes past `after`, each marked by its
+/// own: one changed more than once by the last of them alone, or by each where Graph says them so.
+fn named_since(state: &State, since: u64, upto: u64, after: u64) -> Vec<(String, &str)> {
+    let round: Vec<&Change> = state.changes.iter().filter(|change| change.seq > since && change.seq <= upto).collect();
+    let is_last = |place: usize| round[place + 1..].iter().all(|later| later.id != round[place].id);
+    let named = (0..round.len()).filter(|&place| round[place].seq > after && (state.is_sparing || is_last(place)));
+    named.map(|place| (round[place].seq.to_string(), round[place].id.as_str())).collect()
 }
 
 /// What a round of `folder` from change `since` up to `upto` says of message `id`, asked for what

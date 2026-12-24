@@ -412,7 +412,7 @@ impl Reader<'_> {
         let top = BATCH.to_string();
         let asked = [("$top", top.as_str()), ("$orderby", "receivedDateTime desc"), ("$select", "receivedDateTime")];
         let at = format!("/me/mailFolders/{}/messages{}", segment(self.folder.as_str()), query(&asked));
-        let Some(Page { value: newest, .. }) = self.api.get::<Page<Message>>(&at)? else { return Ok(None) };
+        let Some(newest) = self.api.list::<Message>(&at, BATCH)? else { return Ok(None) };
         let oldest = newest.last().and_then(Message::received);
         let lacked = newest.into_iter().map(|message| RemoteRef::new(message.id));
         let lacked: Vec<RemoteRef> = lacked.filter(|reference| self.state.wants(reference)).collect();

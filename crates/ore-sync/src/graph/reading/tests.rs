@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use ore_core::{Flags, RemoteMailboxId, Rest, ServerError, SyncCursor};
 use ore_net::FetchError;
+use serde_json::Value;
 
 use super::*;
 use crate::graph::cursor::FIRST_READ;
@@ -329,6 +330,30 @@ fn what_comes_during_a_long_first_round_comes_with_its_next_page() {
     assert_eq!(page.rest(at(newest + 5 * 86_400)), Rest::Old);
     held.sync(&graph);
     assert!(held.cursor().has_caught_up());
+}
+
+/// Graph may answer a page with nothing in it and a link to more.
+#[test]
+fn an_empty_page_is_no_word_that_nothing_came() {
+    // Which of the lists asked for starts with one is another each time.
+    for asked_before in 0..3 {
+        let count = DELTA_PAGE * 2 + 10;
+        let (graph, _) = filled(count);
+        let mut held = Held::of(INBOX);
+        while !matches!(
+            held.state.progress.cursor.as_ref().and_then(Cursor::of),
+            Some(Cursor { phase: Phase::FirstRound { .. }, .. })
+        ) {
+            held.step(&graph).unwrap();
+        }
+        held.step(&graph).unwrap();
+        let new = arrive(&graph, count as i64, 1);
+        for _ in 0..asked_before {
+            account(&graph).api.get::<Value>("/me/mailFolders/inbox?%24select=id").unwrap();
+        }
+        graph.answer_sparingly();
+        assert_eq!(upserted(&[held.step(&graph).unwrap()]), new, "{asked_before}");
+    }
 }
 
 /// Read a second time before the round it came with is, it came all the same.

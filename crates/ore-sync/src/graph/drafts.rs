@@ -54,7 +54,7 @@ pub(super) fn read_whole(api: &Api, ids: &[&str]) -> Result<Vec<Result<Option<Me
 /// `message` with what it says, where its files, which `files` starts to list, could be read too.
 fn told(api: &Api, mut message: Message, files: Outcome) -> Message {
     let files = files.ok().flatten().and_then(|files| read::<Page<File>>(&files).ok());
-    let files = files.and_then(|files| api.all(files).ok()?);
+    let files = files.and_then(|files| api.list_on(files, usize::MAX).ok());
     message.says = files.map(|files| says(&message, &files));
     message
 }

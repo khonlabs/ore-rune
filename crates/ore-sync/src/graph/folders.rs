@@ -209,7 +209,7 @@ fn every_folder(api: &Api, first: Page<Folder>) -> Result<Vec<Folder>, ServerErr
     while !pages.is_empty() && folders.len() < MOST {
         let mut level: Vec<Folder> = Vec::new();
         for page in pages {
-            level.extend(whole(api, page)?);
+            level.extend(api.list_on(page, usize::MAX)?);
         }
         level.retain(|folder| folder.kind.as_deref() != Some(SEARCH_FOLDER) && seen.insert(folder.id.clone()));
         let parents: Vec<Item> = level
@@ -228,11 +228,6 @@ fn every_folder(api: &Api, first: Page<Folder>) -> Result<Vec<Folder>, ServerErr
     }
     folders.truncate(MOST);
     Ok(folders)
-}
-
-/// The folders `page` lists, with those of the pages after it.
-fn whole(api: &Api, page: Page<Folder>) -> Result<Vec<Folder>, ServerError> {
-    api.all(page)?.ok_or_else(|| ServerError::Garbled("Outlook lost a listing of folders.".to_owned()))
 }
 
 /// `folders` as mailboxes, `named` giving the id of each folder Graph names that the account has.
@@ -295,7 +290,7 @@ pub(super) fn is_yet_to_be(folder: &RemoteMailboxId) -> bool {
 /// The id of the Archive of an account that had none as its folders were listed: the folder called so
 /// since then, or the one made now.
 pub(super) fn find_or_make_archive(api: &Api) -> Result<String, ServerError> {
-    if let Some(folder) = whole(api, first_level(api)?)?.into_iter().find(Folder::is_called_archive) {
+    if let Some(folder) = api.list_on(first_level(api)?, usize::MAX)?.into_iter().find(Folder::is_called_archive) {
         return Ok(folder.id);
     }
     let made = [Item::post("/me/mailFolders".to_owned(), json!({ "displayName": ARCHIVE_NAME }))];

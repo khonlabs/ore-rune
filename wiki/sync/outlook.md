@@ -22,7 +22,7 @@ sources:
     เป็น `Header::size`: byte ที่ Exchange เก็บ ไฟล์ไม่ได้เป็น base64 จึงน้อยกว่า source ที่ดาวน์โหลดราวหนึ่งในสี่. draft ได้ `changeKey` เป็น mark ของ `Header::version`: Outlook แก้ draft ในที่ id เดิม และ
     [เปลี่ยน changeKey ทุกครั้งที่ item เปลี่ยน](https://learn.microsoft.com/en-us/graph/api/resources/outlookitem) (รวมแค่ flag)
   - draft อ่านทั้งฉบับ (`drafts`) — เมื่ออ่านตาม id (delta บอกว่า draft เปลี่ยน, อ่านกลับ), หลัง upload และก่อนปล่อยสำเนา: body กับชื่อและขนาดของไฟล์ใน batch เดียวกับเมล
-    (Graph [แบ่งรายการเป็นหน้าได้](https://learn.microsoft.com/en-us/graph/paging) จึงตาม `@odata.nextLink` จนครบ ไม่อย่างนั้นไฟล์ที่เพิ่มจากที่อื่นอาจมองไม่เห็นและสำเนานั้นถูกลบ)
+    (รายการไฟล์ก็[ตามไปจนครบ](outlook-api.md) ไม่อย่างนั้นไฟล์ที่เพิ่มจากที่อื่นอาจมองไม่เห็นและสำเนานั้นถูกลบ)
     แล้ว version พูดเพิ่มว่า draft *พูดอะไร* (hash ของผู้รับ หัวเรื่อง ข้อความที่ไม่นับรูปแบบและช่องว่าง และไฟล์). `changeKey` อย่างเดียวบอกไม่ได้ว่าใครแก้: flag, การย้าย
     และ Exchange เองก็ขยับมัน. แก้เฉพาะรูปแบบตัวอักษรจึงมองไม่เห็น; ราคาคือหนึ่ง batch ต่อ upload และต่อ draft ที่เปลี่ยน
   - folder, การอ่าน, watch, survey และการค้น: [อ่านเมลจาก Outlook](outlook-reading.md)
@@ -50,6 +50,7 @@ sources:
   - `testing::Graph` (test เท่านั้น) — Outlook ใน memory หลัง `Http` ที่ **ไม่ใจดีกว่าของจริง**: delta ไม่บอกการเปลี่ยนของ field ที่ไม่ได้ขอ, อ่านแล้ว/ยังไม่อ่านมาแค่ `{id, isRead}`,
     เมลที่ออกแล้วกลับมามาแค่ `@removed`, เวลาเป็นวินาทีเต็ม, เมลที่ลบถาวรยังตอบตาม id อยู่ใน folder ที่ไม่มีรายการไหนบอก, batch ปัดส่วนที่เกิน. test ที่ผ่านกับของปลอมที่ใจดี
     เคยซ่อนบัคห้าตัว จึงอย่าทำให้มันช่วย. ทำให้ล้มด้วย `fail(Failure::…)`: ทั้ง request หรือเฉพาะฉบับใน batch (`at`), กี่ครั้ง (`times`), และทำไปแล้วแต่คำตอบหาย (`though_done`).
-    ที่ Microsoft ไม่บอกว่าเป็นอย่างไรทำได้ทั้งสองทาง (`drop_of_drafts`: header ของ draft ที่ Exchange อาจไม่เก็บ, `keep_properties_of_drafts_only`) และ Ore ต้องถูกทั้งสองทาง.
+    ที่ Microsoft ไม่บอกว่าเป็นอย่างไรทำได้ทั้งสองทาง (`drop_of_drafts`: header ของ draft ที่ Exchange อาจไม่เก็บ, `keep_properties_of_drafts_only`) และ Ore ต้องถูกทั้งสองทาง. ที่ Microsoft บอกว่าอาจเกิดแต่นาน ๆ ครั้ง เปิดด้วย `answer_sparingly`: หน้าสั้นหรือว่างทั้งที่ยังมีต่อ,
+    delta ที่เอ่ยฉบับเดียวซ้ำและพูดรอบก่อนซ้ำ. การสุ่มใน `in_step` และการเดินทุกขั้นของการส่งใช้แบบนี้เสมอ.
     request ทุกอันที่ test ใดก็ตามทำให้เกิด รวมที่อยู่ใน batch ถูกเทียบกับตาราง `testing/documented.rs` ที่ถอดจากหน้า reference: path, permission ที่ `SCOPES` มี, option ของ query,
     ทุก property ที่ขอ, field ใน body และ `Prefer` ของ immutable id. ขออะไรที่ไม่มีหน้าไหนบอก test นั้นล้ม; ถามอย่างใหม่ = อ่านหน้านั้นแล้วเพิ่มแถว

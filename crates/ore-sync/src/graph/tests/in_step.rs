@@ -56,8 +56,8 @@ enum Besides {
     Threads,
     /// Changes no round ever names, which only a survey finds; surveys asked all the while.
     Unsaid,
-    /// Graph forgetting its rounds, failing on a message at a time, turning requests away, and losing its
-    /// answers on the way.
+    /// Graph forgetting its rounds, or having no room for them, failing on a message at a time, turning
+    /// requests away, losing its answers on the way, and having no mailbox for the account for a while.
     Trouble,
 }
 
@@ -138,6 +138,7 @@ impl Run {
     fn new(count: usize, besides: Besides) -> Self {
         let graph = Graph::new();
         graph.page_rounds_by(ROUND_PAGE);
+        graph.answer_sparingly();
         graph.folder("f-travel", "Travel", "f-msgfolderroot");
         graph.folder("f-plans", "Plans", "f-travel");
         if besides == Besides::Archives {
@@ -250,36 +251,55 @@ impl Run {
 
     /// One of the things a run has besides mail changing happens, which may be about message `id`.
     fn besides_there(&mut self, id: &str, dice: &mut Dice) {
-        match (self.besides, dice.below(4)) {
-            (Besides::Nothing | Besides::Unsaid, _) => self.toggle(id, Part::Flagged),
-            (Besides::Folders, _) => self.folders_change(dice),
-            (Besides::Archives, _) => self.archive_changes(),
-            (Besides::Bursts, _) => {
+        match self.besides {
+            Besides::Nothing | Besides::Unsaid => self.toggle(id, Part::Flagged),
+            Besides::Folders => self.folders_change(dice),
+            Besides::Archives => self.archive_changes(),
+            Besides::Bursts => {
                 self.log.push(format!("there: {BURST} arrive"));
                 self.tick();
                 for n in 0..BURST {
                     self.arrive(n % CONVERSATIONS);
                 }
             }
-            (Besides::Threads, _) | (Besides::Trouble, 0) => {
-                self.log.push("there: the rounds forgotten".to_owned());
-                self.graph.forget_rounds();
-            }
-            (Besides::Trouble, 1) => {
-                self.log.push(format!("there: trouble with {id}"));
-                let failing = Failure::refusing(500, "ErrorInternalServerError").by(Method::Get);
-                self.graph.fail(failing.at(&format!("/me/messages/{id}")));
-            }
-            (Besides::Trouble, 2) => {
-                self.log.push("there: too many at once".to_owned());
-                self.graph.fail(Failure::refusing(429, "ApplicationThrottled").retry_after(1).times(9));
-            }
-            (Besides::Trouble, _) => {
-                self.log.push("there: an answer lost".to_owned());
-                let lost = FetchError::Unreachable("connection reset".to_owned());
-                self.graph.fail(Failure::cut_off(lost).times(1).though_done());
-            }
+            Besides::Threads => self.forget_rounds(),
+            Besides::Trouble => self.trouble(id, dice),
         }
+    }
+
+    fn forget_rounds(&mut self) {
+        self.log.push("there: the rounds forgotten".to_owned());
+        self.graph.forget_rounds();
+    }
+
+    /// Outlook does one of the things it does now and then, which may be about message `id`.
+    fn trouble(&mut self, id: &str, dice: &mut Dice) {
+        let (what, failure) = match dice.below(7) {
+            0 => return self.forget_rounds(),
+            1 => {
+                let failing = Failure::refusing(500, "ErrorInternalServerError").by(Method::Get);
+                (format!("trouble with {id}"), failing.at(&format!("/me/messages/{id}")))
+            }
+            2 => {
+                let throttled = Failure::refusing(429, "ApplicationThrottled").retry_after(1).times(9);
+                ("too many at once".to_owned(), throttled)
+            }
+            3 => {
+                let lost = Failure::cut_off(FetchError::Unreachable("connection reset".to_owned()));
+                ("an answer lost".to_owned(), lost.times(1).though_done())
+            }
+            4 => {
+                let refused = Failure::refusing(403, "ErrorQuotaExceeded").at("/messages/delta");
+                ("no room for its rounds".to_owned(), refused.times(3))
+            }
+            5 => ("the mailbox moves".to_owned(), Failure::refusing(503, "ErrorMailboxMoveInProgress").times(5)),
+            _ => {
+                let unserved = Failure::refusing(404, "MailboxNotEnabledForRESTAPI");
+                ("no mailbox for the account".to_owned(), unserved.times(1 + dice.below(4)))
+            }
+        };
+        self.log.push(format!("there: {what}"));
+        self.graph.fail(failure);
     }
 
     /// A folder of the person's is made, thrown away whole, put back, or deleted for good.

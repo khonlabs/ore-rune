@@ -185,15 +185,24 @@ impl Api {
         })
     }
 
-    /// All that a list holds, from `page`, the first of it, on: none when Graph lost its place in it.
-    pub fn all<T: DeserializeOwned>(&self, mut page: Page<T>) -> Result<Option<Vec<T>>, ServerError> {
-        let mut all = std::mem::take(&mut page.value);
-        while let Some(next) = page.next_link {
-            let Some(after) = self.get::<Page<T>>(&next)? else { return Ok(None) };
-            page = after;
-            all.append(&mut page.value);
+    /// The first `wanted` or more of what the list at `path` holds, or all of it: none when Graph has no such
+    /// list.
+    pub fn list<T: DeserializeOwned>(&self, path: &str, wanted: usize) -> Result<Option<Vec<T>>, ServerError> {
+        self.get(path)?.map(|page| self.list_on(page, wanted)).transpose()
+    }
+
+    /// The first `wanted` or more of what a list holds, or all of it, `page` being its first. A page may hold
+    /// fewer than were asked for, or none, though more follow: only one without a link is the last
+    /// (<https://learn.microsoft.com/en-us/graph/paging>).
+    pub fn list_on<T: DeserializeOwned>(&self, page: Page<T>, wanted: usize) -> Result<Vec<T>, ServerError> {
+        let Page { value: mut listed, mut next_link, .. } = page;
+        while let Some(next) = next_link.filter(|_| listed.len() < wanted) {
+            let lost = || ServerError::Garbled("Outlook lost its place in a list.".to_owned());
+            let page: Page<T> = self.get(&next)?.ok_or_else(lost)?;
+            listed.extend(page.value);
+            next_link = page.next_link;
         }
-        Ok(Some(all))
+        Ok(listed)
     }
 
     /// The bytes Graph keeps at `path`, up to `most`, as they are: none when it keeps nothing there.
