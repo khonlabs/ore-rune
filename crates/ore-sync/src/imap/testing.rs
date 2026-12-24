@@ -25,7 +25,7 @@ use super::dial::sign_in;
 use super::{Dial, ImapSession, Way};
 use crate::session::known;
 use crate::{Credentials, Session};
-use connection::Connection;
+pub(crate) use connection::Connection;
 
 pub(crate) const USERNAME: &str = "me@example.com";
 pub(crate) const PASSWORD: &str = "app-specific password";
@@ -287,6 +287,12 @@ impl TestServer {
     /// What reaches it, signing in as `username` with what `credentials` keep.
     pub(crate) fn dial_as(&self, username: &str, credentials: Credentials) -> TestDial {
         TestDial { server: self.clone(), username: username.to_owned(), credentials, way: self.way() }
+    }
+
+    /// A connection to it, as anyone makes one, on which it greets.
+    pub(crate) fn connect(&self) -> Connection {
+        self.lock().connections += 1;
+        Connection::new(self.state.clone())
     }
 
     /// The way every session, transport and watch reaches it.
@@ -604,8 +610,7 @@ impl Dial for TestDial {
 
     fn dial(&mut self) -> Result<Client<Connection>, ServerError> {
         let password = self.credentials.password()?;
-        self.server.lock().connections += 1;
-        let client = Client::greet(Connection::new(self.server.state.clone())).map_err(super::failure::failure)?;
+        let client = Client::greet(self.server.connect()).map_err(super::failure::failure)?;
         sign_in(client, &self.username, &password)
     }
 

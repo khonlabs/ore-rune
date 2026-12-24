@@ -36,6 +36,7 @@ sources: cite them by path or URL, don't copy them in. Pages are in Thai, with c
 - Headless look: `cargo build && target/debug/ore --snap out.png --scene reading --theme dark --settle`
   (`--list-scenes`, `--tree tree.json`). Check UI changes this way before calling them done.
 - `rune dev` — live patching / watch-and-restart (`rune.toml`).
+- `scripts/mail-servers.sh test` — the IMAP and SMTP tests against real servers (Dovecot, Cyrus, Postfix), in a throwaway container.
 - `scripts/wiki-check.sh` — the wiki's links, index, sources and page sizes; `--stale` lists pages older than their code.
 - Release: a push to main releases what its Conventional Commits say (`feat:` minor, `fix:` patch, `type!:` major, anything
   else nothing), so title pull requests `feat: …` / `fix: …`, in words the person using Ore reads in the notes. How:
