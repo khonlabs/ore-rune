@@ -8,10 +8,14 @@ use std::time::Duration;
 
 use ore_net::stream::{MESSAGE_TIMEOUT, Wait};
 
-use crate::reply::{self, Wanted};
+use crate::reply::{self, Reply, Wanted};
 use crate::{Client, Error};
 
 const CRLF: &[u8] = b"\r\n";
+
+/// How many commands go at once to a server that takes them so (PIPELINING, RFC 2920): few enough for
+/// their replies to wait unread while the rest of them goes, so neither side waits for the other.
+const PIPELINED: usize = 50;
 
 /// The longest a server takes to answer for a sender or a recipient: it may look each up, or ask
 /// another server about them (RFC 5321 §4.5.3.2.2 and §4.5.3.2.3).
@@ -60,7 +64,7 @@ impl<S: Read + Write + Wait> Client<S> {
         // A connection that won't wait longer waits as long as it did, here and below; one that won't
         // wait as long as it did afterwards breaks on its next command, and says so then.
         self.connection().wait_up_to(Some(ENVELOPE_TIMEOUT)).ok();
-        let sent = self.transaction(&mail, recipients, message);
+        let sent = self.transaction(mail, recipients, message);
         self.connection().wait_up_to(None).ok();
         if matches!(sent, Err(Error::Refused(_) | Error::RecipientRefused { .. } | Error::TooManyRecipients { .. })) {
             // The server still talks: clear the half-made transaction for the next message.
@@ -75,20 +79,10 @@ impl<S: Read + Write + Wait> Client<S> {
     }
 
     /// The transaction the `mail` command starts.
-    fn transaction(&mut self, mail: &str, recipients: &[String], message: &[u8]) -> Result<(), Error> {
-        self.command(mail, Wanted::Done)?;
-        for (taken, recipient) in recipients.iter().enumerate() {
-            match self.command(&format!("RCPT TO:<{recipient}>"), Wanted::Done) {
-                Ok(_) => {}
-                Err(Error::Refused(reply)) if taken > 0 && reply.is_too_many_recipients() => {
-                    return Err(Error::TooManyRecipients { most: taken });
-                }
-                Err(Error::Refused(reply)) => {
-                    return Err(Error::RecipientRefused { recipient: recipient.clone(), reply });
-                }
-                Err(error) => return Err(error),
-            }
-        }
+    fn transaction(&mut self, mail: String, recipients: &[String], message: &[u8]) -> Result<(), Error> {
+        self.envelope(mail, recipients)?;
+        // Asked for once everyone was taken, and never along with them: a server that says "go on"
+        // has to be given a message, which goes to whoever it did take.
         self.command("DATA", Wanted::More)?;
         // Should this break, the message never ended, and the server drops what it had of it.
         write_data(message, self.connection.get_mut()).map_err(reply::broken)?;
@@ -100,6 +94,44 @@ impl<S: Read + Write + Wait> Client<S> {
             Err(error) => Err(error),
         }
     }
+
+    /// Says who the message is from (the `mail` command) and asks about each of `recipients`, many at
+    /// once where the server takes them so. The replies to all that went are read before the first no
+    /// among them is given back, so the conversation stays in step; a server that hangs up after a no
+    /// has said it all the same.
+    fn envelope(&mut self, mail: String, recipients: &[String]) -> Result<(), Error> {
+        let at_once = if self.offers("PIPELINING") { PIPELINED } else { 1 };
+        let ask = |recipient| format!("RCPT TO:<{recipient}>");
+        let commands: Vec<String> = iter::once(mail).chain(recipients.iter().map(ask)).collect();
+        // Who each reply is about: the sender, then each recipient, with how many were taken before.
+        let mut about = iter::once(None).chain(recipients.iter().enumerate().map(Some));
+        for group in commands.chunks(at_once) {
+            self.write(group.iter().flat_map(|command| [command, "\r\n"]).collect::<String>().as_bytes())?;
+            let mut taken = Ok(());
+            for about in about.by_ref().take(group.len()) {
+                let answer = self.expect(Wanted::Done).map(drop).map_err(|error| match (error, about) {
+                    (Error::Refused(reply), Some((taken, recipient))) => recipient_refused(recipient, taken, reply),
+                    (error, _) => error,
+                });
+                let broke = matches!(answer, Err(Error::Closed(_) | Error::Garbled(_)));
+                taken = taken.and(answer);
+                if broke {
+                    break;
+                }
+            }
+            taken?;
+        }
+        Ok(())
+    }
+}
+
+/// Why a message goes to no one when `recipient`, the one after `taken` others the server took, is
+/// refused with `reply`.
+fn recipient_refused(recipient: &str, taken: usize, reply: Reply) -> Error {
+    if taken > 0 && reply.is_too_many_recipients() {
+        return Error::TooManyRecipients { most: taken };
+    }
+    Error::RecipientRefused { recipient: recipient.to_owned(), reply }
 }
 
 /// Whether `path` can go between `<` and `>` in a command as it is: nothing that would end the

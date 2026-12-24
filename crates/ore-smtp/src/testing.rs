@@ -13,6 +13,8 @@ use crate::Client;
 pub(crate) struct Wire {
     script: io::Cursor<Vec<u8>>,
     sent: Vec<u8>,
+    /// How many times the client had its say, and went on to wait for the server's.
+    turns: usize,
     /// How long each wait asked for was to be, in turn.
     pub(crate) waits: Arc<Mutex<Vec<Option<Duration>>>>,
     /// Whether it refuses to wait any longer than it does.
@@ -24,9 +26,15 @@ impl Wire {
         Self {
             script: io::Cursor::new(script.as_bytes().to_vec()),
             sent: Vec::new(),
+            turns: 0,
             waits: Arc::default(),
             impatient: false,
         }
+    }
+
+    /// How many times the client had its say, and went on to wait for the server's.
+    pub(crate) fn turns(&self) -> usize {
+        self.turns
     }
 
     /// What the client sent, as text.
@@ -48,6 +56,7 @@ impl Write for Wire {
     }
 
     fn flush(&mut self) -> io::Result<()> {
+        self.turns += 1;
         Ok(())
     }
 }
