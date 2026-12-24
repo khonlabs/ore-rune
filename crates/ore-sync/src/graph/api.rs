@@ -328,7 +328,7 @@ impl Api {
     /// as it has. An error is what stopped them: what became of those `came` wasn't told of isn't
     /// known.
     ///
-    /// Outlook turning part of a batch away for too many at once is its everyday way: they are asked
+    /// Outlook turns part of a batch away where other requests go at the same time: those are asked
     /// again in the next, for as long as each batch gets one done.
     pub fn each(&self, items: &[Item], mut came: impl FnMut(usize, Outcome)) -> Result<(), ServerError> {
         let mut waiting: VecDeque<(usize, Tries)> = (0..items.len()).map(|index| (index, Tries::default())).collect();

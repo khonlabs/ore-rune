@@ -25,7 +25,11 @@ sources:
 - **`send_draft(ชื่อ)`** — `202 Accepted` เท่านั้นที่แปลว่า [Outlook รับไว้](https://learn.microsoft.com/en-us/graph/api/message-send) (`Api::entrust`); 2xx อื่น (หน้าเว็บของ proxy) = `Uncertain`.
   ปฏิเสธ → ดูชื่อนั้นก่อนเชื่อ: เป็นเมลแล้ว = try ก่อนส่งไปแล้ว นับว่าไปแล้ว; ยังเป็น draft = ไม่ได้ไปแน่ ลบมันแล้วจึงบอกว่าไม่ได้ส่ง; ไม่พบหรือกำลังไป = `Uncertain`
 - **`settle(ชื่อ, Message-ID)`** — เมลแล้ว → `Went`; ยังเป็น draft → `Draft`; เป็น draft ที่มีเครื่องหมายว่ากำลังส่ง → `Going`; ไม่พบตามชื่อ → หาใน Sent ด้วย Message-ID ก่อนจึงบอก `Nothing`.
-  Outlook ตอบว่ารับแล้วก่อนส่งจริง `Draft` และ `Nothing` ไม่นานหลังส่งจึงยังไม่แปลว่าอะไร: คนที่นับว่าพอหรือยังคือ [`Phase::Settling`](../writing/sending.md)
+  202 มาก่อนส่งจริง: ฉบับนั้น[อยู่ใน Drafts จนระบบขนส่งรับไป แล้วจึงย้ายไป Sent](https://learn.microsoft.com/en-us/graph/outlook-things-to-know-about-send-mail) และการถามตาม id
+  [อาจยังไม่พบ](https://learn.microsoft.com/en-us/graph/outlook-immutable-id#immutable-id-with-sending-mail)ในระหว่างนั้น. `Draft` และ `Nothing` ไม่นานหลังส่งจึงยังไม่แปลว่าอะไร:
+  คนที่นับว่าพอหรือยังคือ [`Phase::Settling`](../writing/sending.md). เครื่องหมายว่ากำลังส่งคือ bit `mfSubmitted` ของ `PidTagMessageFlags` ซึ่ง Exchange
+  [ตั้งเมื่อรับไว้ส่ง](https://learn.microsoft.com/en-us/openspecs/exchange_server_protocols/ms-oxcmsg/a0c52fe2-3014-43a7-942d-f43f6f91c366).
+  ส่งไม่ถึงหลังจากนั้น (address ผิด, นโยบายขององค์กร) ไม่มีทางรู้จาก Graph: Outlook บอกเป็นเมลแจ้งใน Inbox ซึ่งมาถึงเหมือนเมลอื่น
 - **`clear(left, Message-ID)`** — ลบสิ่งที่ฉบับที่ออกจาก outbox ทิ้งไว้ (`Leftover`)
 
 Message-ID ใน Sent อาจเป็นของ Ore หรือของ Outlook เอง: คำตอบ (`Receipt`) ใช้ตัวที่ Outlook เก็บเมื่อรู้ สิ่งที่ตอบฉบับนั้นต่อจึงอ้างชื่อที่ผู้รับเห็น; ตอน 202 ยังไม่รู้ จึงใช้ของ Ore

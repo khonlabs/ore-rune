@@ -19,7 +19,8 @@ Graph บอกว่าอะไรเปลี่ยนทีละ folder แ
 ## delta พูดแค่ไหน
 
 - **entry บอกเฉพาะสิ่งที่มันเอ่ย** — [อย่างน้อยก็ field ที่เปลี่ยน](https://learn.microsoft.com/en-us/graph/delta-query-overview) ไม่ใช่ทั้งฉบับ: อ่านแล้ว/ยังไม่อ่านมาแค่ `{id, isRead}`
-  เพราะเป็นเหตุการณ์ของ folder ไม่ใช่ของเมล. field ที่ไม่มีใน entry คือ *ไม่ได้บอก* ไม่ใช่ "ไม่มี" (`flags_said` → `ChangeSet::changed`): ถ้าอ่านเป็นไม่มี การเปิดเมลบนมือถือจะเอาธงออก
+  เพราะเป็นเหตุการณ์ของ folder ไม่ใช่ของเมล: Exchange [นับการอ่านแยกจากการเปลี่ยนอื่น](https://learn.microsoft.com/en-us/openspecs/exchange_server_protocols/ms-oxcfxics/bc797c64-6c1b-4a1f-bec8-336bd946c0cb)
+  และไม่ขยับ change number ของเมล (`changeKey`). field ที่ไม่มีใน entry คือ *ไม่ได้บอก* ไม่ใช่ "ไม่มี" (`flags_said` → `ChangeSet::changed`): ถ้าอ่านเป็นไม่มี การเปิดเมลบนมือถือจะเอาธงออก
 - **ไม่บอกการเปลี่ยนของ field ที่ไม่ได้ขอ** และ link จำ field ที่รอบนั้นเริ่มด้วยไว้ตลอด. รอบของ Drafts จึงขอ `changeKey` ด้วย (`Telling::Drafts`) ไม่งั้น draft ที่เขียนต่อจากที่อื่น
   เงียบไป; cursor จำว่ารอบขออะไรไว้ และรอบที่ขอน้อยกว่าที่ต้องใช้เริ่มใหม่
 - **`@removed` ไม่ได้แปลว่าไม่อยู่** — เมลที่ออกจาก folder แล้วกลับมาในรอบเดียวอาจมาเป็น `@removed` อย่างเดียว
@@ -48,6 +49,8 @@ Graph บอกว่าอะไรเปลี่ยนทีละ folder แ
 
 - role มาจาก well-known name (inbox, sentitems, drafts, deleteditems, junkemail, archive) ที่ขอใน batch เดียวกับชั้นแรก; ชั้นถัดไปขอจากทุก folder ที่มีลูก. ไม่นับ: Outbox, Sync Issues, dumpster และที่อยู่ใต้มัน
   กับ search folder (มันแสดงเมลที่อยู่ที่อื่น)
+- **Online Archive ขององค์กรไม่แสดง** — เป็นอีกกล่องหนึ่ง (คนละเรื่องกับ folder Archive) ที่ Graph [ให้อ่านได้แค่ใน beta](https://learn.microsoft.com/en-us/graph/archive-mailbox-mail-api). เมลที่นโยบายขององค์กรย้ายไปที่นั่น
+  จึงหายจาก folder ใน Ore เหมือนถูกลบ แต่ยังเปิดได้ใน Outlook
 - **folder ที่ถูกลบ** ไปอยู่ใต้ Deleted Items ทั้งก้อน เมลในนั้นจึงถูกทิ้งแล้ว (`within` → `Mailbox::discarded`): ไม่อยู่ใน All Mail, ไม่ถูกค้น, ย้ายเมลเข้าไปไม่ได้ จนกว่า folder ถูกเอากลับ. IMAP เหมือนกัน
 - **Archive ที่ยังไม่มี** — กล่องใหม่ไม่มี Archive จนเมลแรกไปถึง Ore จึงเสนอให้เสมอ (id `archive` ซึ่งเป็นชื่อที่ Graph รู้จัก, `is_yet_to_be`) และการย้ายครั้งแรกหา folder ชั้นบนชื่อ "Archive" หรือสร้าง
   (`find_or_make_archive`). ต้องหาก่อนสร้าง: การเก็บสองครั้งก่อน list ใหม่จะสร้างซ้ำแล้วถูกปฏิเสธเพราะชื่อซ้ำ และเทียบชื่อโดยไม่สนตัวพิมพ์ เพราะ Exchange นับ "archive" เป็นชื่อเดียวกัน.

@@ -206,3 +206,9 @@ release มี patch จากสี่ release ก่อนหน้า บน 
 ## [2026-12-24] decision | ยังไม่ขยับ Rune
 
 ลอง `fe9b5cfd5` ซึ่งเป็นล่าสุดของ `dev`: bug ของ EG2 ยังอยู่ และ Ore ช้าลง 8 ถึง 20 % ในเกือบทุกอย่างที่วาดหน้าใหม่ ([Bump Rune](tooling/rune.md))
+
+## [2026-12-24] query | สิ่งที่เอกสารของ Microsoft ตอบได้แล้ว
+
+ไล่หน้า [สิ่งที่ยังต้องถาม Outlook จริง](sync/outlook-unknowns.md) กับ reference, Microsoft Q&A และ protocol ของ Exchange. ห้าข้อมีคำตอบแล้วและย้ายไปอยู่ในหน้าของมัน: id ของสำเนาใน Sent,
+สิ่งที่ GET ตอบหลัง 202 และเครื่องหมายว่ากำลังส่ง ([ส่ง](sync/outlook-sending.md)), batch รันพร้อมกันกี่อัน ([การถาม](sync/outlook-api.md)), การอ่านไม่ขยับ `changeKey` ([อ่าน](sync/outlook-reading.md)).
+ที่เหลือหาไม่พบว่ามีใครบอกไว้ รวมถึงข้อที่สำคัญที่สุด: `/send` กับ id ที่ส่งไปแล้ว
