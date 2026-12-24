@@ -6,6 +6,8 @@ sources:
   - crates/ore-mime/src/tnef.rs
   - crates/ore-mime/src/cms.rs
   - crates/ore-mime/src/headers.rs
+  - crates/ore-mime/src/message.rs
+  - crates/ore-mime/src/listing.rs
   - crates/ore-mime/src/encoded_word.rs
   - crates/ore-mime/src/transfer.rs
   - crates/ore-mime/src/charset.rs
@@ -58,6 +60,13 @@ server ไม่มองเข้าไปข้างใน ก่อนเป
   เพราะเป็นสิ่งเดียวที่บอกว่าเมล sign มา (Ore ไม่ตรวจลายเซ็น). ที่เข้ารหัสไว้ (`enveloped-data`) ต้องมี key จึงเป็นไฟล์เฉย ๆ
 
 ตัวห่อที่อยู่ในตัวห่ออีกทีไม่ถูกเปิด
+
+## ใครอยู่ใน header
+
+- **`To:`, `Cc:`, `Reply-To:` หรือ `References:` เขียนซ้ำทีละคน** — RFC 5322 §3.6 ให้มีได้อย่างละอัน แต่ script จำนวนมากเขียนหนึ่ง field ต่อหนึ่งคน.
+  อ่านแค่อันแรก Reply All จะลืมคนที่เหลือเงียบ ๆ จึงอ่านทุกอัน. `From:` ใช้อันแรกอันเดียว: อันที่ server ตรวจและที่อื่นแสดง
+- **`From:` หลายคน** (ถูกตาม RFC แต่หายาก) — แสดงว่ามาจากคนแรก และเมื่อไม่มี `Reply-To` คำตอบไปหาทุกคนที่เขียน (§3.6.2): `header_of` ใส่พวกเขาเป็น
+  `reply_to`
 
 ## ชื่อไฟล์
 
