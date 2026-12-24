@@ -32,7 +32,10 @@ impl MailStore {
             }
         }
         let drafts = self.drafts.iter_mut().filter_map(|(id, draft)| name_anew(renamed, draft).then_some(*id));
-        for draft in drafts.collect::<Vec<MessageId>>() {
+        let mut drafts: Vec<MessageId> = drafts.collect();
+        // The first to join a conversation decides what the next finds.
+        drafts.sort_unstable();
+        for draft in drafts {
             self.file_anew(draft);
         }
     }
