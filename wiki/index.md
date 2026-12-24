@@ -4,7 +4,7 @@
 
 ## Architecture
 
-- [หลักการและชั้น dependency](architecture/overview.md) — หลักห้าข้อของ Ore และ crate ไหน depend อะไรได้
+- [หลักการและชั้น dependency](architecture/overview.md) — เพิ่งมาเริ่มที่นี่: อ่านโค้ดตามลำดับไหน จะแก้อะไรเริ่มที่ไหน หลักห้าข้อของ Ore และ crate ไหน depend อะไรได้
 - [แผนที่ crate](architecture/crates.md) — แต่ละ crate และโฟลเดอร์มีไว้ทำอะไร
 - [Feature pattern](architecture/features.md) — `*Host` trait + `view`, state machine และขั้นตอนเพิ่ม feature
 - [Data flow](architecture/data-flow.md) — การอ่าน เขียน ส่ง บันทึก งานนอก UI thread การเคลื่อนไหว และ sync ไหลอย่างไร
