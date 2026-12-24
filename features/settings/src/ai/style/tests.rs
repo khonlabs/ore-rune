@@ -1,6 +1,6 @@
 use ore_ai::{Offer, Provider};
 use ore_core::fixture::{PERSONAL, WORK};
-use rune::Runtime;
+use rune::{Key, KeyEvent, Mods, Runtime};
 
 use super::*;
 use crate::Page;
@@ -167,7 +167,9 @@ fn the_guide_is_the_persons_to_change_and_to_remove() {
     redraw(&mut rt);
     press(&mut rt, &key(WORK, "edit"));
     type_into(&mut rt, &key(WORK, "guide"), ", never formal");
-    assert_eq!(kept(&rt, WORK), "- Brief, never formal", "kept as it is typed");
+    rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+    type_into(&mut rt, &key(WORK, "guide"), "- Warm");
+    assert_eq!(kept(&rt, WORK), "- Brief, never formal\n- Warm", "kept as it is typed, a line each");
 
     press(&mut rt, &key(WORK, "remove"));
     assert_eq!(kept(&rt, WORK), "");

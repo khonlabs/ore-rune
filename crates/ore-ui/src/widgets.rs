@@ -3,12 +3,12 @@
 use std::ops::Range;
 
 use rune::{
-    Align, AnimExt, Color, El, Icon, IntoPressHandler, Shadow, Span, TextStyle, Transition, Tx, col, el, icon, rich,
-    row, text,
+    Align, AnimExt, Color, El, Icon, IntoPressHandler, Shadow, Span, TextEdit, TextStyle, Transition, Tx, col, el,
+    icon, rich, row, text,
 };
 use rune_kit::{
     Button, ButtonMetrics, ButtonVariant, ControlSize, Dialog, DialogMetrics, IconButton, IconButtonMetrics,
-    IconButtonVariant, Kit, Loader, SegmentedMetrics,
+    IconButtonVariant, Kit, Loader, SegmentedMetrics, TextArea,
 };
 
 use crate::{Scheme, icons, space};
@@ -26,6 +26,13 @@ const BREAK: char = '\u{200b}';
 #[expect(clippy::disallowed_methods, reason = "the one place text is made selectable")]
 pub fn selectable(k: &Kit, text: El) -> El {
     text.selectable(true).selection_color(k.selection())
+}
+
+/// A field for writing `edit` in, over as many lines as it takes: Return starts a new one, as in
+/// every mail client and document. Rune's own field is a chat's, where Return sends.
+#[expect(clippy::disallowed_methods, reason = "the one place a field to write in is made")]
+pub fn writing_area(edit: &TextEdit) -> TextArea {
+    TextArea::new(edit).return_inserts_newline(true)
 }
 
 /// What an empty pane says: a title and a line or two on why it is empty or what to do next,

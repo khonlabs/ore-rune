@@ -234,6 +234,7 @@ fn shortened(name: &str) -> String {
 /// Where the person asks: Return asks, ⇧Return starts a new line, and Escape stops an answer on
 /// its way, or else closes the panel. While an answer is on its way its button stops it. An `@`
 /// begins a mention, which adds mail to what the chat reads ([`adding`]).
+#[expect(clippy::disallowed_methods, reason = "a chat, where Return sends")]
 fn field<H: AssistantHost>(chat: &Chat, k: &Kit) -> El {
     let asking = chat.is_asking();
     let action = if asking {
