@@ -185,6 +185,25 @@ fn hostile_values_stay_within_998_octets_and_round_trip() {
 
 /// Only the copy filed in Drafts carries Bcc and the draft's id; mail that leaves the account
 /// carries neither.
+/// RFC 2047 §2: a line of a field that holds an encoded word holds 76 characters at most.
+#[test]
+fn a_line_with_encoded_words_is_never_long() {
+    let far = Address::new("บริษัท ตัวอย่าง จำกัด (มหาชน)", "accounts.payable.department@subsidiary.example.com");
+    let message = OutgoingMessage {
+        from: Address::new("ธนทิพย์ ใจดีมีสุข", "thanathip.jaidee.meesuk@mail.example.co.th"),
+        cc: vec![far.clone(), Address::new("ยอด", "yod@x.com"), far.clone()],
+        reply_to: vec![far.clone()],
+        subject: "สรุปการประชุมประจำเดือนและกำหนดส่งงาน".to_owned(),
+        ..outgoing("jane@x.com")
+    };
+    let bytes = sent(&message).bytes();
+    for line in header_lines(&bytes).into_iter().filter(|line| line.contains("=?")) {
+        assert!(line.len() <= 76, "{} characters: {line}", line.len());
+    }
+    let read = HeaderSummary::of_message(&bytes);
+    assert_eq!((read.cc, read.reply_to), (message.cc, message.reply_to));
+}
+
 #[test]
 fn only_drafts_keep_bcc_and_their_draft_id() {
     let message = OutgoingMessage {
@@ -283,7 +302,10 @@ fn a_forward_goes_with_the_original_as_it_was_written_and_the_pictures_it_shows(
     assert_eq!(parsed.content().body.images, [logo]);
     let files = parsed.attachments();
     assert_eq!(files.iter().filter_map(|file| file.sent_filename()).collect::<Vec<_>>(), ["terms.pdf"]);
-    assert!(text(&built).contains("multipart/related"));
+    assert!(
+        text(&built).contains("Content-Type: multipart/related; type=\"text/html\";\r\n boundary=\"=_Ore_"),
+        "which says what it is about, as RFC 2387 §3.1 has it"
+    );
 }
 
 #[test]
@@ -336,7 +358,10 @@ fn pictures_the_person_set_go_with_its_html_and_those_taken_out_dont() {
         parsed.body().html.as_deref().is_some_and(|html| html.contains("<img src=\"cid:ore_1_d1\" alt=\"cat.png\""))
     );
     assert_eq!(pictures_sent(&parsed), ["ore_1_d1"], "one deleted from the text stays behind");
-    assert!(text(&built).contains("multipart/related"));
+    assert!(
+        text(&built).contains("Content-Type: multipart/related; type=\"text/html\";\r\n boundary=\"=_Ore_"),
+        "which says what it is about, as RFC 2387 §3.1 has it"
+    );
 }
 
 /// The sender's own copy names who it goes to unseen, by name, folded so no header line passes 998

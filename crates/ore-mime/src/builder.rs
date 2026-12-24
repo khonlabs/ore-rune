@@ -256,9 +256,7 @@ fn with_pictures<'a>(
     if pictures.is_empty() {
         return html;
     }
-    let mut parts = vec![html];
-    parts.extend(pictures);
-    Entity::multipart("related", parts, boundaries.next())
+    Entity::related(html, pictures, boundaries.next())
 }
 
 #[cfg(test)]

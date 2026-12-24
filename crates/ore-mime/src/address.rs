@@ -28,8 +28,8 @@ pub fn parse_list(raw: &str) -> Vec<Address> {
 }
 
 /// `address` for a header: a non-ASCII or overlong name as encoded-words, one with specials as a
-/// quoted-string, the address as [`mailbox`] writes it. Never holds a line break, whatever received
-/// mail put in the name or address.
+/// quoted-string, the address as [`mailbox`] writes it. Its only line breaks are folds, whatever
+/// received mail put in the name or address.
 pub fn format(address: &Address) -> String {
     let mailbox = mailbox(&address.email);
     let name = single_line(&address.name);
@@ -39,13 +39,14 @@ pub fn format(address: &Address) -> String {
     }
     // Room left for the name once " <" + addr-spec + ">" share its line.
     let room = MAX_UNENCODED_LEN.saturating_sub(mailbox.len() + 3);
-    let written = if name.is_ascii() && !encoded_word::looks_encoded(name) {
+    if name.is_ascii() && !encoded_word::looks_encoded(name) {
         let written = phrase(name);
-        if written.len() <= room { written.into_owned() } else { encoded_word::encode(name) }
-    } else {
-        encoded_word::encode(name)
-    };
-    format!("{written} <{mailbox}>")
+        if written.len() <= room {
+            return format!("{written} <{mailbox}>");
+        }
+    }
+    // On a line of its own: one that holds an encoded word is short (RFC 2047 §2).
+    format!("{}\r\n <{mailbox}>", encoded_word::encode(name))
 }
 
 /// `email` as it goes into a header or the envelope: an [`addr_spec`], its domain as A-labels

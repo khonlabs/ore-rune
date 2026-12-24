@@ -1,6 +1,8 @@
 //! The parts of a message being built: what each is, said by its header fields, and what it
 //! carries, lent as it is and encoded only as it is written, straight into the message.
 
+use std::iter;
+
 use ore_core::{InlineImage, OutgoingAttachment};
 
 use super::names;
@@ -97,10 +99,18 @@ impl Entity {
 
     /// `parts` as one part of type `multipart/<subtype>`, `boundary` between them.
     pub fn multipart(subtype: &str, parts: Vec<Self>, boundary: String) -> Self {
-        Self {
-            fields: vec![format!("Content-Type: multipart/{subtype}; boundary=\"{boundary}\"")],
-            content: Content::Multipart { boundary, parts },
-        }
+        Self::multipart_of(format!("Content-Type: multipart/{subtype}"), parts, boundary)
+    }
+
+    /// `html` and the `pictures` it shows, as one part that says it is about the HTML (RFC 2387 §3.1).
+    pub fn related(html: Self, pictures: Vec<Self>, boundary: String) -> Self {
+        let parts = iter::once(html).chain(pictures).collect();
+        Self::multipart_of("Content-Type: multipart/related; type=\"text/html\"".to_owned(), parts, boundary)
+    }
+
+    fn multipart_of(kind: String, parts: Vec<Self>, boundary: String) -> Self {
+        let fields = vec![field(kind, [format!("boundary=\"{boundary}\"")])];
+        Self { fields, content: Content::Multipart { boundary, parts } }
     }
 
     /// Ends words that are the whole of a message with a line break, as every message ends.

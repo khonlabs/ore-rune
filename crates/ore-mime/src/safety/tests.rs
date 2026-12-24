@@ -4,7 +4,9 @@ use super::*;
 fn message_ids_are_visible_ascii() {
     assert_eq!(message_id("<id@x>").as_deref(), Some("id@x"));
     assert_eq!(message_id("id@x\r\nBcc: spy@evil.com").as_deref(), Some("id@xBcc:spy@evil.com"));
+    assert_eq!(message_id("<long.id\r\n .folded@x>").as_deref(), Some("long.id.folded@x"));
     assert_eq!(message_id(" \r\n"), None);
+    assert_eq!(message_id("ก1@x"), None, "what is left of it would be another message's");
     assert_eq!(message_id(&"i".repeat(251)), None);
 }
 

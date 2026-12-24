@@ -26,11 +26,14 @@ grapheme ที่มี combining mark นับแสน) — test ของ�
     `content()` ให้เมื่อดาวน์โหลด); ที่ file, flag และ conversation id เป็นของ server — ผู้เรียกเติมเอง
 - **เขียน:** `builder::build(&OutgoingMessage, Purpose, Stamp)` — `Stamp { date, unique }` มาจากผู้เรียก builder
   จึงไม่อ่านนาฬิกาหรือสุ่มเอง (bytes เดิมทุกครั้งสำหรับ stamp เดิม); ทุกค่าที่มาจากเมลขาเข้า (ชื่อ, id, ชื่อไฟล์)
-  ผ่าน `single_line`/`addr_spec` ก่อนลง header และทุกบรรทัดไม่เกิน 998 octets
+  ผ่าน `single_line`/`addr_spec` ก่อนลง header และทุกบรรทัดไม่เกิน 998 octets; บรรทัดที่มี encoded word ไม่เกิน 76 (RFC 2047 §2:
+  `<address>` จึงขึ้นบรรทัดของตัวเอง). id ใน `In-Reply-To`/`References` ที่ไปตามที่เป็นไม่ได้ (นอก ASCII, ยาวเกิน 250) ไม่ไปเลย:
+  ตัดตัวอักษรออกแล้วมันเป็น id ของเมลอื่น
   - **`Built`** ถือ part ไว้เป็นต้นไม้ (`builder/entity.rs`) ที่ยืมไฟล์มา ไม่ใช่ bytes: `bytes()` / `write()` เขียนครั้งเดียวลง buffer
     ที่รู้ขนาดก่อน (`size()`), Gmail เขียนลง body ของ request เลย, Outlook หยิบไฟล์และรูปออกก่อน (`take_files`, `take_pictures`)
     จึงไม่เคย encode มัน. ไฟล์ 100 MB ส่งทาง SMTP ใช้ memory เพิ่ม 137 MB (ตัวข้อความ) ทาง Outlook 4 MB. สำเนาของผู้ส่ง (Sent, และที่
     ให้ Gmail กับ Outlook ซึ่งเอา Bcc ออกเองตอนส่ง) คือ `senders_copy()` ที่มี `Bcc:` พร้อมชื่อ
+  - HTML กับรูปที่มันแสดงเป็น `multipart/related; type="text/html"` (RFC 2387 §3.1 บังคับให้บอกว่า part หลักเป็นชนิดไหน)
   - **ชื่อไฟล์** (`builder/names.rs`) เขียนสองที่ เพราะแต่ละ client อ่านคนละที่: `filename*=UTF-8''…` (RFC 2231) ใน
     `Content-Disposition` ให้ client ปัจจุบัน และ encoded word ใน `name="…"` ของ `Content-Type` ให้ Outlook กับ client เก่า
     (ผิดมาตรฐานแต่ทุกตัวอ่านออก; Thunderbird เขียนคู่นี้, Exchange อ่าน `filename` ก่อนแล้วจึง `name`:
