@@ -34,11 +34,12 @@ use ore_core::{Call, Change, Refile, RemoteMailboxId, RemoteRef, ServerError, Wo
 use ore_mime::builder::Built;
 use ore_mime::message::HeaderSummary;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::api::{Api, asked_again, cost, query, read};
 use super::labels::{self, DRAFT, INBOX, Label, Labels, SPAM, TRASH};
 use super::messages::{self, Message};
+use super::query::message_ids;
 use crate::{Answered, Fate, SendError};
 
 /// How many drafts one page of them lists: the most Gmail lists at once.
@@ -206,8 +207,8 @@ pub(super) fn save_draft(api: &Api, message: &Built) -> Result<RemoteRef, Server
     struct Draft {
         message: Message,
     }
-    let thread = thread_of(api, message)?.map_or_else(|| json!({}), |thread| json!({ "threadId": thread }));
-    let answer = api.upload("/drafts", &json!({ "message": thread }), message, cost::NEW_DRAFT).map_err(asked_again)?;
+    let keep = |thread: Value| api.upload("/drafts", &json!({ "message": thread }), message, cost::NEW_DRAFT);
+    let answer = in_its_conversation(api, message, keep).map_err(asked_again)?;
     let draft: Draft = read(&answer)?;
     Ok(RemoteRef::new(draft.message.id))
 }
@@ -265,12 +266,29 @@ fn drafts(api: &Api, messages: &[RemoteRef]) -> Result<HashMap<RemoteRef, String
 /// Has Gmail send `message` to its envelope's recipients, those its To and Cc don't name as Bcc,
 /// in the conversation of the message it answers: the name Gmail keeps its copy under.
 pub(super) fn send(api: &Api, message: &Built) -> Result<Option<RemoteRef>, SendError> {
-    let thread = thread_of(api, message).map_err(SendError::TurnedBack)?;
-    let metadata = thread.map_or_else(|| json!({}), |thread| json!({ "threadId": thread }));
-    let answer = api.upload("/messages/send", &metadata, &message.senders_copy(), cost::SEND)?;
+    let copy = message.senders_copy();
+    let send = |thread: Value| api.upload("/messages/send", &thread, &copy, cost::SEND);
+    let answer = in_its_conversation(api, message, send)?;
     // It went, whatever the answer reads as: one that can't be read only leaves the copy unnamed.
     let kept: Option<Message> = read(&answer).ok();
     Ok(kept.map(|kept| RemoteRef::new(kept.id)))
+}
+
+/// What `hand_over` comes to, told how Gmail names the conversation `message` joins. Turned down with
+/// one, it is asked again with none: the conversation may be gone since it was found, and Gmail
+/// says so as of anything else wrong. What Gmail turned down it didn't do.
+fn in_its_conversation(
+    api: &Api,
+    message: &Built,
+    hand_over: impl Fn(Value) -> Result<Vec<u8>, SendError>,
+) -> Result<Vec<u8>, SendError> {
+    if let Some(thread) = thread_of(api, message).map_err(SendError::TurnedBack)? {
+        match hand_over(json!({ "threadId": thread })) {
+            Err(SendError::TurnedBack(ServerError::Refused(_))) => {}
+            answered => return answered,
+        }
+    }
+    hand_over(json!({}))
 }
 
 /// The conversation of the message `message` answers, found by the Message-ID its In-Reply-To names,
@@ -291,9 +309,7 @@ fn thread_of(api: &Api, message: &Built) -> Result<Option<String>, ServerError> 
 
 /// The conversation of the newest message Gmail has of those whose Message-IDs are `ids`.
 fn conversation_of(api: &Api, ids: &[String]) -> Result<Option<String>, ServerError> {
-    let named: Vec<String> = ids.iter().map(|id| format!("rfc822msgid:{id}")).collect();
-    // Any of the words in braces will do.
-    let search = format!("{{{}}}", named.join(" "));
+    let Some(search) = message_ids(ids) else { return Ok(None) };
     let listing = messages::list(api, &[("q", &search), ("includeSpamTrash", "true"), ("maxResults", "1")])?;
     Ok(listing.messages.into_iter().find_map(|message| message.thread_id))
 }

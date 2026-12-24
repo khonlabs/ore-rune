@@ -260,24 +260,28 @@ fn upload(state: &mut State, path: &str, query: &Query, content_type: &str, body
     let Ok(metadata) = serde_json::from_slice::<Value>(&metadata.body) else { return refused(400, "Invalid JSON.") };
     let source = message.body.to_vec();
     let received = Timestamp::from_second(1_800_000_000 + i64::try_from(state.next).unwrap_or(0)).unwrap();
-    let thread_asked =
-        |thread: &Value| thread.as_str().filter(|t| state.messages.values().any(|k| k.thread == *t)).map(str::to_owned);
-    match path {
-        "/messages/send" => {
-            let thread = thread_asked(&metadata["threadId"]).unwrap_or_else(|| state.name("t"));
-            let source = state.renamed(&source);
-            let id = state.add(source, vec![SENT.to_owned()], received, thread);
-            state.describe(&id, "minimal").map_or_else(not_found, ok)
-        }
-        "/drafts" => {
-            let thread = thread_asked(&metadata["message"]["threadId"]).unwrap_or_else(|| state.name("t"));
-            let id = state.add(source, vec![DRAFT.to_owned()], received, thread);
-            let draft = state.name("r");
-            state.drafts.insert(draft.clone(), id.clone());
-            ok(json!({ "id": draft, "message": state.describe(&id, "minimal") }))
-        }
-        _ => refused(404, "No such upload."),
+    if let Some(message) = state.deleted_before_upload.take() {
+        state.delete(&message);
     }
+    let (labels, asked) = match path {
+        "/messages/send" => (SENT, &metadata["threadId"]),
+        "/drafts" => (DRAFT, &metadata["message"]["threadId"]),
+        _ => return refused(404, "No such upload."),
+    };
+    let thread = match asked.as_str() {
+        None => state.name("t"),
+        Some(thread) if state.threads.contains_key(thread) => thread.to_owned(),
+        Some(_) => return not_found(),
+    };
+    let source = if labels == SENT { state.renamed(&source) } else { source };
+    let id = state.add(source, vec![labels.to_owned()], received, thread);
+    let kept = state.describe(&id, "minimal").unwrap_or_default();
+    if labels == SENT {
+        return ok(kept);
+    }
+    let draft = state.name("r");
+    state.drafts.insert(draft.clone(), id);
+    ok(json!({ "id": draft, "message": kept }))
 }
 
 /// A batch: each part a request, answered by a part holding its answer. Each finds the messages

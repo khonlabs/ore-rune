@@ -28,6 +28,11 @@ Gmail เก็บสิ่งที่ส่งใน Sent เอง ส่ง�
 
 reply (draft และที่ส่ง) ได้ `threadId` ของเมลที่ตอบ: ค้น `rfc822msgid:` ของ In-Reply-To, หาไม่เจอ → ของ References ก่อนหน้าทีเดียว `{…}` ไม่เกิน 20 อัน (เมลที่ตอบอาจถูกลบไปแล้ว)
 
+- Message-ID ที่มีช่องว่าง วงเล็บ หรือปีกกา (Outlook บางรุ่นให้ `<{GUID}@…>`) อยู่ใน `"…"`: [ปีกกาและวงเล็บเป็นคำสั่งของการค้น](https://developers.google.com/workspace/gmail/api/guides/filtering)
+  ไม่อย่างนั้นได้เมลของ domain เดียวกันแทน. ที่มี `"` ข้างใน Gmail ค้นไม่ได้ จึงข้าม
+- conversation อาจถูกลบระหว่างที่หาเจอกับที่ส่ง: Gmail ปฏิเสธทั้งฉบับ (404 แบบเดียวกับที่หาอะไรไม่เจอ) จึงขออีกครั้งโดยไม่มี `threadId` ผู้ส่งเห็นเป็น conversation ใหม่ ส่วนผู้รับเห็นตาม
+  In-Reply-To เหมือนเดิม. ที่ถูกปฏิเสธคือไม่ได้ทำ จึงไม่ไปสองครั้ง
+
 ## ส่งในนามใคร (`senders`)
 
 - `GET /settings/sendAs` (ได้ด้วย `gmail.modify`) อ่านทุก `List`: ไม่มี entry หลัก → `Garbled`; alias = ที่ไม่ใช่ address หลักและ Gmail verify แล้ว (`verificationStatus` ไม่ใช่ `pending`), ชื่อจาก

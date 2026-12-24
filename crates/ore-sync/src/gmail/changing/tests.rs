@@ -401,6 +401,37 @@ fn a_reply_drafted_or_sent_joins_the_conversation_it_answers() {
 }
 
 #[test]
+fn a_reply_finds_its_conversation_by_whatever_name_the_message_it_answers_has() {
+    let gmail = Gmail::new();
+    let account = testing::account(&gmail);
+    put(&gmail, 1, &["INBOX"]);
+    for name in ["{0F3A-11}@example.com", "a(b)c@example.com", "-x:y|z@example.com"] {
+        let source = testing::message("Ploy <ploy@example.com>", "Note 1", name);
+        let original = gmail.put(&source, &["INBOX"], Timestamp::from_second(1_796_428_800).unwrap());
+        let (save, message) = draft(Some(name));
+        let kept = account.session().save_draft(&save, &message).unwrap().reference;
+        assert_eq!(gmail.thread_of(kept.as_str()), gmail.thread_of(&original), "{name}");
+    }
+}
+
+#[test]
+fn a_reply_to_a_conversation_deleted_meanwhile_starts_one_of_its_own() {
+    let gmail = Gmail::new();
+    let account = testing::account(&gmail);
+    let (save, message) = draft(Some("note-1@example.com"));
+
+    gmail.delete_before_upload(&put(&gmail, 1, &["INBOX"]));
+    let kept = account.session().save_draft(&save, &message).unwrap().reference;
+    assert_eq!(gmail.labels_of(kept.as_str()).unwrap(), ["DRAFT"]);
+
+    gmail.delete_before_upload(&put(&gmail, 1, &["INBOX"]));
+    let reply = builder::build(&save.copy, Purpose::Transmission, save.stamp);
+    let sent = account.transport().send(&reply).unwrap().unwrap();
+    assert_eq!(gmail.labels_of(sent.as_str()).unwrap(), ["SENT"]);
+    assert_eq!(gmail.ids().len(), 2, "each kept once");
+}
+
+#[test]
 fn mail_sent_names_its_bcc_recipients_and_gmail_keeps_it_in_sent() {
     let gmail = Gmail::new();
     let mut transport = testing::account(&gmail).transport();

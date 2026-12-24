@@ -32,6 +32,18 @@ pub(crate) fn words(query: &SearchQuery, now: Timestamp, tz: &TimeZone) -> Strin
     words.join(" ")
 }
 
+/// The mail whose Message-ID is one of `ids`, in Gmail's search words; none when Gmail can't search
+/// for any of them. Only one Gmail would read as more than a word goes in quotes.
+pub(super) fn message_ids(ids: &[String]) -> Option<String> {
+    let named = ids.iter().filter(|id| !id.contains('"')).map(|id| {
+        let is_word = !id.contains(|c: char| c.is_whitespace() || "{}()".contains(c));
+        if is_word { format!("rfc822msgid:{id}") } else { format!("rfc822msgid:\"{id}\"") }
+    });
+    let named: Vec<String> = named.collect();
+    // Any of the words in braces will do.
+    (!named.is_empty()).then(|| format!("{{{}}}", named.join(" ")))
+}
+
 /// Mail in one of `wanted`. Primary is the mail no other category takes, as Ore reads Gmail's
 /// labels, so with it the rest are left out instead: nothing, when it is every category.
 fn categories(wanted: Categories) -> String {

@@ -89,6 +89,8 @@ struct State {
     passed_over: BTreeSet<String>,
     /// The messages Gmail lists before all others, however old, by their ids.
     listed_first: BTreeSet<String>,
+    /// The message deleted as the next upload comes.
+    deleted_before_upload: Option<String>,
     /// How many access tokens the token server has handed out.
     trades: u32,
 }
@@ -168,6 +170,7 @@ impl Gmail {
             undescribed: BTreeSet::new(),
             passed_over: BTreeSet::new(),
             listed_first: BTreeSet::new(),
+            deleted_before_upload: None,
             trades: 0,
         };
         Arc::new(Self { state: Mutex::new(state) })
@@ -230,6 +233,12 @@ impl Gmail {
     /// Deletes message `id` for good, as another device does.
     pub fn delete(&self, id: &str) {
         self.lock().delete(id);
+    }
+
+    /// Deletes message `id` for good as the next upload comes, as another device does between what Ore
+    /// asks to find its conversation and what it hands over.
+    pub fn delete_before_upload(&self, id: &str) {
+        self.lock().deleted_before_upload = Some(id.to_owned());
     }
 
     /// Has the first page of the history hold nothing but the token of the next, as a page of any
