@@ -315,13 +315,13 @@ fn a_search_shows_what_the_store_finds_once_bodies_are_found() {
 }
 
 #[test]
-fn each_letter_typed_shows_all_it_finds() {
+fn each_letter_typed_or_taken_back_shows_all_it_finds() {
     let mut host = host(Scope::AllInboxes);
     for input in
         ["lunch friday", "budget -plan", "from:ploy \"the plan\"", "plan OR lunch", "ประชุมทีม", "is:unread in:inbox"]
     {
-        for end in input.char_indices().map(|(at, c)| at + c.len_utf8()) {
-            let typed = &input[..end];
+        let ends = || input.char_indices().map(|(at, c)| at + c.len_utf8());
+        for typed in ends().chain(ends().rev()).map(|end| &input[..end]) {
             search_for(&mut host, typed);
             host.answer_finds();
             if !SearchQuery::parse(typed).is_empty() {

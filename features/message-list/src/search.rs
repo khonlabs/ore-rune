@@ -9,7 +9,7 @@
 //! [`text_revision`](ore_core::MailStore::text_revision)). When that changes, new mail or a body
 //! that came, they are found again; the results stand meanwhile.
 
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::mem;
 use std::rc::Rc;
 
@@ -125,11 +125,11 @@ impl Search {
     }
 }
 
-/// What the last search found in the store alone, for one typed on from it to look among
-/// ([`SearchQuery::narrows`]): each letter of a word but its first finds some of what the one before it
-/// did, and years of mail needn't be read again for it.
+/// What the last searches found in the store alone, each fewer than the one before it, which it was typed on
+/// from ([`SearchQuery::narrows`]). The next looks among what the last that it narrows found, as each letter
+/// of a word but its first does, and as taking one back does, so years of mail needn't be read again for it.
 #[derive(Default)]
-pub(crate) struct Last(Cell<Option<Results>>);
+pub(crate) struct Trail(RefCell<Vec<Results>>);
 
 struct Results {
     query: Rc<SearchQuery>,
@@ -140,7 +140,7 @@ struct Results {
     messages: Vec<MessageId>,
 }
 
-impl Last {
+impl Trail {
     /// What `search` finds in `area` of `store`, with what the `servers` found, once they were asked.
     pub(crate) fn find(
         &self,
@@ -160,12 +160,17 @@ impl Last {
             let same_bodies = last.found_at.is_none() || last.found_at == *found_at;
             (last.area, last.revision) == (area, store.revision()) && same_bodies && query.narrows(&last.query)
         };
-        let messages = match self.0.take().filter(holds_all) {
+        let mut trail = self.0.borrow_mut();
+        while trail.pop_if(|last| !holds_all(last)).is_some() {}
+        let last = trail.last();
+        let messages = match last {
             Some(last) => look_among(&last.messages, ServerHits::default()),
             None => look_among(&store.looked_in(query, area), ServerHits::default()),
         };
-        let (query, found_at, revision) = (query.clone(), *found_at, store.revision());
-        self.0.set(Some(Results { query, found_at, area, revision, messages: messages.clone() }));
+        if last.is_none_or(|last| messages.len() < last.messages.len()) {
+            let (query, found_at, revision) = (query.clone(), *found_at, store.revision());
+            trail.push(Results { query, found_at, area, revision, messages: messages.clone() });
+        }
         messages
     }
 }
