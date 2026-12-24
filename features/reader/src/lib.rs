@@ -542,7 +542,15 @@ pub fn faces<H: ReaderHost>(host: &H) -> Vec<&str> {
         Selection::One(open) => {
             conversation::messages(host, *open).into_iter().filter_map(|id| store.message(id)).collect()
         }
-        Selection::Several(_) => chosen(host).into_iter().take(1).collect(),
+        Selection::Several(_) => {
+            let chosen = stood_for(host, host.selection().messages());
+            chosen
+                .into_iter()
+                .filter_map(|id| store.message(id))
+                .max_by_key(|m| (m.received, m.id))
+                .into_iter()
+                .collect()
+        }
     };
     messages.into_iter().map(|message| message.from.email.as_str()).collect()
 }

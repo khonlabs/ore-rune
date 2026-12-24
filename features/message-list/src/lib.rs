@@ -348,17 +348,23 @@ fn chosen<H: MessageListHost>(host: &H) -> impl Iterator<Item = MessageId> {
     selection.messages().chain(selection.closed()).chain(selection.focus())
 }
 
-/// The message chosen of what `row` stands for: the row's own, or, while the list is by
+/// The message chosen ([`chosen`]) of what `row` stands for: the row's own, or, while the list is by
 /// conversation, any of its conversation's. A chosen row reads so whichever message of it is, but
 /// for one thrown away since, by itself, which the row shows no more.
 pub(crate) fn chosen_in<H: MessageListHost>(host: &H, row: MessageId) -> Option<MessageId> {
-    if !host.conversations() || host.selection().contains(row) {
-        return chosen(host).find(|message| *message == row);
+    let (selection, store) = (host.selection(), host.store());
+    let is_chosen =
+        |id: MessageId| selection.contains(id) || selection.closed() == Some(id) || selection.focus() == Some(id);
+    if !host.conversations() || selection.contains(row) {
+        return is_chosen(row).then_some(row);
     }
-    let store = host.store();
     let shown = store.message(row)?;
-    let lies = |message: &Message| (message.thread, store.discarded(message));
-    chosen(host).find(|message| store.message(*message).is_some_and(|message| lies(message) == lies(shown)))
+    let lies_with = |message: &&Message| store.discarded(message) == store.discarded(shown);
+    // Of the conversation, not of all that is chosen: that may be everything the list shows.
+    let conversation = store.thread_members(shown.thread).iter().filter_map(|id| store.message(*id));
+    let chosen = conversation.filter(lies_with).map(|message| message.id).filter(|id| is_chosen(*id));
+    // One chosen before one the keyboard is only on.
+    chosen.min_by_key(|id| (!selection.contains(*id), *id))
 }
 
 /// `row` as what is chosen knows it, for what the pointer does to it: the message chosen of what it

@@ -3,6 +3,7 @@
 //!
 //! `ORE_SCALE` says how many messages, [`MESSAGES`] unless it does.
 
+use ore_core::selection::Event;
 use ore_core::{Action, ChangeSet, Header, MailIntent, MessageId, RemoteMailboxId, Scope, SyncScope, fixture};
 use ore_feature_message_list as message_list;
 use ore_store::Database;
@@ -93,6 +94,15 @@ fn scale_of_mail() {
         });
         rest(rt);
     }
+    // Their servers have yet to say what else they have of each.
+    times(rt, "a poll once archived", |rt, _| {
+        rt.update(|app, tx| _ = app.poll(0.0, tx));
+    });
+    once("take it back", || {
+        rt.update(|app, tx| _ = app.undo(tx.clock()));
+        rt.frame(1.0 / 60.0);
+    });
+    rest(rt);
     times(rt, "a new message comes", |rt, nth| {
         rt.update(|app, _| {
             let mailbox = RemoteMailboxId::new(fixture::WORK_INBOX.0.to_string());
@@ -107,6 +117,18 @@ fn scale_of_mail() {
         rt.update(|app, _| app.open_scope(scopes[nth % scopes.len()]));
         rt.frame(1.0 / 60.0);
     });
+    once("choose every message", || {
+        rt.update(|app, _| app.choose(Event::All));
+        rt.frame(1.0 / 60.0);
+    });
+    times(rt, "scroll with all chosen", |rt, _| {
+        rt.wheel(x + w / 2.0, y + h / 2.0, -240.0);
+        rt.frame(1.0 / 60.0);
+    });
+    times(rt, "a poll with all chosen", |rt, _| {
+        rt.update(|app, tx| _ = app.poll(0.0, tx));
+    });
+    rt.update(|app, _| app.choose(Event::Close));
     rt.update(|app, _| message_list::focus_search(app));
     rt.frame(1.0 / 60.0);
     let typed: Vec<char> = "budget review from:person is:unread".chars().collect();
