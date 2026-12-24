@@ -88,6 +88,25 @@ fn older_mail_is_read_back_a_batch_at_a_time_down_to_the_first() {
 }
 
 #[test]
+fn older_mail_is_looked_for_near_what_was_read_before_everywhere() {
+    let (server, mut held) = read_through(2_000);
+    let mut session = server.session();
+    let mut searches = |held: &mut Held| {
+        server.take_commands();
+        let back = held.older(&mut session, &scope("INBOX"));
+        let asked = server.take_commands().into_iter().filter(|command| command.starts_with("UID SEARCH")).collect();
+        (uids(&back.upserts), asked)
+    };
+    let near = "UID SEARCH UID 800:1800 UNDELETED".to_owned();
+    assert_eq!(searches(&mut held), ((1_751..=1_800).collect(), vec![near]));
+
+    // Most of what was near is gone since: the rest is further down.
+    (741..=1_740).for_each(|uid| server.expunge("INBOX", uid));
+    let asked = ["UID SEARCH UID 750:1750 UNDELETED", "UID SEARCH UID 1:1750 UNDELETED"].map(str::to_owned);
+    assert_eq!(searches(&mut held), ((701..=740).chain(1_741..=1_750).collect(), asked.to_vec()));
+}
+
+#[test]
 fn nothing_older_is_read_from_a_mailbox_numbered_afresh_or_never_read() {
     let (server, mut held) = read_through(230);
     server.renumber("INBOX");

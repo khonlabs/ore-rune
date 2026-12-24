@@ -33,6 +33,10 @@ use super::pass::{Pass, Settled};
 
 /// How many messages one change set lists at most.
 pub(super) const BATCH: usize = 50;
+/// How many UIDs below the oldest read so far older mail is looked for among before all of them are:
+/// naming what a mailbox of a hundred thousand messages has takes most of a megabyte, and a batch is
+/// near more often than not.
+const NEAR: u32 = 1_000;
 /// How much of a text part a preview is read from: enough for a full preview in any script and
 /// any transfer encoding; HTML more, for the markup before its first words.
 const PREVIEW_TEXT: usize = 4 * 1024;
@@ -137,11 +141,18 @@ pub(super) fn older_batch<D: Dial>(link: &mut Link<D>, cursor: &mut Cursor) -> R
     if cursor.reached_end() {
         return Ok(Vec::new());
     }
-    let range = format!("UID 1:{} UNDELETED", cursor.oldest - 1);
-    let mut below = link.run(|client| client.uid_search(&range))?.uids;
-    below.retain(|&uid| uid < cursor.oldest);
-    below.sort_unstable();
-    below.dedup();
+    let last = cursor.oldest - 1;
+    let mut below = Vec::new();
+    for first in [last.saturating_sub(NEAR).max(1), 1] {
+        below = link.run(|client| client.uid_search(&format!("UID {first}:{last} UNDELETED")))?.uids;
+        below.retain(|uid| (first..=last).contains(uid));
+        below.sort_unstable();
+        below.dedup();
+        // More than a batch of them says that there is more below it.
+        if first == 1 || below.len() > BATCH {
+            break;
+        }
+    }
     let batch = below.split_off(below.len().saturating_sub(BATCH));
     cursor.oldest = match (below.is_empty(), batch.first()) {
         (false, Some(&oldest)) => oldest,
