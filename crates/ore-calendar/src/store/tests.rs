@@ -101,6 +101,18 @@ fn shown(store: &CalendarStore, window: Window) -> Vec<(String, Timestamp)> {
 }
 
 #[test]
+fn a_series_counts_in_the_zone_its_calendar_is_given() {
+    let mut store = store();
+    // Before the clocks go back in Berlin on 25 October.
+    let time = EventTime::timed(at("2026-10-19T07:00:00Z"), at("2026-10-19T08:00:00Z"), None);
+    store.apply_events(page(TEAM, vec![Event { time, ..weekly(TEAM, "standup", "2026-10-19T07:00:00Z") }]));
+    assert_eq!(shown(&store, weeks(7, 13)), [("standup".to_owned(), at("2026-12-07T07:00:00Z"))], "in UTC");
+    let berlin = Calendar { zone: Some("Europe/Berlin".to_owned()), ..listed("team", "Team", AccessRole::Writer) };
+    store.apply_calendar_list(ACCOUNT, CalendarList { calendars: vec![berlin], ..CalendarList::default() });
+    assert_eq!(shown(&store, weeks(7, 13)), [("standup".to_owned(), at("2026-12-07T08:00:00Z"))], "9:00 there");
+}
+
+#[test]
 fn listed_calendars_keep_their_ids_show_in_order_and_leave_with_their_events() {
     let mut store = store();
     let birthdays = listed("birthdays", "Birthdays", AccessRole::Reader);

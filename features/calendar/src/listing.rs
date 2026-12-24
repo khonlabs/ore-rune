@@ -1,25 +1,70 @@
-//! Events listed under their days, as the schedule and the day beside the month and the year list
-//! them: each one's time on that day, a dot of its colour, its title and place, a mark for a call
-//! to join by video, and the person's answer.
+//! Events listed under their days, as the schedule, what a search finds and the day beside the month
+//! and the year list them: each one's time on that day, a dot of its colour, its title and place, a
+//! mark for a call to join by video, and the person's answer. And a page of such lines, however many,
+//! as the schedule and the search show them ([`page`]).
+
+use std::borrow::Cow;
+use std::rc::Rc;
 
 use jiff::civil::Date;
-use jiff::tz::TimeZone;
 use ore_calendar::occurrence::Occurrence;
 use ore_ui::{Scheme, icons, space};
-use rune::{El, col, icon, row, text};
+use rune::{El, GrowthSpec, ScrollSpec, col, icon, row, text};
 
 use crate::chips::{dot, label, title_text};
-use crate::look::{Answer, FILL, Look};
-use crate::when;
+use crate::look::{Answer, FILL};
+use crate::pen::Pen;
+use crate::{CalendarHost, when};
 
 /// How wide an event's time is: room for "09:00 – 10:30" and "Until 23:30".
 const TIME: f32 = 14.0 * space::GRID;
 /// The mark of a call to join by video.
 const VIDEO: f32 = 14.0;
+/// How wide an event's line on a [`page`] grows: room for its time, title, place and answer
+/// together, which a wide window would otherwise pull apart.
+pub(crate) const MEASURE: f32 = 90.0 * space::GRID;
+/// About how tall a line of a [`page`] is, until it is built: an event without a place, or a heading.
+const USUAL_LINE: f32 = 4.5 * space::GRID;
 
-/// `occurrence` listed under `day`, one of its days, read in `zone`. Its handler is the list's.
-pub(crate) fn event(occurrence: &Occurrence, look: &Look, day: Date, zone: &TimeZone, scheme: &Scheme) -> El {
-    let k = &scheme.kit;
+/// A line of a [`page`].
+pub(crate) trait Line: 'static {
+    /// Its key, no other line's on the page.
+    fn key(&self) -> String;
+    /// Whether it stays at the top while the lines after it scroll under, until the next that does
+    /// pushes it away.
+    fn is_heading(&self) -> bool;
+    fn draw<H: CalendarHost>(&self, host: &H, scheme: &Scheme) -> El;
+}
+
+/// A page of `lines` that scrolls, keyed `key`: each is built as it comes near what shows.
+pub(crate) fn page<H: CalendarHost>(key: String, lines: Vec<impl Line>, scheme: &Scheme) -> El {
+    let headings: Vec<usize> = lines.iter().enumerate().filter(|(_, line)| line.is_heading()).map(|(n, _)| n).collect();
+    let (count, lines, scheme) = (lines.len(), Rc::new(lines), scheme.clone());
+    let keys = Rc::clone(&lines);
+    let lines = col()
+        .key("lines")
+        .w_full()
+        .growth(GrowthSpec::default())
+        .virtual_rows(
+            count,
+            USUAL_LINE,
+            move |_: &H, n| Cow::Owned(keys[n].key()),
+            // Its words keep to the line's width as the page makes room for what opens beside it.
+            move |host: &H, n| lines[n].draw(host, &scheme).animate_layout(),
+        )
+        .virtual_sticky_headers(headings);
+    // Inset, so the headings' tiles stay off the page's edge.
+    col().key(key).w_full().h_full().px(space::XS).pb(space::LG).scroll(ScrollSpec::default()).child(lines)
+}
+
+/// `occurrence` listed under `day` on a [`page`]. Its handler is the page's.
+pub(crate) fn on_page<H: CalendarHost>(pen: &Pen<H>, occurrence: &Occurrence, day: Date) -> El {
+    event(pen, occurrence, day).max_w(MEASURE).mx(space::SM)
+}
+
+/// `occurrence` listed under `day`, one of its days. Its handler is the list's.
+pub(crate) fn event<H: CalendarHost>(pen: &Pen<H>, occurrence: &Occurrence, day: Date) -> El {
+    let (k, look) = (&pen.scheme.kit, &pen.look(occurrence));
     let (line, small) = (k.ty.ui, k.ty.small);
     let quiet = look.quiet_ink(k);
     // The time and the dot sit on the title's first line.
@@ -30,15 +75,14 @@ pub(crate) fn event(occurrence: &Occurrence, look: &Look, day: Date, zone: &Time
         words = words.child(text(location.to_owned()).font(small).color(quiet).truncate());
     }
     let mut listed = row()
-        .w_full()
         .items_start()
         .gap(space::SM)
         .padding(space::SM)
         .radius(k.radius.sm)
         .role("button")
-        .label(label(occurrence, look, zone))
+        .label(label(occurrence, look, pen.zone))
         .child(
-            text(when::on_day(&occurrence.time, day, zone))
+            text(when::on_day(&occurrence.time, day, pen.zone))
                 .font(small)
                 .color(quiet)
                 .w(TIME)

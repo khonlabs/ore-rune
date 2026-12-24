@@ -20,8 +20,6 @@ use rune::color::{srgb_decode, srgb_encode};
 use rune::{Color, El, Icon, Pixels};
 use rune_kit::Kit;
 
-use crate::CalendarHost;
-
 /// How strongly an event's tint fills it: its colour, faint, under text that stays readable on the
 /// palest of them in a dark window.
 pub(crate) const FILL: f32 = 0.2;
@@ -76,15 +74,9 @@ pub(crate) struct Look {
     pub contrast: Contrast,
 }
 
-/// When events that ended by then show faded: now, while the person dims past events; else
-/// never.
-pub(crate) fn faded_before<H: CalendarHost>(host: &H) -> Option<Timestamp> {
-    host.calendar_choices().dim_past.then(|| host.calendar_half().now())
-}
-
 impl Look {
     /// How `occurrence` looks, read in `zone`, in a window drawn with `scheme`: faded when it ended
-    /// by `faded_before` ([`faded_before`]).
+    /// by `faded_before`, if any does.
     pub(crate) fn new(
         occurrence: &Occurrence,
         store: &CalendarStore,

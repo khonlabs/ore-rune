@@ -48,7 +48,7 @@ pub(super) fn section<H: CalendarHost>(sections: &Sections<H>, layer: &mut Vec<E
     let manages = sections.permissions().manage_guests;
     let mut parts: Vec<El> = guests.iter().map(|guest| row_of::<H>(sections, guest, manages)).collect();
     if takes {
-        let field = TextInput::new(&editor.fields.guests)
+        let field = TextInput::new(editor.fields.edit(Field::Guests))
             .width(None)
             .label("Add guests")
             .placeholder("Add guests by email")
@@ -167,10 +167,10 @@ fn permissions<H: CalendarHost>(k: &Kit, allowed: GuestPermissions) -> El {
 /// the guest being typed, as a person who went there from the title and typed it does.
 pub(crate) fn type_guests<H: CalendarHost>(host: &mut H, typed: &str) {
     edit(host, |editor, _| {
-        editor.fields.title.focused = false;
-        editor.fields.guests.focused = true;
-        let text = format!("{}{typed}", editor.fields.guests.text);
-        super::show(&mut editor.fields.guests, &text);
+        editor.fields.edit_mut(Field::Title).focused = false;
+        editor.fields.edit_mut(Field::Guests).focused = true;
+        let text = format!("{}{typed}", editor.fields.edit(Field::Guests).text);
+        super::show(editor.fields.edit_mut(Field::Guests), &text);
         editor.guest_error = None;
     });
     suggestions::suggest(host);
@@ -180,7 +180,7 @@ pub(crate) fn type_guests<H: CalendarHost>(host: &mut H, typed: &str) {
 /// address, and leaves the field as it is. Nothing is typed where the editor takes no guests.
 pub(super) fn add_typed<H: CalendarHost>(editor: &mut Editor, host: &H) {
     let store = host.calendars();
-    let typed = editor.fields.guests.text.clone();
+    let typed = editor.fields.edit(Field::Guests).text.clone();
     if typed.trim().is_empty() || !editor.draft.takes_guests(store) {
         return;
     }
@@ -189,7 +189,7 @@ pub(super) fn add_typed<H: CalendarHost>(editor: &mut Editor, host: &H) {
     editor.change(&zone, |draft| invited = draft.invite(&typed, store, &mut || host.random()));
     match invited {
         Ok(()) => {
-            super::show(&mut editor.fields.guests, "");
+            super::show(editor.fields.edit_mut(Field::Guests), "");
             editor.guest_error = None;
         }
         Err(error) => editor.guest_error = Some(error),

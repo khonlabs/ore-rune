@@ -19,7 +19,7 @@ use rune_kit::{Kit, Placement, popover};
 use crate::CalendarHost;
 use crate::actions::Actions;
 use crate::drawn::Drawn;
-use crate::look::{Look, faded_before};
+use crate::pen::Pen;
 use crate::shown::Place;
 use crate::when;
 
@@ -49,12 +49,11 @@ pub(crate) enum Hang {
 pub(crate) fn popover<H: CalendarHost>(host: &H, drawn: &Drawn, scheme: &Scheme, layer: &mut Vec<El>) {
     let half = host.calendar_half();
     let Some(id) = half.browsing.details() else { return };
-    let Some(place) = half.shown.borrow().place(half.browsing.page(), id).cloned() else { return };
-    let Some(occurrence) = drawn.find(id) else { return };
+    let (Some(place), Some(occurrence)) = (half.place(drawn, id), drawn.find(id)) else { return };
     let k = &scheme.kit;
     let store = host.calendars();
     let calendar = store.calendar(occurrence.event.calendar);
-    let look = Look::new(occurrence, store, half.zone(), faded_before(host), true, scheme);
+    let look = Pen::new(host, scheme).look(occurrence);
     let actions = Actions::new(occurrence, store);
     let details = Details { host, occurrence, calendar, look, actions, zone: half.zone(), scheme };
     let anchor = place.key.clone();

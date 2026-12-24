@@ -13,6 +13,11 @@ pub(crate) fn time(at: Timestamp, zone: &TimeZone) -> String {
     at.to_zoned(zone.clone()).strftime("%H:%M").to_string()
 }
 
+/// When an event starts, on the clock in `zone`: `09:41`.
+pub(crate) fn start(time: &EventTime, zone: &TimeZone) -> String {
+    self::time(time.window(zone).start, zone)
+}
+
 /// An hour on the grid's ruler: `09:00`.
 pub(crate) fn hour(hour: u8) -> String {
     format!("{hour:02}:00")

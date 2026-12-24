@@ -59,13 +59,8 @@ fn calendar_reminders<H: CalendarHost>(sections: &Sections<H>) -> String {
         return "Google Calendar’s for all-day events".to_owned();
     }
     let calendar = draft.calendar(sections.host.calendars());
-    let alerts: Vec<String> = calendar
-        .map(|calendar| calendar.default_reminders.as_slice())
-        .unwrap_or_default()
-        .iter()
-        .filter(|reminder| reminder.method == ReminderMethod::Popup)
-        .map(|reminder| reminder_words(reminder.minutes, false))
-        .collect();
+    let defaults = calendar.map(|calendar| calendar.default_reminders.as_slice()).unwrap_or_default();
+    let alerts: Vec<String> = Reminder::alerts(defaults).map(|minutes| reminder_words(minutes, false)).collect();
     if alerts.is_empty() { "None".to_owned() } else { alerts.join(", ") }
 }
 

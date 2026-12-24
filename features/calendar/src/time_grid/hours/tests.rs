@@ -14,9 +14,8 @@ fn top_hour(rt: &Runtime<Host>) -> f32 {
     element(rt, "day-columns").scrolled[1] / rt.state.choices.hour_height.points()
 }
 
-fn slot(start: i32, end: i32) -> GridPlaced {
-    let id = EventId { calendar: CalendarId(1), event: "slot".to_owned(), instance: None };
-    GridPlaced { id, start, end, column: 0, span: 1, columns: 1 }
+fn slot(start: i32, end: i32) -> Slot {
+    Slot { start, end, column: 0, span: 1, columns: 1 }
 }
 
 #[test]
@@ -93,7 +92,7 @@ fn scrolling_the_hours_draws_nothing_again() {
 
 #[test]
 fn overlapping_events_share_the_day_less_the_room_kept_to_press_it() {
-    let half = GridPlaced { columns: 2, ..slot(540, 600) };
+    let half = Slot { columns: 2, ..slot(540, 600) };
     let [width, _] = block_size(&half, 48.0, 208.0);
     assert_eq!(width, (208.0 - TRAILING_ROOM) / 2.0 - GAP);
 }
@@ -232,11 +231,10 @@ fn an_event_carried_past_the_pages_edge_holds_at_its_last_day() {
 
 #[test]
 fn a_ghost_keeps_the_place_of_the_event_held_where_it_starts_and_else_spans_the_day() {
-    let held = GridPlaced { column: 1, columns: 3, ..slot(540, 600) };
-    let ghost = |start, end, held: Option<&GridPlaced>| ghost_slot(slot(0, 0).id, [start, end], held.cloned());
-    assert_eq!(ghost(540, 645, Some(&held)), GridPlaced { end: 645, ..held.clone() }, "made longer: in its place");
-    assert_eq!(ghost(570, 630, Some(&held)), slot(570, 630), "moved: across the day");
-    assert_eq!(ghost(570, 630, None), slot(570, 630), "carried to another day");
+    let held = Slot { column: 1, columns: 3, ..slot(540, 600) };
+    assert_eq!(ghost_slot([540, 645], Some(held)), Slot { end: 645, ..held }, "made longer: in its place");
+    assert_eq!(ghost_slot([570, 630], Some(held)), slot(570, 630), "moved: across the day");
+    assert_eq!(ghost_slot([570, 630], None), slot(570, 630), "carried to another day");
 }
 
 #[test]

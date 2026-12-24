@@ -65,6 +65,20 @@ impl EventTime {
         Self::Timed { start, end, end_zone: zone.clone(), zone }
     }
 
+    /// From `start` to `end`, written in the zones this is: none for whole days.
+    pub(crate) fn retimed(&self, start: Timestamp, end: Timestamp) -> Self {
+        let (zone, end_zone) = match self {
+            Self::Timed { zone, end_zone, .. } => (zone.clone(), end_zone.clone()),
+            Self::AllDay { .. } => (None, None),
+        };
+        Self::Timed { start, end, zone, end_zone }
+    }
+
+    /// From `start`, for so `long`, written in the zones this is.
+    pub(crate) fn retimed_from(&self, start: Timestamp, long: SignedDuration) -> Self {
+        self.retimed(start, start.saturating_add(long).unwrap_or(start))
+    }
+
     pub fn is_all_day(&self) -> bool {
         matches!(self, Self::AllDay { .. })
     }
@@ -112,17 +126,12 @@ impl EventTime {
                 let days = Self::length_in_days(*from, *end);
                 Self::AllDay { start: day, end: add_days(day, days) }
             }
-            (Self::Timed { start: from, end, zone: start_zone, end_zone }, start) => {
+            (Self::Timed { start: from, end, .. }, start) => {
                 let at = match start {
                     InstanceStart::At(at) => at,
                     InstanceStart::Day(day) => instant(day.to_datetime(zone.to_datetime(*from).time()), zone),
                 };
-                Self::Timed {
-                    start: at,
-                    end: at.saturating_add(end.duration_since(*from)).unwrap_or(at),
-                    zone: start_zone.clone(),
-                    end_zone: end_zone.clone(),
-                }
+                self.retimed_from(at, end.duration_since(*from))
             }
         }
     }
@@ -269,6 +278,11 @@ pub fn instant(local: DateTime, zone: &TimeZone) -> Timestamp {
     } else {
         Timestamp::MAX
     })
+}
+
+/// So many `minutes` after `at`, as they pass; before it, when negative.
+pub(crate) fn minutes_after(at: Timestamp, minutes: impl Into<i64>) -> Timestamp {
+    at.saturating_add(SignedDuration::from_mins(minutes.into())).unwrap_or(at)
 }
 
 /// How many days after `from` `to` is, negative when it comes first.

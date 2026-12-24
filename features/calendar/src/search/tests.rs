@@ -197,9 +197,37 @@ fn other_words_show_what_they_find_from_the_top() {
     rt.update(|_, tx| tx.scroll_to_y(RESULTS, 600.0));
     settle(&mut rt);
     let results = element(&rt, RESULTS).rect;
-    let first = |rt: &Runtime<Host>| element(rt, "calendar-search-coming").rect[1];
+    let first = |rt: &Runtime<Host>| element(rt, "calendar-search-coming-2026-12-09").rect[1];
     assert!(first(&rt) < results[1] - 500.0);
     press(&mut rt, Key::Text("v".to_owned()));
     assert!(shown(&rt, &found(&event(TEAM, "Review 10"))) && !shown(&rt, &found(&event(TEAM, "Retro 10"))));
-    assert_eq!(first(&rt), results[1], "nothing of what is found hidden above");
+    let heading = element(&rt, "calendar-search-coming").rect;
+    assert_eq!(first(&rt), results[1] + heading[3], "nothing of what is found hidden above");
+}
+
+#[test]
+fn the_keyboard_reaches_every_event_found_built_or_not() {
+    let mut busy = host(Kind::Week);
+    let on = |(day, hour): (i32, i32)| {
+        let at = |minute: i32| format!("2026-12-{day}T{hour:02}:{minute:02}:00Z");
+        meeting(TEAM, &format!("Talk {day} at {hour}"), &at(0), &at(30))
+    };
+    let events = (10..=17).flat_map(|day| (8..18).map(move |hour| (day, hour))).map(on).collect();
+    busy.store.apply_events(EventPage { calendar: TEAM, events, removed: Vec::new(), listing: None });
+    let mut rt = window(busy);
+    let focused = |rt: &Runtime<Host>| rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
+    let (first, last) = (found(&event(TEAM, "Talk 10 at 8")), found(&event(TEAM, "Talk 17 at 17")));
+    type_in(&mut rt, "talk");
+    assert!(shown(&rt, &first) && !shown(&rt, &last), "only the lines near what shows are built");
+    press(&mut rt, Key::Down);
+    for _ in 1..80 {
+        press(&mut rt, Key::Down);
+    }
+    assert_eq!(focused(&rt).as_ref(), Some(&last));
+    assert!(!shown(&rt, &first));
+
+    // From the field again, scrolled down as it is, the first comes back into view.
+    press(&mut rt, Key::Escape);
+    press(&mut rt, Key::Enter);
+    assert_eq!(focused(&rt), Some(first));
 }

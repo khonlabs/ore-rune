@@ -1,12 +1,13 @@
 //! The parts of an event's details, top to bottom, and the buttons under them.
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use jiff::SignedDuration;
 use jiff::tz::TimeZone;
 use ore_calendar::calendar::Calendar;
 use ore_calendar::describe;
-use ore_calendar::event::{Attendee, ReminderMethod, Response};
+use ore_calendar::event::{Attendee, EventId, Reminder, Response};
 use ore_calendar::notes;
 use ore_calendar::occurrence::Occurrence;
 use ore_calendar::time::zone_named;
@@ -114,74 +115,43 @@ impl<H: CalendarHost> Details<'_, H> {
     /// The buttons along the bottom, a gap between those that change it and the one that opens it
     /// elsewhere.
     fn buttons(&self) -> Vec<El> {
-        let k = &self.scheme.kit;
-        let event = &self.occurrence.event;
-        let id = self.occurrence.id();
+        let may = |may: fn(&Actions) -> bool| self.actions.as_ref().is_some_and(may);
+        let act = |mark, says, name, does: fn(&mut H, &EventId) -> bool| {
+            let id = self.occurrence.id();
+            self.button(mark, says, name, move |host, _| {
+                does(host, &id);
+            })
+        };
         let mut buttons = Vec::new();
-        let actions = self.actions.as_ref();
-        if actions.is_some_and(|actions| actions.may_edit) {
-            let id = id.clone();
-            let edit = IconButton::new(&icons::EDIT)
-                .variant(IconButtonVariant::GhostMuted)
-                .label("Edit Event")
-                .help("Edit Event")
-                .on_press(move |host: &mut H| {
-                    actions::edit(host, &id);
-                })
-                .build(k)
-                .key(format!("{KEY}-edit"));
-            buttons.push(edit);
+        if may(|actions| actions.may_edit) {
+            buttons.push(act(&icons::EDIT, "Edit Event", "edit", actions::edit));
         }
-        if actions.is_some_and(|actions| actions.may_duplicate) {
-            let id = id.clone();
-            let duplicate = IconButton::new(&icons::DUPLICATE)
-                .variant(IconButtonVariant::GhostMuted)
-                .label("Duplicate Event")
-                .help("Duplicate Event")
-                .on_press(move |host: &mut H| {
-                    actions::duplicate(host, &id);
-                })
-                .build(k)
-                .key(format!("{KEY}-duplicate"));
-            buttons.push(duplicate);
+        if may(|actions| actions.may_duplicate) {
+            buttons.push(act(&icons::DUPLICATE, "Duplicate Event", "duplicate", actions::duplicate));
         }
-        if actions.is_some_and(|actions| actions.email.is_some()) {
-            let id = id.clone();
-            let email = IconButton::new(&icons::MAIL)
-                .variant(IconButtonVariant::GhostMuted)
-                .label("Email Guests")
-                .help("Email Guests")
-                .on_press(move |host: &mut H| {
-                    actions::email_guests(host, &id);
-                })
-                .build(k)
-                .key(format!("{KEY}-email"));
-            buttons.push(email);
+        if may(|actions| actions.email.is_some()) {
+            buttons.push(act(&icons::MAIL, "Email Guests", "email", actions::email_guests));
         }
-        if actions.is_some_and(|actions| actions.may_delete) {
-            let delete = IconButton::new(&icons::TRASH)
-                .variant(IconButtonVariant::GhostMuted)
-                .label("Delete Event")
-                .help("Delete Event")
-                .on_press(move |host: &mut H| {
-                    actions::delete(host, &id);
-                })
-                .build(k)
-                .key(format!("{KEY}-delete"));
-            buttons.push(delete);
+        if may(|actions| actions.may_delete) {
+            buttons.push(act(&icons::TRASH, "Delete Event", "delete", actions::delete));
         }
         buttons.push(el().grow(1.0));
-        if let Some(link) = event.link.as_deref().and_then(Href::parse) {
-            let open = IconButton::new(&icons::OPEN_OUTSIDE)
-                .variant(IconButtonVariant::GhostMuted)
-                .label("Open in Google Calendar")
-                .help("Open in Google Calendar")
-                .on_press(move |host: &mut H, tx: &mut Tx| host.open_link(&link, tx))
-                .build(k)
-                .key(format!("{KEY}-open"));
-            buttons.push(open);
+        if let Some(link) = self.occurrence.event.link.as_deref().and_then(Href::parse) {
+            let open = move |host: &mut H, tx: &mut Tx| host.open_link(&link, tx);
+            buttons.push(self.button(&icons::OPEN_OUTSIDE, "Open in Google Calendar", "open", open));
         }
         buttons
+    }
+
+    /// A quiet button of the glyph `mark`, which `says` what it does, keyed `name` under the details.
+    fn button(&self, mark: &'static Icon, says: &str, name: &str, does: impl Fn(&mut H, &mut Tx) + 'static) -> El {
+        IconButton::new(mark)
+            .variant(IconButtonVariant::GhostMuted)
+            .label(says)
+            .help(says)
+            .on_press(does)
+            .build(&self.scheme.kit)
+            .key(format!("{KEY}-{name}"))
     }
 
     /// Its colour, its title, when it is, how it repeats and the zone it keeps, when that isn't
@@ -305,14 +275,8 @@ impl<H: CalendarHost> Details<'_, H> {
             .child(self.mark(&icons::PLACE, k.ty.ui))
             .child(self.written(place.clone()).key(format!("{KEY}-place")).grow(1.0).min_w(0.0));
         if let Some(map) = words::map_of(&words::to_look_for(&place)) {
-            let open = IconButton::new(&icons::MAP)
-                .variant(IconButtonVariant::GhostMuted)
-                .label("Open in Maps")
-                .help("Open in Maps")
-                .on_press(move |host: &mut H, tx: &mut Tx| host.open_link(&map, tx))
-                .build(k)
-                .key(format!("{KEY}-map"));
-            line = line.child(open);
+            let open = move |host: &mut H, tx: &mut Tx| host.open_link(&map, tx);
+            line = line.child(self.button(&icons::MAP, "Open in Maps", "map", open));
         }
         Some(line)
     }
@@ -506,20 +470,12 @@ impl<H: CalendarHost> Details<'_, H> {
         Some(section)
     }
 
-    /// When its alerts come, each lead once. An email its calendar service sends isn't one.
+    /// When its alerts come, the nearest first, each lead once.
     fn reminders(&self) -> Option<El> {
         let event = &self.occurrence.event;
         let all_day = event.time.is_all_day();
         let defaults = self.calendar.map_or(&[][..], |calendar| &calendar.default_reminders);
-        let mut leads: Vec<u32> = event
-            .reminders
-            .effective(defaults, all_day)
-            .iter()
-            .filter(|reminder| reminder.method == ReminderMethod::Popup)
-            .map(|reminder| reminder.minutes)
-            .collect();
-        leads.sort_unstable();
-        leads.dedup();
+        let leads: BTreeSet<u32> = Reminder::alerts(event.reminders.effective(defaults, all_day)).collect();
         if leads.is_empty() {
             return None;
         }

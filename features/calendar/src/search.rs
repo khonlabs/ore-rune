@@ -20,12 +20,12 @@ use ore_calendar::store::CalendarStore;
 use ore_core::search::SearchQuery;
 use ore_ui::widgets::{empty_state, empty_state_with_actions};
 use ore_ui::{Scheme, icons, space, surface};
-use rune::{El, FocusGroupAxis, Key, KeyEvent, ScrollSpec, Selector, TextEdit, Tx, col, row, text};
+use rune::{El, FocusGroupAxis, Key, KeyEvent, Selector, TextEdit, Tx, col, row, text};
 use rune_kit::TextInput;
 
 use crate::header::reveal;
-use crate::look::{Look, faded_before};
-use crate::schedule::MEASURE;
+use crate::listing::MEASURE;
+use crate::pen::Pen;
 use crate::{CalendarHost, listing, when};
 
 mod options;
@@ -158,7 +158,10 @@ fn enter_results<H: CalendarHost>(host: &H, tx: &mut Tx) -> bool {
     }
     let found = found(host);
     let Some(first) = found.coming.first().or(found.past.first()) else { return false };
-    tx.focus(result_key(&first.id()), true);
+    let first = result_key(&first.id());
+    // However far down the list is scrolled: it is built, then focused.
+    tx.scroll_into_view(first.clone());
+    tx.focus_when_shown(first, true);
     true
 }
 
@@ -177,7 +180,7 @@ fn result_key(id: &EventId) -> String {
 pub(crate) fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
     let half = host.calendar_half();
     let found = found(host);
-    let foot = services::foot(host, &half.search.service_words(), scheme);
+    let foot = services::foot(host, scheme);
     if found.is_empty() {
         let title = format!("No Events Match “{}”", half.search.field.text.trim());
         let detail = "Events on the calendars shown were searched.";
@@ -187,66 +190,100 @@ pub(crate) fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
         };
         return empty.key("calendar-search-empty");
     }
-    // Inset, so the headings' ground stays off the page's edge.
-    col()
-        .key(RESULTS)
-        .w_full()
-        .h_full()
-        .px(space::XS)
-        .pb(space::LG)
-        .scroll(ScrollSpec::default())
+    let mut lines = Vec::new();
+    for (part, occurrences) in [(Part::Coming, &found.coming), (Part::Past, &found.past)] {
+        if !occurrences.is_empty() {
+            lines.push(Line::Heading(part));
+        }
+        let mut last_day = None;
+        for occurrence in occurrences {
+            let (day, _) = days_of(&occurrence.time, half.zone());
+            if last_day.replace(day) != Some(day) {
+                lines.push(Line::Day(part, day));
+            }
+            lines.push(Line::Event(occurrence.clone(), day));
+        }
+    }
+    if foot.is_some() {
+        lines.push(Line::Foot);
+    }
+    listing::page::<H>(RESULTS.to_owned(), lines, scheme)
         .focus_group()
         .focus_group_axis(FocusGroupAxis::Vertical)
         .focus_group_wrap(false)
         .on_escape(|host: &mut H, _: &mut Tx| host.calendar_half_mut().focus_search())
-        .children(section(host, "Coming Up", "calendar-search-coming", &found.coming, scheme))
-        .children(section(host, "Past", "calendar-search-past", &found.past, scheme))
-        // Under the rows, within their measure.
-        .children(foot.map(|foot| {
-            row().w_full().px(space::SM).child(col().w_full().max_w(MEASURE).center().py(space::MD).child(foot))
-        }))
 }
 
-/// `occurrences` under `title`, which stays at the top while they scroll under it, each run of them
-/// on one day under that day; nothing when there are none.
-fn section<H: CalendarHost>(
-    host: &H,
-    title: &str,
-    key: &str,
-    occurrences: &[Occurrence],
-    scheme: &Scheme,
-) -> Option<El> {
-    if occurrences.is_empty() {
-        return None;
-    }
-    let k = &scheme.kit;
-    let half = host.calendar_half();
-    let zone = half.zone();
-    let heading = surface::tile(k, row().key(format!("{key}-heading")).w_full().px(space::MD).py(space::SM))
-        .sticky_top(0.0)
-        .child(text(title.to_owned()).font(k.ty.ui_medium).color(k.c.text_base));
-    let mut list = col().key(key.to_owned()).w_full().child(heading);
-    let mut last_day = None;
-    for occurrence in occurrences {
-        let (day, _) = days_of(&occurrence.time, zone);
-        if last_day != Some(day) {
-            last_day = Some(day);
-            list = list.child(day_line(day, half.browsing().today(), scheme));
+/// The two parts of what a search finds.
+#[derive(Clone, Copy)]
+enum Part {
+    Coming,
+    Past,
+}
+
+impl Part {
+    const fn title(self) -> &'static str {
+        match self {
+            Self::Coming => "Coming Up",
+            Self::Past => "Past",
         }
-        let id = occurrence.id();
-        let look = Look::new(occurrence, host.calendars(), zone, faded_before(host), false, scheme);
-        let listed = listing::event(occurrence, &look, day, zone, scheme)
-            .key(result_key(&id))
-            .focusable(true)
-            .press_on_return()
-            .on_press(move |host: &mut H, tx: &mut Tx| {
-                reveal(host, id.clone(), day);
-                // To the event picked, not to the control before the list it was in.
-                tx.blur();
-            });
-        list = list.child(row().w_full().px(space::SM).child(listed.max_w(MEASURE)));
     }
-    Some(list)
+
+    const fn key(self) -> &'static str {
+        match self {
+            Self::Coming => "calendar-search-coming",
+            Self::Past => "calendar-search-past",
+        }
+    }
+}
+
+/// A line of what a search finds: what heads a part of it, the day the events after it start on, an
+/// event and its day, or what the services are asked, under the rest.
+enum Line {
+    Heading(Part),
+    Day(Part, Date),
+    Event(Occurrence, Date),
+    Foot,
+}
+
+impl listing::Line for Line {
+    fn key(&self) -> String {
+        match self {
+            Self::Heading(part) => part.key().to_owned(),
+            // Today may be in both parts.
+            Self::Day(part, day) => format!("{}-{day}", part.key()),
+            Self::Event(occurrence, _) => result_key(&occurrence.id()),
+            Self::Foot => "calendar-search-foot".to_owned(),
+        }
+    }
+
+    fn is_heading(&self) -> bool {
+        matches!(self, Self::Heading(_))
+    }
+
+    fn draw<H: CalendarHost>(&self, host: &H, scheme: &Scheme) -> El {
+        let k = &scheme.kit;
+        match self {
+            Self::Heading(part) => surface::tile(k, row().w_full().px(space::MD).py(space::SM))
+                .child(text(part.title()).font(k.ty.ui_medium).color(k.c.text_base)),
+            &Self::Day(_, day) => day_line(day, host.calendar_half().browsing().today(), scheme),
+            Self::Event(occurrence, day) => {
+                let (id, day) = (occurrence.id(), *day);
+                listing::on_page(&Pen::new(host, scheme), occurrence, day).focusable(true).press_on_return().on_press(
+                    move |host: &mut H, tx: &mut Tx| {
+                        reveal(host, id.clone(), day);
+                        // To the event picked, not to the control before the list it was in.
+                        tx.blur();
+                    },
+                )
+            }
+            // Within the events' measure.
+            Self::Foot => row()
+                .w_full()
+                .px(space::SM)
+                .child(col().w_full().max_w(MEASURE).center().py(space::MD).children(services::foot(host, scheme))),
+        }
+    }
 }
 
 /// The day a run of events found starts on, its year said when it isn't this year's.
@@ -257,7 +294,6 @@ fn day_line(day: Date, today: Date, scheme: &Scheme) -> El {
         said = format!("{said} {}", day.year());
     }
     text(said)
-        .key(format!("calendar-search-day-{day}"))
         .font(k.ty.small)
         .color(k.c.text_muted)
         .px(space::MD)

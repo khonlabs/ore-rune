@@ -10,7 +10,7 @@ use rune::{El, Key, KeyEvent, Tx};
 use rune_kit::{Kit, Placement, PopupItem, PopupList};
 
 use super::guests::{add_typed, field_key};
-use super::{Editing, Editor, KEY, WIDTH, edit};
+use super::{Editing, Editor, Field, KEY, WIDTH, edit};
 use crate::CalendarHost;
 
 /// The most people suggested at once.
@@ -79,7 +79,7 @@ impl Suggesting {
 /// once nothing is being typed.
 pub(super) fn suggest<H: CalendarHost>(host: &mut H) {
     edit(host, |editor, host| {
-        editor.suggesting = match typing_entry(&editor.fields.guests.text) {
+        editor.suggesting = match typing_entry(&editor.fields.edit(Field::Guests).text) {
             Some(typing) => {
                 // Asked for more than shown, as some may be on the event already.
                 let found = host.people_matching(typing, SUGGESTED + editor.draft.event().attendees.len());
@@ -96,7 +96,7 @@ pub(super) fn suggest<H: CalendarHost>(host: &mut H) {
 /// The rest are the field's, as are all while a word is still being composed.
 pub(super) fn key<H: CalendarHost>(host: &mut H, ev: &KeyEvent, _: &mut Tx) -> bool {
     let Editing::Open(editor) = &host.calendar_half().editor.editing else { return false };
-    let suggesting = editor.suggesting != Suggesting::Hidden && editor.fields.guests.preedit().is_none();
+    let suggesting = editor.suggesting != Suggesting::Hidden && editor.fields.edit(Field::Guests).preedit().is_none();
     if !suggesting || ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
         return false;
     }
@@ -122,8 +122,8 @@ pub(super) fn key<H: CalendarHost>(host: &mut H, ev: &KeyEvent, _: &mut Tx) -> b
 fn choose<H: CalendarHost>(host: &mut H, email: &str) {
     edit(host, |editor, host| {
         let Some(person) = editor.suggesting.person(email) else { return };
-        let typed = choosing_entry(&editor.fields.guests.text, person);
-        super::show(&mut editor.fields.guests, &typed);
+        let typed = choosing_entry(&editor.fields.edit(Field::Guests).text, person);
+        super::show(editor.fields.edit_mut(Field::Guests), &typed);
         editor.suggesting = Suggesting::Hidden;
         add_typed(editor, host);
     });

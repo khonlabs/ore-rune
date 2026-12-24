@@ -12,7 +12,7 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::calendar::Calendar;
-use crate::event::{Event, EventId, Reminder, ReminderMethod, Response};
+use crate::event::{Event, EventId, Reminder, Response};
 use crate::layout::days_of;
 use crate::occurrence::Occurrence;
 use crate::store::CalendarStore;
@@ -91,9 +91,9 @@ impl CalendarStore {
     fn leads(&self, occurrence: &Occurrence) -> BTreeSet<u32> {
         let all_day = occurrence.time.is_all_day();
         self.calling(occurrence)
-            .flat_map(|(copy, calendar)| copy.reminders.effective(&calendar.default_reminders, all_day))
-            .filter(|reminder| reminder.method == ReminderMethod::Popup)
-            .map(|reminder| reminder.minutes)
+            .flat_map(|(copy, calendar)| {
+                Reminder::alerts(copy.reminders.effective(&calendar.default_reminders, all_day))
+            })
             .collect()
     }
 

@@ -10,6 +10,7 @@ use crate::calendar::CalendarId;
 use crate::event::{Attachment, Attendee, Event, Person, Series, Status};
 use crate::recurrence::Recurrence;
 use crate::time::{EventTime, InstanceStart};
+use crate::timeline::Timeline;
 
 const WORK: CalendarId = CalendarId(1);
 const HOME: CalendarId = CalendarId(2);
@@ -38,7 +39,8 @@ fn weekly(remote: &str, title: &str, start: &str, count: u32) -> Event {
 fn find(events: &[Event], typed: &str) -> Found {
     let events: Vec<Arc<Event>> = events.iter().cloned().map(Arc::new).collect();
     let order = HashMap::from([(WORK, 0), (HOME, 1)]);
-    Index::new(&events, HashMap::new(), order).search(&SearchQuery::parse(typed), now(), &TimeZone::UTC, true)
+    let timeline = Timeline::of(&events, |_| TimeZone::UTC);
+    Index::new(&timeline, |_| true, order).search(&SearchQuery::parse(typed), now(), &TimeZone::UTC, true)
 }
 
 /// The titles found, coming then past.

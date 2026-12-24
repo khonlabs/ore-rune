@@ -28,6 +28,7 @@ pub mod sentence;
 pub mod store;
 pub mod sync;
 pub mod time;
+pub mod timeline;
 pub mod words;
 pub mod zones;
 

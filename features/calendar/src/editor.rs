@@ -147,7 +147,7 @@ impl Editor {
     pub(crate) fn new(draft: Draft, form: Form, zone: &TimeZone) -> Self {
         let mut fields = Fields::default();
         fields.show(&draft, zone);
-        fields.title.focused = true;
+        fields.edit_mut(Field::Title).focused = true;
         Self { form, draft, fields, guest_error: None, over: Over::Nothing, suggesting: Suggesting::Hidden }
     }
 
@@ -158,7 +158,7 @@ impl Editor {
     /// Whether closing it would lose anything: a change to the event, or guests typed and not yet
     /// added.
     pub(crate) fn has_changes(&self) -> bool {
-        self.draft.has_changes() || !self.fields.guests.text.trim().is_empty()
+        self.draft.has_changes() || !self.fields.edit(Field::Guests).text.trim().is_empty()
     }
 
     /// Whether closing it, or opening another event in it, asks first whether to let its changes
@@ -366,17 +366,10 @@ impl Panel {
 /// The fields the person types in, each showing the draft until they change it.
 #[derive(Debug, Default)]
 struct Fields {
-    title: TextEdit,
-    location: TextEdit,
-    notes: TextEdit,
-    /// Guests to add, typed and not yet added.
-    guests: TextEdit,
-    /// What an out-of-office or focus-time event answers the invitations it declines with.
-    decline: TextEdit,
-    /// The name of an office, or of another place, a working-location event says the person works.
-    place: TextEdit,
-    starts: When,
-    ends: When,
+    /// By [`Field`].
+    words: [TextEdit; Field::ALL.len()],
+    /// By [`Bound`].
+    times: [When; 2],
     /// The custom repeat sheet's.
     repeat: custom_repeat::Fields,
 }
@@ -385,49 +378,29 @@ impl Fields {
     /// Shows `draft` in each field that shows otherwise; the one being typed in shows it already.
     fn show(&mut self, draft: &Draft, zone: &TimeZone) {
         let event = draft.event();
-        show(&mut self.title, &event.title);
-        show(&mut self.location, &event.location);
-        show(&mut self.notes, draft.notes());
-        show(&mut self.decline, sections::decline_message(event).unwrap_or_default());
-        show(&mut self.place, sections::place_label(event).unwrap_or_default());
-        self.starts.show(draft.starts(zone));
-        self.ends.show(draft.ends(zone));
+        show(self.edit_mut(Field::Title), &event.title);
+        show(self.edit_mut(Field::Location), &event.location);
+        show(self.edit_mut(Field::Notes), draft.notes());
+        show(self.edit_mut(Field::Decline), sections::decline_message(event).unwrap_or_default());
+        show(self.edit_mut(Field::Place), sections::place_label(event).unwrap_or_default());
+        self.bound_mut(Bound::Start).show(draft.starts(zone));
+        self.bound_mut(Bound::End).show(draft.ends(zone));
     }
 
     fn edit(&self, field: Field) -> &TextEdit {
-        match field {
-            Field::Title => &self.title,
-            Field::Location => &self.location,
-            Field::Notes => &self.notes,
-            Field::Guests => &self.guests,
-            Field::Decline => &self.decline,
-            Field::Place => &self.place,
-        }
+        &self.words[field as usize]
     }
 
     fn edit_mut(&mut self, field: Field) -> &mut TextEdit {
-        match field {
-            Field::Title => &mut self.title,
-            Field::Location => &mut self.location,
-            Field::Notes => &mut self.notes,
-            Field::Guests => &mut self.guests,
-            Field::Decline => &mut self.decline,
-            Field::Place => &mut self.place,
-        }
+        &mut self.words[field as usize]
     }
 
     fn bound(&self, bound: Bound) -> &When {
-        match bound {
-            Bound::Start => &self.starts,
-            Bound::End => &self.ends,
-        }
+        &self.times[bound as usize]
     }
 
     fn bound_mut(&mut self, bound: Bound) -> &mut When {
-        match bound {
-            Bound::Start => &mut self.starts,
-            Bound::End => &mut self.ends,
-        }
+        &mut self.times[bound as usize]
     }
 }
 
@@ -444,8 +417,11 @@ enum Field {
     Title,
     Location,
     Notes,
+    /// Guests to add, typed and not yet added.
     Guests,
+    /// What an out-of-office or focus-time event answers the invitations it declines with.
     Decline,
+    /// The name of an office, or of another place, a working-location event says the person works.
     Place,
 }
 
@@ -538,33 +514,23 @@ impl Menu {
     }
 }
 
-/// Opens the editor beside the page on `draft`: at once, or once the person lets go of the changes
-/// made to the event open in it. The details close for it.
-pub(crate) fn open<H: CalendarHost>(host: &mut H, draft: Draft) {
-    open_as(host, draft, Form::Beside);
-}
-
-/// Opens the quick editor on `draft`, a new event placed or drawn on the page, as [`open`] opens
-/// the editor beside it.
-pub(crate) fn open_quick<H: CalendarHost>(host: &mut H, draft: Draft) {
-    open_as(host, draft, Form::Quick);
-}
-
-fn open_as<H: CalendarHost>(host: &mut H, draft: Draft, form: Form) {
+/// Opens the editor in `form` on `draft`: at once, or once the person lets go of the changes made to
+/// the event open in it. The details close for it.
+pub(crate) fn open<H: CalendarHost>(host: &mut H, draft: Draft, form: Form) {
     let half = host.calendar_half_mut();
     let editor = Editor::new(draft, form, half.zone());
     half.browsing_mut().close_details();
-    step(&mut half.editor.editing, Event::Open(Box::new(editor)));
-}
-
-/// Carries the event in the quick editor on beside the page, with every field: More Options.
-pub(crate) fn expand<H: CalendarHost>(host: &mut H) {
-    step(&mut host.calendar_half_mut().editor.editing, Event::Expand);
+    act(host, Event::Open(Box::new(editor)));
 }
 
 /// Closes the editor, once the person lets go of the changes made in it.
 pub(crate) fn close<H: CalendarHost>(host: &mut H) {
-    step(&mut host.calendar_half_mut().editor.editing, Event::Close);
+    act(host, Event::Close);
+}
+
+/// Moves the editor on by `event`.
+fn act<H: CalendarHost>(host: &mut H, event: Event) {
+    step(&mut host.calendar_half_mut().editor.editing, event);
 }
 
 /// Saves the event in the editor, as Add or Save does: the guests typed join it first, and while
@@ -674,42 +640,29 @@ pub(crate) fn view<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<E
             .focus_return(header::NEW_EVENT_BUTTON)
             .on_escape(|host: &mut H, _: &mut Tx| close(host))
             .child(body)
-            .child(footer::<H>(host, editor, scheme)),
+            .child(footer(k, buttons(host, editor, k)).key(format!("{KEY}-footer"))),
     )
 }
 
-/// Under the fields: Delete, for an event already there the person may delete; then Cancel, and
-/// Add or Save, which waits for something to save.
-fn footer<H: CalendarHost>(host: &H, editor: &Editor, scheme: &Scheme) -> El {
-    let k = &scheme.kit;
+/// What the editor ends in: Delete, for an event already there the person may delete; then Cancel,
+/// and Add or Save.
+fn buttons<H: CalendarHost>(host: &H, editor: &Editor, k: &Kit) -> Vec<El> {
     let draft = &editor.draft;
-    let mut buttons = Vec::new();
     let may_delete = draft.permissions(host.calendars()).delete;
-    if let Some(occurrence) = draft.occurrence().filter(|_| may_delete) {
-        buttons.push(delete_button::<H>(occurrence.clone(), scheme));
-    }
-    buttons.push(el().grow(1.0));
+    let delete = draft.occurrence().filter(|_| may_delete).map(|id| delete_button::<H>(id.clone(), k));
     let cancel = Button::new("Cancel")
         .variant(ButtonVariant::Neutral)
         .on_press(|host: &mut H| close(host))
         .build(k)
         .key(format!("{KEY}-cancel"));
-    let title = if draft.is_new() { "Add" } else { "Save" };
-    buttons.extend([cancel, save_button(host, editor, title, k).key(format!("{KEY}-save"))]);
-    row()
-        .key(format!("{KEY}-footer"))
-        .w_full()
-        .px(space::MD)
-        .py(space::SM)
-        .gap(space::SM)
-        .center_y()
-        .border_sides([0.5, 0.0, 0.0, 0.0], k.c.border_muted)
-        .children(buttons)
+    let says = if draft.is_new() { "Add" } else { "Save" };
+    let save = save_button(host, editor, says, k).key(format!("{KEY}-save"));
+    delete.into_iter().chain([el().grow(1.0), cancel, save]).collect()
 }
 
-/// The button that saves the event, reading `title`; it waits for something to save.
-fn save_button<H: CalendarHost>(host: &H, editor: &Editor, title: &'static str, k: &Kit) -> El {
-    let mut button = Button::new(title).variant(ButtonVariant::Submit).disabled(!editor.can_save()).on_press(
+/// The button that saves `editor`'s event, which waits for something to save.
+fn save_button<H: CalendarHost>(host: &H, editor: &Editor, says: &'static str, k: &Kit) -> El {
+    let mut button = Button::new(says).variant(ButtonVariant::Submit).disabled(!editor.can_save()).on_press(
         |host: &mut H, tx: &mut Tx| {
             save(host, tx);
         },
@@ -720,13 +673,25 @@ fn save_button<H: CalendarHost>(host: &H, editor: &Editor, title: &'static str, 
     button.build(k)
 }
 
-fn delete_button<H: CalendarHost>(occurrence: EventId, scheme: &Scheme) -> El {
+/// The foot of either form, holding `buttons`.
+fn footer(k: &Kit, buttons: Vec<El>) -> El {
+    row()
+        .w_full()
+        .px(space::MD)
+        .py(space::SM)
+        .gap(space::SM)
+        .center_y()
+        .border_sides([0.5, 0.0, 0.0, 0.0], k.c.border_muted)
+        .children(buttons)
+}
+
+fn delete_button<H: CalendarHost>(occurrence: EventId, k: &Kit) -> El {
     IconButton::new(&icons::TRASH)
         .variant(IconButtonVariant::GhostDanger)
         .label("Delete Event")
         .help("Delete Event")
         .on_press(move |host: &mut H| delete(host, &occurrence))
-        .build(&scheme.kit)
+        .build(k)
         .key(format!("{KEY}-delete"))
 }
 
@@ -745,8 +710,8 @@ fn discard_dialog<H: CalendarHost>(editing: &Editing, scheme: &Scheme, layer: &m
     }
     .build(
         &scheme.kit,
-        |host: &mut H| step(&mut host.calendar_half_mut().editor.editing, Event::Discard),
-        |host: &mut H, _: &mut Tx| step(&mut host.calendar_half_mut().editor.editing, Event::Keep),
+        |host: &mut H| act(host, Event::Discard),
+        |host: &mut H, _: &mut Tx| act(host, Event::Keep),
         layer,
     );
 }

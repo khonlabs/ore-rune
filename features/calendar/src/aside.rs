@@ -9,7 +9,7 @@ use rune_kit::{IconButton, IconButtonVariant};
 use crate::details::Hang;
 use crate::drawn::Drawn;
 use crate::header::{reveal, show_on};
-use crate::look::{Look, faded_before};
+use crate::pen::Pen;
 use crate::{Aside, CalendarHost, Kind, listing, when};
 
 /// How wide the list is.
@@ -21,7 +21,6 @@ pub(crate) fn view<H: CalendarHost>(host: &H, drawn: &Drawn, scheme: &Scheme) ->
     let half = host.calendar_half();
     let browsing = half.browsing();
     let Aside::Day(day) = *browsing.aside() else { return None };
-    let zone = half.zone();
     let place = browsing.page().days().binary_search(&day).ok()?;
     let heading = row()
         .key("aside-day")
@@ -42,20 +41,17 @@ pub(crate) fn view<H: CalendarHost>(host: &H, drawn: &Drawn, scheme: &Scheme) ->
         .key("aside-close");
     let top = row().w_full().gap(space::XS).center_y().justify_between().px(space::SM).child(heading).child(close);
     let mut list = col().key("aside-events").w_full().grow(1.0).min_h(0.0).px(space::XS).scroll(ScrollSpec::default());
-    let events = drawn.of_day(place, day, zone);
-    if events.is_empty() {
+    let mut events = drawn.of_day(place).peekable();
+    if events.peek().is_none() {
         list = list.child(text("No events").font(k.ty.ui).color(k.c.text_muted).padding(space::SM));
     }
+    let pen = Pen::new(host, scheme);
     for occurrence in events {
         let id = occurrence.id();
-        let look =
-            Look::new(occurrence, host.calendars(), zone, faded_before(host), browsing.picked() == Some(&id), scheme);
         let key = format!("aside-{}", when::event_key(&id));
         half.drew(&id, &key, Hang::Beside);
-        let listed = listing::event(occurrence, &look, day, zone, scheme)
-            .key(key)
-            .on_press(move |host: &mut H| reveal(host, id.clone(), day));
-        list = list.child(listed);
+        let listed = listing::event(&pen, occurrence, day);
+        list = list.child(listed.key(key).on_press(move |host: &mut H| reveal(host, id.clone(), day)));
     }
     Some(
         col()

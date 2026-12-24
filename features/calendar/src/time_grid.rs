@@ -8,28 +8,26 @@ mod hours;
 
 pub(crate) use hours::{show_minutes, show_now, zoom};
 
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use ore_calendar::draft::work_place_title;
-use ore_calendar::event::{EventId, WorkPlace};
+use ore_calendar::event::WorkPlace;
 use ore_calendar::layout::{SpanItem, place_month_row, span_items};
-use ore_calendar::occurrence::Occurrence;
 use ore_calendar::time::{start_of, zone_named};
 use ore_ui::{Scheme, icons, space};
 use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::{IconButton, IconButtonVariant};
 
-use crate::chips::{self, BAR, Continues, GAP, LANE, across};
+use crate::chips::{GAP, LANE};
 use crate::day::day_number;
-use crate::details::Hang;
 use crate::dragging::{self, Grip, Spot};
 use crate::drawn::Drawn;
 use crate::header::show_on;
-use crate::look::{Look, faded_before};
-use crate::{CalendarHalf, CalendarHost, Kind, actions, when};
+use crate::lanes::Lanes;
+use crate::pen::Pen;
+use crate::{CalendarHalf, CalendarHost, Kind, when};
 
 /// The ruler of hours beside the days, and the all-day lane's name.
 const GUTTER: f32 = 56.0;
@@ -169,74 +167,44 @@ fn day_width(half: &CalendarHalf) -> f32 {
 /// events of whole days in, while there is a calendar to put them on; else none while there are no
 /// such events.
 fn all_day_lane<H: CalendarHost>(host: &H, drawn: &Drawn, gutter: f32, scheme: &Scheme) -> Option<El> {
-    let half = host.calendar_half();
-    let (zone, store) = (half.zone(), host.calendars());
-    let page = half.browsing().page();
-    let days = page.days().len();
-    let spans = span_items(&drawn.spanning, page.days(), zone);
-    let draws = store.default_calendar().is_some();
-    let most = (0..days).map(|column| bars_on(&spans, column)).max().unwrap_or(0);
-    let lanes = if half.all_lanes { most } else { most.min(FOLDED_LANES) }.max(usize::from(draws));
-    if lanes == 0 {
+    let pen = Pen::new(host, scheme);
+    let half = pen.half;
+    let days = half.browsing().page().days();
+    let spans = span_items(drawn.spanning(), days, pen.zone);
+    let draws = pen.store.default_calendar().is_some();
+    let most = (0..days.len()).map(|column| bars_on(&spans, column)).max().unwrap_or(0);
+    let count = if half.all_lanes { most } else { most.min(FOLDED_LANES) }.max(usize::from(draws));
+    if count == 0 {
         half.seen.all_day.set(None);
         return None;
     }
-    let layout = place_month_row(spans, &vec![Vec::new(); days], lanes);
-    let by_id: HashMap<EventId, &Occurrence> =
-        drawn.spanning.iter().map(|occurrence| (occurrence.id(), occurrence)).collect();
-    let top = |lane: usize| lane as f32 * LANE + GAP;
     let tall = |lanes: usize| lanes as f32 * LANE + GAP;
-    let mut area = el().key("all-day-bars").w_full().h(tall(lanes));
+    let mut area = el().key("all-day-bars").w_full().h(tall(count));
     if draws {
-        let (days, width) = (page.days().to_vec(), day_width(half));
-        let spot = move |drag: &rune::Drag| {
+        let (days, width) = (days.to_vec(), day_width(half));
+        area = dragging::draggable(area, move |_: &H, drag| {
             let column = ((drag.x / width).floor().max(0.0) as usize).min(days.len() - 1);
-            Spot::Day(days[column])
-        };
-        area = dragging::draggable::<H>(area, move |drag| Grip::Empty(spot(drag)));
+            Grip::Empty(Spot::Day(days[column]))
+        });
     }
-    for bar in &layout.bars {
-        let Some(occurrence) = by_id.get(&bar.id) else { continue };
-        let continues = Continues { before: bar.continues_before, after: bar.continues_after };
-        let picked = half.browsing().picked() == Some(&bar.id);
-        let look = Look::new(occurrence, store, zone, faded_before(host), picked, scheme);
-        let mut chip = chips::bar::<H>(occurrence, &look, continues, store, zone, scheme);
-        if actions::may_move(occurrence, store) {
-            chip = dragging::movable::<H>(chip, bar.id.clone(), actions::may_copy(occurrence, store));
-        }
-        if half.dragging.holds(&bar.id) {
-            chip = dragging::held(chip);
-        }
-        let columns = [bar.first, bar.last + 1 - bar.first, days];
-        let key = when::event_key_on(&bar.id, page.days()[bar.first]);
-        half.drew(&bar.id, &key, Hang::Under);
-        area = area.child(across(key, columns, top(bar.row), chip));
-    }
-    let ghost = half.ghost(drawn, store);
-    if let Some(ghost) = &ghost
-        && let Some(span) = span_items(std::slice::from_ref(ghost), page.days(), zone).first()
-    {
-        let continues = Continues { before: span.continues_before, after: span.continues_after };
-        let look = Look::new(ghost, store, zone, faded_before(host), true, scheme);
-        let chip = chips::lifted(chips::bar_shape(ghost, &look, continues, zone, scheme), &scheme.kit);
-        let columns = [span.first, span.last + 1 - span.first, days];
-        // Over the first lane free on its days, else over the last.
-        let lane = layout.free_row(span.first, span.last, lanes, &ghost.id()).unwrap_or(layout.more_row);
-        let key = "lifted-all-day";
-        half.drew_ghost(key, Hang::Under);
-        area = area.child(across(key.to_owned(), columns, top(lane), chip));
-    }
-    for (&column, &hidden) in &layout.hidden {
-        let day = page.days()[column];
-        let count = more::<H>(hidden, day, scheme);
-        area = area.child(across(format!("more-{day}"), [column, 1, days], top(layout.more_row), count));
-    }
+    let lanes = Lanes {
+        pen: &pen,
+        name: "all-day".to_owned(),
+        days,
+        top: GAP,
+        count,
+        line_width: None,
+        more: |hidden| format!("+{hidden}"),
+        show_more: |host: &mut H, _| host.calendar_half_mut().all_lanes = true,
+    };
+    let layout = place_month_row(spans, &vec![Vec::new(); days.len()], count);
+    let area = lanes.draw(area, &layout, half.ghost(drawn, pen.store).as_ref());
     let seen = Rc::clone(&half.seen);
     let lane = col()
         .key("all-day")
         .grow(1.0)
         .min_w(0.0)
-        .h(tall(lanes.min(OPEN_LANES)))
+        .h(tall(count.min(OPEN_LANES)))
         .scroll(ScrollSpec::default())
         .on_layout_any(move |rect, _: &mut Tx| seen.all_day.set(Some(rect)))
         .child(area);
@@ -246,20 +214,6 @@ fn all_day_lane<H: CalendarHost>(host: &H, drawn: &Drawn, gutter: f32, scheme: &
 /// How many of `spans` run over day `column`.
 fn bars_on(spans: &[SpanItem], column: usize) -> usize {
     spans.iter().filter(|span| (span.first..=span.last).contains(&column)).count()
-}
-
-/// "+N": the bars of a day folded away, which opens the lane.
-fn more<H: CalendarHost>(hidden: usize, day: Date, scheme: &Scheme) -> El {
-    let k = &scheme.kit;
-    let count = row()
-        .w_full()
-        .h(BAR)
-        .px(space::XS)
-        .center_y()
-        .role("button")
-        .label(format!("{hidden} more on {}", when::weekday_and_date(day)))
-        .child(text(format!("+{hidden}")).font(k.ty.small_medium).color(k.c.text_muted));
-    k.interactive(count).radius(k.radius.sm).on_press(|host: &mut H| host.calendar_half_mut().all_lanes = true)
 }
 
 /// "all-day", and the button folding the lanes away again, or opening them, when there are more
