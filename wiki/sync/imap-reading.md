@@ -60,6 +60,9 @@ mailbox ทุกห้านาทีซึ่งไม่มีใครรอ
 mailbox ที่หายไป → เมลของมัน vanished; ที่ server ไม่ยอมเปิด → `Refused` ให้เมลที่นี่คงไว้; ฉบับที่ FETCH ไม่บอก
 ถูกถามด้วย `UID SEARCH` ก่อนว่ายังอยู่ไหม (`gone`): ไม่บอก ≠ ไม่มี — server ที่อ่านฉบับหนึ่งไม่ออกเคยทำให้ฉบับนั้นหายจาก Ore
 
+ทั้งฉบับ (`source`) ที่ server ให้มาศูนย์ byte ไม่ใช่เมลเปล่า: RFC 2180 §4.1.3 ให้ตอบอย่างนั้นกับฉบับที่ session อื่นเพิ่งลบ และ server ที่ทำไฟล์ของเมลหายก็เหลือแค่นั้น → `Refused`
+ไม่เก็บทับเนื้อความกับไฟล์ที่ list ไว้
+
 ## list โดยไม่อ่านทั้งฉบับ
 
 FETCH `UID FLAGS INTERNALDATE BODYSTRUCTURE` + header field ที่แถวใช้ (รวม `LIST-ID LIST-POST

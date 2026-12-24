@@ -218,7 +218,9 @@ pub(super) fn refetch<D: Dial>(link: &mut Link<D>, references: &[RemoteRef]) -> 
     Ok(sets)
 }
 
-/// The whole of the message `reference` names, as its RFC 5322 source.
+/// The whole of the message `reference` names, as its RFC 5322 source. No message is without a
+/// byte: a server that gives none of one has only its place left, as RFC 2180 lets it answer of
+/// mail deleted from elsewhere, and what Ore knows of the message is more than that.
 pub(super) fn source<D: Dial>(link: &mut Link<D>, reference: &RemoteRef) -> Result<Vec<u8>, ServerError> {
     let gone = || ServerError::Refused("The server no longer has that message.".to_owned());
     let name = Name::of(reference).ok_or_else(gone)?;
@@ -227,7 +229,8 @@ pub(super) fn source<D: Dial>(link: &mut Link<D>, reference: &RemoteRef) -> Resu
         return Err(gone());
     }
     let fetched = link.run(|client| client.uid_fetch(&UidSet::of([name.uid]), "(UID BODY.PEEK[])", None))?;
-    fetched.into_iter().find_map(|fetch| fetch.into_body("")).ok_or_else(gone)
+    let source = fetched.into_iter().find_map(|fetch| fetch.into_body(""));
+    source.filter(|source| !source.is_empty()).ok_or_else(gone)
 }
 
 /// The messages `uids` names in `mailbox`, chosen under `validity`, as a list shows them, filed
