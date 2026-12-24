@@ -188,21 +188,16 @@ impl Sheet {
     /// Reads the at-rule `text` starts with, among rules that apply where `media` holds. What
     /// follows it.
     fn at_rule<'t>(&mut self, text: &'t str, media: &Media, nesting: usize) -> &'t str {
-        let name_end = text[1..].find(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).map_or(text.len(), |n| n + 1);
-        let after = &text[name_end..];
-        let Some(open) = after.find(['{', ';']).filter(|&open| after[open..].starts_with('{')) else {
-            return skip_at_rule(text);
-        };
-        let prelude = &after[..open];
-        let inner = match text[1..name_end].to_ascii_lowercase().as_str() {
+        let Some((name, prelude, block)) = at_rule_parts(text) else { return skip_at_rule(text) };
+        let inner = match name.to_ascii_lowercase().as_str() {
             "media" => Media::of(prelude).within(media),
             "supports" if is_supported(prelude) => media.clone(),
             "layer" => media.clone(),
             _ => return skip_at_rule(text),
         };
-        let close = block_end(&after[open..]).map_or(after.len(), |close| open + close);
-        self.add_group(&after[open + 1..close], inner, nesting + 1);
-        after.get(close + 1..).unwrap_or_default()
+        let close = block_end(block).unwrap_or(block.len());
+        self.add_group(&block[1..close], inner, nesting + 1);
+        block.get(close + 1..).unwrap_or_default()
     }
 
     /// Adds `rule`, filed by what its last compound asks the element to be.
@@ -360,6 +355,15 @@ pub(crate) fn without_comments(text: &str) -> String {
 /// `None` when it never does.
 pub(crate) fn block_end(text: &str) -> Option<usize> {
     closing(text.strip_prefix('{')?, '{', '}').map(|close| close + 1)
+}
+
+/// The at-rule `text` starts with, in parts: its name, what it says of its block, and that from its
+/// `{` on, with all that follows it. `None` for one with no block (`@import …;`).
+pub(crate) fn at_rule_parts(text: &str) -> Option<(&str, &str, &str)> {
+    let name_end = text[1..].find(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).map_or(text.len(), |n| n + 1);
+    let (name, after) = (&text[1..name_end], &text[name_end..]);
+    let open = after.find(['{', ';']).filter(|&open| after[open..].starts_with('{'))?;
+    Some((name, &after[..open], &after[open..]))
 }
 
 /// What follows the at-rule `text` starts with: past its block, or past its `;` when it has none.
