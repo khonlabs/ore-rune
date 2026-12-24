@@ -14,11 +14,10 @@
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
-use std::cmp::Ordering;
+use std::cmp::{Ordering, Reverse};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use ore_core::search::{DateBound, Field, Folded, Needle, SearchQuery, Searchable, Term};
@@ -105,21 +104,28 @@ impl Index {
             .filter(|indexed| matcher.finds(*indexed))
             .filter_map(|indexed| indexed.happens.listed_by(now, display, within))
             .collect();
-        let ahead = Window::new(now, Timestamp::MAX);
-        let (mut coming, mut past): (Vec<Listed>, Vec<Listed>) = occurrence::merging_copies(found, &self.order)
+        let mut found: Vec<(Window, Occurrence)> = occurrence::merging_copies(found, &self.order)
             .into_iter()
-            .map(|occurrence| Listed::new(occurrence, display))
-            .partition(|listed| ahead.touches(listed.window.start, listed.window.end));
-        coming.sort_by(|a, b| a.in_time(b));
+            .map(|occurrence| (occurrence.time.window(display), occurrence))
+            .collect();
+        found.sort_by(in_time);
+        let ahead = Window::new(now, Timestamp::MAX);
+        let (mut coming, mut past): (Vec<_>, Vec<_>) =
+            found.into_iter().partition(|(window, _)| ahead.touches(window.start, window.end));
         coming.truncate(MOST);
-        // The latest kept, then the latest day first, yet each day's events in the order they
-        // happened, as a day reads.
-        past.sort_by(|a, b| b.in_time(a));
-        past.truncate(MOST);
-        past.sort_by(|a, b| b.day.cmp(&a.day).then_with(|| a.in_time(b)));
-        let listed = |found: Vec<Listed>| found.into_iter().map(|listed| listed.occurrence).collect();
+        // The latest kept, the latest day first, yet each day's events in the order they happened, as
+        // a day reads.
+        past.drain(..past.len().saturating_sub(MOST));
+        past.sort_by_cached_key(|(_, occurrence)| Reverse(days_of(&occurrence.time, display).0));
+        let listed = |found: Vec<(Window, Occurrence)>| found.into_iter().map(|(_, occurrence)| occurrence).collect();
         Found { coming: listed(coming), past: listed(past) }
     }
+}
+
+/// The earlier first; at the same time, by title without case, then by which event it is.
+fn in_time((a_window, a): &(Window, Occurrence), (b_window, b): &(Window, Occurrence)) -> Ordering {
+    let title = |occurrence: &Occurrence| occurrence.event.title.to_lowercase();
+    a_window.start.cmp(&b_window.start).then_with(|| title(a).cmp(&title(b))).then_with(|| a.id().cmp(&b.id()))
 }
 
 /// What to ask a calendar service's search for, so that what it finds holds every event `query`
@@ -160,33 +166,6 @@ pub fn service_searches(query: &SearchQuery) -> Vec<String> {
     let mut seen = HashSet::new();
     searches.retain(|search| seen.insert(search.clone()));
     searches
-}
-
-/// An occurrence found, with its place in time worked out once for sorting.
-struct Listed {
-    occurrence: Occurrence,
-    window: Window,
-    /// The day it starts on, in the person's zone.
-    day: Date,
-    title: String,
-}
-
-impl Listed {
-    fn new(occurrence: Occurrence, display: &TimeZone) -> Self {
-        let window = occurrence.time.window(display);
-        let (day, _) = days_of(&occurrence.time, display);
-        let title = occurrence.event.title.to_lowercase();
-        Self { occurrence, window, day, title }
-    }
-
-    /// The earlier first; at the same time, by title without case, then by which event it is.
-    fn in_time(&self, other: &Self) -> Ordering {
-        self.window
-            .start
-            .cmp(&other.window.start)
-            .then_with(|| self.title.cmp(&other.title))
-            .then_with(|| self.occurrence.id().cmp(&other.occurrence.id()))
-    }
 }
 
 /// The parts of an event a word can be looked for in.
