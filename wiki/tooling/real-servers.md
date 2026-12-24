@@ -2,6 +2,7 @@
 sources:
   - scripts/mail-servers.sh
   - crates/ore-sync/src/in_step.rs
+  - crates/ore-sync/src/smtp/real.rs
 ---
 
 # ลองกับ mail server จริง และรอบที่สุ่ม (`scripts/mail-servers.sh`, `ore_sync::in_step`)
@@ -15,7 +16,8 @@ server ใน memory ที่เทสต์ใช้พูดอย่าง�
 `scripts/mail-servers.sh start` (Debian/Ubuntu ใน container ที่ทิ้งได้, เป็น root) ติดตั้งและเปิด Dovecot (IMAP, port 10993), Cyrus (IMAP, 11993: folder อยู่ใต้
 `INBOX.`) และ Postfix (SMTP, 10465 TLS / 10587 STARTTLS; ส่งต่อเข้ากล่องของ Dovecot) ด้วย certificate ที่ทำขึ้นใหม่; `SSL_CERT_FILE` ให้ Ore เชื่อ certificate นั้น เทสต์จึงผ่าน
 ทางเดียวกับของจริงทุกชั้นรวม TLS. `scripts/mail-servers.sh test` เปิดแล้วรันเทสต์ที่ต้องใช้มัน (`#[ignore]`, ชื่อมี `real`). สองตัวนี้ต่างกันพอให้เห็นว่าอะไรเป็นของ IMAP อะไรเป็นของ
-server ตัวหนึ่ง: ลำดับ response, ตัวคั่นชั้น, namespace, `HIGHESTMODSEQ` ที่บอกเองหรือต้องขอ. ที่ไม่มีให้ลอง: iCloud, Yahoo, Exchange, Gmail และ API ทุกตัว
+server ตัวหนึ่ง: ลำดับ response, ตัวคั่นชั้น, namespace, `HIGHESTMODSEQ` ที่บอกเองหรือต้องขอ. เมลที่ส่งผ่าน Postfix ทั้งสอง port (`smtp/real`) ต้องถึงกล่อง
+ของผู้รับทุกคนฉบับเดียวตรงทุก byte และไม่บอกชื่อผู้รับ Bcc. ที่ไม่มีให้ลอง: iCloud, Yahoo, Exchange, Gmail และ API ทุกตัว
 
 ## รอบที่สุ่ม
 
