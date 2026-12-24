@@ -135,9 +135,9 @@ impl Cursor {
         format!("{} {} {} {} {unlisted}", self.validity, self.next, self.modseq.field(), self.oldest)
     }
 
-    /// Takes `found`, the UIDs from `next` on, as new mail still to list, and moves `next` past them.
-    pub fn take_new(&mut self, found: &[u32]) {
-        let found = found.iter().copied().filter(|&uid| uid >= self.next);
+    /// Takes those of `found` from `next` on as new mail still to list, and moves `next` past them.
+    pub fn take_new<'f>(&mut self, found: impl IntoIterator<Item = &'f u32>) {
+        let found = found.into_iter().copied().filter(|&uid| uid >= self.next);
         self.unlisted.extend(found);
         self.unlisted.sort_unstable();
         self.unlisted.dedup();

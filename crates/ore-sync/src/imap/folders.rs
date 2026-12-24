@@ -79,6 +79,11 @@ pub(super) fn mailboxes(items: Vec<ListItem>, naming: Naming) -> Result<Vec<Remo
     remote(listed, roles)
 }
 
+/// Whether `listed` has a mailbox for each use every account is to have one for ([`missing`]).
+pub(super) fn has_each(listed: &[RemoteMailbox]) -> bool {
+    USUAL_NAMES.iter().all(|(role, _)| listed.iter().any(|mailbox| mailbox.role == *role))
+}
+
 /// The mailboxes every account is to have that `listed`, the server's own, has none for: where mail
 /// sent, thrown away, archived and drafted goes. A server new to an account often has its Inbox
 /// alone, and leaves the rest for the first mail program that needs them to make. Each is named the

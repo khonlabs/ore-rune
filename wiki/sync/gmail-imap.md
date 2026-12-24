@@ -24,9 +24,9 @@ X-GM-EXT-1 → `Refused` ("isn’t Gmail’s")
   (ชื่อเก่า vanished) ที่เหลือคงไว้. เมล file ตามชื่อ label และ Gmail ไม่นับว่าเมลเปลี่ยนเมื่อ label ถูกเปลี่ยนชื่อหรือเปิด Show in
   IMAP กลับ → มี label ที่ไม่เคยเห็น (`see_labels`) = อ่าน flag/label ของทุกฉบับที่มีอีกรอบเดียว ไม่ใช่ reset; cursor `gmail-imap1`
   ยังอ่านได้ ถือว่าไม่เคยเห็น label ไหน. label ที่เปลี่ยนชื่อเป็น mailbox ใหม่ที่นี่ (LIST ไม่มี id ให้รู้ว่าเป็นอันเดิม)
-- อ่าน (`reading`) — แต่ละ pass SELECT ทุก folder ใหม่ (HIGHESTMODSEQ ของตอนนี้) แล้ว list ครั้งละ folder ละ batch
-  (All Mail ก่อน) พร้อม `X-GM-LABELS X-GM-THRID`; `thread_hint` = X-GM-THRID เป็นเลขฐาน 16 (ตัวเดียวกับ `threadId` ของ
-  Gmail API); จบ pass เทียบกับที่ Ore มีสองทางแบบ IMAP (`compare`: ที่หายไป → vanished, ที่ cursor ผ่านไปแล้วแต่ Ore ขาด → list, `came` และ `gone` แบบเดียวกัน) แล้วอ่าน
+- อ่าน (`reading`) — แต่ละ pass SELECT ทุก folder ใหม่ (HIGHESTMODSEQ ของตอนนี้) และถามครั้งเดียวว่ามีอะไร (`Pass` ตัวเดียวกับ IMAP) แล้ว
+  list ครั้งละ folder ละ batch (All Mail ก่อน) พร้อม `X-GM-LABELS X-GM-THRID`; `thread_hint` = X-GM-THRID เป็นเลขฐาน 16 (ตัวเดียวกับ `threadId` ของ
+  Gmail API); จบ pass เทียบคำตอบนั้นกับที่ Ore มีสองทางแบบ IMAP (`Pass::recheck`: ที่หายไป → vanished, ที่ cursor ผ่านไปแล้วแต่ Ore ขาด → list, `came` และ `gone` แบบเดียวกัน) แล้วอ่าน
   label/flag ที่เปลี่ยน (CHANGEDSINCE) → `placements` + `flags`; `older` อ่านย้อน folder แรกที่ยังไม่ถึงต้น;
   Trash/Spam ที่ Gmail ไม่ยอมเปิดหรือเปิดไม่ได้ตอนนี้ทั้งที่ connection ยังอยู่ (`Closed`) → อ่านที่เหลือต่อ cursor ของมันคงเดิมและ
   เมลของมันไม่ vanished; All Mail เปิดไม่ได้ = sync ล้ม

@@ -313,6 +313,12 @@ impl TestServer {
         self.lock().expunge(mailbox, uid);
     }
 
+    /// Deletes message `uid` of `mailbox` for good without counting the change (HIGHESTMODSEQ), as a
+    /// server that numbers changes of flags alone does.
+    pub(crate) fn expunge_uncounted(&self, mailbox: &str, uid: u32) {
+        self.lock().mailbox_mut(mailbox).expect("a mailbox the server has").messages.remove(&uid);
+    }
+
     /// Has `mailbox` refuse to be chosen from now on, listed still, as one the server fails to
     /// read.
     pub(crate) fn break_mailbox(&self, mailbox: &str) {

@@ -223,6 +223,16 @@ fn a_new_account_has_its_mailboxes_made_as_mail_is_first_filed_there() {
 }
 
 #[test]
+fn an_account_that_misses_no_mailbox_is_listed_with_one_command() {
+    let server = TestServer::new().offering("NAMESPACE");
+    let mut session = server.session();
+    session.mailboxes().unwrap();
+    server.take_commands();
+    session.mailboxes().unwrap();
+    assert_eq!(server.take_commands().len(), 1);
+}
+
+#[test]
 fn a_folder_of_the_persons_own_deleted_elsewhere_isnt_made_again() {
     let server = TestServer::bare("");
     server.deliver("INBOX", &note(1), &[]);
