@@ -2,64 +2,52 @@
 //! own, all under the series' id ([`EventId::whole`]). Families are what changes together: a
 //! series deleted takes its instances with it, a series moved moves them too.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::calendar::CalendarId;
 use crate::event::{Event, EventId, Status};
 
+/// Rows by id. A series' id comes right before those of its instances, in order of time, so a
+/// family is one stretch of them, and a calendar's families are another.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct Families {
-    rows: HashMap<EventId, Arc<Event>>,
-    /// Each family's rows, under the family's id.
-    members: HashMap<EventId, BTreeSet<EventId>>,
-}
+pub(super) struct Families(BTreeMap<EventId, Arc<Event>>);
 
 impl Families {
     pub fn get(&self, id: &EventId) -> Option<&Arc<Event>> {
-        self.rows.get(id)
+        self.0.get(id)
     }
 
     pub fn rows(&self) -> impl Iterator<Item = &Arc<Event>> {
-        self.rows.values()
+        self.0.values()
     }
 
     /// Keeps `row` under its id, in place of the row there; gives back the row it replaced.
     pub fn insert(&mut self, row: Arc<Event>) -> Option<Arc<Event>> {
-        let id = row.id();
-        self.members.entry(id.whole()).or_default().insert(id.clone());
-        self.rows.insert(id, row)
+        self.0.insert(row.id(), row)
     }
 
     pub fn remove(&mut self, id: &EventId) -> Option<Arc<Event>> {
-        let row = self.rows.remove(id)?;
-        let whole = id.whole();
-        if let Some(members) = self.members.get_mut(&whole) {
-            members.remove(id);
-            if members.is_empty() {
-                self.members.remove(&whole);
-            }
-        }
-        Some(row)
+        self.0.remove(id)
     }
 
     /// The rows of the family `whole`: the event or series first, then its instances in order.
     pub fn family(&self, whole: &EventId) -> impl Iterator<Item = &Arc<Event>> {
-        self.members.get(whole).into_iter().flatten().filter_map(|id| self.rows.get(id))
+        let is_of_it = |id: &EventId| id.calendar == whole.calendar && id.event == whole.event;
+        self.0.range(whole..).take_while(move |(id, _)| is_of_it(id)).map(|(_, row)| row)
     }
 
     /// Takes the family `whole` out, every row of it.
     pub fn take_family(&mut self, whole: &EventId) -> Vec<Arc<Event>> {
-        let ids = self.members.remove(whole).unwrap_or_default();
-        ids.iter().filter_map(|id| self.rows.remove(id)).collect()
+        let ids: Vec<EventId> = self.family(whole).map(|row| row.id()).collect();
+        ids.iter().filter_map(|id| self.0.remove(id)).collect()
     }
 
     /// Takes out every family whose single event or series is cancelled: deleted, with its
     /// instances. An instance cancelled on its own stays, to keep its series from making it.
     pub fn drop_deleted(&mut self) {
         let deleted: Vec<EventId> = self
-            .rows
-            .values()
+            .rows()
             .filter(|row| row.status == Status::Cancelled && row.series.instance_start().is_none())
             .map(|row| row.id())
             .collect();
@@ -70,6 +58,10 @@ impl Families {
 
     /// The families of `calendar`, by their ids.
     pub fn families_of(&self, calendar: CalendarId) -> Vec<EventId> {
-        self.members.keys().filter(|whole| whole.calendar == calendar).cloned().collect()
+        let first = EventId { calendar, event: String::new(), instance: None };
+        let ids = self.0.range(first..).map(|(id, _)| id).take_while(|id| id.calendar == calendar);
+        let mut families: Vec<EventId> = ids.map(EventId::whole).collect();
+        families.dedup();
+        families
     }
 }
