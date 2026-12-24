@@ -1,5 +1,5 @@
 use jiff::Timestamp;
-use ore_ai::{ChatChange, KeptChat, KeptExchange, Source};
+use ore_ai::{Answer, ChatChange, Exchange, KeptChat, Source};
 use ore_core::{AccountId, Address, MailStore, Mailbox, MailboxId, MailboxRole, MessageId};
 
 use crate::tests::{account, as_left_by};
@@ -12,8 +12,8 @@ fn at(second: i64) -> Timestamp {
     Timestamp::from_second(1_797_000_000 + second).unwrap()
 }
 
-fn asked(question: &str, answer: &str, second: i64) -> KeptExchange {
-    KeptExchange { question: question.to_owned(), answer: answer.to_owned(), left_out: 0, at: at(second) }
+fn asked(question: &str, answer: &str, second: i64) -> Exchange {
+    Exchange { question: question.to_owned(), answer: Answer::new(answer.to_owned()), left_out: 0, at: at(second) }
 }
 
 /// A chat about a conversation that read `accounts`' mail, one question answered in it.
@@ -42,7 +42,7 @@ fn a_chat_reads_back_as_it_was_kept() {
         ],
         exchanges: vec![
             asked("What is asked of me?", "To confirm Friday [1].\n\n```email\nFriday works.\n```", 0),
-            KeptExchange { left_out: 12, ..asked("And of Mika?", "Nothing yet.", 60) },
+            Exchange { left_out: 12, ..asked("And of Mika?", "Nothing yet.", 60) },
         ],
         ..chat(2, &[HOME, WORK])
     };
@@ -128,7 +128,7 @@ fn a_file_from_before_ids_were_kept_goes_on_past_every_one_its_chats_name() {
         Database::open(&path).unwrap().kept().unwrap().last_message
     };
     // Its one answer leaves out 99 messages, which is no message's id, nor is the time it came.
-    let plain = KeptChat { exchanges: vec![KeptExchange { left_out: 99, ..asked("?", "", 0) }], ..chat(1, &[HOME]) };
+    let plain = KeptChat { exchanges: vec![Exchange { left_out: 99, ..asked("?", "", 0) }], ..chat(1, &[HOME]) };
     assert_eq!(named(plain.clone()), Some(MessageId(9)), "by the numbers its answers cite");
     let file = Source::File { message: MessageId(12), part: "2".to_owned() };
     assert_eq!(named(KeptChat { added: vec![file], ..plain.clone() }), Some(MessageId(12)));

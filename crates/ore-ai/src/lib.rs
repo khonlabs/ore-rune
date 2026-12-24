@@ -9,7 +9,7 @@
 //! few words of theirs, or their own words rewritten, as they themselves write once Ore has
 //! learned how ([`style`]); or a question about the mail they have open, and the mail they add to
 //! it ([`Source`]), a file that came with it among that ([`files`]), in the chat beside it
-//! ([`Question`], [`Reply`]), whose chats are kept from one run to the next ([`KeptChat`]).
+//! ([`Question`], [`Answer`]), whose chats are kept from one run to the next ([`KeptChat`]).
 //!
 //! This crate is the domain alone, with no I/O and no UI: it says what to ask ([`Prompt`]), makes
 //! the request each provider takes ([`Call`]) and reads its answer back as it comes
@@ -39,11 +39,11 @@ pub use chat::{Question, Starter};
 pub use endpoint::{Endpoint, EndpointProblem};
 pub use failure::{Failure, as_far_as_it_goes};
 pub use files::{Enclosure, FilesRead, GivenFile, ReadFile};
-pub use history::{ChatChange, KeptChat, KeptExchange};
+pub use history::{ChatChange, Exchange, KeptChat};
 pub use language::{Language, Script};
 pub use prompt::{Context, Prompt, Rewrite, Speaker, Task, Turn};
 pub use provider::Provider;
-pub use reply::{Part, Reply, cites};
+pub use reply::{Answer, Part, Reply, cites};
 pub use setup::{Change, Offer, Ready, Setup, Unready};
 pub use sources::{Brief, Found, Group, MOST_MAIL, Numbers, Reading, Source, brief, read};
 pub use text::{Block, Text, tidy};

@@ -1,13 +1,10 @@
 //! What a composer asks of the person, one thing at a time, over the window while it is in front:
-//! where the message goes from (the From menu, built with its field), how it answers (the menu
-//! beside who an answer goes to, built with it), when to send it later (the
-//! Schedule Send menu, built with its button, and the time picked), what colour to give text (the
-//! Text Colour menu, built with its button), where a link goes, whether to throw the draft
-//! away, close a message kept nowhere or before its files have come, whether to go on with one whose
-//! draft was dealt with elsewhere, whether to send one that might not be what they meant, whether to
-//! open a file that could harm them, and what they have to know. A minimized composer's question
-//! waits until it is in front again, and what there is to tell the person waits for what they are
-//! being asked ([`Questions`]).
+//! what it offers in a menu built with the button that opens it ([`InMenu`]), any time to come to
+//! send it at, where a link goes, whether to throw the draft away, close a message kept nowhere or
+//! before its files have come, whether to go on with one whose draft was dealt with elsewhere,
+//! whether to send one that might not be what they meant, whether to open a file that could harm
+//! them, and what they have to know. A minimized composer's question waits until it is in front
+//! again, and what there is to tell the person waits for what they are being asked ([`Questions`]).
 
 use std::borrow::Cow;
 use std::collections::VecDeque;
@@ -28,14 +25,8 @@ use crate::{ComposerHost, discard, link, scheduling};
 
 #[derive(Clone, Debug)]
 pub(crate) enum Asking {
-    /// Where it goes from: the From menu is open.
-    From,
-    /// How it answers: the menu of Reply, Reply All and Forward is open.
-    Answering,
-    /// When to send it later: the Schedule Send menu is open.
-    Schedule,
-    /// What colour to give text: the Text Colour menu is open.
-    Colour,
+    /// This menu of the composer's is open.
+    InMenu(InMenu),
     /// Where a link goes, typed here.
     Link(Box<TextEdit>),
     /// When to send it, any time to come: as far as the field holding it reads.
@@ -57,6 +48,19 @@ pub(crate) enum Asking {
     OpenFile { file: OutgoingAttachment, risk: FileRisk },
     /// Something the person has to know.
     Alert(Alert),
+}
+
+/// What a composer asks in a menu, its button's press opening it and closing it again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InMenu {
+    /// Where it goes from: From.
+    From,
+    /// How it answers: Reply, Reply All or Forward.
+    Answering,
+    /// When to send it later: Schedule Send.
+    Schedule,
+    /// What colour to give text: Text Colour.
+    Colour,
 }
 
 /// Something to read under its title: why a message can't be sent, or what it started without.
@@ -159,7 +163,7 @@ pub(crate) fn overlays<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut V
                 link::dialog::<H>(id, address, writing.edit(Field::Body), &scheme.kit, layer);
             }
         }
-        Some(Asking::From | Asking::Answering | Asking::Schedule | Asking::Colour) | None => {}
+        Some(Asking::InMenu(_)) | None => {}
     }
 }
 
@@ -350,6 +354,17 @@ pub(crate) fn ask<H: ComposerHost>(host: &mut H, id: ComposerId, asking: Asking)
     if let Some(composer) = host.dock_mut().composer_mut(id) {
         composer.questions.ask(asking);
     }
+}
+
+/// Whether composer `id` has `menu` open.
+pub(crate) fn has_open<H: ComposerHost>(host: &H, id: ComposerId, menu: InMenu) -> bool {
+    let asked = host.dock().composer(id).and_then(|composer| composer.questions.asked());
+    matches!(asked, Some(Asking::InMenu(open)) if *open == menu)
+}
+
+/// Opens `menu` of composer `id`, or closes it.
+pub(crate) fn toggle<H: ComposerHost>(host: &mut H, id: ComposerId, menu: InMenu) {
+    if has_open(host, id, menu) { stop_asking(host, id) } else { ask(host, id, Asking::InMenu(menu)) }
 }
 
 /// Has composer `id` tell the person `alert`, in place of what it had to tell of the same before

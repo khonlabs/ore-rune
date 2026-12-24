@@ -13,18 +13,18 @@ use rune_kit::{
 };
 
 use crate::ComposerHost;
-use crate::asking::{Asking, ask, stop_asking};
+use crate::asking::{Asking, InMenu, ask, has_open, stop_asking, toggle};
 use crate::dock::ComposerId;
 use crate::leaving::schedule;
 
 /// The button beside Send and the menu of times it opens, laid in `layer`: off while Send is.
 pub(crate) fn button<H: ComposerHost>(host: &H, id: ComposerId, k: &Kit, layer: &mut Vec<El>) -> El {
-    let open = matches!(host.dock().composer(id).and_then(|c| c.questions.asked()), Some(Asking::Schedule));
+    let open = has_open(host, id, InMenu::Schedule);
     let mut trigger = IconButton::new(&icons::CLOCK)
         .variant(IconButtonVariant::GhostMuted)
         .label("Schedule Send")
         .expanded(open)
-        .on_press(move |host: &mut H| if open { stop_asking(host, id) } else { ask(host, id, Asking::Schedule) });
+        .on_press(move |host: &mut H| toggle(host, id, InMenu::Schedule));
     if !host.dock().can_send(id) {
         trigger = trigger.state(State::Disabled);
     }

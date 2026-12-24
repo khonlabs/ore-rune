@@ -72,11 +72,6 @@ pub fn unread_dot(signal: Color) -> El {
     el().size(space::SM, space::SM).radius(space::XS).fill(signal)
 }
 
-/// A dot's room when the row is read, so every row's text starts at the same edge.
-pub fn dot_space() -> El {
-    el().size(space::SM, space::SM)
-}
-
 /// How wide and tall an [`avatar`] is: the two lines of a name and what follows it.
 pub const AVATAR: f32 = 4.0 * space::GRID;
 
@@ -230,6 +225,15 @@ pub fn note(k: &Kit, line: impl Into<String>) -> El {
 /// A small spinner, read out as `label`.
 pub fn loader(k: &Kit, label: &str) -> El {
     Loader::new().size(space::MD).color(k.c.icon_faint).build(k).label(label.to_owned())
+}
+
+/// Work going on in the place of what it will bring: a small spinner, and `says` beside it.
+pub fn working(k: &Kit, says: impl Into<String>) -> El {
+    row()
+        .gap(space::SM)
+        .center_y()
+        .child(Loader::new().size(space::MD).color(k.c.icon_faint).build(k))
+        .child(text(says.into()).font(k.ty.ui).color(k.c.text_muted))
 }
 
 /// `controls` side by side on the quiet track a rune-kit `SegmentedControl` stands on, at its

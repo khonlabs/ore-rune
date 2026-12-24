@@ -9,35 +9,24 @@ use ore_core::adding::{
 use ore_core::{Account, AccountId, MailStore, Protocol, Secret, Security};
 use rune::TextEdit;
 
-/// The sheet, and where an edit lands that arrives once it has closed.
+/// The sheet.
 #[derive(Clone, Debug, Default)]
-pub struct Sheet {
-    state: State,
-    nowhere: TextEdit,
-}
-
-/// Where the sheet stands.
-#[derive(Clone, Debug, Default)]
-pub enum State {
+pub enum Sheet {
     #[default]
     Closed,
     Open(Box<Form>),
 }
 
 impl Sheet {
-    pub fn state(&self) -> &State {
-        &self.state
-    }
-
     pub fn is_open(&self) -> bool {
-        matches!(self.state, State::Open(_))
+        matches!(self, Self::Open(_))
     }
 
     /// The form open, if the sheet is.
     pub fn form(&self) -> Option<&Form> {
-        match &self.state {
-            State::Open(form) => Some(form),
-            State::Closed => None,
+        match self {
+            Self::Open(form) => Some(form),
+            Self::Closed => None,
         }
     }
 
@@ -50,14 +39,11 @@ impl Sheet {
         }
     }
 
-    /// The open form's `field`, for its edits to land in; one nothing reads once the sheet closed.
-    pub fn field_mut(&mut self, field: Field) -> &mut TextEdit {
-        match &mut self.state {
-            State::Open(form) => form.field_mut(field),
-            State::Closed => {
-                self.nowhere = TextEdit::default();
-                &mut self.nowhere
-            }
+    /// The open form's `field`, for its edits to land in; none once the sheet closed.
+    pub fn field_mut(&mut self, field: Field) -> Option<&mut TextEdit> {
+        match self {
+            Self::Open(form) => Some(form.field_mut(field)),
+            Self::Closed => None,
         }
     }
 }
@@ -360,26 +346,25 @@ pub enum Effect {
 
 /// Moves the sheet on by `event`.
 pub fn step(sheet: &mut Sheet, event: Event<'_>) -> Effect {
-    let state = &mut sheet.state;
-    match (&mut *state, event) {
-        (State::Closed, Event::Add(offer)) => open(state, Purpose::Add(offer)),
-        (State::Closed, Event::Renew(account)) => match renewal(account) {
-            Some(purpose) => open(state, purpose),
+    match (&mut *sheet, event) {
+        (Sheet::Closed, Event::Add(offer)) => open(sheet, Purpose::Add(offer)),
+        (Sheet::Closed, Event::Renew(account)) => match renewal(account) {
+            Some(purpose) => open(sheet, purpose),
             None => Effect::None,
         },
-        (State::Open(form), Event::Cancel) => {
+        (Sheet::Open(form), Event::Cancel) => {
             let waiting = form.phase.is_waiting();
-            *state = State::Closed;
+            *sheet = Sheet::Closed;
             if waiting { Effect::StopSigningIn } else { Effect::None }
         }
-        (State::Open(form), Event::SignedIn(signed_in)) if form.phase.is_waiting() => {
+        (Sheet::Open(form), Event::SignedIn(signed_in)) if form.phase.is_waiting() => {
             match signed_in {
-                Ok(()) => *state = State::Closed,
+                Ok(()) => *sheet = Sheet::Closed,
                 Err(why) => form.phase = Phase::Entering(Some(Said::Servers(why))),
             }
             Effect::None
         }
-        (State::Open(form), Event::PageOpened { page, opened }) => {
+        (Sheet::Open(form), Event::PageOpened { page, opened }) => {
             if form.phase == Phase::InBrowser(Browser::Opening) {
                 form.phase = Phase::InBrowser(match opened {
                     Ok(()) => Browser::Opened(page),
@@ -388,7 +373,7 @@ pub fn step(sheet: &mut Sheet, event: Event<'_>) -> Effect {
             }
             Effect::None
         }
-        (State::Open(form), event) if !form.phase.is_waiting() => enter(form, event),
+        (Sheet::Open(form), event) if !form.phase.is_waiting() => enter(form, event),
         _ => Effect::None,
     }
 }
@@ -402,8 +387,8 @@ fn renewal(account: &Account) -> Option<Purpose> {
     })
 }
 
-fn open(state: &mut State, purpose: Purpose) -> Effect {
-    *state = State::Open(Box::new(Form::new(purpose)));
+fn open(sheet: &mut Sheet, purpose: Purpose) -> Effect {
+    *sheet = Sheet::Open(Box::new(Form::new(purpose)));
     Effect::None
 }
 

@@ -20,7 +20,9 @@ pub(super) fn gmail_password(s: &mut App) {
 /// Enters each text in its field of the account sheet, as the person types it.
 pub(super) fn enter(s: &mut App, entries: &[(Field, &str)]) {
     for &(field, text) in entries {
-        s.account_sheet.field_mut(field).replace_text(text);
+        if let Some(edit) = s.account_sheet.field_mut(field) {
+            edit.replace_text(text);
+        }
         accounts::step(&mut s.account_sheet, accounts::Event::Edited);
     }
 }

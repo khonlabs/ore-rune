@@ -20,7 +20,7 @@ use rune::{Block, El, Icon, MarkRange, TextEdit, Tx, el, row};
 use rune_kit::{IconButton, IconButtonVariant, Kit, Menu, MenuItem};
 
 use crate::ComposerHost;
-use crate::asking::{Asking, ask, stop_asking};
+use crate::asking::{InMenu, has_open, stop_asking, toggle};
 use crate::dock::ComposerId;
 use crate::writing::{Field, Writing};
 
@@ -403,19 +403,19 @@ pub(crate) fn bar<H: ComposerHost>(
             bar = bar.child(colours(host, id, body, k, layer));
         }
     }
-    Some(bar.child(crate::link::button(host, id, body, k)))
+    Some(bar.child(crate::link::button::<H>(id, body, k)))
 }
 
 /// The text colour button and the menu of colours it opens.
 fn colours<H: ComposerHost>(host: &H, id: ComposerId, body: &TextEdit, k: &Kit, layer: &mut Vec<El>) -> El {
-    let open = matches!(host.dock().composer(id).and_then(|c| c.questions.asked()), Some(Asking::Colour));
+    let open = has_open(host, id, InMenu::Colour);
     let active = body.active_color().map(str::to_owned);
     let trigger = IconButton::new(&icons::TEXT_COLOR)
         .variant(IconButtonVariant::GhostMuted)
         .label("Text Colour")
         .expanded(open)
         .pressed(active.is_some())
-        .on_press(move |host: &mut H| if open { stop_asking(host, id) } else { ask(host, id, Asking::Colour) });
+        .on_press(move |host: &mut H| toggle(host, id, InMenu::Colour));
     let default = MenuItem::new("Default")
         .key(id.key("color-default"))
         .checked(active.is_none())

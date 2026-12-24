@@ -64,7 +64,7 @@ fn a_chat_is_handed_over_to_be_kept_once_something_was_answered_in_it_and_again_
     assert_eq!(chat.accounts, [fixture::WORK], "the account whose mail it read");
     assert_eq!(chat.numbers.message(1), Some(rt.state.store.conversation(open)[0]), "what its answers cite");
     let [said] = chat.exchanges.as_slice() else { panic!("one exchange") };
-    assert_eq!(said.answer, "About the design [1].");
+    assert_eq!(said.answer.written(), "About the design [1].");
     assert!(said.at <= format::now(), "with when it came");
     assert_eq!(rt.state.panel.take_changes(), [], "once");
 

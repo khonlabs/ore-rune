@@ -12,7 +12,6 @@ fn an_answer_without_an_email_is_what_it_says() {
     let Part::Said(text) = &reply.parts()[0] else { panic!("said") };
     assert_eq!(text.blocks().len(), 3);
     assert_eq!(text.blocks()[1], Block::Item { number: None, text: "Bring the specs".to_owned() });
-    assert_eq!(reply.drafts().count(), 0);
 }
 
 #[test]
@@ -27,15 +26,16 @@ fn an_email_is_set_apart_as_a_draft() {
             said("Want it shorter?"),
         ]
     );
-    assert_eq!(reply.drafts().collect::<Vec<_>>(), ["Hi Charles,\n\nTuesday works.\n\nAda"]);
     assert_eq!(reply.plain(), "Here is a reply:\n\nHi Charles,\n\nTuesday works.\n\nAda\n\nWant it shorter?");
 }
 
 #[test]
 fn an_answer_may_hold_several_emails() {
     let reply = Reply::parse("<EMAIL>Short one.</EMAIL>\nOr:\n<email>A longer one.</email>");
-    assert_eq!(reply.drafts().collect::<Vec<_>>(), ["Short one.", "A longer one."]);
-    assert_eq!(reply.parts().len(), 3);
+    assert_eq!(
+        reply.parts(),
+        [Part::Draft("Short one.".to_owned()), said("Or:"), Part::Draft("A longer one.".to_owned())]
+    );
 }
 
 #[test]

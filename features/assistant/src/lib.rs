@@ -39,7 +39,9 @@ mod turns;
 
 use std::collections::HashMap;
 
-use ore_ai::{AskId, ChatChange, Failure, KeptChat, Language, Offer, Question, Reading, Setup, Source, Starter};
+use ore_ai::{
+    Answer, AskId, ChatChange, Exchange, Failure, KeptChat, Language, Offer, Question, Reading, Setup, Source, Starter,
+};
 use ore_core::{Account, Address, MailStore, MessageId, Selection};
 use ore_ui::{Scheme, format, icons};
 use rune::El;
@@ -168,21 +170,21 @@ impl Panel {
     }
 
     fn shown_chat(&self) -> Option<&Chat> {
-        self.chats.iter().find(|chat| Some(chat.id) == self.shown)
+        self.chats.iter().find(|chat| Some(chat.id()) == self.shown)
     }
 
     fn shown_chat_mut(&mut self) -> Option<&mut Chat> {
         let shown = self.shown;
-        self.chats.iter_mut().find(|chat| Some(chat.id) == shown)
+        self.chats.iter_mut().find(|chat| Some(chat.id()) == shown)
     }
 
     fn chat_mut(&mut self, id: ChatId) -> Option<&mut Chat> {
-        self.chats.iter_mut().find(|chat| chat.id == id)
+        self.chats.iter_mut().find(|chat| chat.id() == id)
     }
 
     /// The chat waiting for the answer to `ask`, shown or not.
     fn waiting_mut(&mut self, ask: AskId) -> Option<&mut Chat> {
-        self.chats.iter_mut().find(|chat| chat.waits_for(ask))
+        self.chats.iter_mut().find(|chat| chat.waiting() == Some(ask))
     }
 
     /// A number for a new chat.
@@ -197,13 +199,13 @@ impl Panel {
     pub fn take_changes(&mut self) -> Vec<ChatChange> {
         let mut changes = Vec::new();
         for chat in self.chats.iter().filter(|chat| !chat.exchanges().is_empty()) {
-            if self.saved.insert(chat.id, chat.revision()) != Some(chat.revision()) {
-                changes.push(ChatChange::Keep(chat.kept()));
+            if self.saved.insert(chat.id(), chat.revision()) != Some(chat.revision()) {
+                changes.push(ChatChange::Keep(chat.kept().clone()));
             }
         }
         let chats = &self.chats;
         self.saved.retain(|&id, _| {
-            let kept = chats.iter().any(|chat| chat.id == id && !chat.exchanges().is_empty());
+            let kept = chats.iter().any(|chat| chat.id() == id && !chat.exchanges().is_empty());
             if !kept {
                 changes.push(ChatChange::Forget(id.0));
             }
@@ -220,7 +222,7 @@ impl Panel {
             None => Chat::new(self.next(), None),
         };
         chat.be_about(about);
-        self.shown = Some(chat.id);
+        self.shown = Some(chat.id());
         self.aside = Aside::Nothing;
         self.staying = None;
         self.chats.retain(|chat| !chat.is_untouched());
@@ -345,10 +347,10 @@ fn let_go<H: AssistantHost>(host: &mut H) -> bool {
         return false;
     }
     let gone: Vec<(ChatId, Option<AskId>)> =
-        panel.chats.iter().filter(|chat| chat.is_orphaned(store)).map(|chat| (chat.id, chat.waiting())).collect();
+        panel.chats.iter().filter(|chat| chat.is_orphaned(store)).map(|chat| (chat.id(), chat.waiting())).collect();
     let panel = host.panel_mut();
     panel.looked = Some(revision);
-    panel.chats.retain(|chat| !gone.iter().any(|&(id, _)| id == chat.id));
+    panel.chats.retain(|chat| !gone.iter().any(|&(id, _)| id == chat.id()));
     for ask in gone.iter().filter_map(|&(_, ask)| ask) {
         host.stop(ask);
     }
@@ -409,7 +411,7 @@ fn step<H: AssistantHost>(host: &mut H, ask: AskId, event: Event) -> bool {
     let shown = panel.shown;
     let Some(chat) = panel.waiting_mut(ask) else { return false };
     let (_, changed) = chat.step(event, format::now());
-    changed && open && Some(chat.id) == shown
+    changed && open && Some(chat.id()) == shown
 }
 
 /// Opens the panel on the chat about what is chosen with `question` asked and `answer` given
@@ -423,7 +425,8 @@ pub fn follow_up<H: AssistantHost>(host: &mut H, question: &str, answer: &str) {
         && chat.exchanges().is_empty()
         && !chat.is_asking()
     {
-        chat.keep(chat::Exchange::new(question.to_owned(), answer.to_owned(), 0, format::now()));
+        let (question, answer) = (question.to_owned(), Answer::new(answer.to_owned()));
+        chat.keep(Exchange { question, answer, left_out: 0, at: format::now() });
     }
 }
 
@@ -484,7 +487,7 @@ pub fn hold_mail_over<H: AssistantHost>(host: &mut H) -> bool {
 pub(crate) fn add_source<H: AssistantHost>(host: &mut H, source: Source) {
     let Some(id) = host.panel().shown else { return };
     // The chat is taken out to change it beside the store it reads.
-    let Some(at) = host.panel().chats.iter().position(|chat| chat.id == id) else { return };
+    let Some(at) = host.panel().chats.iter().position(|chat| chat.id() == id) else { return };
     let mut chat = host.panel_mut().chats.remove(at);
     chat.add(source, host.store());
     host.panel_mut().chats.insert(at, chat);
@@ -511,7 +514,7 @@ pub(crate) fn ask<H: AssistantHost>(host: &mut H, question: &str) {
         return;
     }
     let Some(chat) = host.panel().shown_chat().filter(|chat| !chat.is_asking()) else { return };
-    let (id, mut numbers) = (chat.id, chat.numbers().clone());
+    let (id, mut numbers) = (chat.id(), chat.kept().numbers.clone());
     let (store, setup, now) = (host.store(), host.assistant(), format::now());
     let reading = ore_ai::read(store, &chat.sources(), &mut numbers, now, &format::zone());
     let read: Vec<_> = (reading.messages().chain(reading.files.iter().map(|file| file.message)))
@@ -579,7 +582,7 @@ pub(crate) fn ask_again<H: AssistantHost>(host: &mut H) {
 pub(crate) fn begin_again<H: AssistantHost>(host: &mut H) {
     stop(host);
     let panel = host.panel_mut();
-    let Some(at) = panel.chats.iter().position(|chat| Some(chat.id) == panel.shown) else { return };
+    let Some(at) = panel.chats.iter().position(|chat| Some(chat.id()) == panel.shown) else { return };
     let new = panel.next();
     let mut chat = panel.chats[at].begun_again(new);
     chat.field.focused = true;

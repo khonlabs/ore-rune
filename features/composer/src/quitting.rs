@@ -20,7 +20,7 @@ pub enum Quit {
 /// about it, in front.
 pub(crate) fn may_quit<H: ComposerHost>(host: &mut H) -> bool {
     let losing = host.dock().composers().iter().find_map(|composer| Some((composer.id, loses(host, composer)?)));
-    host.dock_mut().quit_waits_on(losing.as_ref().map(|(id, _)| *id));
+    host.dock_mut().quit_waits_on = losing.as_ref().map(|(id, _)| *id);
     let Some((id, question)) = losing else { return true };
     inline::bring_in_sight(host, id);
     ask(host, id, question);
@@ -33,13 +33,13 @@ pub(crate) fn may_quit<H: ComposerHost>(host: &mut H) -> bool {
 /// that couldn't be attached say, which they would never read.
 pub(crate) fn answered<H: ComposerHost>(host: &mut H) -> Option<Quit> {
     let dock = host.dock();
-    let id = dock.quit_waiting_on()?;
+    let id = dock.quit_waits_on?;
     let composer = dock.composer(id);
     if dock.front() == Some(id) && composer.is_some_and(|composer| composer.is_closing()) {
         return None;
     }
     let stays = composer.is_some_and(|composer| composer.is_telling() || loses(host, composer).is_some());
-    host.dock_mut().quit_waits_on(None);
+    host.dock_mut().quit_waits_on = None;
     Some(if stays { Quit::Stay } else { Quit::GoOn })
 }
 

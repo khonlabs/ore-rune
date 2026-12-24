@@ -28,7 +28,8 @@ use ore_calendar::draft::{Draft, GuestError};
 use ore_calendar::event::EventId;
 use ore_calendar::intent::CalendarIntent;
 use ore_calendar::repeat::CustomRepeat;
-use ore_core::single_line;
+use ore_core::{Address, single_line};
+use ore_ui::suggestions::Suggestions;
 use ore_ui::widgets::{Answer, Confirm};
 use ore_ui::{Scheme, icons, space};
 use rune::{El, ScrollSpec, TextEdit, Tx, col, el, row};
@@ -36,7 +37,6 @@ use rune_kit::{Button, ButtonVariant, DateFieldState, IconButton, IconButtonVari
 
 use crate::{CalendarHost, actions, asking, header, keys, values};
 pub(crate) use guests::type_guests;
-use suggestions::Suggesting;
 
 /// The editor's key; its parts are keyed under it (`calendar-editor-title`).
 pub(crate) const KEY: &str = "calendar-editor";
@@ -124,8 +124,9 @@ pub(crate) struct Editor {
     /// What was wrong with the guests typed, until they are typed again.
     guest_error: Option<GuestError>,
     over: Over,
-    /// Whom the guests field suggests for the guest being typed.
-    suggesting: Suggesting,
+    /// Whom the guests field suggests for the guest being typed: until the person chooses one, or
+    /// sends the list away until the next keystroke.
+    suggesting: Option<Suggestions<Address>>,
 }
 
 /// What the editor lays over the window beside it.
@@ -148,7 +149,7 @@ impl Editor {
         let mut fields = Fields::default();
         fields.show(&draft, zone);
         fields.edit_mut(Field::Title).focused = true;
-        Self { form, draft, fields, guest_error: None, over: Over::Nothing, suggesting: Suggesting::Hidden }
+        Self { form, draft, fields, guest_error: None, over: Over::Nothing, suggesting: None }
     }
 
     pub(crate) fn draft(&self) -> &Draft {
@@ -321,7 +322,7 @@ impl Panel {
         step(&mut self.editing, Event::Keep);
         if let Editing::Open(editor) = &mut self.editing {
             editor.over = Over::Nothing;
-            editor.suggesting = Suggesting::Hidden;
+            editor.suggesting = None;
         }
     }
 

@@ -3,7 +3,7 @@
 //! ([`crate::json`]); the accounts whose mail it read are rows of their own, for the chat to be
 //! forgotten with any of them ([`forget_of`]): an answer may say what their mail says.
 
-use ore_ai::{ChatChange, KeptChat, KeptExchange, Source};
+use ore_ai::{Answer, ChatChange, Exchange, KeptChat, Source};
 use ore_core::{AccountId, Address, MessageId};
 use rusqlite::{Connection, Transaction};
 use serde_json::Value;
@@ -120,20 +120,20 @@ fn message_of(value: &Value) -> Result<MessageId, Error> {
     value.as_u64().map(MessageId).ok_or_else(|| Error::Corrupt(format!("a message’s number {value}")))
 }
 
-fn exchange(exchange: &KeptExchange) -> Value {
+fn exchange(exchange: &Exchange) -> Value {
     Object::new()
         .text("question", &exchange.question)
-        .text("answer", &exchange.answer)
+        .text("answer", exchange.answer.written())
         .number("left_out", u64::try_from(exchange.left_out).unwrap_or(u64::MAX))
         .put("at", json::moment(exchange.at))
         .done()
 }
 
-fn exchange_of(value: &Value) -> Result<KeptExchange, Error> {
+fn exchange_of(value: &Value) -> Result<Exchange, Error> {
     let fields = Fields::of(value, "chat’s question")?;
-    Ok(KeptExchange {
+    Ok(Exchange {
         question: fields.text("question")?,
-        answer: fields.text("answer")?,
+        answer: Answer::new(fields.text("answer")?),
         left_out: fields.number("left_out")?,
         at: fields.required("at", json::moment_of)?,
     })

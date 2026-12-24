@@ -11,13 +11,13 @@ use ore_core::adding::Reconnection;
 use ore_core::document::Href;
 use ore_core::sync::Status;
 use ore_core::{Account, AccountEdit, AccountId, MailStore, PendingWork, Revocation, SenderAlias};
-use ore_ui::{icons, space, widgets};
+use ore_ui::{format, icons, space, widgets};
 use rune::{El, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, IconButton, IconButtonVariant, Kit, TextInput};
 
 use crate::filters::{self, Draft};
 use crate::{Removal, SettingsHost};
-use ore_ui::settings::{section, setting, setting_with_detail};
+use ore_ui::settings::{caption, section, setting, setting_with_detail};
 
 /// How wide a field at the end of a setting's row is.
 const FIELD_WIDTH: f32 = 30.0 * space::GRID;
@@ -217,11 +217,7 @@ pub(crate) fn access(email: &str, revocation: Revocation) -> Option<String> {
 
 /// What removing an account would lose that is here alone, as a sentence; none when nothing.
 pub(crate) fn lost(pending: PendingWork) -> Option<String> {
-    let counted = |count: usize, one: &str, many: &str| match count {
-        0 => None,
-        1 => Some(format!("1 {one}")),
-        count => Some(format!("{count} {many}")),
-    };
+    let counted = |count, one, many| (count > 0).then(|| format::counted(count, one, many));
     let parts: Vec<String> = [
         counted(pending.unsent, "message that hasn’t been sent", "messages that haven’t been sent"),
         counted(pending.drafts, "draft kept only on this computer", "drafts kept only on this computer"),
@@ -258,7 +254,7 @@ fn input<H: SettingsHost>(editor: &Editor, field: Field, placeholder: &str, k: &
         .width(Some(FIELD_WIDTH))
         .label(field.name())
         .placeholder(placeholder)
-        .on_edit(move |host: &mut H| host.settings_mut().accounts_mut().field_mut(field))
+        .on_edit_opt(move |host: &mut H| host.settings_mut().accounts_mut().field_mut(field))
         .on_change(move |host: &mut H, _: &mut Tx| typed(host, field))
         .build(k)
         .key(field.key())
@@ -292,7 +288,7 @@ fn aliases<H: SettingsHost>(editor: &Editor, k: &Kit) -> El {
         .placeholder("alias@example.com")
         .spellcheck(false)
         .invalid(!editor.invalid.is_empty())
-        .on_edit(move |host: &mut H| host.settings_mut().accounts_mut().field_mut(field))
+        .on_edit_opt(move |host: &mut H| host.settings_mut().accounts_mut().field_mut(field))
         .on_change(|host: &mut H, _: &mut Tx| revised_aliases(host))
         .on_submit(|host: &mut H, _: &mut Tx| keep_aliases(host))
         .on_focus_change(|host: &mut H, focused, _: &mut Tx| {
@@ -303,17 +299,15 @@ fn aliases<H: SettingsHost>(editor: &Editor, k: &Kit) -> El {
         .build(k)
         .key(field.key());
     let detail = match editor.invalid.as_slice() {
-        [] => {
-            text("Other addresses you send from, separated by commas. Your provider must accept them for this account.")
-                .color(k.c.text_muted)
-        }
-        [entry] => text(format!("“{entry}” isn’t an email address.")).color(k.c.warning.fg),
+        [] => "Other addresses you send from, separated by commas. Your provider must accept them for this account."
+            .to_owned(),
+        [entry] => format!("“{entry}” isn’t an email address."),
         entries => {
             let quoted: Vec<String> = entries.iter().map(|entry| format!("“{entry}”")).collect();
-            text(format!("{} aren’t email addresses.", quoted.join(", "))).color(k.c.warning.fg)
+            format!("{} aren’t email addresses.", quoted.join(", "))
         }
     };
-    let detail = detail.font(k.ty.caption()).wrap().key("settings-account-aliases-detail");
+    let detail = caption(k, detail, !editor.invalid.is_empty()).key("settings-account-aliases-detail");
     setting_with_detail(k, field.name(), detail, control)
 }
 
@@ -323,17 +317,12 @@ fn signature<H: SettingsHost>(editor: &Editor, k: &Kit) -> El {
         .width(None)
         .rows(SIGNATURE_ROWS)
         .label(field.name())
-        .on_edit(move |host: &mut H| host.settings_mut().accounts_mut().field_mut(field))
+        .on_edit_opt(move |host: &mut H| host.settings_mut().accounts_mut().field_mut(field))
         .on_change(move |host: &mut H, _: &mut Tx| typed(host, field))
         .build(k)
         .key(field.key());
     let detail = "Plain text, added under the messages you write from this account.";
-    col()
-        .w_full()
-        .gap(space::SM)
-        .padding(space::MD)
-        .child(area)
-        .child(text(detail).font(k.ty.caption()).color(k.c.text_muted).wrap())
+    col().w_full().gap(space::SM).padding(space::MD).child(area).child(caption(k, detail, false))
 }
 
 fn address(account: &Account, k: &Kit) -> El {
@@ -360,10 +349,10 @@ fn sign_in<H: SettingsHost>(account: &Account, status: Option<&Status>, k: &Kit)
         }
     };
     let detail = match status.and_then(Status::waits_for_sign_in) {
-        Some(why) => text(format!("{why} Reconnect to keep this account up to date.")).color(k.c.warning.fg),
-        None => text(kept).color(k.c.text_muted),
+        Some(why) => caption(k, format!("{why} Reconnect to keep this account up to date."), true),
+        None => caption(k, kept, false),
     };
-    let detail = detail.font(k.ty.caption()).wrap().key("settings-account-sign-in-detail");
+    let detail = detail.key("settings-account-sign-in-detail");
     let id = account.id;
     let button = Button::new("Reconnect…")
         .on_press(move |host: &mut H| host.reconnect(id))

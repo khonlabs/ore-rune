@@ -11,8 +11,5 @@ pub const MD: f32 = 16.0;
 pub const LG: f32 = 24.0;
 pub const XL: f32 = 32.0;
 
-/// The inset between a framed pane and the window edge.
-pub const FRAME_INSET: f32 = SM;
-
 #[cfg(test)]
 mod tests;

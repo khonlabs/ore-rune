@@ -137,8 +137,7 @@ impl Held {
     /// are.
     fn mail(group: &Group) -> Self {
         let (detail, said) = match (group.given, group.of) {
-            (1, 1) => ("1".to_owned(), "1 message".to_owned()),
-            (given, of) if given == of => (of.to_string(), format!("{of} messages")),
+            (given, of) if given == of => (of.to_string(), format::counted(of, "message", "messages")),
             (given, of) => (format!("{given} of {of}"), format!("the newest {given} of {of} messages")),
         };
         Self { title: group.title.clone(), detail, said: format!("The assistant reads {said}") }
