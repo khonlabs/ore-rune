@@ -12,7 +12,7 @@ use crate::layout::days_of;
 use crate::recurrence::Recurrence;
 use crate::repeat::{self, CustomRepeat, Repeat};
 use crate::rule::Rule;
-use crate::time::{EventTime, InstanceStart, add_days, days_between, instant, zone_named};
+use crate::time::{EventTime, InstanceStart, add_days, days_between, instant, minutes_after, zone_named};
 
 /// How an event repeats, as an editor offers it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,8 +75,7 @@ impl Draft {
         } else {
             let had = self.timed.clone().unwrap_or_else(|| {
                 let start = instant(first.to_datetime(WORKING_DAY_STARTS), zone);
-                let end = start.saturating_add(SignedDuration::from_hours(1)).unwrap_or(start);
-                EventTime::timed(start, end, zone.iana_name())
+                EventTime::timed(start, minutes_after(start, 60), zone.iana_name())
             });
             over_days(had, first, last, zone)
         };
@@ -104,16 +103,11 @@ impl Draft {
             EventTime::AllDay { start, .. } => {
                 EventTime::AllDay { start: *start, end: add_days(at.date().max(*start), 1) }
             }
-            EventTime::Timed { start, end, zone: start_zone, end_zone } => {
+            EventTime::Timed { start, end, .. } => {
                 let within_a_day = end.duration_since(*start) < SignedDuration::from_hours(24);
                 let first = first_after(at.time(), zone.to_datetime(*start));
                 let to = if at < first || (within_a_day && at.date() == shown.date()) { first } else { at };
-                EventTime::Timed {
-                    start: *start,
-                    end: instant(to, zone).max(*start),
-                    zone: start_zone.clone(),
-                    end_zone: end_zone.clone(),
-                }
+                self.event.time.retimed(*start, instant(to, zone).max(*start))
             }
         };
     }
@@ -231,7 +225,7 @@ impl Draft {
 /// as it was, and as many days longer or shorter as they are more or fewer than it covered. One
 /// that would end before it starts keeps its length instead.
 fn over_days(time: EventTime, first: Date, last: Date, zone: &TimeZone) -> EventTime {
-    let EventTime::Timed { start, end, zone: start_zone, end_zone } = &time else { return time };
+    let EventTime::Timed { start, end, .. } = &time else { return time };
     let clock = time.zone().unwrap_or_else(|| zone.clone());
     let on = |at: Timestamp, days: i32| match days {
         // The same moment, though the clocks show its time twice that night.
@@ -245,12 +239,7 @@ fn over_days(time: EventTime, first: Date, last: Date, zone: &TimeZone) -> Event
     let moved = on(*start, days_between(had_first, first));
     let ends = moved.saturating_add(end.duration_since(*start)).unwrap_or(moved);
     let stretched = on(ends, days_between(first, last) - days_between(had_first, had_last));
-    EventTime::Timed {
-        start: moved,
-        end: if stretched < moved { ends } else { stretched },
-        zone: start_zone.clone(),
-        end_zone: end_zone.clone(),
-    }
+    time.retimed(moved, if stretched < moved { ends } else { stretched })
 }
 
 /// The first moment at or after `start`, to the minute, at the time of day `time`.

@@ -5,10 +5,10 @@
 use jiff::civil::Weekday;
 
 use super::clock::{Clock, DAY, Half, Hint, Part};
-use super::day::{Day, Every, in_week};
+use super::day::{Day, Every};
 use super::said::{Piece, Time};
 use super::scan::At;
-use super::span;
+use super::{listed, span};
 use crate::rule::Frequency;
 
 /// The weekdays by their names.
@@ -285,20 +285,7 @@ fn every(at: At) -> Option<(At, Piece)> {
 
 /// Weekdays listed: "monday", "mon, wed and fri", "mon-fri", "tue/thu".
 fn weekdays(at: At) -> Option<(At, [bool; 7])> {
-    let mut on = [false; 7];
-    let (mut past, mut last) = weekday_name(at)?;
-    on[in_week(last)] = true;
-    loop {
-        let run = past.spaced().one_of(&TO).map(|(at, ())| at.spaced());
-        let next = run.unwrap_or_else(|| past.spaced().maybe(&[",", "/", "&"]).spaced().maybe(&["and "]).spaced());
-        let Some((after, weekday)) = weekday_name(next).filter(|_| next.i > past.i) else { return Some((past, on)) };
-        while run.is_some() && last != weekday {
-            last = last.next();
-            on[in_week(last)] = true;
-        }
-        (past, last) = (after, weekday);
-        on[in_week(last)] = true;
-    }
+    listed(at, weekday_name, &TO, |at| at.maybe(&[",", "/", "&"]).spaced().maybe(&["and "]))
 }
 
 /// A day at `at`: one from today, a weekday or a date; a weekday shortened, or a day of the month

@@ -15,7 +15,7 @@
 //! address, and a day or a time the event isn't at ("Report on last Friday", "Prepare before 5pm").
 
 use jiff::Timestamp;
-use jiff::civil::Date;
+use jiff::civil::{Date, Weekday};
 use jiff::tz::TimeZone;
 
 use crate::draft::{Draft, new_event_start, usual_time};
@@ -24,7 +24,7 @@ use crate::intent::new_event;
 use crate::recurrence::Recurrence;
 use crate::rule::Rule;
 use crate::store::CalendarStore;
-use crate::time::EventTime;
+use crate::time::{EventTime, minutes_after};
 
 mod clock;
 mod day;
@@ -34,8 +34,8 @@ mod scan;
 mod thai;
 
 use clock::{Clock, Hint};
-use day::Day;
-use said::{Piece, Said, Time, after};
+use day::{Day, in_week};
+use said::{Piece, Said, Time};
 use scan::At;
 
 /// What a sentence says of a new event: its title, when it happens, and how it comes again.
@@ -108,7 +108,7 @@ impl Sentence {
             When::Between(start, end) => between(start, end),
             When::For { day, minutes } => {
                 let start = new_event_start(day, now, zone);
-                between(start, after(start, minutes))
+                between(start, minutes_after(start, minutes))
             }
         }
     }
@@ -191,6 +191,30 @@ fn span(at: At, after_a_day: bool) -> Option<(At, Time)> {
     let goes_on = past.word("-").is_some_and(|past| past.number().is_some()) || day(to).is_some();
     let is_said = || after_a_day || between.is_some() || clock(at, false).is_some() || clock(to, false).is_some();
     (!goes_on && is_said()).then_some((past, Time::Span(start, end)))
+}
+
+/// The weekdays listed at `at`, each read by `name`: from one to another where a word of `to` stands
+/// between them, else each on its own, past what `apart` takes from between two.
+fn listed<'a>(
+    at: At<'a>,
+    name: impl Fn(At<'a>) -> Option<(At<'a>, Weekday)>,
+    to: &[(&str, ())],
+    apart: impl Fn(At<'a>) -> At<'a>,
+) -> Option<(At<'a>, [bool; 7])> {
+    let mut on = [false; 7];
+    let (mut past, mut last) = name(at)?;
+    on[in_week(last)] = true;
+    loop {
+        let run = past.spaced().one_of(to).map(|(past, ())| past);
+        let next = run.unwrap_or_else(|| apart(past.spaced())).spaced();
+        let Some((end, weekday)) = name(next) else { return Some((past, on)) };
+        while run.is_some() && last != weekday {
+            last = last.next();
+            on[in_week(last)] = true;
+        }
+        (past, last) = (end, weekday);
+        on[in_week(last)] = true;
+    }
 }
 
 /// Which half of the day the title's own words put a time in: "Dinner at 8", "Morning run at 6".

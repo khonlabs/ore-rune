@@ -2,7 +2,7 @@
 //! reminders, up to as many as a calendar keeps.
 
 use super::Draft;
-use crate::event::{Reminder, ReminderMethod, Reminders};
+use crate::event::{Reminder, Reminders};
 use crate::store::CalendarStore;
 
 /// Google Calendar's usual choices, in minutes before the start: from the start to a week before;
@@ -65,8 +65,7 @@ impl Draft {
             (false, _) => {
                 let defaults =
                     self.calendar(store).map(|calendar| calendar.default_reminders.as_slice()).unwrap_or_default();
-                let alerts = defaults.iter().filter(|reminder| reminder.method == ReminderMethod::Popup);
-                Reminders::Own(alerts.copied().take(Reminders::MOST).collect())
+                Reminders::Own(Reminder::alerts(defaults).map(Reminder::popup).take(Reminders::MOST).collect())
             }
         };
     }
@@ -77,11 +76,7 @@ impl Draft {
         if let Reminders::Own(own) = &mut self.event.reminders
             && own.len() < Reminders::MOST
         {
-            let taken: Vec<u32> = own
-                .iter()
-                .filter(|reminder| reminder.method == ReminderMethod::Popup)
-                .map(|reminder| reminder.minutes)
-                .collect();
+            let taken: Vec<u32> = Reminder::alerts(own).collect();
             own.push(Reminder::popup(added_minutes(all_day, &taken)));
         }
     }

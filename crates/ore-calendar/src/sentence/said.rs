@@ -9,7 +9,7 @@ use super::clock::{Clock, DAY, Hint, Part};
 use super::day::{Day, Every, in_week, run};
 use crate::repeat::ending_with;
 use crate::rule::{Ends, Rule};
-use crate::time::{add_days, instant};
+use crate::time::{add_days, instant, minutes_after};
 
 /// A part of the sentence that says when.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,11 +45,6 @@ pub(super) enum Time {
     Span(Clock, Clock),
     /// So many minutes from now: "in 2 hours".
     Soon(i32),
-}
-
-/// So many `minutes` after `start`, as they pass.
-pub(super) fn after(start: Timestamp, minutes: i32) -> Timestamp {
-    start.saturating_add(SignedDuration::from_mins(minutes.into())).unwrap_or(start)
 }
 
 /// What the sentence has said of when, so far.
@@ -182,7 +177,7 @@ impl Said {
                     (Some(to), _) => When::Between(start, at(first, to)),
                     // Whole days on the clock, and hours as they pass.
                     (None, Some(length)) if length % DAY == 0 => When::Between(start, at(first, from + length)),
-                    (None, Some(length)) => When::Between(start, after(start, length)),
+                    (None, Some(length)) => When::Between(start, minutes_after(start, length)),
                     (None, None) if last > first => When::Between(start, at(add_days(last, 1), 0)),
                     (None, None) => When::From(start),
                 }
@@ -190,9 +185,9 @@ impl Said {
             (None, Some(Time::Soon(minutes)), length) if !self.all_day => {
                 // From the minute it is.
                 let now = Timestamp::from_second(now.as_second().div_euclid(60) * 60).unwrap_or(now);
-                let start = after(now, minutes);
+                let start = minutes_after(now, minutes);
                 match length {
-                    Some(length) => When::Between(start, after(start, length)),
+                    Some(length) => When::Between(start, minutes_after(start, length)),
                     None => When::From(start),
                 }
             }

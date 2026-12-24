@@ -1,12 +1,13 @@
 //! The parts of an event's details, top to bottom, and the buttons under them.
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use jiff::SignedDuration;
 use jiff::tz::TimeZone;
 use ore_calendar::calendar::Calendar;
 use ore_calendar::describe;
-use ore_calendar::event::{Attendee, EventId, ReminderMethod, Response};
+use ore_calendar::event::{Attendee, EventId, Reminder, Response};
 use ore_calendar::notes;
 use ore_calendar::occurrence::Occurrence;
 use ore_calendar::time::zone_named;
@@ -469,20 +470,12 @@ impl<H: CalendarHost> Details<'_, H> {
         Some(section)
     }
 
-    /// When its alerts come, each lead once. An email its calendar service sends isn't one.
+    /// When its alerts come, the nearest first, each lead once.
     fn reminders(&self) -> Option<El> {
         let event = &self.occurrence.event;
         let all_day = event.time.is_all_day();
         let defaults = self.calendar.map_or(&[][..], |calendar| &calendar.default_reminders);
-        let mut leads: Vec<u32> = event
-            .reminders
-            .effective(defaults, all_day)
-            .iter()
-            .filter(|reminder| reminder.method == ReminderMethod::Popup)
-            .map(|reminder| reminder.minutes)
-            .collect();
-        leads.sort_unstable();
-        leads.dedup();
+        let leads: BTreeSet<u32> = Reminder::alerts(event.reminders.effective(defaults, all_day)).collect();
         if leads.is_empty() {
             return None;
         }

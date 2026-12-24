@@ -85,13 +85,8 @@ impl Draft {
     /// is given that time, written in `zone`.
     pub fn move_to(&mut self, slot: Window, zone: &TimeZone) {
         let time = match &self.event.time {
-            EventTime::Timed { zone: start_zone, end_zone, .. } => EventTime::Timed {
-                start: slot.start,
-                end: slot.end,
-                zone: start_zone.clone(),
-                end_zone: end_zone.clone(),
-            },
             EventTime::AllDay { .. } => EventTime::timed(slot.start, slot.end, zone.iana_name()),
+            timed => timed.retimed(slot.start, slot.end),
         };
         self.set_time(time, zone);
     }
