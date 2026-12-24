@@ -319,11 +319,6 @@ impl CalendarHalf {
             || self.editor.is_asking()
     }
 
-    /// Whether the editor is open, beside the page or in its quick form.
-    pub fn is_editing(&self) -> bool {
-        self.editor.is_open()
-    }
-
     /// Closes what Settings › Calendar has open, as Settings closes with it open: a menu, or the
     /// search over the world's zones.
     pub fn close_settings(&mut self) {

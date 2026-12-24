@@ -489,7 +489,7 @@ fn the_details_close_for_the_editor_and_its_menus_ask_over_the_window() {
     click(&mut rt, &key("repeat-trigger"));
     assert!(rt.state.half.is_asking());
     rt.update(|host, _| host.half.dismiss());
-    assert!(!rt.state.half.is_asking() && rt.state.half.is_editing(), "leaving the calendar keeps the editor");
+    assert!(!rt.state.half.is_asking() && rt.state.half.editor.is_open(), "leaving the calendar keeps the editor");
 }
 
 #[test]
@@ -606,7 +606,7 @@ fn cancel_escape_and_leaving_the_calendar_leave_the_event_as_it_was() {
     rt.update(|host, _| host.half.dismiss());
     settle(&mut rt);
     assert!(
-        !shown(&rt, &sheet("dialog")) && rt.state.half.is_editing(),
+        !shown(&rt, &sheet("dialog")) && rt.state.half.editor.is_open(),
         "leaving the calendar closes it, not the editor"
     );
 }

@@ -382,15 +382,15 @@ fn c_or_command_n_opens_a_new_event_and_command_s_adds_it() {
     assert!(!press(&mut rt, Key::Command('s'), command()));
 
     assert!(type_key(&mut rt, 'c'));
-    assert!(rt.state.half.is_editing());
+    assert!(rt.state.half.editor.is_open());
     assert_eq!(offered(&rt, Command::Save), ("Add Event", true), "a new event can be added as it is");
     let new = rt.state.half.editor.editor().unwrap().draft().event().clone();
     assert!(press(&mut rt, Key::Command('s'), command()));
-    assert!(!rt.state.half.is_editing(), "added: the editor closes");
+    assert!(!rt.state.half.editor.is_open(), "added: the editor closes");
     assert!(rt.state.store.event(&EventId { calendar: OWN, event: new.remote, instance: None }).is_some());
 
     assert!(press(&mut rt, Key::Command('n'), command()), "⌘N, Apple Calendar's");
-    assert!(rt.state.half.is_editing());
+    assert!(rt.state.half.editor.is_open());
 }
 
 #[test]
