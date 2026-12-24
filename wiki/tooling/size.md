@@ -36,7 +36,7 @@ sources:
 ## อะไรที่ยัง build ให้เร็ว
 
 `[profile.release.package.*]` ที่ `opt-level = 3` คือสิ่งที่วนในลูปแน่น: ชุดที่ Rune เลือกให้แอปของมันเอง (วาดด้วย CPU, จัดวาง, การเคลื่อนไหว, SVG, shape ตัวอักษร), SQLite, `ore-layout` และ
-`ore-core` ซึ่งไล่ดูเมลทั้งหมด. วัดด้วย `scale` (`apps/desktop/src/app/scale.rs`, 50,000 ฉบับ, ms ที่ดีที่สุดจากสามรอบ):
+`ore-core` ซึ่งไล่ดูเมลทั้งหมด. วัดด้วย `scale_of_mail` (`apps/desktop/src/app/scale.rs`, 50,000 ฉบับ, ms ที่ดีที่สุดจากสามรอบ):
 
 | | ทุกอย่างที่ 3 | `"s"` ไม่มี `ore-core` | `"s"` กับ `ore-core` ที่ 3 |
 | --- | --- | --- | --- |
@@ -47,7 +47,7 @@ sources:
 | เมลถัดไป | 49.5 | 41.5 | 40.7 |
 
 คอลัมน์แรกคือ `5780425` ซึ่งใช้ Rune ตัวเก่า: ที่เลื่อนและเปลี่ยนเมลเร็วขึ้นมาจาก Rune ตัวใหม่. `ore-core` ที่ 3 ทำให้ไฟล์ใหญ่ขึ้น 0.4 MB; `ore-store` ที่ 3 ได้คืนแค่ 5 ms จาก 130 ms ตอนอ่านไฟล์ จึงไม่ได้อยู่ในชุด.
-ก่อนเพิ่ม crate เข้าชุดนี้ให้วัดแบบเดียวกัน: `cargo test --profile release-quick -p ore-desktop scale -- --ignored --nocapture`
+ก่อนเพิ่ม crate เข้าชุดนี้ให้วัดแบบเดียวกัน: `cargo test --profile release-quick -p ore-desktop scale_of_mail -- --ignored --nocapture`
 
 ## วัดอย่างไร
 
