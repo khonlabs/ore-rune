@@ -21,7 +21,7 @@ use ore_calendar::time::{Window, add_days, instant, start_of};
 use ore_core::{AccountId, ServerError};
 use ore_ui::{Scheme, icons, space, widgets};
 use rune::{El, ScrollSpec, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, IconButton, IconButtonVariant, Kit, Loader};
+use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit, Loader};
 
 use super::{Editor, KEY, Over, edit};
 use crate::{CalendarHost, look, when};
@@ -297,13 +297,7 @@ fn at_hour(day: Date, hour: i8, zone: &TimeZone) -> Timestamp {
 /// The day shown, and a step to either side of it.
 fn day_stepper<H: CalendarHost>(day: Date, k: &Kit) -> El {
     let step_button = |icon, label: &str, part: &str, days: i32| {
-        IconButton::new(icon)
-            .variant(IconButtonVariant::GhostMuted)
-            .label(label)
-            .help(label)
-            .on_press(move |host: &mut H| show_day(host, days))
-            .build(k)
-            .key(key(part))
+        widgets::quiet_button(icon, label).on_press(move |host: &mut H| show_day(host, days)).build(k).key(key(part))
     };
     row()
         .gap(space::XS)

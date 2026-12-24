@@ -7,7 +7,7 @@ use ore_ai::{Block, Exchange, Failure, Part, Reply, Source, Starter, Text, cites
 use ore_core::{MailStore, MessageId};
 use ore_ui::{Scheme, format, icons, space, widgets};
 use rune::{El, Link, LinkPaint, ScrollSpec, Span, TextStyle, Tx, col, rich, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 
 use crate::chat::{Asking, Chat, Phase, Stage};
 use crate::draft::{self, DraftAt};
@@ -119,11 +119,9 @@ impl<H: AssistantHost> Shown<'_, H> {
     fn answer(&self, at: usize, exchange: &Exchange, layer: &mut Vec<El>) -> El {
         let k = self.k;
         let plain = exchange.answer.reply().plain();
-        let copy = IconButton::new(&icons::DUPLICATE)
-            .variant(IconButtonVariant::GhostMuted)
+        let copy = widgets::quiet_button(&icons::DUPLICATE, "Copy the answer")
             .control_size(ControlSize::Small)
             .label("Copy Answer")
-            .help("Copy the answer")
             .on_press(move |_: &mut H, tx: &mut Tx| tx.copy(plain.clone()))
             .build(k)
             .key(format!("assistant-answer-{at}-copy"));

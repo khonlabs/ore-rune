@@ -14,9 +14,9 @@ use ore_ai::Offer;
 use ore_core::chat::ConversationView;
 use ore_core::{Message, MessageId};
 use ore_ui::surface::{self, LINE};
-use ore_ui::{Scheme, format, icons, space};
+use ore_ui::{Scheme, format, icons, space, widgets};
 use rune::{El, Tx, el, row};
-use rune_kit::{IconButton, IconButtonVariant, Kit, Loader, Menu, MenuEntry, MenuItem};
+use rune_kit::{Kit, Menu, MenuEntry, MenuItem};
 
 use crate::menu::{self, Submenu};
 use crate::translation::Whole;
@@ -269,11 +269,9 @@ fn view_switch<H: ReaderHost>(host: &H, k: &Kit) -> El {
     let mut switch = row().key("reader-view").gap(space::XS).center_y().label("Conversation view");
     for view in ConversationView::ALL {
         let (glyph, help) = view_look(view);
-        let button = IconButton::new(glyph)
-            .variant(IconButtonVariant::GhostMuted)
+        let button = widgets::quiet_button(glyph, help)
             .pressed(view == reads_as)
             .label(format!("Read as {}", view.title()))
-            .help(help)
             .on_press(move |host: &mut H| host.choose_conversation_view(view))
             .build(k)
             .key(format!("reader-view-{}", view.name()));
@@ -299,14 +297,9 @@ fn more_button<H: ReaderHost>(host: &H, messages: Vec<MessageId>, k: &Kit) -> El
 
 /// The menu under More, `open` or not, without its items.
 fn more_menu<H: ReaderHost>(messages: Vec<MessageId>, gathering: bool, open: bool, k: &Kit) -> Menu {
-    let glyph = match gathering {
-        true => IconButton::from_el(Loader::new().size(space::MD).color(k.c.icon_muted).build(k)),
-        false => IconButton::new(&icons::ELLIPSIS),
-    };
-    let trigger =
-        glyph.variant(IconButtonVariant::GhostMuted).label("More").help("More").on_press(move |host: &mut H| {
-            host.reader_mut().asking = Some(menu::on_toolbar(messages.clone()));
-        });
+    let trigger = widgets::coming_button(k, &icons::ELLIPSIS, gathering, "More").on_press(move |host: &mut H| {
+        host.reader_mut().asking = Some(menu::on_toolbar(messages.clone()));
+    });
     Menu::new("reader-more-menu").label("More").trigger(trigger.build(k).key("reader-more")).open(open)
 }
 

@@ -9,9 +9,9 @@
 use ore_core::density::Density;
 use ore_core::selection::Event as Choice;
 use ore_core::{Discarded, Message, MessageId};
-use ore_ui::{icons, space, surface};
+use ore_ui::{icons, space, surface, widgets};
 use rune::{El, Icon, MotionIntent, PointerPress, Tx, el, icon, row};
-use rune_kit::{IconButton, IconButtonVariant, Kit};
+use rune_kit::Kit;
 
 use crate::row::Gist;
 use crate::{MessageListHost, as_chosen, row_height};
@@ -85,10 +85,7 @@ pub(crate) fn actions<H: MessageListHost>(host: &H, m: &Message, gist: &Gist, de
 }
 
 fn act_button<H: MessageListHost>(id: MessageId, (key, glyph, label, act): Button, k: &Kit) -> El {
-    IconButton::new(glyph)
-        .variant(IconButtonVariant::GhostMuted)
-        .label(label)
-        .help(label)
+    widgets::quiet_button(glyph, label)
         .on_press(move |host: &mut H| host.act(id, act))
         .build(k)
         .focusable(false)
@@ -98,10 +95,7 @@ fn act_button<H: MessageListHost>(id: MessageId, (key, glyph, label, act): Butto
 /// Snooze…, which opens the times the row can be snoozed until under itself. Keyed
 /// `message-{id}-snooze`.
 fn snooze_button<H: MessageListHost>(id: MessageId, k: &Kit) -> El {
-    IconButton::new(&icons::CLOCK)
-        .variant(IconButtonVariant::GhostMuted)
-        .label("Snooze…")
-        .help("Snooze…")
+    widgets::quiet_button(&icons::CLOCK, "Snooze…")
         .on_press(move |host: &mut H, tx: &mut Tx| {
             // Pressed by the pointer alone: it takes no Tab stop.
             if let Some(press) = tx.press_point() {

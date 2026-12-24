@@ -8,7 +8,7 @@ use ore_ui::keys::{Binding, Keyboard, Keymap, Keys, Offer, Reads, Shortcut, on_m
 use ore_ui::widgets::{self, Answer, Confirm};
 use ore_ui::{Scheme, format, icons, space};
 use rune::{Chord, ChordKey, ChordMod, El, Icon, Tx, icon, row};
-use rune_kit::{ButtonVariant, IconButton, IconButtonVariant, Kit, Menu, MenuItem};
+use rune_kit::{ButtonVariant, Kit, Menu, MenuItem};
 
 use crate::{Asking, ReaderHost, chosen, labeling, newest_first, snoozing, whole_rows};
 
@@ -388,11 +388,9 @@ pub(crate) fn marking(marked: &[Vec<&Message>]) -> [Filing; 2] {
 
 /// The toolbar's button that runs `command`; its tooltip names the key that does too.
 pub(crate) fn button<H: ReaderHost>((key, glyph, label, command): Filing, keyboard: Keyboard<'_>, k: &Kit) -> El {
-    let mut button = IconButton::new(glyph).variant(IconButtonVariant::GhostMuted).label(label).help(label).on_press(
-        move |host: &mut H| {
-            run(host, command);
-        },
-    );
+    let mut button = widgets::quiet_button(glyph, label).on_press(move |host: &mut H| {
+        run(host, command);
+    });
     if let Some(hint) = hint(command, keyboard) {
         button = button.shortcut(hint);
     }

@@ -19,9 +19,9 @@ use ore_ai::{AskId, Failure, Language, Offer, Text};
 use ore_core::document::{fresh, plain};
 use ore_core::{Message, MessageId};
 use ore_ui::prose::{self, TextScale};
-use ore_ui::{icons, space};
+use ore_ui::{icons, space, widgets};
 use rune::{El, Selector, col, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Loader, MenuItem};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Loader, MenuItem};
 
 use crate::{ReaderHost, Reading, conversation, words};
 
@@ -420,17 +420,11 @@ pub(crate) fn button<H: ReaderHost>(host: &H, message: MessageId, from: &str, k:
     }
     let translation = host.reader().translations.of(message);
     let does = does(translation, host.reads_in());
-    let glyph = if translation.is_coming() {
-        IconButton::from_el(Loader::new().size(space::MD).color(k.c.icon_muted).build(k))
-    } else {
-        IconButton::new(&icons::GLOBE)
-    };
-    let button = glyph
-        .variant(IconButtonVariant::GhostMuted)
+    let label = format!("{does}, message from {from}");
+    let button = widgets::coming_button(k, &icons::GLOBE, translation.is_coming(), does)
         .control_size(ControlSize::Small)
         .pressed(matches!(translation, Translation::Translated(_)))
-        .label(format!("{does}, message from {from}"))
-        .help(does)
+        .label(label)
         .on_press(move |host: &mut H| press(host, message))
         .build(k)
         .key(format!("reader-message-{}-translate", message.0));
@@ -457,23 +451,18 @@ pub(crate) fn conversation_button<H: ReaderHost>(host: &H, open: MessageId, k: &
         return None;
     }
     let to = host.reads_in().name();
-    let (glyph, label, help) = match whole(host, open) {
+    let whole = whole(host, open);
+    let (label, help) = match whole {
         Whole::Nothing => return None,
-        Whole::Offered => (IconButton::new(&icons::GLOBE), "Translate", format!("Translate this conversation to {to}")),
-        Whole::Coming => {
-            let loader = Loader::new().size(space::MD).color(k.c.icon_muted).build(k);
-            (IconButton::from_el(loader), "Translating", format!("Translating this conversation to {to}…"))
-        }
-        Whole::Translated => (
-            IconButton::new(&icons::GLOBE).pressed(true),
-            "Show Original",
-            "Show the conversation as it was written".to_owned(),
-        ),
+        Whole::Offered => ("Translate", format!("Translate this conversation to {to}")),
+        Whole::Coming => ("Translating", format!("Translating this conversation to {to}…")),
+        Whole::Translated => ("Show Original", "Show the conversation as it was written".to_owned()),
     };
-    let button = glyph
-        .variant(IconButtonVariant::GhostMuted)
-        .label(label)
-        .help(help)
+    let mut button = widgets::coming_button(k, &icons::GLOBE, whole == Whole::Coming, help).label(label);
+    if whole == Whole::Translated {
+        button = button.pressed(true);
+    }
+    let button = button
         .on_press(|host: &mut H| {
             translate_conversation(host);
         })

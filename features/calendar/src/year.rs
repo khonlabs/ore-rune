@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use jiff::civil::Date;
 use ore_calendar::grid::{is_weekend, six_weeks};
-use ore_ui::{Scheme, space};
+use ore_ui::{Scheme, format, space};
 use rune::time::Instant;
 use rune::{El, PointerButton, PointerEvent, PointerPress, ScrollSpec, TextStyle, Tx, col, el, row, text};
 use rune_kit::over;
@@ -285,8 +285,7 @@ fn day_view<H: CalendarHost>(day: Date, stands: Stands, events: u32, layout: Yea
     };
     let cell = match events {
         0 => cell,
-        1 => cell.a11y_value("1 event"),
-        events => cell.a11y_value(format!("{events} events")),
+        events => cell.a11y_value(format::counted(events as usize, "event", "events")),
     };
     cell.key(format!("year-{day}"))
         .hover_group()

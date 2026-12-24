@@ -14,12 +14,10 @@ use ore_calendar::time::zone_named;
 use ore_calendar::words::ANSWERS;
 use ore_core::document::{Destination, Href, Text, Weight};
 use ore_ui::prose::{self, TextScale};
-use ore_ui::widgets::{avatar, selectable};
+use ore_ui::widgets::{avatar, quiet_button, selectable};
 use ore_ui::{Scheme, icons, space};
 use rune::{Color, El, Icon, Link, LinkPaint, Span, Tx, col, el, icon, rich, row, text};
-use rune_kit::{
-    Button, ButtonVariant, Callout, ControlSize, IconButton, IconButtonVariant, Link as TextLink, SegmentedControl,
-};
+use rune_kit::{Button, ButtonVariant, Callout, ControlSize, Link as TextLink, SegmentedControl};
 
 use super::{KEY, press, words};
 use crate::CalendarHost;
@@ -145,13 +143,7 @@ impl<H: CalendarHost> Details<'_, H> {
 
     /// A quiet button of the glyph `mark`, which `says` what it does, keyed `name` under the details.
     fn button(&self, mark: &'static Icon, says: &str, name: &str, does: impl Fn(&mut H, &mut Tx) + 'static) -> El {
-        IconButton::new(mark)
-            .variant(IconButtonVariant::GhostMuted)
-            .label(says)
-            .help(says)
-            .on_press(does)
-            .build(&self.scheme.kit)
-            .key(format!("{KEY}-{name}"))
+        quiet_button(mark, says).on_press(does).build(&self.scheme.kit).key(format!("{KEY}-{name}"))
     }
 
     /// Its colour, its title, when it is, how it repeats and the zone it keeps, when that isn't

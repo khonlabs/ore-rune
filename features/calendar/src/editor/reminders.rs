@@ -3,9 +3,9 @@
 
 use ore_calendar::draft::reminder_choices;
 use ore_calendar::event::{Reminder, ReminderMethod, Reminders};
-use ore_ui::{icons, space};
+use ore_ui::{icons, space, widgets};
 use rune::{El, row, text};
-use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, SelectOption, Switch};
+use rune_kit::{Button, ButtonVariant, SelectOption, Switch};
 
 use super::sections::{Sections, section as titled};
 use super::{KEY, Menu, change};
@@ -84,10 +84,7 @@ fn row_of<H: CalendarHost>(
         let Ok(minutes) = id.parse() else { return };
         change(host, |draft, _| draft.set_reminder_minutes(at, minutes));
     });
-    let remove = IconButton::new(&icons::CLOSE)
-        .variant(IconButtonVariant::GhostMuted)
-        .label("Remove Notification")
-        .help("Remove Notification")
+    let remove = widgets::quiet_button(&icons::CLOSE, "Remove Notification")
         .disabled(!may)
         .on_press(move |host: &mut H| change(host, |draft, _| draft.remove_reminder(at)))
         .build(k)

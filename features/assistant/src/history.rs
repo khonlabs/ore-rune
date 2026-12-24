@@ -5,9 +5,9 @@
 
 use ore_ai::{AskId, Source};
 use ore_core::{MailStore, Timestamp};
-use ore_ui::{format, icons, space};
+use ore_ui::{format, icons, space, widgets};
 use rune::{El, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuItem};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Menu, MenuItem};
 
 use crate::chat::{Chat, ChatId};
 use crate::panel::LIST_WIDTH;
@@ -46,11 +46,9 @@ pub(crate) fn button<H: AssistantHost>(host: &H, k: &Kit, layer: &mut Vec<El>) -
         return None;
     }
     let open = panel.aside == Aside::History;
-    let trigger = IconButton::new(&icons::CLOCK)
-        .variant(IconButtonVariant::GhostMuted)
+    let trigger = widgets::quiet_button(&icons::CLOCK, "Go back to an earlier chat")
         .control_size(ControlSize::Small)
         .label("Chat History")
-        .help("Go back to an earlier chat")
         .expanded(open)
         .on_press(move |host: &mut H| host.panel_mut().aside = if open { Aside::Nothing } else { Aside::History })
         .build(k)

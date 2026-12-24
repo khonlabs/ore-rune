@@ -3,6 +3,7 @@
 //! nothing on an app's icon.
 
 use ore_core::Scope;
+use ore_ui::format;
 use rune::{Taskbar, WindowHandle};
 
 use super::App;
@@ -37,10 +38,7 @@ impl Icon {
 
 /// What a screen reader says for `count` on the icon.
 fn said(count: u32) -> String {
-    match count {
-        1 => "1 unread message".to_owned(),
-        count => format!("{count} unread messages"),
-    }
+    format::counted(count as usize, "unread message", "unread messages")
 }
 
 impl App {

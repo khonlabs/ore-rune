@@ -6,11 +6,9 @@
 //! elsewhere, closes it as it was.
 
 use ore_calendar::search::Criteria;
-use ore_ui::{Scheme, icons, space};
+use ore_ui::{Scheme, icons, space, widgets};
 use rune::{El, TextEdit, Tx, col, row, text};
-use rune_kit::{
-    Button, ButtonVariant, DateField, DateFieldState, IconButton, IconButtonVariant, Kit, Placement, Popover, TextInput,
-};
+use rune_kit::{Button, ButtonVariant, DateField, DateFieldState, Kit, Placement, Popover, TextInput};
 
 use crate::values::{date, date_value, weekday};
 use crate::{CalendarHalf, CalendarHost};
@@ -184,10 +182,7 @@ fn form_mut(half: &mut CalendarHalf) -> &mut Form {
 pub(crate) fn popover<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> El {
     let k = &scheme.kit;
     let options = &host.calendar_half().search.options;
-    let trigger = IconButton::new(&icons::FILTER)
-        .variant(IconButtonVariant::GhostMuted)
-        .label("Search Options")
-        .help("Search Options")
+    let trigger = widgets::quiet_button(&icons::FILTER, "Search Options")
         .on_press(|host: &mut H| {
             open(host.calendar_half_mut());
         })

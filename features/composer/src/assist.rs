@@ -13,9 +13,7 @@ use std::ops::Range;
 use ore_ai::{AskId, Context, Failure, Language, Offer, Rewrite, Task, style, tidy};
 use ore_ui::{icons, space, widgets};
 use rune::{El, TextEdit, Tx, col, icon, row, text};
-use rune_kit::{
-    Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuEntry, MenuItem, State, TextInput,
-};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Menu, MenuEntry, MenuItem, State, TextInput};
 
 use crate::dock::{Composer, ComposerId};
 use crate::writing::{Field, Writing};
@@ -296,10 +294,8 @@ pub(crate) fn button<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writin
         Offer::Ready => "Write with AI",
     };
     let open = writing.assist.phase != Phase::Closed;
-    let mut button = IconButton::new(&icons::SPARKLES)
-        .variant(IconButtonVariant::GhostMuted)
+    let mut button = widgets::quiet_button(&icons::SPARKLES, help)
         .label("Write with AI")
-        .help(help)
         .pressed(open)
         .on_press(move |host: &mut H| toggle(host, id));
     if let Some(hint) = host.keyboard().hint(&keys::ASSIST) {

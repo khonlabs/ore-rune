@@ -13,7 +13,7 @@ use ore_core::sync::Status;
 use ore_core::{Account, AccountEdit, AccountId, MailStore, PendingWork, Revocation, SenderAlias};
 use ore_ui::{format, icons, space, widgets};
 use rune::{El, TextEdit, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, Dialog, IconButton, IconButtonVariant, Kit, TextInput};
+use rune_kit::{Button, ButtonVariant, Dialog, Kit, TextInput};
 
 use crate::filters::{self, Draft};
 use crate::{Removal, SettingsHost};
@@ -233,10 +233,7 @@ pub(crate) fn lost(pending: PendingWork) -> Option<String> {
 
 /// The way back to the list, beside what the account is called.
 fn header<H: SettingsHost>(account: &Account, k: &Kit) -> El {
-    let back = IconButton::new(&icons::BACK)
-        .variant(IconButtonVariant::GhostMuted)
-        .label("Back to Accounts")
-        .help("Back to Accounts")
+    let back = widgets::quiet_button(&icons::BACK, "Back to Accounts")
         .on_press(leave::<H>)
         .build(k)
         .key("settings-account-back");

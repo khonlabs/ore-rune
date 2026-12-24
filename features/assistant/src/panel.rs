@@ -4,7 +4,7 @@
 
 use ore_ai::{GivenFile, Group, Offer, Provider, Setup, Source};
 use ore_core::MailStore;
-use ore_ui::{Scheme, format, icons, space, surface};
+use ore_ui::{Scheme, format, icons, space, surface, widgets};
 use rune::{El, Icon, Key, KeyEvent, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, TextArea};
 
@@ -63,11 +63,9 @@ pub(crate) fn view<H: AssistantHost>(host: &H, scheme: &Scheme, layer: &mut Vec<
 pub(crate) fn tools<H: AssistantHost>(host: &H, k: &Kit, layer: &mut Vec<El>) -> El {
     let begun = host.panel().shown_chat().is_some_and(|chat| !chat.exchanges().is_empty() || chat.phase != Phase::Idle);
     let new = begun.then(|| {
-        IconButton::new(&icons::COMPOSE)
-            .variant(IconButtonVariant::GhostMuted)
+        widgets::quiet_button(&icons::COMPOSE, "Begin a new chat about this mail")
             .control_size(ControlSize::Small)
             .label("New Chat")
-            .help("Begin a new chat about this mail")
             .on_press(|host: &mut H| begin_again(host))
             .build(k)
             .key("assistant-new")
@@ -185,11 +183,9 @@ fn chip<H: AssistantHost>(at: usize, glyph: &'static Icon, held: &Held, added: b
         .child(text(detail.clone()).font(k.ty.small).color(k.c.text_muted));
     if added {
         chip = chip.child(
-            IconButton::new(&icons::CLOSE)
-                .variant(IconButtonVariant::GhostMuted)
+            widgets::quiet_button(&icons::CLOSE, "Stop reading this")
                 .control_size(ControlSize::Mini)
                 .label(format!("Remove {title}"))
-                .help("Stop reading this")
                 .on_press(move |host: &mut H| take_out(host, at))
                 .build(k)
                 .key(format!("assistant-source-{at}-remove")),
@@ -245,11 +241,8 @@ fn field<H: AssistantHost>(chat: &Chat, k: &Kit) -> El {
             .build(k)
             .key("assistant-stop")
     } else {
-        IconButton::new(&icons::SEND)
-            .variant(IconButtonVariant::GhostMuted)
+        widgets::quiet_button(&icons::SEND, "Ask")
             .control_size(ControlSize::Small)
-            .label("Ask")
-            .help("Ask")
             .disabled(chat.field.text.trim().is_empty())
             .on_press(|host: &mut H| ask_typed(host))
             .build(k)

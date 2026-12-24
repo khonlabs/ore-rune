@@ -1,10 +1,10 @@
 //! The tabs across the top of the window, and their context menu: another tab, or the way to turn
 //! them off.
 
-use ore_ui::{Scheme, icons, space, surface};
+use ore_ui::{Scheme, icons, space, surface, widgets};
 use rune::{El, PointerPress, Tx};
 use rune_kit::shell::{TabItem, TabOrientation, TabOverflow, TabStrip};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant, Menu, MenuItem};
+use rune_kit::{IconButton, Menu, MenuItem};
 
 use crate::{TabId, WorkspaceHost};
 
@@ -106,11 +106,7 @@ fn with_tab<H: WorkspaceHost>(host: &mut H, name: &str, act: impl FnOnce(&mut H,
 
 /// A quiet button that is only `glyph`, as the window's bars have them.
 pub(crate) fn small(glyph: &'static rune::Icon, label: &str, hint: Option<String>) -> IconButton {
-    let button = IconButton::new(glyph)
-        .variant(IconButtonVariant::GhostMuted)
-        .control_size(ControlSize::Regular)
-        .label(label)
-        .help(label);
+    let button = widgets::quiet_button(glyph, label);
     match hint {
         Some(hint) => button.shortcut(hint),
         None => button,

@@ -16,9 +16,8 @@ use ore_calendar::draft::work_place_title;
 use ore_calendar::event::WorkPlace;
 use ore_calendar::layout::{SpanItem, place_month_row, span_items};
 use ore_calendar::time::{start_of, zone_named};
-use ore_ui::{Scheme, icons, space};
+use ore_ui::{Scheme, icons, space, widgets};
 use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
-use rune_kit::{IconButton, IconButtonVariant};
 
 use crate::chips::{GAP, LANE};
 use crate::day::day_number;
@@ -232,10 +231,7 @@ fn lane_gutter<H: CalendarHost>(lanes: usize, open: bool, gutter: f32, scheme: &
             (&icons::UNFOLD, "Show All All-Day Events")
         };
         side = side.child(
-            IconButton::new(mark)
-                .variant(IconButtonVariant::GhostMuted)
-                .label(help)
-                .help(help)
+            widgets::quiet_button(mark, help)
                 .on_press(|host: &mut H| {
                     let half = host.calendar_half_mut();
                     half.all_lanes = !half.all_lanes;

@@ -689,7 +689,6 @@ fn footer(k: &Kit, buttons: Vec<El>) -> El {
 fn delete_button<H: CalendarHost>(occurrence: EventId, k: &Kit) -> El {
     IconButton::new(&icons::TRASH)
         .variant(IconButtonVariant::GhostDanger)
-        .label("Delete Event")
         .help("Delete Event")
         .on_press(move |host: &mut H| delete(host, &occurrence))
         .build(k)

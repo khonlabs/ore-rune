@@ -43,9 +43,8 @@ use ore_ai::{
     Answer, AskId, ChatChange, Exchange, Failure, KeptChat, Language, Offer, Question, Reading, Setup, Source, Starter,
 };
 use ore_core::{Account, Address, MailStore, MessageId, Selection};
-use ore_ui::{Scheme, format, icons};
+use ore_ui::{Scheme, format, icons, widgets};
 use rune::El;
-use rune_kit::{IconButton, IconButtonVariant};
 
 use chat::{Chat, ChatId, Event};
 use draft::DraftAt;
@@ -621,10 +620,8 @@ pub fn button<H: AssistantHost>(host: &H, scheme: &Scheme, shortcut: Option<Stri
         Offer::Unready => "Finish setting up AI in Settings to ask about your mail",
         Offer::Ready => "Ask about this mail",
     };
-    let mut button = IconButton::new(&icons::SPARKLES)
-        .variant(IconButtonVariant::GhostMuted)
+    let mut button = widgets::quiet_button(&icons::SPARKLES, help)
         .label("Assistant")
-        .help(help)
         .pressed(host.shows_panel())
         .on_press(|host: &mut H| {
             toggle(host);

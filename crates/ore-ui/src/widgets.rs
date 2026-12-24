@@ -209,6 +209,23 @@ pub fn working_glyph(k: &Kit, glyph: &'static Icon, size: ControlSize, working: 
     work_slot(icon(glyph, side).color(ink).key("glyph"), loader, after).size(side, side)
 }
 
+/// A quiet button of `glyph` alone, which `says` what it does in its tooltip and to assistive
+/// technology. Name it with `IconButton::label` where the tooltip alone doesn't: where it explains
+/// rather than names, or where others on the page say the same.
+pub fn quiet_button(glyph: &'static Icon, says: impl Into<String>) -> IconButton {
+    IconButton::new(glyph).variant(IconButtonVariant::GhostMuted).help(says)
+}
+
+/// A [`quiet_button`] with a loader in place of its glyph while what it was pressed for is `coming`:
+/// a summary, a translation.
+pub fn coming_button(k: &Kit, glyph: &'static Icon, coming: bool, says: impl Into<String>) -> IconButton {
+    if !coming {
+        return quiet_button(glyph, says);
+    }
+    let loader = Loader::new().size(space::MD).color(k.c.icon_muted).build(k);
+    IconButton::from_el(loader).variant(IconButtonVariant::GhostMuted).help(says)
+}
+
 /// A quiet button that has servers checked, as Get Mail's does: `glyph`, and a loader in its place
 /// while `working` has gone on for [`CHECK_SHOWS_AFTER`]. The caller names it and says what a press
 /// does.

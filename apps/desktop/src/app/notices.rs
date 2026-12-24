@@ -13,6 +13,7 @@ use std::borrow::Cow;
 use std::path::PathBuf;
 
 use ore_core::{Action, MailStore};
+use ore_ui::format;
 use rune_kit::{ToastEffect, ToastEvent, ToastPage, ToastStack};
 
 use super::history::ChangeId;
@@ -173,12 +174,10 @@ impl Counted {
 
 impl std::fmt::Display for Counted {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match *self {
-            Self::Messages(1) => write!(f, "1 message"),
-            Self::Messages(n) => write!(f, "{n} messages"),
-            Self::Conversations(1) => write!(f, "1 conversation"),
-            Self::Conversations(n) => write!(f, "{n} conversations"),
-        }
+        f.write_str(&match *self {
+            Self::Messages(count) => format::counted(count, "message", "messages"),
+            Self::Conversations(count) => format::counted(count, "conversation", "conversations"),
+        })
     }
 }
 
