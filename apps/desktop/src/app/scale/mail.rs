@@ -45,6 +45,15 @@ fn scale_of_mail() {
     times(rt, "a poll", |rt, _| {
         rt.update(|app, tx| _ = app.poll(0.0, tx));
     });
+    times(rt, "what a pass starts from", |rt, _| {
+        rt.update(|app, _| {
+            for mailbox in app.store.mailboxes().iter().filter(|mailbox| mailbox.account == fixture::PERSONAL) {
+                let scope = SyncScope::Mailbox(mailbox.remote.clone().unwrap());
+                drop(app.store.sync_state(fixture::PERSONAL, &scope));
+            }
+            drop(app.store.sync_state(fixture::WORK, &SyncScope::Account));
+        });
+    });
     let [x, y, w, h] = rt
         .elements()
         .into_iter()

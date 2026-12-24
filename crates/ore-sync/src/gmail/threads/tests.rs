@@ -1,12 +1,13 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
-use ore_core::{SyncCursor, SyncState, Timestamp};
+use ore_core::{Known, SyncCursor, SyncState, Timestamp};
 
 use super::*;
 use crate::Session;
 use crate::gmail::GmailSession;
 use crate::gmail::testing::{self, Gmail, message};
+use crate::session::learn;
 
 fn at(second: i64) -> Timestamp {
     Timestamp::from_second(1_796_600_000 + second).unwrap()
@@ -36,11 +37,11 @@ fn launch() -> (Arc<Gmail>, Vec<String>) {
 }
 
 /// What Ore holds of the account once synced to the present, and how far it read.
-fn synced(session: &mut GmailSession) -> (HashSet<RemoteRef>, SyncCursor) {
+fn synced(session: &mut GmailSession) -> (Known, SyncCursor) {
     let mut state = SyncState::default();
     loop {
         let changes = session.sync(&SyncScope::Account, &state).unwrap();
-        state.known.extend(changes.upserts.iter().map(|header| header.reference.clone()));
+        learn(&mut state.known, changes.upserts.iter().map(|header| header.reference.clone()));
         state.progress.cursor = changes.cursor.clone();
         if !changes.more() {
             return (state.known, state.progress.cursor.unwrap());
@@ -50,7 +51,7 @@ fn synced(session: &mut GmailSession) -> (HashSet<RemoteRef>, SyncCursor) {
 
 /// What the session is asked of the conversation Gmail calls `hint`, Ore holding `known` and
 /// having read to `cursor`.
-fn asking(hint: Option<&str>, known: HashSet<RemoteRef>, cursor: Option<SyncCursor>) -> ThreadSearch {
+fn asking(hint: Option<&str>, known: Known, cursor: Option<SyncCursor>) -> ThreadSearch {
     ThreadSearch {
         hint: hint.map(str::to_owned),
         message_ids: vec!["launch@example.com".to_owned()],
@@ -89,15 +90,14 @@ fn the_conversation_gmail_names_is_asked_for_whole_and_what_ore_lacks_of_it_list
 fn mail_in_spam_and_trash_is_passed_over_and_mail_since_sync_last_read_is_not() {
     let (gmail, ids) = launch();
     let mut session = testing::account(&gmail).session();
-    let (mut known, cursor) = synced(&mut session);
-    known.clear();
+    let (_, cursor) = synced(&mut session);
     gmail.relabel(&ids[0], &["TRASH"], &["INBOX"]);
     gmail.relabel(&ids[1], &["SPAM"], &["INBOX"]);
     let later = gmail.put(&answer("Re: Launch, later", "later@example.com", "again@example.com"), &["INBOX"], at(180));
     assert_eq!(gmail.thread_of(&later), gmail.thread_of(&ids[2]));
     let thread = gmail.thread_of(&ids[2]).unwrap();
 
-    let found = session.search_thread(&asking(Some(&thread), known, Some(cursor))).unwrap();
+    let found = session.search_thread(&asking(Some(&thread), Known::default(), Some(cursor))).unwrap();
 
     assert_eq!(subjects(&found), ["Re: Re: Launch", "Re: Launch, later"]);
 }
@@ -110,9 +110,9 @@ fn without_gmails_name_for_it_or_under_a_cursor_of_other_words_nothing_is_asked(
     session.mailboxes().unwrap();
     let before = gmail.asked().len();
 
-    assert_eq!(session.search_thread(&asking(None, HashSet::new(), None)).unwrap(), Vec::new());
+    assert_eq!(session.search_thread(&asking(None, Known::default(), None)).unwrap(), Vec::new());
     let elsewhere = Some(SyncCursor::new("imap1:1:2"));
-    assert_eq!(session.search_thread(&asking(Some(&thread), HashSet::new(), elsewhere)).unwrap(), Vec::new());
+    assert_eq!(session.search_thread(&asking(Some(&thread), Known::default(), elsewhere)).unwrap(), Vec::new());
     assert_eq!(gmail.asked().len(), before);
 }
 
@@ -121,5 +121,5 @@ fn a_conversation_gmail_no_longer_has_holds_nothing_more() {
     let (gmail, _) = launch();
     let mut session = testing::account(&gmail).session();
 
-    assert_eq!(session.search_thread(&asking(Some("t-gone"), HashSet::new(), None)).unwrap(), Vec::new());
+    assert_eq!(session.search_thread(&asking(Some("t-gone"), Known::default(), None)).unwrap(), Vec::new());
 }

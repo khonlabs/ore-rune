@@ -73,7 +73,7 @@ impl MailStore {
         self.set_snooze(id, kept.snooze);
         self.set_muted(id, kept.muted);
         if let Some(copy) = copy {
-            self.servers.keep(account_id, id, copy);
+            self.keep_copy(account_id, id, copy);
         }
         if let Some(upload) = upload {
             self.servers.uploads.insert(id, upload);

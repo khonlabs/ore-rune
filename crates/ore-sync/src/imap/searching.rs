@@ -12,11 +12,11 @@
 use std::collections::HashSet;
 
 use ore_core::search::{Field, list_id};
-use ore_core::server_search::SearchArea;
 use ore_core::{
     ChangeSet, Header, Reached, RemoteMailboxId, RemoteRef, SearchHits, SearchPage, SearchQuery, ServerError,
     ServerSearch, SyncScope, Timestamp,
 };
+use ore_core::{Known, server_search::SearchArea};
 use ore_imap::SearchKey;
 use serde::{Deserialize, Serialize};
 
@@ -86,7 +86,7 @@ pub(super) fn find<D: Dial>(
     mailbox: &RemoteMailboxId,
     synced: Synced,
     keys: &[SearchKey],
-    known: &HashSet<RemoteRef>,
+    known: &Known,
 ) -> Result<Found, ServerError> {
     let validity = link.select(mailbox, Choose::Afresh)?.uid_validity;
     let unread_from = match synced {

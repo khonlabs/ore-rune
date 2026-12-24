@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use ore_core::{ChangeSet, Header, Progress, RemoteMailboxId, RemoteRef, ServerError, SyncCursor, SyncState};
+use ore_core::{ChangeSet, Header, Known, Progress, RemoteMailboxId, RemoteRef, ServerError, SyncCursor, SyncState};
 use ore_imap::{Fetch, Selected, UidSet};
 
 use super::link::{Choose, Dial, Link};
@@ -46,7 +46,7 @@ impl Pass {
         mailbox: RemoteMailboxId,
         selected: Selected,
         read: Option<Cursor>,
-        known: &HashSet<RemoteRef>,
+        known: &Known,
     ) -> Result<Self, ServerError> {
         let validity = selected.uid_validity;
         let held: HashSet<u32> = known

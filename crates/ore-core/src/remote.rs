@@ -144,6 +144,45 @@ impl Progress {
     }
 }
 
+/// The messages Ore holds of an account, or of one mailbox its server files them in, by their names
+/// there. A clone is them as they stand, and costs nothing however many they are: the store hands one to
+/// each job that asks the server, and copies the names only where they change while a job has them yet.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Known(Arc<foldhash::HashMap<RemoteRef, MessageId>>);
+
+impl Known {
+    pub fn contains(&self, reference: &RemoteRef) -> bool {
+        self.0.contains_key(reference)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The names, in no particular order.
+    pub fn iter(&self) -> impl Iterator<Item = &RemoteRef> {
+        self.0.keys()
+    }
+
+    /// The message the server calls `reference`, when it is here.
+    pub fn message(&self, reference: &RemoteRef) -> Option<MessageId> {
+        self.0.get(reference).copied()
+    }
+
+    /// The messages, in no particular order.
+    pub fn messages(&self) -> impl Iterator<Item = MessageId> {
+        self.0.values().copied()
+    }
+
+    pub fn insert(&mut self, reference: RemoteRef, message: MessageId) {
+        Arc::make_mut(&mut self.0).insert(reference, message);
+    }
+
+    pub fn remove(&mut self, reference: &RemoteRef) {
+        Arc::make_mut(&mut self.0).remove(reference);
+    }
+}
+
 /// What a provider is given to sync a scope with: how far Ore has read it, and the messages it
 /// holds from there, by which the provider tells what the server no longer has.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -151,7 +190,7 @@ pub struct SyncState {
     pub progress: Progress,
     /// The messages the scope holds here: the whole account's, or those the server last said are
     /// filed in the mailbox.
-    pub known: HashSet<RemoteRef>,
+    pub known: Known,
     /// The account's messages deleted for good here that its server may have still, which stay gone
     /// here while they are in its Trash: not to be listed as mail Ore lacks.
     pub let_go: HashSet<RemoteRef>,

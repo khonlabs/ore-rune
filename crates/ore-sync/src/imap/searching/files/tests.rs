@@ -4,6 +4,7 @@ use ore_core::{Reached, SearchHits, Timestamp};
 use super::*;
 use crate::imap::searching::tests::{asking, listed, mail, search};
 use crate::imap::testing::{Held, TestServer, Trouble, mailbox, named, scope};
+use crate::session::learn;
 
 /// A message from Ploy about `subject`, saying `says`, with `parts` beside its text.
 fn carrying(subject: &str, says: &str, parts: &[&str]) -> String {
@@ -73,7 +74,7 @@ fn a_search_for_files_alone_looks_through_every_message_ore_lacks() {
     server.deliver("Archive", &carrying("Held", "Three.", &[PDF]), &[]);
     let mut session = server.session();
     let mut asked = asking(&mut session, "has:attachment", archive(), &[], None, 25);
-    asked.known.insert(named("Archive", server.validity("Archive"), 3));
+    learn(&mut asked.known, [named("Archive", server.validity("Archive"), 3)]);
 
     let (parts, _) = search(&mut session, &asked);
     assert_eq!(hits(&parts), [1], "the store finds what it holds itself");

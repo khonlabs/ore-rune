@@ -1,13 +1,14 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
-use ore_core::{OutgoingAttachment, Reached, RemoteMailboxId, RemoteRef, SyncCursor, SyncScope, SyncState};
+use ore_core::{Known, OutgoingAttachment, Reached, RemoteMailboxId, RemoteRef, SyncCursor, SyncScope, SyncState};
 
 use super::*;
 use crate::Session;
 use crate::graph::GraphSession;
 use crate::graph::cursor::FIRST_READ;
 use crate::graph::testing::{Graph, account, message, note};
+use crate::session::{known, learn};
 
 const INBOX: &str = "f-inbox";
 
@@ -32,21 +33,21 @@ fn invoices(count: i64) -> (Arc<Graph>, Vec<String>) {
 }
 
 /// What Ore holds of `folders` once synced to the present, and how far it read each.
-fn synced(session: &mut GraphSession, folders: &[&str]) -> (HashSet<RemoteRef>, HashMap<SyncScope, SyncCursor>) {
-    let mut known = HashSet::new();
+fn synced(session: &mut GraphSession, folders: &[&str]) -> (Known, HashMap<SyncScope, SyncCursor>) {
+    let mut known = Known::default();
     let mut cursors = HashMap::new();
     for folder in folders {
         let scope = SyncScope::Mailbox(RemoteMailboxId::new(*folder));
         let mut state = SyncState::default();
         loop {
             let changes = session.sync(&scope, &state).unwrap();
-            state.known.extend(changes.upserts.iter().map(|header| header.reference.clone()));
+            learn(&mut state.known, changes.upserts.iter().map(|header| header.reference.clone()));
             state.progress.cursor = changes.cursor.clone().or(state.progress.cursor);
             if !changes.more() {
                 break;
             }
         }
-        known.extend(state.known);
+        learn(&mut known, state.known.iter().cloned());
         cursors.insert(scope, state.progress.cursor.unwrap());
     }
     (known, cursors)
@@ -58,7 +59,7 @@ fn asking(input: &str, area: SearchArea) -> ServerSearch {
         area,
         mailboxes: Vec::new(),
         cursors: HashMap::new(),
-        known: HashSet::new(),
+        known: Known::default(),
         after: None,
         limit: 25,
         now: at(100_000),
@@ -170,7 +171,7 @@ fn a_search_finds_mail_newest_first_listing_only_what_ore_lacks() {
     graph.move_to(&ids[0], "f-deleteditems");
     let mut session = account(&graph).session();
     let mut asked = asking("invoice", SearchArea::AllMail);
-    asked.known = HashSet::from([RemoteRef::new(ids[2].as_str())]);
+    asked.known = known([RemoteRef::new(ids[2].as_str())]);
 
     let (parts, page) = search(&mut session, &asked);
     let [part] = parts.as_slice() else { panic!("{parts:?}") };

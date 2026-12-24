@@ -4,10 +4,11 @@
 //! mailbox does; the older ones wait to be read back. Without one, a first read reads everything.
 
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use ore_core::{
-    ChangeSet, Flags, Header, Reading, RemoteRef, ServerError, Standing, Survey, SyncCursor, SyncScope, SyncState,
+    ChangeSet, Flags, Header, Known, Reading, RemoteRef, ServerError, Standing, Survey, SyncCursor, SyncScope,
+    SyncState,
 };
 
 use super::{Kept, Server};
@@ -153,7 +154,7 @@ impl Server {
 
     /// The server read for the first time, or anew after a `reset`: everything, from the first
     /// change on, or only the newest messages a window lets through, in one change set.
-    fn first_read(&self, known: &HashSet<RemoteRef>, reset: bool) -> ChangeSet {
+    fn first_read(&self, known: &Known, reset: bool) -> ChangeSet {
         let Some(window) = self.window else {
             return self.read_on(Place { version: 0, back_to: None }, known, reset);
         };
@@ -171,7 +172,7 @@ impl Server {
 
     /// The changes after `place`, given what `known` the scope holds here: a message older than
     /// what was read back to is passed over, to come when it is read back.
-    fn read_on(&self, place: Place, known: &HashSet<RemoteRef>, reset: bool) -> ChangeSet {
+    fn read_on(&self, place: Place, known: &Known, reset: bool) -> ChangeSet {
         let mut changes = ChangeSet { reset, ..ChangeSet::new(SyncScope::Account) };
         let since = place.version;
         let mut read = since;
@@ -199,7 +200,7 @@ impl Server {
 
     /// What `known` holds that the server no longer has, in order: nothing after a `reset`, which
     /// forgets all it held.
-    fn gone(&self, known: &HashSet<RemoteRef>, reset: bool) -> Vec<RemoteRef> {
+    fn gone(&self, known: &Known, reset: bool) -> Vec<RemoteRef> {
         if reset {
             return Vec::new();
         }

@@ -66,6 +66,7 @@ impl MailStore {
         if self.secrets_to_forget.remove(&account.id) {
             self.journal.secrets_to_forget.insert(account.id);
         }
+        self.servers.add_account(&account);
         self.accounts.push(account);
         self.last_mailbox = mailboxes.iter().map(|m| m.id.0).fold(self.last_mailbox, u64::max);
         self.mailboxes.extend(mailboxes);

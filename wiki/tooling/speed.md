@@ -6,6 +6,7 @@ sources:
   - crates/ore-core/src/store/index.rs
   - crates/ore-core/src/store/alike.rs
   - crates/ore-core/src/store/conversations.rs
+  - crates/ore-core/src/store/servers.rs
   - features/message-list/src/lines.rs
   - Cargo.toml
 ---
@@ -51,6 +52,8 @@ frame หนึ่งมี 16 ms และ `App::poll` ทำงานทุก
   (คำตอบทุกฉบับเอ่ย Message-ID ของทั้งบทสนทนาก่อนหน้า). เทียบกันโดยไม่สนตัวพิมพ์ใหญ่เล็ก แต่ข้อความยังเก็บอย่างที่มันเขียน
 - **หน่วยความจำ (`store/alike.rs`)** — เมลหลายปีมาจากคนไม่กี่พันคน ส่งถึงรายชื่อเดิม ๆ และอยู่ใน mailbox ไม่กี่สิบอัน. store เก็บสิ่งที่หลายฉบับพูดเหมือนกันครั้งเดียว
   (ผู้ส่ง, รายชื่อผู้รับทั้งชุด, List-Id, ชุดของ mailbox เป็น `Arc` เดียวกัน) ไม่ว่าเมลมาจาก server หรือจาก disk. ตัวข้อความเองก็อยู่หลัง `Arc`: journal และ undo ถือข้อความร่วมกับ store ไม่ใช่สำเนา
+- **สิ่งที่ sync รู้ (`Known`, `store/servers.rs`)** — job ทุกอันต้องรู้ชื่อเมลทุกฉบับที่ Ore มีใน scope ของมัน. store เก็บชื่อเหล่านั้นไว้ตาม account และ folder อยู่แล้ว
+  และให้ job ถือร่วม (`Arc`): เริ่ม pass ไม่แพงขึ้นตามเมลที่มี. ชื่อถูก copy ก็ต่อเมื่อเมลเข้าออกระหว่างที่ job ยังถืออยู่
 - **การค้น** — ตัวอักษรแรก ๆ ของคำ (และทุกครั้งที่เมลเปลี่ยนขณะค้นอยู่) อ่านทุกเมลใน area จึงแบ่งให้ทุก core (`store/search.rs`: `those_that`) และถาม index ของ body ก่อนพับตัวอักษรของหัวเรื่องและคน.
   ตัวอักษรต่อจากนั้นหาแค่ในสิ่งที่ตัวก่อนเจอ ([พิมพ์ต่อ](../mail/search.md)).
   ใน loop นั้นข้อความที่จองที่พอดีตั้งแต่แรกสำคัญกว่าที่คิด: `String` ที่โตทีหลังทำให้ thread รอกันที่ allocator จนทุก core ช้ากว่า core เดียว

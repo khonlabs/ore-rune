@@ -251,7 +251,7 @@ fn catch_up(
 ) -> Result<ChangeSet, ServerError> {
     let Standings { by_name, .. } = surveying::standings(&api.in_background(), labels)?;
     changes.categories.clear();
-    for message in &state.known {
+    for message in state.known.iter() {
         let Some(standing) = by_name.get(message) else { continue };
         changes.placements.push((message.clone(), standing.mailboxes.clone()));
         changes.changed.push((message.clone(), labels::flagged(standing.flags)));

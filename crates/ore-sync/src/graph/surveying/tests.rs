@@ -3,6 +3,7 @@ use ore_core::{RemoteMailboxId, SyncCursor};
 use super::*;
 use crate::Session;
 use crate::graph::testing::{Failure, Graph, account, at, message};
+use crate::session::learn;
 
 const INBOX: &str = "f-inbox";
 
@@ -54,7 +55,7 @@ fn what_ore_lacks_of_what_a_folder_was_read_back_to_is_lacking_and_what_is_flagg
     let deleted = put(&graph, "Deleted here", INBOX, 60);
     put(&graph, "Yet to be read", "f-archive", 70);
     let mut state = SyncState::default();
-    state.known.insert(RemoteRef::new(known.as_str()));
+    learn(&mut state.known, [RemoteRef::new(known.as_str())]);
     state.let_go.insert(RemoteRef::new(deleted.as_str()));
     read_back_to(&mut state, INBOX, 40);
 

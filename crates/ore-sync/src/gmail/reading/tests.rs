@@ -7,6 +7,7 @@ use super::*;
 use crate::gmail::testing::{self, Gmail, message};
 use crate::google::testing::tokens;
 use crate::quota::testing::Stopwatch;
+use crate::session::{known, learn};
 
 /// What the store holds of the account, as far as reading goes: what it read, and how far.
 #[derive(Default)]
@@ -22,7 +23,7 @@ impl Held {
         if changes.reset {
             self.state = SyncState::default();
         }
-        self.state.known.extend(changes.upserts.iter().map(|header| header.reference.clone()));
+        learn(&mut self.state.known, changes.upserts.iter().map(|header| header.reference.clone()));
         for gone in changes.vanished.iter().chain(&changes.left_out) {
             self.state.known.remove(gone);
         }
@@ -150,12 +151,12 @@ fn chats_are_no_mail() {
     let api = api(&gmail);
     let mut held = Held::default();
     held.sync(&api);
-    assert_eq!(held.state.known.len(), FIRST_READ, "none counts for mail");
+    assert_eq!(held.state.known.iter().count(), FIRST_READ, "none counts for mail");
     while !held.state.progress.reached_end {
         let back = older(&api, &mut labels(&api), &held.state).unwrap();
         held.take(&back);
     }
-    assert!(ids.iter().all(|id| held.holds(id)) && held.state.known.len() == ids.len());
+    assert!(ids.iter().all(|id| held.holds(id)) && held.state.known.iter().count() == ids.len());
 
     let said = chat(300);
     let read = held.sync(&api);
@@ -188,7 +189,7 @@ fn new_mail_gone_before_it_is_read_keeps_nothing_else_waiting() {
     assert_eq!(read.len(), 1, "{read:?}");
     assert_eq!((references(&read[0]), read[0].vanished.len()), (vec![kept.as_str()], 0));
     assert_eq!(read[0].came.as_deref(), Some(&[RemoteRef::new(kept.as_str())][..]));
-    assert_eq!(held.state.known.len(), ids.len() + 1);
+    assert_eq!(held.state.known.iter().count(), ids.len() + 1);
 }
 
 #[test]
@@ -411,7 +412,7 @@ fn new_mail_is_listed_first_however_much_else_changed() {
     let api = api(&gmail);
     let mut held = Held::default();
     held.sync(&api);
-    held.state.known.retain(|message| message.as_str() == ids[0]);
+    held.state.known = known([RemoteRef::new(ids[0].as_str())]);
 
     // Everything in the Trash is put back before two messages come.
     for id in &old {
@@ -436,7 +437,7 @@ fn mail_come_by_beside_sync_is_said_to_have_come_and_not_listed_again() {
     held.sync(&api);
     let new = RemoteRef::new(gmail.put(&message("a@example.com", "x", "new@x"), &["INBOX", "UNREAD"], at(600)));
     // Its conversation was opened before sync read on, and it was starred after.
-    held.state.known.insert(new.clone());
+    learn(&mut held.state.known, [new.clone()]);
     gmail.relabel(new.as_str(), &["STARRED"], &[]);
     let read = held.sync(&api);
     let [changes] = read.as_slice() else { panic!("{}", read.len()) };
@@ -723,7 +724,7 @@ fn a_batch_of_the_newest_mail_is_here_before_the_quota_has_ore_wait() {
     let stopwatch = Stopwatch::new();
     let api = Api::new(gmail.clone(), tokens(gmail.clone()), stopwatch.clone());
     let (mut held, mut labels) = (Held::default(), labels(&api));
-    while held.state.known.len() < BATCH {
+    while held.state.known.iter().count() < BATCH {
         let changes = sync(&api, &mut labels, &held.state).unwrap();
         held.take(&changes);
     }

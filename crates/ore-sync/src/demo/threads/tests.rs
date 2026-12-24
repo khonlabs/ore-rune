@@ -1,10 +1,11 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use ore_core::{ChangeSet, Header, SyncCursor, SyncScope, ThreadSearch};
 
 use super::super::DemoServer;
 use super::super::tests::{header, listing, reference};
 use crate::Session;
+use crate::session;
 
 /// `header`, answering the message known by `original`.
 fn answering(mut header: Header, original: &str) -> Header {
@@ -24,7 +25,7 @@ fn asking(known: &[&str], cursor: Option<&str>) -> ThreadSearch {
             .map(|cursor| (SyncScope::Account, SyncCursor::new(cursor)))
             .into_iter()
             .collect::<HashMap<_, _>>(),
-        known: known.iter().map(|name| reference(name)).collect::<HashSet<_>>(),
+        known: session::known(known.iter().map(|name| reference(name))),
     }
 }
 

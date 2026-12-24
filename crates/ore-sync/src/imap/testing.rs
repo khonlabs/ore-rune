@@ -23,6 +23,7 @@ use ore_keychain::{Keychain, MemoryKeychain};
 
 use super::dial::sign_in;
 use super::{Dial, ImapSession, Way};
+use crate::session::known;
 use crate::{Credentials, Session};
 use connection::Connection;
 
@@ -715,6 +716,6 @@ impl Held {
             self.state.progress.cursor = Some(cursor.clone());
         }
         self.state.progress.reached_end |= changes.reached_end;
-        self.state.known = self.messages.keys().cloned().collect();
+        self.state.known = known(self.messages.keys().cloned());
     }
 }
