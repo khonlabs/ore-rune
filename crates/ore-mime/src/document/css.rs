@@ -143,6 +143,31 @@ fn closing(text: &str, open: char, close: char) -> Option<usize> {
     None
 }
 
+/// `text` with the character each of its escapes (`\2022`, `\"`) stands for in its place, as `given`
+/// gives it: none for a line's end, which a string goes on past.
+fn unescaped(text: &str, given: impl Fn(char) -> char) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.chars().peekable();
+    while let Some(c) = rest.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let mut digits = String::new();
+        while let Some(digit) = rest.next_if(|c| digits.len() < 6 && c.is_ascii_hexdigit()) {
+            digits.push(digit);
+        }
+        let escaped = if digits.is_empty() {
+            rest.next().filter(|c| *c != '\n')
+        } else {
+            rest.next_if(char::is_ascii_whitespace);
+            u32::from_str_radix(&digits, 16).ok().and_then(char::from_u32)
+        };
+        out.extend(escaped.map(&given));
+    }
+    out
+}
+
 /// What a shorthand's one to four `values` give the top, right, bottom and left, or a box's corners
 /// from the top left.
 fn four<T: Copy>(values: &[T]) -> Option<[T; 4]> {

@@ -73,6 +73,15 @@ fn a_selector_may_name_what_is_beside_an_element_around() {
 }
 
 #[test]
+fn a_name_may_escape_its_characters() {
+    let mut sheet = Sheet::default();
+    sheet.add(Media::ALL, r".sm\:w-full { width: 100% } .\33 col > p { width: 33% } .a\.b { width: 1px }");
+    let of = |class: &str| values(&sheet, "width", &element("td", &[class], None), &[]);
+    assert_eq!((of("sm:w-full"), of("a.b")), (vec!["100%".to_owned()], vec!["1px".to_owned()]));
+    assert_eq!(values(&sheet, "width", &element("p", &[], None), &[&element("div", &["3col"], None)]), ["33%"]);
+}
+
+#[test]
 fn what_a_mail_reader_cant_match_is_left_out() {
     let mut sheet = Sheet::default();
     sheet.add(
