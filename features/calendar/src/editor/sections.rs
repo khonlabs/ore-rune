@@ -8,9 +8,10 @@ use ore_calendar::event::{AutoDecline, Availability, ChatStatus, Event as Calend
 use ore_calendar::permissions::Permissions;
 use ore_core::{ends_line, joined_lines, pasted_entries};
 use ore_ui::prose::{self, TextScale};
+use ore_ui::widgets::writing_area;
 use ore_ui::{Scheme, icons, space};
 use rune::{El, Tx, col, el, icon, row, text, text_input};
-use rune_kit::{Kit, Select, SelectOption, Switch, TextArea, TextInput};
+use rune_kit::{Kit, Select, SelectOption, Switch, TextInput};
 
 use super::{
     Editor, Field, KEY, Menu, Over, change, close_menu, edit, guests, reminders, suggestions, toggle_menu, when,
@@ -236,7 +237,7 @@ impl<H: CalendarHost> Sections<'_, H> {
                 .key(format!("{KEY}-call"));
             parts.push(call);
         }
-        let notes = TextArea::new(&self.editor.fields.notes)
+        let notes = writing_area(&self.editor.fields.notes)
             .width(None)
             .rows(NOTE_ROWS)
             .label("Notes")

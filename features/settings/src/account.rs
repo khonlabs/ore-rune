@@ -13,7 +13,7 @@ use ore_core::sync::Status;
 use ore_core::{Account, AccountEdit, AccountId, MailStore, PendingWork, Revocation, SenderAlias};
 use ore_ui::{icons, space, widgets};
 use rune::{El, TextEdit, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, Dialog, IconButton, IconButtonVariant, Kit, TextArea, TextInput};
+use rune_kit::{Button, ButtonVariant, Dialog, IconButton, IconButtonVariant, Kit, TextInput};
 
 use crate::filters::{self, Draft};
 use crate::{Removal, SettingsHost};
@@ -319,7 +319,7 @@ fn aliases<H: SettingsHost>(editor: &Editor, k: &Kit) -> El {
 
 fn signature<H: SettingsHost>(editor: &Editor, k: &Kit) -> El {
     let field = Field::Signature;
-    let area = TextArea::new(editor.field(field))
+    let area = widgets::writing_area(editor.field(field))
         .width(None)
         .rows(SIGNATURE_ROWS)
         .label(field.name())

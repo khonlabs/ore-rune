@@ -140,9 +140,11 @@ fn names_and_the_signature_are_kept_as_they_are_written() {
     // Below the page's fold: Tab brings it into view, past Also Send As.
     press(&mut rt, Key::Tab, Mods::default());
     press(&mut rt, Key::Tab, Mods::default());
-    type_text(&mut rt, "Nok\n");
+    type_text(&mut rt, "Nok");
+    press(&mut rt, Key::Enter, Mods::default());
+    type_text(&mut rt, "Ore");
     let personal = rt.state.store.account(PERSONAL).unwrap();
-    assert_eq!((personal.display_name.as_str(), personal.signature.as_str()), ("Nok Chaiyo!", "Nok\n"));
+    assert_eq!((personal.display_name.as_str(), personal.signature.as_str()), ("Nok Chaiyo!", "Nok\nOre"));
 }
 
 /// Selects all of the field in focus, as ⌘A does.

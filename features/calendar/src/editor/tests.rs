@@ -324,6 +324,17 @@ fn a_title_is_one_line_that_goes_on_under_itself_and_return_saves_it_however_lon
 }
 
 #[test]
+fn return_in_the_notes_starts_a_new_line_of_them() {
+    let mut rt = window(host(Kind::Week));
+    act(&mut rt, |host| actions::edit(host, &id(OWN, "Standup")));
+    type_into(&mut rt, "notes", "Agenda");
+    press(&mut rt, Key::Enter);
+    press(&mut rt, Key::Text("Lunch".to_owned()));
+    assert!(shown(&rt, KEY), "it saves nothing and closes nothing");
+    assert_eq!(draft(&rt).unwrap().notes(), "Agenda\nLunch");
+}
+
+#[test]
 fn a_guest_typed_alone_is_a_change_that_saves() {
     let mut rt = window(host(Kind::Week));
     let standup = id(OWN, "Standup");

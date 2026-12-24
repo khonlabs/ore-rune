@@ -4,7 +4,7 @@ use ore_core::{Answer, DraftId, MessageId};
 use rune::{ClipboardContent, ClipboardImage, Key, Runtime};
 
 use crate::tests::{
-    Host, click, command, compose, file, focused, holding_keys, message, only, press_space, read_original, says,
+    Host, click, command, compose, enter, file, focused, holding_keys, message, only, press_space, read_original, says,
     settle, type_text, window,
 };
 use crate::writing::Field;
@@ -30,16 +30,17 @@ fn come(rt: &mut Runtime<Host>) {
 #[test]
 fn what_is_typed_ahead_is_in_the_reply_as_it_starts_and_goes_on_from_there() {
     let (mut rt, _) = waiting(Answer::Reply);
-    type_text(&mut rt, "Friday ");
-    type_text(&mut rt, "works");
+    type_text(&mut rt, "Hey,");
+    enter(&mut rt);
+    type_text(&mut rt, "Friday works");
     come(&mut rt);
     let writing = only(&rt);
-    assert!(writing.draft.text.starts_with("Friday works"), "{:?}", writing.draft.text);
+    assert!(writing.draft.text.starts_with("Hey,\nFriday works"), "{:?}", writing.draft.text);
     assert!(writing.draft.enclosure.is_some(), "over what it quotes");
     assert_eq!(focused(writing), Some(Field::Body));
     assert!(rt.state.store.draft_message(&DraftId::new("D-1")).is_some(), "kept at once");
     type_text(&mut rt, " for me.");
-    assert!(only(&rt).draft.text.starts_with("Friday works for me."));
+    assert!(only(&rt).draft.text.starts_with("Hey,\nFriday works for me."));
 }
 
 #[test]

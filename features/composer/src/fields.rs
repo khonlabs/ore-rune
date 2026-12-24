@@ -3,11 +3,10 @@
 //! address fields suggest people as they are typed in ([`suggestions`]).
 
 use ore_core::{Account, AccountId, ends_line, joined_lines};
+use ore_ui::widgets::writing_area;
 use ore_ui::{Scheme, space};
 use rune::{AutoComplete, ClipboardContent, El, InputCause, InputPress, KeyEvent, TextEdit, Tx, col, el, row, text};
-use rune_kit::{
-    Button, ButtonVariant, ControlSize, Kit, Select, SelectOption, State, TextArea, TextAreaMetrics, TextInput,
-};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Select, SelectOption, State, TextAreaMetrics, TextInput};
 
 use crate::asking::{Asking, ask, stop_asking};
 use crate::dock::ComposerId;
@@ -84,7 +83,7 @@ pub(crate) fn body<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing,
     let shown = pictures::shown(host, id, writing, scheme);
     let padding = scheme.kit.metrics.text_area.unwrap_or_else(|| TextAreaMetrics::kit(&scheme.kit)).padding;
     // It takes no typing while the assistant works on it.
-    let body = TextArea::new(writing.edit(Field::Body))
+    let body = writing_area(writing.edit(Field::Body))
         .pill_inline_image(move |pill| shown.get(pill).cloned())
         .read_only(writing.assist.is_working())
         .plain()
@@ -150,7 +149,7 @@ pub(crate) fn ahead<H: ComposerHost>(id: ComposerId, field: Field, edit: &TextEd
             }));
         return col().w_full().px(space::MD).child(labelled(k, field.name(), input));
     }
-    let message = TextArea::new(edit)
+    let message = writing_area(edit)
         .plain()
         .width(None)
         .wrap_anywhere()
