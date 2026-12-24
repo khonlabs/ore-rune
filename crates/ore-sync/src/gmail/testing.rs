@@ -2,8 +2,9 @@
 //! against, with Google's token server beside it. It keeps labels, messages (each its source, the
 //! labels it carries, its conversation and when it came), the labels each conversation carries,
 //! the history of what changed, drafts and the addresses the account sends as, and answers the
-//! API's requests, and batches of them, as Gmail does, as far as Ore asks ([`routes`]). What tests
-//! do to it stands for mail arriving and other devices.
+//! API's requests, and batches of them, as Gmail does, as far as Ore asks ([`routes`]), each held to
+//! what Google says may be asked ([`spec`]). What tests do to it stands for mail arriving and other
+//! devices.
 //!
 //! Gmail files conversations as well as messages, and its Inbox and other views list
 //! conversations by their own labels: a label put on a message goes on its conversation, and comes
@@ -14,6 +15,7 @@
 
 mod finding;
 mod routes;
+mod spec;
 mod uploads;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};

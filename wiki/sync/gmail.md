@@ -7,6 +7,7 @@ sources:
   - crates/ore-sync/src/gmail/searching.rs
   - crates/ore-sync/src/gmail/query.rs
   - crates/ore-sync/src/gmail/testing.rs
+  - scripts/gmail-api.sh
 ---
 
 # Gmail ผ่าน Gmail API (`ore_sync::gmail`)
@@ -44,5 +45,8 @@ sources:
 
 ## Gmail ใน memory (`testing::Gmail`, test เท่านั้น)
 
-ทำตามเอกสารของ Google เท่าที่เอกสารรับประกัน และเลือกแบบที่แย่สุดเมื่อเอกสารไม่บอก: `batchModify` ที่ฉบับใดไม่มีถูกปฏิเสธทั้ง request, request ใน batch เห็นเมลอื่นอย่างก่อน batch, history บอกแค่ id กับ label ที่เปลี่ยน
-อาจเอ่ยแค่ชื่อเมล (`untold`) ไม่บอกเลย (`unsaid`) หรือบอกช้ากว่าเลขของมัน (`let_history_fall_behind`), upload ขาดได้ทุก byte และล้มได้ทั้งก่อนและหลังทำ (`break_uploads`). `tests/in_step.rs` สุ่มลำดับการเปลี่ยนสองฝั่งกับสิ่งเหล่านี้ แล้วเทียบเมื่อทุกอย่างนิ่ง
+- **สิ่งที่ Ore ขอ** ถูกตรวจทุก request ของทุก test กับเอกสารที่ Google ใช้บรรยาย API เอง (`testing/spec.rs`, `api.json`): method, parameter, ค่าที่รับ, body, scope, `fields` และจำนวนสูงสุดที่หน้าเอกสารบอกเป็นคำ
+  ขอผิดคือ panic ไม่ใช่คำปฏิเสธที่ test อาจเข้าใจว่าตั้งใจ. คำตอบเหลือแค่ `fields` ที่ขอ อ่านสิ่งที่ไม่ได้ขอจึงไม่เจอ. จะใช้ method ใหม่ หรือดูว่า Google เปลี่ยนอะไร: `scripts/gmail-api.sh` (`revision` อยู่ใน `api.json`)
+- **สิ่งที่ Gmail ตอบ** ทำตามเอกสารเท่าที่เอกสารรับประกัน และเลือกแบบที่แย่สุดเมื่อเอกสารไม่บอก: `batchModify` ที่ฉบับใดไม่มีถูกปฏิเสธทั้ง request, request ใน batch เห็นเมลอื่นอย่างก่อน batch, history บอกแค่ id กับ label
+  ที่เปลี่ยน อาจเอ่ยแค่ชื่อเมล (`untold`) ไม่บอกเลย (`unsaid`) หรือบอกช้ากว่าเลขของมัน (`let_history_fall_behind`), upload ขาดได้ทุก byte และล้มได้ทั้งก่อนและหลังทำ (`break_uploads`)
+- `tests/in_step.rs` สุ่มลำดับการเปลี่ยนสองฝั่งกับสิ่งเหล่านี้ แล้วเทียบเมื่อทุกอย่างนิ่ง

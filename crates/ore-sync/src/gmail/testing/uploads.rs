@@ -3,15 +3,13 @@
 //! its own, keeps what bytes of its message came, says how many when asked, and does what they came
 //! for once, when it has them all. A test may break it off anywhere ([`Break`]).
 
-use ore_net::{FetchError, Method, Progress, Request, Response};
+use ore_net::{FetchError, Progress, Request, Response};
 use serde_json::Value;
 
 use super::routes::{HOST, Reply, refused, take_in};
+use super::spec::Asked;
 use super::{State, header};
 use crate::web::testing::Query;
-
-/// The most bytes of a message Gmail takes in.
-const LARGEST: usize = 36_700_160;
 
 /// An upload opened.
 pub(super) struct Upload {
@@ -46,7 +44,7 @@ pub(super) fn answer(state: &mut State, request: &Request) -> Result<Progress, F
     let Some(path) = path.strip_prefix("/upload/gmail/v1/users/me") else {
         return Ok(Response::from(refused(404, "No such service.")).into());
     };
-    let Some(name) = query.get("upload_id") else { return Ok(open(state, path, &query, request)) };
+    let Some(name) = query.get("upload_id") else { return Ok(open(state, path, request)) };
     match state.breaks.pop_front() {
         None => Ok(take(state, name, request, usize::MAX)),
         Some(Break::After(bytes)) => {
@@ -68,18 +66,17 @@ pub(super) fn answer(state: &mut State, request: &Request) -> Result<Progress, F
 
 /// Opens an upload to `path`: where it is taken, in the header of an answer that calls itself a page
 /// and holds none, as Google's upload servers answer.
-fn open(state: &mut State, path: &str, query: &Query, request: &Request) -> Progress {
+fn open(state: &mut State, path: &str, request: &Request) -> Progress {
+    let asked = Asked::of(request.method, &request.url, header(request, "Content-Type"), &request.body)
+        .unwrap_or_else(|why| panic!("{}: {why}", request.url));
     let refused = |status, message| Response::from(refused(status, message)).into();
-    if query.get("uploadType") != Some("resumable") || request.method != Method::Post {
-        return refused(400, "Upload type not supported.");
-    }
     if header(request, "X-Upload-Content-Type") != Some("message/rfc822") {
         return refused(400, "Media type not supported.");
     }
     let Some(size) = header(request, "X-Upload-Content-Length").and_then(|size| size.parse().ok()) else {
         return refused(400, "How long it is must be said.");
     };
-    if size > LARGEST {
+    if size > asked.largest() {
         return refused(413, "Request Entity Too Large");
     }
     let Ok(metadata) = serde_json::from_slice(&request.body) else { return refused(400, "Invalid JSON.") };

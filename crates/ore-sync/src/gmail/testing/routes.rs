@@ -9,11 +9,16 @@ use ore_net::{Method, Response};
 use serde_json::{Value, json};
 
 use super::finding::finds;
+use super::spec::Asked;
 use super::{JSON, Kept, Kind, Record, State};
 use crate::gmail::labels::{DRAFT, SENT, SPAM, TRASH};
 use crate::web::testing::Query;
 
 pub(super) const HOST: &str = "https://gmail.googleapis.com";
+
+/// The most requests one batch holds
+/// (<https://developers.google.com/workspace/gmail/api/guides/batch>).
+const MOST_AT_ONCE: usize = 100;
 
 /// What Gmail answers a request.
 #[derive(Clone)]
@@ -53,11 +58,11 @@ pub(super) fn answer(
     if path == "/batch/gmail/v1" {
         return batch(state, content_type.unwrap_or_default(), body);
     }
-    match path.strip_prefix("/gmail/v1/users/me") {
-        Some(rest) => mailbox(state, method, rest, &query, body),
-        None => refused(404, "No such service."),
-    }
-    .into()
+    let asked = Asked::of(method, url, content_type, body).unwrap_or_else(|why| panic!("{method:?} {url}: {why}"));
+    let Some(rest) = path.strip_prefix("/gmail/v1/users/me") else { return refused(404, "No such service.").into() };
+    let Reply { status, json } = mailbox(state, method, rest, &query, body);
+    let json = if status < 300 { asked.given(json) } else { json };
+    Reply { status, json }.into()
 }
 
 fn mailbox(state: &mut State, method: Method, path: &str, query: &Query, body: &[u8]) -> Reply {
@@ -286,6 +291,7 @@ pub(super) fn take_in(state: &mut State, path: &str, metadata: &Value, source: V
 fn batch(state: &mut State, content_type: &str, body: &[u8]) -> Response {
     let entity = [b"Content-Type: ", content_type.as_bytes(), b"\r\n\r\n", body].concat();
     let root = part::parse(&entity);
+    assert!(root.children.len() <= MOST_AT_ONCE, "a batch of {}", root.children.len());
     let mut answers = Vec::new();
     state.before_batch = Some(state.messages.iter().map(|(id, kept)| (id.clone(), kept.labels.clone())).collect());
     for asked in &root.children {
