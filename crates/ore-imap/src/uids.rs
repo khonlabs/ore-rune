@@ -38,9 +38,19 @@ impl UidSet {
         Self { ranges }
     }
 
+    /// Every UID there can be.
+    pub fn everything() -> Self {
+        Self::starting_at(1)
+    }
+
     /// Every UID from `first` on, however new.
     pub fn starting_at(first: u32) -> Self {
-        Self::of_ranges(vec![UidRange { first: first.max(1), last: u32::MAX }])
+        Self::between(first, u32::MAX)
+    }
+
+    /// Every UID from `first` to `last`.
+    pub fn between(first: u32, last: u32) -> Self {
+        Self::of_ranges(vec![UidRange { first: first.max(1), last }])
     }
 
     /// This set and every UID from `first` on, however new: one whose UIDs are all older.
@@ -72,8 +82,18 @@ impl UidSet {
 
     /// The set in as many as it takes for a command to name each on a line a server reads, in
     /// order: none for an empty one.
-    pub fn per_command(&self) -> impl Iterator<Item = Self> + '_ {
+    pub(crate) fn per_command(&self) -> impl Iterator<Item = Self> + '_ {
         self.ranges.chunks(RANGES_PER_COMMAND).map(|ranges| Self { ranges: ranges.to_vec() })
+    }
+
+    /// The set in two: its UIDs before `uid`, and those from it on.
+    pub(crate) fn split_at(&self, uid: u32) -> (Self, Self) {
+        let part = |first: u32, last: u32| {
+            let within =
+                self.ranges.iter().map(|range| UidRange { first: range.first.max(first), last: range.last.min(last) });
+            Self { ranges: within.filter(|range| range.first <= range.last).collect() }
+        };
+        (part(1, uid.saturating_sub(1)), part(uid, u32::MAX))
     }
 
     /// Each UID, range by range: only for a set of messages that exist, as COPYUID names.

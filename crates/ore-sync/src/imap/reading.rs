@@ -144,8 +144,7 @@ pub(super) fn older_batch<D: Dial>(link: &mut Link<D>, cursor: &mut Cursor) -> R
     let last = cursor.oldest - 1;
     let mut below = Vec::new();
     for first in [last.saturating_sub(NEAR).max(1), 1] {
-        below = link.run(|client| client.uid_search(&format!("UID {first}:{last} UNDELETED")))?.uids;
-        below.retain(|uid| (first..=last).contains(uid));
+        below = link.run(|client| client.uid_search_in(&UidSet::between(first, last), "UNDELETED"))?.uids;
         below.sort_unstable();
         below.dedup();
         // More than a batch of them says that there is more below it.
@@ -186,12 +185,7 @@ pub(super) fn matching<D: Dial>(
     uids: &UidSet,
     criteria: &str,
 ) -> Result<HashSet<u32>, ServerError> {
-    let mut matching = HashSet::new();
-    for set in uids.per_command() {
-        let found = link.run(|client| client.uid_search(&format!("UID {set} {criteria}")))?.uids;
-        matching.extend(found.into_iter().filter(|&uid| set.contains(uid)));
-    }
-    Ok(matching)
+    Ok(link.run(|client| client.uid_search_in(uids, criteria))?.uids.into_iter().collect())
 }
 
 /// The messages `references` names, read again: for each mailbox, a change set with each one the

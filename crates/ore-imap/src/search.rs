@@ -9,8 +9,7 @@ use std::io::{Read, Write};
 use jiff::civil::Date;
 
 use crate::command::Command;
-use crate::response::Data;
-use crate::{Client, Error, Searched};
+use crate::{Client, Error, Searched, UidSet};
 
 /// One search key, or one or two put together. Keys side by side must all match.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,22 +133,14 @@ impl<S: Read + Write> Client<S> {
     /// The UIDs of the messages in the chosen mailbox that match every one of `keys`: all of them
     /// when there are none.
     pub fn uid_search_keys(&mut self, keys: &[SearchKey]) -> Result<Searched, Error> {
-        let mut command = Command::new("UID SEARCH");
-        if keys.iter().any(SearchKey::needs_utf8) {
-            command = command.arg("CHARSET UTF-8");
-        }
-        command = match keys {
+        let search = || match keys.iter().any(SearchKey::needs_utf8) {
+            true => Command::new("UID SEARCH").arg("CHARSET UTF-8"),
+            false => Command::new("UID SEARCH"),
+        };
+        self.find(&UidSet::everything(), search, |command| match keys {
             [] => command.arg("ALL"),
             keys => keys.iter().fold(command, |command, key| key.write(command)),
-        };
-        let answer = self.run(&command)?;
-        let mut searched = Searched::default();
-        for item in answer.data {
-            if let Data::Search { numbers, .. } = item {
-                searched.uids.extend(numbers);
-            }
-        }
-        Ok(searched)
+        })
     }
 }
 

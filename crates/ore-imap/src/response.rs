@@ -73,6 +73,9 @@ pub enum Code {
     /// What was asked is past a limit of the server's (LIMIT): how much it keeps, or, as Yahoo says
     /// it, how often it is asked.
     Limit,
+    /// The server takes only so many messages at a time, the newest first, and did what was asked
+    /// down to this UID (MESSAGELIMIT, RFC 9738): none when it doesn't say how far.
+    MessageLimit(Option<u32>),
     /// What was named doesn't exist (NONEXISTENT, TRYCREATE).
     NonExistent,
     /// The account is out of space (OVERQUOTA), or, as Gmail says it, of what it lets one ask.
@@ -406,6 +409,10 @@ fn known(cursor: &mut Cursor<'_>, name: &str) -> Result<Code, Error> {
         "AUTHENTICATIONFAILED" | "AUTHORIZATIONFAILED" | "EXPIRED" => Code::SignInRefused,
         "UNAVAILABLE" | "INUSE" => Code::Unavailable,
         "LIMIT" => Code::Limit,
+        "MESSAGELIMIT" => Code::MessageLimit(cursor.attempt(|cursor| {
+            spaced(cursor, Cursor::number)?;
+            spaced(cursor, Cursor::number32)
+        })),
         "NONEXISTENT" | "TRYCREATE" => Code::NonExistent,
         "OVERQUOTA" => Code::OverQuota,
         "THROTTLED" => Code::Throttled,

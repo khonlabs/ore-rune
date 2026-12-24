@@ -59,6 +59,11 @@ sources:
     ใต้ read timeout ก่อนกิน byte ไหน จึงไม่ตัด response กลางทาง) → `DONE` → tagged OK; คืน data ที่ได้ยิน (capability ที่มา
     ระหว่างทางเรียนรู้ด้วย); server จบ IDLE เองก็รับ; BYE ระหว่างรอ → `LetGo` พร้อมเหตุผลทันที (server ปล่อยแล้ว ไม่ส่ง DONE)
   - **mailbox** (`mailbox`) — `list`, `select`, `examine` (SELECT แบบดูอย่างเดียว)
+  - **server ที่ทำให้ครั้งละกี่ฉบับ** (MESSAGELIMIT, [RFC 9738](https://www.rfc-editor.org/rfc/rfc9738.html);
+    [Yahoo กับ AOL](https://senders.yahooinc.com/static/Yahoo_Aol%20IMAP%20Pagination%20and%20Mail%20Sync-7564bd8d996168f4b38eee1440784515.pdf) ครั้งละพัน)
+    — ตอบ `OK` ทั้งที่ทำแค่ฉบับใหม่สุดเท่านั้น แล้วบอกใน `[MESSAGELIMIT 1000 23221]` ว่าลงไปถึง UID ไหน ไม่ว่า client จะรู้จัก code นี้หรือไม่. อ่านข้ามไป = เมลที่มันไม่ได้ดูหายจาก Ore
+    และ flag ที่มันไม่ได้ติดถูกนับว่าติดแล้ว. `Client::run_on` ซึ่งทุก command ที่เอ่ยถึง UID กับทุก SEARCH ผ่าน จึงขอส่วนที่เหลือซ้ำจนครบ และให้ผลแต่ละก้อนพร้อม UID ที่ก้อนนั้นเป็นของ
+    (COPY ที่ได้บางฉบับจึงลบต้นฉบับเฉพาะที่ copy แล้ว); ไม่บอกว่าถึงไหน หรือไม่คืบหน้า → `Refused`
   - **mailbox เป็นอย่างไรโดยไม่เลือก** — `Status` (จำนวน, ยังไม่อ่าน, UIDNEXT, UIDVALIDITY, HIGHESTMODSEQ ถ้ามี CONDSTORE;
     0 = mailbox นั้นไม่เก็บ mod-sequence, RFC 7162 §3.1.7): `status(mailbox)`
     ถามที่เดียวด้วย STATUS, `statuses(mailboxes)` ถามหลายที่: LIST-STATUS (RFC 5819) = command เดียวได้ทุก mailbox, server ที่ไม่มีหรือ

@@ -81,6 +81,8 @@ struct State {
     prefix: &'static str,
     /// It says what it says as another server might ([`manner`]).
     speaks_freely: bool,
+    /// How many messages a command is done to at most.
+    at_a_time: Option<usize>,
 }
 
 /// Mail that arrives in the Inbox as a command is answered.
@@ -250,6 +252,7 @@ impl TestServer {
             arriving: None,
             prefix: "",
             speaks_freely: false,
+            at_a_time: None,
         };
         Self { state: Arc::new(Mutex::new(state)) }
     }
@@ -276,6 +279,13 @@ impl TestServer {
     /// The same server, saying all it says as another server might ([`manner`]).
     pub(crate) fn speaking_freely(self) -> Self {
         self.lock().speaks_freely = true;
+        self
+    }
+
+    /// The same server, doing what a command asks to no more than `most` messages, the newest, and
+    /// saying how far that went (MESSAGELIMIT, RFC 9738).
+    pub(crate) fn taking_at_a_time(self, most: usize) -> Self {
+        self.lock().at_a_time = Some(most);
         self
     }
 

@@ -1,11 +1,14 @@
 //! The messages of the chosen mailbox, named by UID: finding them, reading them, flagging, moving
 //! and deleting them. A set of UIDs too long for a line a server reads goes in as many commands as
-//! it takes ([`UidSet::per_command`]).
+//! it takes ([`UidSet::per_command`]), and what a server leaves that takes only so many messages at
+//! a time is asked of it again (MESSAGELIMIT, RFC 9738): it says OK to the part it did, Yahoo's
+//! among them, whether or not a client reads how far that went.
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::io::{Read, Write};
 
+use crate::client::Answer;
 use crate::command::Command;
 use crate::response::{Code, Data, Fetch};
 use crate::{Client, Error, UidSet};
@@ -35,17 +38,38 @@ pub struct Moved {
 }
 
 impl<S: Read + Write> Client<S> {
-    /// The UIDs of the messages `criteria` matches: Ore's own words (`UID 120:4294967295`,
-    /// `MODSEQ 7`), never a person's, which go as strings.
+    /// The UIDs of the messages `criteria` matches: Ore's own words (`UNSEEN UNDELETED`), never a
+    /// person's, which go as strings.
     pub fn uid_search(&mut self, criteria: &str) -> Result<Searched, Error> {
-        let answer = self.run(&Command::new("UID SEARCH").arg(criteria))?;
+        self.uid_search_in(&UidSet::everything(), criteria)
+    }
+
+    /// The UIDs of the messages among `uids` that `criteria`, Ore's own words, matches.
+    pub fn uid_search_in(&mut self, uids: &UidSet, criteria: &str) -> Result<Searched, Error> {
+        self.find(uids, || Command::new("UID SEARCH"), |command| command.arg(criteria))
+    }
+
+    /// The UIDs of the messages among `uids` that the keys `written` onto `search` match.
+    pub(crate) fn find<'a>(
+        &mut self,
+        uids: &UidSet,
+        search: impl Fn() -> Command<'a>,
+        written: impl Fn(Command<'a>) -> Command<'a>,
+    ) -> Result<Searched, Error> {
         let mut searched = Searched::default();
-        for item in answer.data {
-            if let Data::Search { numbers, modseq } = item {
-                searched.uids.extend(numbers);
-                searched.highest_modseq = searched.highest_modseq.max(modseq);
+        let command = |set: &UidSet| match set == &UidSet::everything() {
+            true => written(search()),
+            false => written(search().arg("UID").arg(&set.to_string())),
+        };
+        self.run_on(uids, command, |_, set, answer| {
+            for item in answer.data {
+                if let Data::Search { numbers, modseq } = item {
+                    searched.uids.extend(numbers.into_iter().filter(|&uid| set.contains(uid)));
+                    searched.highest_modseq = searched.highest_modseq.max(modseq);
+                }
             }
-        }
+            Ok(())
+        })?;
         Ok(searched)
     }
 
@@ -57,12 +81,15 @@ impl<S: Read + Write> Client<S> {
     pub fn uid_fetch(&mut self, uids: &UidSet, items: &str, changed_since: Option<u64>) -> Result<Vec<Fetch>, Error> {
         let mut fetched: Vec<Fetch> = Vec::new();
         let mut places: HashMap<u32, usize> = HashMap::new();
-        for set in uids.per_command() {
-            let mut command = Command::new("UID FETCH").arg(&set.to_string()).arg(items);
-            if let Some(modseq) = changed_since {
-                command = command.arg(&format!("(CHANGEDSINCE {modseq})"));
+        let command = |set: &UidSet| {
+            let command = Command::new("UID FETCH").arg(&set.to_string()).arg(items);
+            match changed_since {
+                Some(modseq) => command.arg(&format!("(CHANGEDSINCE {modseq})")),
+                None => command,
             }
-            for item in self.run(&command)?.data {
+        };
+        self.run_on(uids, command, |_, set, answer| {
+            for item in answer.data {
                 let Data::Fetch(fetch) = item else { continue };
                 match fetch.uid() {
                     None if fetch.is_cut_short() => fetched.push(fetch),
@@ -77,7 +104,8 @@ impl<S: Read + Write> Client<S> {
                     _ => {}
                 }
             }
-        }
+            Ok(())
+        })?;
         Ok(fetched)
     }
 
@@ -91,7 +119,8 @@ impl<S: Read + Write> Client<S> {
             Store::Remove => "-FLAGS.SILENT",
         };
         let flags = format!("({})", flags.join(" "));
-        self.run_on(uids, |set| Command::new("UID STORE").arg(set).arg(change).arg(&flags))
+        let command = |set: &UidSet| Command::new("UID STORE").arg(&set.to_string()).arg(change).arg(&flags);
+        self.run_on(uids, command, |_, _, _| Ok(()))
     }
 
     /// Adds Gmail's `labels` to each message `uids` names, or takes them away (X-GM-EXT-1): its
@@ -105,7 +134,8 @@ impl<S: Read + Write> Client<S> {
             Store::Add => "+X-GM-LABELS.SILENT",
             Store::Remove => "-X-GM-LABELS.SILENT",
         };
-        self.run_on(uids, |set| Command::new("UID STORE").arg(set).arg(change).labels(labels))
+        let command = |set: &UidSet| Command::new("UID STORE").arg(&set.to_string()).arg(change).labels(labels);
+        self.run_on(uids, command, |_, _, _| Ok(()))
     }
 
     /// Moves each message `uids` names to `mailbox`, named as the server lists it: in one step
@@ -119,13 +149,14 @@ impl<S: Read + Write> Client<S> {
         let moves = self.offers("MOVE");
         let verb = if moves { "UID MOVE" } else { "UID COPY" };
         let mut went = Vec::new();
-        for set in uids.per_command() {
-            let answer = self.run(&Command::new(verb).arg(&set.to_string()).string(mailbox))?;
+        let command = |set: &UidSet| Command::new(verb).arg(&set.to_string()).string(mailbox);
+        self.run_on(uids, command, |client, set, answer| {
             if !moves {
-                self.uid_expunge(&set)?;
+                client.uid_expunge(set)?;
             }
             went.extend(answer.codes().filter_map(moved));
-        }
+            Ok(())
+        })?;
         Ok(went)
     }
 
@@ -139,7 +170,7 @@ impl<S: Read + Write> Client<S> {
             return self.expunge_only(uids);
         }
         self.uid_store(uids, Store::Add, &["\\Deleted"])?;
-        self.run_on(uids, |set| Command::new("UID EXPUNGE").arg(set))
+        self.run_on(uids, |set| Command::new("UID EXPUNGE").arg(&set.to_string()), |_, _, _| Ok(()))
     }
 
     /// [`uid_expunge`](Self::uid_expunge) on a server that expunges only a mailbox whole: what
@@ -154,9 +185,35 @@ impl<S: Read + Write> Client<S> {
         expunged.map(drop)
     }
 
-    /// Runs what `command` writes for each part of `uids` one command names, in turn.
-    fn run_on(&mut self, uids: &UidSet, command: impl Fn(&str) -> Command<'static>) -> Result<(), Error> {
-        uids.per_command().try_for_each(|set| self.run(&command(&set.to_string())).map(drop))
+    /// Runs what `command` writes for each part of `uids` one command names, in turn, and again for
+    /// what of it a server left that takes only so many messages at a time: `take` is given each
+    /// answer with the UIDs it is of. One that won't say how far it went, or went nowhere, refuses.
+    fn run_on<'a>(
+        &mut self,
+        uids: &UidSet,
+        command: impl Fn(&UidSet) -> Command<'a>,
+        mut take: impl FnMut(&mut Self, &UidSet, Answer) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        for mut left in uids.per_command() {
+            while !left.is_empty() {
+                let answer = self.run(&command(&left))?;
+                let limited = answer.codes().find_map(|code| match code {
+                    Code::MessageLimit(down_to) => Some(*down_to),
+                    _ => None,
+                });
+                let (rest, done) = match limited {
+                    None => (UidSet::default(), left),
+                    Some(Some(uid)) => left.split_at(uid),
+                    Some(None) => (left, UidSet::default()),
+                };
+                if done.is_empty() {
+                    return Err(Error::Refused(answer.done));
+                }
+                take(self, &done, answer)?;
+                left = rest;
+            }
+        }
+        Ok(())
     }
 }
 

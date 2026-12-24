@@ -21,6 +21,8 @@ pub(super) fn answer(state: &mut State, connection: &mut Connection, tokens: &[T
         return idle(state, connection, &tag);
     }
     let mut out = Out { bytes: Vec::new() };
+    let part = part_of(state, connection, &name, args);
+    let (args, limit) = part.as_ref().map_or((args, None), |(args, limit)| (&args[..], Some(limit)));
     let changes = ["UID STORE", "UID MOVE", "UID COPY"].contains(&name.as_str());
     let done = match name.as_str() {
         _ if changes && names_the_gone(state, connection, args) => {
@@ -67,6 +69,7 @@ pub(super) fn answer(state: &mut State, connection: &mut Connection, tokens: &[T
         "UID FETCH" => fetch(state, connection, args, &mut out),
         "UID STORE" => store(state, connection, args),
         "UID MOVE" if state.offers("MOVE") => copy(state, connection, args, true, &mut out),
+        "UID COPY" if limit.is_some() => Err("NO [MESSAGELIMIT 1] Too many messages to copy".to_owned()),
         "UID COPY" => copy(state, connection, args, false, &mut out),
         "UID EXPUNGE" if state.offers("UIDPLUS") => expunge(state, connection, Some(&set(&args[0].text()))),
         "EXPUNGE" => expunge(state, connection, None),
@@ -83,10 +86,38 @@ pub(super) fn answer(state: &mut State, connection: &mut Connection, tokens: &[T
         out.line(&format!("* {} EXISTS", state.mailbox("INBOX").map_or(0, |inbox| inbox.messages.len())));
     }
     match done {
-        Ok(code) => out.line(&format!("{tag} OK {code}Done")),
+        Ok(code) => out.line(&format!("{tag} OK {}Done", limit.unwrap_or(&code))),
         Err(refusal) => out.line(&format!("{tag} {refusal}")),
     }
     out.bytes
+}
+
+/// What of a command named `name` that asks something of messages is done, by a server that does so
+/// much at a time: `args` naming the newest of them alone, and the code that says how far down they
+/// go. None when it is all done.
+fn part_of(state: &mut State, connection: &Connection, name: &str, args: &[Token]) -> Option<(Vec<Token>, String)> {
+    let most = state.at_a_time?;
+    let at = match name {
+        "UID SEARCH" => args.iter().position(|arg| arg.text().eq_ignore_ascii_case("UID")).map(|key| key + 1),
+        "UID FETCH" | "UID STORE" | "UID MOVE" | "UID COPY" | "UID EXPUNGE" => Some(0),
+        _ => return None,
+    };
+    let named = at.map_or_else(|| vec![(1, u32::MAX)], |at| set(&args[at].text()));
+    let shown = selected(state, connection).ok()?.shown();
+    let mut newest = shown.keys().rev().copied().filter(|&uid| in_set(&named, uid)).skip(most - 1);
+    let (last, _) = (newest.next()?, newest.next()?);
+    let within: Vec<String> = named
+        .iter()
+        .filter(|(_, end)| *end >= last)
+        .map(|(start, end)| format!("{}:{end}", last.max(*start)))
+        .collect();
+    let within = Token::Text(within.join(",").into_bytes());
+    let mut args = args.to_vec();
+    match at {
+        Some(at) => args[at] = within,
+        None => args.extend([Token::Atom("UID".to_owned()), within]),
+    }
+    Some((args, format!("[MESSAGELIMIT {most} {last}] ")))
 }
 
 /// What is written back, line by line.

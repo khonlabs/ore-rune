@@ -41,6 +41,10 @@ iCloud เองย้ายแบบ COPY + `\Deleted`: ทุก SEARCH จึ
 CONDSTORE อ่านเฉพาะที่เปลี่ยนตั้งแต่ `ModSeqs::read` (`CHANGEDSINCE`; mailbox ไม่เปลี่ยน = ไม่อ่าน; ยังไม่มี หรือเลขถอยหลังอย่าง server
 ที่กู้จาก backup = อ่านทั้งหมด), ไม่มี CONDSTORE อ่านทั้งหมด; mailbox ที่ถูกลบหลัง LIST → ชุดว่าง ให้ LIST ครั้งถัดไปบอก
 
+mailbox ใหญ่ของ Yahoo กับ AOL แสดงผ่าน IMAP แค่ฉบับใหม่สุดจำนวนหนึ่ง (Limited View ของ
+[คู่มือ](https://senders.yahooinc.com/static/Yahoo_Aol%20IMAP%20Pagination%20and%20Mail%20Sync-7564bd8d996168f4b38eee1440784515.pdf); คนใช้เจอที่ 10,000) เก่ากว่านั้น Ore ไม่เห็นและ
+ฉบับที่ถูกเมลใหม่ดันพ้นไปก็หายจาก Ore เหมือนที่ถูกลบ เพราะ server บอกเหมือนกันทุกอย่าง
+
 ## mailbox ที่ไม่มีอะไรเปลี่ยน (`pass::Settled`)
 
 mailbox ที่ pass ก่อนไม่เหลืออะไรให้อ่าน (mod-sequence เดิมสองครั้ง, ไม่ขาดฉบับไหน, UIDNEXT ไม่เลย

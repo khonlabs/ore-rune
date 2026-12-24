@@ -562,3 +562,24 @@ fn a_message_the_server_gives_nothing_of_isnt_read_as_an_empty_one() {
     let gone = Err(ServerError::Refused("The server no longer has that message.".to_owned()));
     assert_eq!(server.session().source(&named("INBOX", 101, 1)), gone);
 }
+
+#[test]
+fn a_mailbox_of_more_than_the_server_looks_through_at_a_time_loses_none_of_its_mail() {
+    let server = TestServer::new().taking_at_a_time(10);
+    for n in 1..=25 {
+        server.deliver("INBOX", &note(n), &[]);
+    }
+    let mut session = server.session();
+    let mut held = Held::default();
+    held.sync_through(&mut session, &scope("INBOX"));
+    assert_eq!(held.messages.len(), 25);
+
+    server.deliver("INBOX", &note(26), &[]);
+    server.set_flags("INBOX", 2, &["\\Flagged"]);
+    held.sync_through(&mut session, &scope("INBOX"));
+    assert_eq!(held.messages.len(), 26, "one not looked through isn’t gone");
+    assert_eq!(held.messages[&named("INBOX", 101, 2)].flags, Flags::FLAGGED);
+
+    let survey = session.survey(&held.state).unwrap().expect("an IMAP server says");
+    assert_eq!(survey.standings.len(), 26);
+}
