@@ -198,9 +198,15 @@ impl Assistant {
         ask
     }
 
-    /// What the workers did since the last look.
-    pub(crate) fn done(&self) -> Vec<Done> {
-        self.workers.finished().collect()
+    /// What the workers did since the last look; nothing more comes of what they answered.
+    pub(crate) fn done(&mut self) -> Vec<Done> {
+        let done: Vec<Done> = self.workers.finished().collect();
+        for done in &done {
+            if let Done::Answered { ask, .. } = done {
+                self.coming.remove(ask);
+            }
+        }
+        done
     }
 
     /// Whether every request has come back and been looked at, and no question waits for its
@@ -375,62 +381,69 @@ impl App {
         let mut changed = chat::follow(self);
         self.read_files_for_assistant();
         for ready in self.assistant.reads.ready(&self.store) {
-            changed |= match ready {
-                reads::Ready::Chat { ask, task, left_out } => {
-                    self.assistant.send(ask, Purpose::Chat, task);
-                    chat::sent(self, ask, left_out)
-                }
-                reads::Ready::Style { ask, samples: Some(samples) } => {
-                    self.assistant.send(ask, Purpose::Style, Task::LearnStyle { samples });
-                    false
-                }
-                reads::Ready::Style { ask, samples: None } => {
-                    settings::style_learned(self, ask, Err(Unlearned::TooFew))
-                }
-            };
+            changed |= self.ask_with(ready);
         }
         for (ask, more) in self.assistant.written() {
             changed |= chat::wrote(self, ask, &more);
         }
         for done in self.assistant.done() {
-            changed |= match done {
-                Done::Answered { ask, purpose, provider, answer } => {
-                    if answer == Err(Failure::NoKey) {
-                        self.change_ai(Change::Key(provider, false));
-                    }
-                    match purpose {
-                        Purpose::Summary => reader::summarized(self, ask, as_far_as_it_goes(answer)),
-                        Purpose::Translation => reader::translated(self, ask, as_far_as_it_goes(answer)),
-                        Purpose::Writing => composer::assisted(self, ask, answer, now),
-                        Purpose::Chat => {
-                            self.assistant.coming.remove(&ask);
-                            chat::answered(self, ask, as_far_as_it_goes(answer))
-                        }
-                        Purpose::Style => {
-                            self.assistant.coming.remove(&ask);
-                            settings::style_learned(self, ask, as_far_as_it_goes(answer).map_err(Unlearned::Failed))
-                        }
-                    }
-                }
-                Done::Listed { ask, listed } => settings::models_listed(self, ask, listed),
-                Done::Keyed { ask, provider, kept, done } => {
-                    if done.is_ok() {
-                        self.change_ai(Change::Key(provider, kept));
-                    }
-                    settings::key_kept(self, ask, done)
-                }
-            };
+            changed |= self.take_answer(done, now);
         }
-        if let Some(provider) = settings::wants_models(self)
-            && let Ok(endpoint) = self.assistant.setup.reachable(provider)
-        {
-            let ask = self.assistant.list(provider, endpoint);
-            self.settings.ai_mut().models_sent(ask);
-            // The page, shown, says the models are loading.
-            changed = true;
-        }
+        changed |= self.list_models();
         self.keep_chats();
         changed
+    }
+
+    /// Asks what waited for the mail it is about, now `ready`. True when what the window shows changed.
+    fn ask_with(&mut self, ready: reads::Ready) -> bool {
+        match ready {
+            reads::Ready::Chat { ask, task, left_out } => {
+                self.assistant.send(ask, Purpose::Chat, task);
+                chat::sent(self, ask, left_out)
+            }
+            reads::Ready::Style { ask, samples: Some(samples) } => {
+                self.assistant.send(ask, Purpose::Style, Task::LearnStyle { samples });
+                false
+            }
+            reads::Ready::Style { ask, samples: None } => settings::style_learned(self, ask, Err(Unlearned::TooFew)),
+        }
+    }
+
+    /// Hands what came of a request to whoever asked it. True when what the window shows changed.
+    fn take_answer(&mut self, done: Done, now: f64) -> bool {
+        match done {
+            Done::Answered { ask, purpose, provider, answer } => {
+                if answer == Err(Failure::NoKey) {
+                    self.change_ai(Change::Key(provider, false));
+                }
+                match purpose {
+                    Purpose::Summary => reader::summarized(self, ask, as_far_as_it_goes(answer)),
+                    Purpose::Translation => reader::translated(self, ask, as_far_as_it_goes(answer)),
+                    Purpose::Writing => composer::assisted(self, ask, answer, now),
+                    Purpose::Chat => chat::answered(self, ask, as_far_as_it_goes(answer)),
+                    Purpose::Style => {
+                        settings::style_learned(self, ask, as_far_as_it_goes(answer).map_err(Unlearned::Failed))
+                    }
+                }
+            }
+            Done::Listed { ask, listed } => settings::models_listed(self, ask, listed),
+            Done::Keyed { ask, provider, kept, done } => {
+                if done.is_ok() {
+                    self.change_ai(Change::Key(provider, kept));
+                }
+                settings::key_kept(self, ask, done)
+            }
+        }
+    }
+
+    /// Asks for the models of the provider Settings shows, where it wants them. True when it does: the
+    /// page, shown, says they are loading.
+    fn list_models(&mut self) -> bool {
+        let Some(provider) = settings::wants_models(self) else { return false };
+        let Ok(endpoint) = self.assistant.setup.reachable(provider) else { return false };
+        let ask = self.assistant.list(provider, endpoint);
+        self.settings.ai_mut().models_sent(ask);
+        true
     }
 
     /// Has the disk read the files of the chat's questions whose mail is now read. What changed
