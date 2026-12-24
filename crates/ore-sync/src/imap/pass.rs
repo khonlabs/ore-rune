@@ -108,7 +108,9 @@ impl Pass {
         let missing = missing.split_off(missing.len().saturating_sub(BATCH));
         let reread = Reread::of(&self.cursor, &self.selected);
         if missing.is_empty() && reread == Reread::Nothing {
-            return Ok(Rechecked { fetched: Vec::new(), is_settled: true });
+            // A UID given past the newest mail found may be that of mail the server has yet to show.
+            let is_settled = self.selected.uid_next.is_none_or(|next| next <= self.cursor.next);
+            return Ok(Rechecked { fetched: Vec::new(), is_settled });
         }
         // Another may have been chosen since the pass began.
         link.select(&self.mailbox, Choose::AsItWas)?;

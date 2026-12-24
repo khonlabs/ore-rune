@@ -67,6 +67,21 @@ fn a_mailbox_passed_over_long_enough_is_read_through_all_the_same() {
 }
 
 #[test]
+fn mail_the_server_counted_long_before_it_shows_it_is_here_once_it_does() {
+    let server = TestServer::new();
+    let (mut session, mut held) = settled(&server, 3);
+    server.fall_behind(INBOX);
+    server.deliver(INBOX, &note(4), &[]);
+    for _ in 0..3 {
+        held.sync(&mut session, &scope(INBOX));
+    }
+    assert_eq!(held.subjects(), ["Note 3", "Note 2", "Note 1"]);
+    server.catch_up(INBOX);
+    held.sync(&mut session, &scope(INBOX));
+    assert_eq!(held.subjects(), ["Note 4", "Note 3", "Note 2", "Note 1"]);
+}
+
+#[test]
 fn a_server_that_keeps_no_mod_sequences_has_every_mailbox_read_through_each_pass() {
     let server = TestServer::new().without("CONDSTORE");
     let (mut session, mut held) = settled(&server, 3);
