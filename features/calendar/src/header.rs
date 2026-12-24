@@ -9,9 +9,7 @@ use ore_calendar::event::EventId;
 use ore_core::sync::Status;
 use ore_ui::{Scheme, icons, space, widgets};
 use rune::{El, TextStyle, Tx, col, icon, row, text};
-use rune_kit::{
-    Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuItem, SegmentedControl,
-};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Menu, MenuItem, SegmentedControl};
 
 use crate::keys::{Command, QUICK_EVENT, REFRESH, stepping};
 use crate::{Browsing, CalendarHost, Kind, go_to, quick_event, schedule, time_grid, year};
@@ -38,10 +36,7 @@ const CHEVRON: f32 = 12.0;
 /// names its key. Off while there is no calendar to add an event to.
 pub fn new_event_button<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> El {
     let title = Command::QuickEvent.title();
-    let mut button = IconButton::new(&icons::ADD)
-        .variant(IconButtonVariant::GhostMuted)
-        .label(title)
-        .help(title)
+    let mut button = widgets::quiet_button(&icons::ADD, title)
         .disabled(host.calendars().default_calendar().is_none())
         .on_press(|host: &mut H| {
             quick_event::open(host);
@@ -185,11 +180,9 @@ fn width(rect: [f32; 4]) -> f32 {
 /// ‹ Today › on its track, each as tall as the track.
 fn moving<H: CalendarHost>(browsing: &Browsing, k: &Kit) -> El {
     let arrow = |glyph, label, step: i32| {
-        IconButton::new(glyph)
-            .variant(IconButtonVariant::GhostMuted)
+        widgets::quiet_button(glyph, stepping(browsing.page(), step))
             .control_size(ControlSize::Large)
             .label(label)
-            .help(stepping(browsing.page(), step))
             .on_press(move |host: &mut H| move_page(host, |browsing| browsing.step(step)))
             .build(k)
     };

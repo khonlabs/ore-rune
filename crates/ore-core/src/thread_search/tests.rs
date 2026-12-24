@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Address, Attachments, Flags, Timestamp};
+use crate::{Address, Attachments, Flags, RemoteRef, Timestamp};
 
 /// A message called `name`, whose own Message-ID is `<name@example.com>`, answering `answers`
 /// and referencing `references` (Message-IDs as written).

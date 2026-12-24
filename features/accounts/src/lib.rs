@@ -18,9 +18,8 @@ mod welcome;
 
 use ore_core::adding::{Offer, Service};
 use ore_core::{AccountId, MailStore};
-use ore_ui::{Scheme, icons};
+use ore_ui::{Scheme, icons, widgets};
 use rune::El;
-use rune_kit::{IconButton, IconButtonVariant};
 
 pub use state::{Attempt, Browser, Effect, Event, Form, Phase, Purpose, Said, Sheet, step};
 pub use welcome::view as welcome;
@@ -103,10 +102,7 @@ pub fn refresh<H: AccountsHost>(host: &mut H) {
 /// The button at the foot of the sidebar that opens Add Account, on the form for the account most
 /// people add: Gmail.
 pub fn button<H: AccountsHost>(scheme: &Scheme) -> El {
-    IconButton::new(&icons::ADD_ACCOUNT)
-        .variant(IconButtonVariant::GhostMuted)
-        .label("Add Account")
-        .help("Add Account")
+    widgets::quiet_button(&icons::ADD_ACCOUNT, "Add Account")
         .on_press(|host: &mut H| add(host, Offer::default()))
         .build(&scheme.kit)
         .key("add-account-button")

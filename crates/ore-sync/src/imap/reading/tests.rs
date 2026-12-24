@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use ore_core::{
     Attachments, ChangeSet, Flags, Header, Progress, Reading, RemoteRef, ServerError, SyncCursor, SyncState, Timestamp,
 };
@@ -7,6 +5,7 @@ use ore_core::{
 use super::super::names::Name;
 use super::super::testing::{Held, TestServer, Trouble, named, note, scope};
 use crate::Session;
+use crate::session::{known, learn};
 
 /// The UIDs `headers` name, as listed.
 fn uids(headers: &[Header]) -> Vec<u32> {
@@ -192,7 +191,7 @@ fn mail_deleted_elsewhere_vanishes() {
 fn what_ore_holds_under_another_mailbox_or_numbering_isnt_this_mailboxs() {
     let (server, mut held) = read_through(1);
     let strays = [named("Archive", 104, 1), named("INBOX", 99, 1)];
-    held.state.known.extend(strays.iter().cloned());
+    learn(&mut held.state.known, strays.iter().cloned());
     let synced = held.sync(&mut server.session(), &scope("INBOX"));
     assert_eq!(synced.vanished, strays.to_vec());
 }
@@ -219,7 +218,7 @@ fn a_cursor_the_session_didnt_write_has_the_mailbox_read_anew() {
             reached_end: true,
             new_since: Some(Timestamp::UNIX_EPOCH),
         },
-        known: HashSet::from([named("INBOX", 101, 1)]),
+        known: known([named("INBOX", 101, 1)]),
         ..SyncState::default()
     };
     let synced = server.session().sync(&scope("INBOX"), &state).unwrap();

@@ -11,6 +11,7 @@ use rune::{Key, Runtime};
 
 use super::{once, times};
 use crate::app::App;
+use crate::shell;
 use crate::testing::{command, press, settle, type_key, window};
 
 /// How many messages the long conversation holds.
@@ -46,6 +47,7 @@ fn scale_of_pages() {
             rt.pointer_move(800.0 + nth as f32 * 7.0, 300.0 + nth as f32 * 11.0);
             rt.frame(1.0 / 60.0);
         });
+        times(rt, "the menu bar on it", |rt, _| drop(shell::menu_bar(&rt.state)));
         for (name, answer) in [("reply to it", Answer::Reply), ("forward it", Answer::Forward)] {
             once(name, || {
                 rt.update(|app, _| _ = reader::answer(app, answer));

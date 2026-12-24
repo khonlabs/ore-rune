@@ -78,7 +78,7 @@ fn a_page_asked_of_a_server_carries_what_ore_holds_and_how_far_sync_read() {
     assert_eq!(page.limit, PAGE);
     assert_eq!(page.cursors, HashMap::from([(inbox(), SyncCursor::new("7:42"))]));
     let known: HashSet<_> = ["in-1", "in-2", "ar-1", "tr-1"].map(reference).into_iter().collect();
-    assert_eq!(page.known, known);
+    assert_eq!(page.known.iter().cloned().collect::<HashSet<_>>(), known);
     let mut listed: Vec<_> = page.mailboxes.iter().map(|m| (m.id.as_str(), m.role)).collect();
     listed.sort_unstable_by_key(|(id, _)| *id);
     let expected = [
@@ -206,7 +206,8 @@ fn the_rest_of_a_conversation_is_asked_for_by_the_ids_it_names_oldest_first_each
     assert_eq!(store.thread_search(named(&store, HOME, "2")).map(|(_, thread, _)| thread), Some(thread));
     assert_eq!(search.hint, None, "IMAP has no id of its own for it");
     assert_eq!(search.message_ids, ["1@example.com", "2@example.com", "3@example.com"]);
-    assert_eq!(search.known, HashSet::from([reference("2"), reference("3"), reference("other")]));
+    let known: HashSet<_> = search.known.iter().cloned().collect();
+    assert_eq!(known, HashSet::from([reference("2"), reference("3"), reference("other")]));
     assert_eq!(search.cursors, HashMap::from([(inbox(), SyncCursor::new("A"))]));
     let listed: HashSet<_> = home_listing().into_iter().map(|mailbox| mailbox.id).collect();
     assert_eq!(search.mailboxes.into_iter().map(|mailbox| mailbox.id).collect::<HashSet<_>>(), listed);

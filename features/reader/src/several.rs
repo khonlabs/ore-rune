@@ -3,7 +3,7 @@
 //! carries every command, Move to… among them.
 
 use ore_core::Message;
-use ore_ui::{Scheme, space, widgets};
+use ore_ui::{Scheme, format, space, widgets};
 use rune::{El, col, el, row, text};
 use rune_kit::{Button, ControlSize, Kit};
 
@@ -21,12 +21,8 @@ pub(crate) fn view<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let chosen = chosen(host);
     let rows = host.selection().len();
-    let count = match (host.conversations(), rows) {
-        (true, 1) => "1 conversation selected".to_owned(),
-        (true, n) => format!("{n} conversations selected"),
-        (false, 1) => "1 message selected".to_owned(),
-        (false, n) => format!("{n} messages selected"),
-    };
+    let (one, many) = if host.conversations() { ("conversation", "conversations") } else { ("message", "messages") };
+    let count = format!("{} selected", format::counted(rows, one, many));
     col()
         .key("reader-several")
         .w_full()

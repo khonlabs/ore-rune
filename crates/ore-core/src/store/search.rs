@@ -17,7 +17,7 @@ use crate::server_search::{PAGE, Reached, SearchArea, SearchHits, ServerHits, Se
 use crate::thread_search::ThreadSearch;
 use crate::{
     AccountId, Categories, ChangeSet, Cursors, Location, MailStore, MailboxRole, Message, MessageId, RemoteMailbox,
-    RemoteRef, Scope, SearchQuery, SearchToken, StoreError, ThreadId, normalize_message_id,
+    Scope, SearchQuery, SearchToken, StoreError, ThreadId, normalize_message_id,
 };
 
 /// How many threads the machine runs at once.
@@ -192,7 +192,7 @@ impl MailStore {
             area,
             mailboxes: self.remote_mailboxes(account),
             cursors: self.cursors(account),
-            known: self.known(account),
+            known: self.servers.known(account, None),
             after,
             limit: PAGE,
             now,
@@ -246,7 +246,7 @@ impl MailStore {
             message_ids,
             mailboxes: self.remote_mailboxes(account),
             cursors: self.cursors(account),
-            known: self.known(account),
+            known: self.servers.known(account, None),
         };
         Some((account, opened.thread, search))
     }
@@ -281,11 +281,6 @@ impl MailStore {
             .filter(|((of, _), _)| *of == account)
             .filter_map(|((_, scope), progress)| Some((scope.clone(), progress.cursor.clone()?)))
             .collect()
-    }
-
-    /// The server's names for every message of `account` Ore holds.
-    fn known(&self, account: AccountId) -> HashSet<RemoteRef> {
-        self.servers.of(account).map(|(_, copy)| copy.reference.clone()).collect()
     }
 
     /// How far back a page of `account`'s search reached, by how far it did in each part with more

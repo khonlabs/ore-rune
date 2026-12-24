@@ -9,9 +9,9 @@
 //! leaves without writing in goes ([`follow_reader`]).
 
 use ore_core::{Answer, Draft};
-use ore_ui::{Scheme, face, icons, motion, space, surface};
+use ore_ui::{Scheme, face, icons, motion, space, surface, widgets};
 use rune::{Edge, El, Icon, KeyEvent, Transition, Tx, col, el, icon, row, text};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuItem};
+use rune_kit::{ControlSize, Kit, Menu, MenuItem};
 
 use crate::answering;
 use crate::asking::{InMenu, has_open, stop_asking, toggle};
@@ -187,11 +187,9 @@ fn head<H: ComposerHost>(host: &H, composer: &Composer, writing: &Writing, schem
         .child(ways::<H>(host, composer, k, layer))
         .child(if writing.shows_recipients { el().grow(1.0) } else { names::<H>(id, writing, k) })
         .child(
-            IconButton::new(&icons::OPEN_OUTSIDE)
-                .variant(IconButtonVariant::GhostMuted)
+            widgets::quiet_button(&icons::OPEN_OUTSIDE, "Pop Out to Write in the Corner")
                 .control_size(ControlSize::Small)
                 .label("Pop Out")
-                .help("Pop Out to Write in the Corner")
                 .on_press(move |host: &mut H| pop_out(host, id))
                 .build(k)
                 .key(id.key("pop-out")),

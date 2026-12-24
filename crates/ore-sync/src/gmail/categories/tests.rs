@@ -2,6 +2,7 @@ use ore_core::Timestamp;
 
 use super::*;
 use crate::gmail::testing::{self, Gmail, message};
+use crate::session::known;
 
 #[test]
 fn a_messages_category_is_the_one_gmail_labels_it_with_else_primary() {
@@ -24,7 +25,7 @@ fn every_known_message_is_sorted_as_gmail_has_it_however_many_there_are() {
     let primary = put(601, &["INBOX"]);
     let unknown = put(602, &["INBOX", "CATEGORY_SOCIAL"]);
 
-    let known: HashSet<RemoteRef> = updates.iter().chain([&spam, &primary]).cloned().collect();
+    let known = known(updates.iter().chain([&spam, &primary]).cloned());
     let sorted: HashMap<RemoteRef, Category> =
         super::sorted(&testing::account(&gmail).api, &known).unwrap().into_iter().collect();
     assert!(updates.iter().all(|message| sorted[message] == Category::Updates), "the second page's too");

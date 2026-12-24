@@ -114,7 +114,9 @@ sources:
   `working` (loader กับคำว่ากำลังทำอะไร ในที่ของสิ่งที่งานนั้นจะให้) และ `ellipsis_toggle`
   (จุดสามจุด `icons::ELLIPSIS` บน pill เงียบ ๆ แบบ "Show trimmed content" ของ Gmail: rune-kit `Button` GhostMuted ขนาด Mini บนพื้น
   `layer_02` รัศมีเดียวกับปุ่ม — hover/press ของปุ่มทาทับพื้นนั้น, `expanded` ค้างพื้นตอนกดตอนแสดงอยู่; ชื่อ "Show {name}"/"Hide {name}")
-  และ `working_button` (`IconButton` GhostMuted ที่งานยังทำต่อหลังกด เช่น Get Mail: glyph ค้างที่เดิมจนงานนานถึง
+  `quiet_button` (`IconButton` GhostMuted ที่มีแค่ glyph: คำเดียวเป็นทั้ง tooltip และชื่อ เพราะ `label` กับ `help` ที่เหมือนกัน
+  screen reader อ่านสองรอบ; ใส่ `label` ต่างหากเมื่อ tooltip อธิบายมากกว่าบอกชื่อ), `coming_button` (ปุ่มนั้นที่ `Loader`
+  แทน glyph ทันทีขณะสิ่งที่กดขอกำลังมา) และ `working_button` (ปุ่มนั้นที่งานยังทำต่อหลังกด เช่น Get Mail: glyph ค้างที่เดิมจนงานนานถึง
   `CHECK_SHOWS_AFTER` (1 s, กฎเดียวกับเครื่องหมายใน sidebar) แล้ว `Loader` เข้าแทน; `work_slot` คือกฎนั้นสำหรับสองอย่างใดก็ได้ที่ผลัดที่กัน และ
   `working_glyph` สำหรับ glyph ในปุ่มของตัวเอง, สิ่งที่คนรออยู่ตรงนั้นใช้ `WORK_SHOWS_AFTER` (0.5 s) — loader `enter_delay` และ glyph ออกด้วย
   `child_exit_motion` ที่หน่วงเท่ากัน; งานที่จบเร็วกว่านั้นไม่มีอะไรกระพริบ เพราะ glyph ที่กลับมาระหว่างออกกลับทันที และ loader

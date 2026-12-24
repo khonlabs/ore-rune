@@ -1,9 +1,9 @@
 //! The dock and each composer in it: a title bar that minimizes, resizes and closes the composer,
 //! and while it is expanded its fields, the message and its foot ([`sheet`]).
 
-use ore_ui::{Scheme, icons, space};
+use ore_ui::{Scheme, icons, space, widgets};
 use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuItem};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Menu, MenuItem};
 
 use crate::dock::{Composer, ComposerId, Dock, Seat, Stage};
 use crate::leaving::close;
@@ -245,33 +245,33 @@ fn title_bar<H: ComposerHost>(composer: &Composer, expanded: bool, full: bool, k
                 .role("heading"),
         );
     if expanded {
-        let (glyph, label) =
+        let (glyph, says) =
             if full { (&icons::EXIT_FULL_SIZE, "Exit Full Size") } else { (&icons::FULL_SIZE, "Full Size") };
         bar = bar.child(
-            bar_button(IconButton::new(glyph), label, label)
+            widgets::quiet_button(glyph, says)
+                .control_size(ControlSize::Small)
                 .on_press(|host: &mut H| host.dock_mut().toggle_full_size())
                 .build(k)
                 .key(id.key("full-size")),
         );
     }
-    let (glyph, label) = if expanded { (k.glyph.chevron_down, "Minimize") } else { (k.glyph.chevron_up, "Expand") };
+    let (glyph, says) = if expanded { (k.glyph.chevron_down, "Minimize") } else { (k.glyph.chevron_up, "Expand") };
     bar.child(
-        bar_button(IconButton::new(glyph), label, label)
+        widgets::quiet_button(glyph, says)
+            .control_size(ControlSize::Small)
             .on_press(move |host: &mut H| toggle(host, id))
             .build(k)
             .key(id.key("minimize")),
     )
     .child(
-        bar_button(IconButton::new(k.glyph.close), "Close", "Close and Keep Draft")
+        widgets::quiet_button(k.glyph.close, "Close and Keep Draft")
+            .control_size(ControlSize::Small)
+            .label("Close")
             .on_press(move |host: &mut H| close(host, id))
             .build(k)
             .key(id.key("close")),
     )
     .on_press(move |host: &mut H| toggle(host, id))
-}
-
-fn bar_button(button: IconButton, label: &str, help: &str) -> IconButton {
-    button.variant(IconButtonVariant::GhostMuted).control_size(ControlSize::Small).label(label).help(help)
 }
 
 fn toggle<H: ComposerHost>(host: &mut H, id: ComposerId) {

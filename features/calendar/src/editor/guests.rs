@@ -6,10 +6,10 @@
 //! and what the guests may do, where the person may say (Google Calendar's guest permissions).
 
 use ore_calendar::event::{Attendee, GuestPermissions};
-use ore_ui::widgets::avatar;
+use ore_ui::widgets::{avatar, quiet_button};
 use ore_ui::{icons, space};
 use rune::{AutoComplete, El, Tx, col, row, text};
-use rune_kit::{Checkbox, IconButton, IconButtonVariant, Kit, State, TextInput};
+use rune_kit::{Checkbox, Kit, State, TextInput};
 
 use super::sections::{Sections, paste, section as titled, take};
 use super::{Editor, Field, KEY, edit, find_time, suggestions};
@@ -113,10 +113,7 @@ fn row_of<H: CalendarHost>(sections: &Sections<H>, guest: &Attendee, manages: bo
             })
             .build(k)
             .key(format!("{KEY}-optional-{email}"));
-        let remove = IconButton::new(&icons::CLOSE)
-            .variant(IconButtonVariant::GhostMuted)
-            .label(format!("Remove {name}"))
-            .help(format!("Remove {name}"))
+        let remove = quiet_button(&icons::CLOSE, format!("Remove {name}"))
             .on_press(move |host: &mut H| {
                 let email = email.clone();
                 super::change(host, move |draft, _| draft.remove_guest(&email));

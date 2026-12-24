@@ -11,8 +11,8 @@ use ore_core::{Account, AccountId, ServerError};
 use ore_ui::{Scheme, icons, space, widgets};
 use rune::{El, TextEdit, Tx, col, el, row, text};
 use rune_kit::{
-    Button, ButtonVariant, Callout, Dialog, Field, IconButton, IconButtonVariant, Kit, Loader, Select,
-    SelectAppearance, SelectOption, State as Look, TextInput,
+    Button, ButtonVariant, Callout, Dialog, Field, Kit, Loader, Select, SelectAppearance, SelectOption, State as Look,
+    TextInput,
 };
 
 use crate::CalendarHost;
@@ -224,10 +224,7 @@ pub(crate) fn follow<H: CalendarHost>(host: &mut H) {
 /// The button at the foot of the sidebar that opens the sheet: off while no account's calendars
 /// are kept in step.
 pub fn button<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
-    IconButton::new(&icons::ADD_CALENDAR)
-        .variant(IconButtonVariant::GhostMuted)
-        .label("Add Calendar")
-        .help("Add Calendar")
+    widgets::quiet_button(&icons::ADD_CALENDAR, "Add Calendar")
         .disabled(accounts(host).next().is_none())
         .on_press(|host: &mut H| {
             open(host);

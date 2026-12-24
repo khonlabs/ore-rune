@@ -1,12 +1,13 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
-use ore_core::{Reached, RemoteMailboxId, RemoteRef, SearchQuery, SyncCursor, SyncState, TimeZone, Timestamp};
+use ore_core::{Known, Reached, RemoteMailboxId, RemoteRef, SearchQuery, SyncCursor, SyncState, TimeZone, Timestamp};
 
 use super::*;
 use crate::Session;
 use crate::gmail::GmailSession;
 use crate::gmail::testing::{self, Gmail, message};
+use crate::session::{known, learn};
 
 fn at(second: i64) -> Timestamp {
     Timestamp::from_second(1_796_600_000 + second).unwrap()
@@ -28,11 +29,11 @@ fn invoices(count: i64) -> (Arc<Gmail>, Vec<String>) {
 }
 
 /// What Ore holds of the account once synced to the present, and how far it read.
-fn synced(session: &mut GmailSession) -> (HashSet<RemoteRef>, SyncCursor) {
+fn synced(session: &mut GmailSession) -> (Known, SyncCursor) {
     let mut state = SyncState::default();
     loop {
         let changes = session.sync(&SyncScope::Account, &state).unwrap();
-        state.known.extend(changes.upserts.iter().map(|header| header.reference.clone()));
+        learn(&mut state.known, changes.upserts.iter().map(|header| header.reference.clone()));
         state.progress.cursor = changes.cursor.clone();
         if !changes.more() {
             return (state.known, state.progress.cursor.unwrap());
@@ -40,7 +41,7 @@ fn synced(session: &mut GmailSession) -> (HashSet<RemoteRef>, SyncCursor) {
     }
 }
 
-fn asking(input: &str, area: SearchArea, held: Option<(&HashSet<RemoteRef>, &SyncCursor)>) -> ServerSearch {
+fn asking(input: &str, area: SearchArea, held: Option<(&Known, &SyncCursor)>) -> ServerSearch {
     ServerSearch {
         query: SearchQuery::parse(input),
         area,
@@ -119,9 +120,8 @@ fn a_page_lists_its_limit_of_hits_ore_lacks_and_goes_on_from_there() {
 fn hits_ore_holds_cost_nothing_however_many_pages_of_gmails_they_take() {
     let (gmail, ids) = invoices(105);
     let mut session = testing::account(&gmail).session();
-    let known: HashSet<RemoteRef> = ids[3..].iter().map(|id| RemoteRef::new(id.as_str())).collect();
     let mut asked = asking("invoice", SearchArea::AllMail, None);
-    asked.known = known;
+    asked.known = known(ids[3..].iter().map(|id| RemoteRef::new(id.as_str())));
     asked.limit = 2;
 
     let (parts, page) = search(&mut session, &asked);
@@ -171,7 +171,7 @@ fn under_a_cursor_this_session_didnt_write_nothing_is_listed_until_sync_reads_an
     let mut session = testing::account(&gmail).session();
     let foreign = SyncCursor::new("imap1:9:9");
     let (parts, page) =
-        search(&mut session, &asking("invoice", SearchArea::AllMail, Some((&HashSet::new(), &foreign))));
+        search(&mut session, &asking("invoice", SearchArea::AllMail, Some((&Known::default(), &foreign))));
     assert!(parts.is_empty());
     assert_eq!(page, SearchPage::default());
 }

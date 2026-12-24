@@ -10,6 +10,7 @@
 //! found to have none [`LACKING_MAX_AGE`] ago, and when the web couldn't be reached
 //! [`UNREACHED_RETRY`] ago. A logo asked for again that doesn't come leaves the old one in place.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use foldhash::HashMap;
@@ -37,27 +38,32 @@ pub const LEGIBLE_PIXELS: u32 = 32;
 /// `notifications@mail.github.com` → `github.com`, `someone@ku.ac.th` → `ku.ac.th`. None for a
 /// mailbox provider such as gmail.com, whose logo would say nothing about who wrote, and for
 /// anything that isn't a plain domain.
-pub fn logo_domain(email: &str) -> Option<String> {
+pub fn logo_domain(email: &str) -> Option<Cow<'_, str>> {
     let (_, host) = email.trim().rsplit_once('@')?;
-    let host = host.trim_matches('.').to_ascii_lowercase();
-    if host.is_empty() || !host.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-') {
-        return None;
+    let host = host.trim_matches('.');
+    if host.contains(|c: char| c.is_ascii_uppercase()) {
+        return company(&host.to_ascii_lowercase()).map(|domain| Cow::Owned(domain.to_owned()));
     }
-    let labels: Vec<&str> = host.split('.').collect();
-    let tld = *labels.last()?;
-    let plain_tld = tld.chars().all(|c| c.is_ascii_alphabetic()) || tld.starts_with("xn--");
-    if labels.len() < 2 || labels.iter().any(|label| label.is_empty()) || !plain_tld {
+    company(host).map(Cow::Borrowed)
+}
+
+/// What of `host`, in lower case, a company registered: none where that is a mailbox provider.
+fn company(host: &str) -> Option<&str> {
+    let is_label = |label: &str| !label.is_empty() && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    let mut labels = host.rsplit('.');
+    let (tld, second) = (labels.next()?, labels.next()?);
+    let plain_tld = tld.bytes().all(|b| b.is_ascii_alphabetic()) || tld.starts_with("xn--");
+    if !plain_tld || !host.split('.').all(is_label) {
         return None;
     }
     // Without the public suffix list: the last two labels, or three under a country's own second
     // level (co.th, ac.uk, com.au), which is itself nobody's.
-    let under_country = tld.len() == 2 && COUNTRY_SECOND_LEVELS.contains(&labels[labels.len() - 2]);
-    let kept = if under_country { 3 } else { 2 };
-    if labels.len() < kept {
-        return None;
+    if tld.len() == 2 && COUNTRY_SECOND_LEVELS.contains(&second) {
+        labels.next()?;
     }
-    let domain = labels[labels.len() - kept..].join(".");
-    (!MAILBOX_PROVIDERS.contains(&domain.as_str())).then_some(domain)
+    let below: usize = labels.map(|label| label.len() + 1).sum();
+    let domain = &host[below..];
+    (!MAILBOX_PROVIDERS.contains(&domain)).then_some(domain)
 }
 
 /// The second levels countries register domains under.
@@ -123,7 +129,7 @@ impl MailStore {
     /// The web domain the logo of the person writing from `email` is looked up by
     /// ([`logo_domain`]), unless one of the person's own accounts writes from it too: mail from
     /// their own organisation says nothing by its logo.
-    pub fn logo_domain(&self, email: &str) -> Option<String> {
+    pub fn logo_domain<'a>(&self, email: &'a str) -> Option<Cow<'a, str>> {
         let domain = logo_domain(email)?;
         let own = self.accounts().iter().any(|account| {
             std::iter::once(account.email.as_str())

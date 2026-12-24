@@ -6,6 +6,7 @@ use jiff::tz::TimeZone;
 use ore_calendar::event::{Attendee, Conference, EntryPoint, Response};
 use ore_calendar::time::EventTime;
 use ore_core::document::{Href, Text};
+use ore_ui::format;
 
 /// The event's own zone, when its clock reads differently from `zone`'s at `start`: its city, as
 /// the zones are named in Settings. Both offsets are taken then, as either may be on daylight
@@ -58,8 +59,8 @@ pub(crate) fn pin(entry: &EntryPoint) -> Option<String> {
 /// How many guests there are and how they answered: `8 guests · 5 yes · 1 maybe · 2 awaiting`.
 /// The people a guest brings count as guests.
 pub(crate) fn guests(people: &[&Attendee]) -> String {
-    let count: u64 = people.iter().map(|person| 1 + u64::from(person.additional_guests)).sum();
-    let mut parts = vec![if count == 1 { "1 guest".to_owned() } else { format!("{count} guests") }];
+    let count = people.iter().map(|person| 1 + person.additional_guests as usize).sum();
+    let mut parts = vec![format::counted(count, "guest", "guests")];
     let answered = |response: Response| people.iter().filter(|person| person.response == response).count();
     for (response, word) in [
         (Response::Accepted, "yes"),

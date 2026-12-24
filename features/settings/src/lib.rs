@@ -34,9 +34,9 @@ use ore_core::document::Href;
 use ore_core::sync::Status;
 use ore_core::{AccountEdit, AccountId, MailStore, Secret};
 use ore_ui::keys::{Binding, Change, Keyboard, Keys, ShortcutGroup};
-use ore_ui::{Scheme, icons};
+use ore_ui::{Scheme, icons, widgets};
 use rune::{Chord, ChordKey, ChordMod, El, Tx};
-use rune_kit::{IconButton, IconButtonVariant, Kit};
+use rune_kit::Kit;
 
 pub use ai::style::{Unlearned, learn_style, style_learned};
 pub use ai::{AiPage, key_kept, models_listed, wants_models};
@@ -154,11 +154,8 @@ pub fn update_button<H: SettingsHost>(host: &H, scheme: &Scheme) -> Option<El> {
 
 /// The gear at the foot of the sidebar, which opens Settings.
 pub fn button<H: SettingsHost>(host: &H, scheme: &Scheme) -> El {
-    let mut button = IconButton::new(&icons::SETTINGS)
-        .variant(IconButtonVariant::GhostMuted)
-        .label("Settings")
-        .help("Settings")
-        .on_press(|host: &mut H| host.settings_mut().open());
+    let mut button =
+        widgets::quiet_button(&icons::SETTINGS, "Settings").on_press(|host: &mut H| host.settings_mut().open());
     if let Some(hint) = host.keyboard().hint(&OPEN) {
         button = button.shortcut(hint);
     }

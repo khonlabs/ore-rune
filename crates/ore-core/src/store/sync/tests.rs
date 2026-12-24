@@ -1,10 +1,12 @@
+use std::collections::HashSet;
+
 use jiff::Timestamp;
 
 use crate::{
     Account, AccountId, Address, Applied, Attachment, Attachments, Body, Call, Change, ChangeSet, Directory, Draft,
     DraftId, DraftVersion, Flags, Header, MailStore, MailboxId, MailboxRole, MessageId, NewMessage, Organization,
     Progress, Provider, Reading, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope, ServerCopy, StoreError, SyncCursor,
-    SyncScope, Work,
+    SyncScope, SyncState, Work,
 };
 
 use crate::fixture;
@@ -742,15 +744,37 @@ fn a_sync_starts_from_how_far_its_scope_was_read_and_what_it_holds() {
 
     let state = store.sync_state(HOME, &inbox());
     assert_eq!(state.progress.cursor, cursor("A"));
-    assert_eq!(state.known, [reference("1")].into());
+    let names = |state: &SyncState| state.known.iter().cloned().collect::<HashSet<_>>();
+    assert_eq!(names(&state), [reference("1")].into());
     assert!(state.drafts.is_empty() && state.mailboxes.is_empty());
     let account = store.sync_state(HOME, &SyncScope::Account);
-    assert_eq!(account.known, [reference("1"), reference("2"), reference("3")].into());
+    assert_eq!(names(&account), [reference("1"), reference("2"), reference("3")].into());
     assert_eq!(account.drafts, [reference("3")].into());
     assert_eq!(account.progress, Progress::default());
     assert_eq!(account.mailboxes, [(name("INBOX"), state.progress)].into(), "how far each mailbox was read");
     assert!(store.sync_state(HOME, &SyncScope::Mailbox(name("Elsewhere"))).known.is_empty());
     assert!(store.sync_state(WORK, &SyncScope::Account).known.is_empty(), "each account's own");
+}
+
+#[test]
+fn what_a_sync_knows_of_a_mailbox_follows_where_its_mail_is_filed_and_is_the_syncs_own() {
+    let mut store = store();
+    store
+        .apply_changes(HOME, upserts(inbox(), vec![header("1", &["INBOX"], 10), header("2", &["INBOX"], 20)]))
+        .unwrap();
+    let projects = SyncScope::Mailbox(name("Projects"));
+    let handed_out = store.sync_state(HOME, &inbox());
+
+    let moved = ChangeSet { placements: vec![(reference("1"), vec![name("Projects")])], ..ChangeSet::new(inbox()) };
+    store.apply_changes(HOME, moved).unwrap();
+    let names = |state: SyncState| state.known.iter().cloned().collect::<Vec<_>>();
+    assert_eq!(names(store.sync_state(HOME, &inbox())), [reference("2")]);
+    assert_eq!(names(store.sync_state(HOME, &projects)), [reference("1")]);
+    let gone = ChangeSet { vanished: vec![reference("1")], ..ChangeSet::new(projects.clone()) };
+    store.apply_changes(HOME, gone).unwrap();
+    assert!(store.sync_state(HOME, &projects).known.is_empty());
+
+    assert_eq!(handed_out.known.iter().count(), 2, "a sync under way goes by what was here as it began");
 }
 
 #[test]

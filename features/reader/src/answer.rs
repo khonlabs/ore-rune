@@ -9,7 +9,7 @@
 
 use ore_core::{Address, Answer, Message, MessageId, replies_to};
 use ore_ui::keys::{Binding, Keyboard, Keymap, Keys, Reads, Shortcut};
-use ore_ui::{Scheme, face, icons, space, surface};
+use ore_ui::{Scheme, face, icons, space, surface, widgets};
 use rune::{Chord, ChordKey, ChordMod, El, Icon, Transition, el, row, text};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, MenuItem};
 
@@ -155,7 +155,6 @@ fn bar<H: ReaderHost>(host: &H, message: &Message, answered: bool, scheme: &Sche
         let mut button = IconButton::new(glyph)
             .variant(variant)
             .control_size(ControlSize::ExtraLarge)
-            .label(label)
             .help(label)
             .on_press(move |host: &mut H| write(host, id, writes));
         if let Some(hint) = key_hint(writes, host.keyboard()) {
@@ -198,11 +197,9 @@ pub(crate) fn buttons<H: ReaderHost>(host: &H, message: MessageId, from: &str, k
 
 /// The smaller button that writes from `message` as `writing` says.
 fn small<H: ReaderHost>(message: MessageId, (key, glyph, label, writes): Writing, from: &str, k: &Kit) -> El {
-    IconButton::new(glyph)
-        .variant(IconButtonVariant::GhostMuted)
+    widgets::quiet_button(glyph, label)
         .control_size(ControlSize::Small)
         .label(format!("{label}, message from {from}"))
-        .help(label)
         .on_press(move |host: &mut H| write(host, message, writes))
         .build(k)
         .key(format!("reader-message-{}-{key}", message.0))

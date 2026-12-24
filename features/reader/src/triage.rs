@@ -8,7 +8,7 @@ use ore_ui::keys::{Binding, Keyboard, Keymap, Keys, Offer, Reads, Shortcut, on_m
 use ore_ui::widgets::{self, Answer, Confirm};
 use ore_ui::{Scheme, format, icons, space};
 use rune::{Chord, ChordKey, ChordMod, El, Icon, Tx, icon, row};
-use rune_kit::{ButtonVariant, IconButton, IconButtonVariant, Kit, Menu, MenuItem};
+use rune_kit::{ButtonVariant, Kit, Menu, MenuItem};
 
 use crate::{Asking, ReaderHost, chosen, labeling, newest_first, snoozing, whole_rows};
 
@@ -174,7 +174,7 @@ pub(crate) fn offer(
         Command::MarkRead(true) => rows.iter().flatten().any(|m| !m.is_read()),
         // A row reads unread while any message of it is: only one read whole can be marked.
         Command::MarkRead(false) => rows.iter().any(|row| row.iter().all(|m| m.is_read())),
-        Command::MoveTo => !store.move_targets(messages, rows, format::now()).is_empty(),
+        Command::MoveTo => store.can_move(messages, rows, format::now()),
         Command::LabelAs => !store.labels_for(rows).is_empty(),
         Command::Snooze => !messages.is_empty() && lie().is_none(),
         Command::Mute => muting(store, messages).is_some(),
@@ -268,7 +268,7 @@ fn outcome(store: &MailStore, command: Command, messages: &[&Message], marked: &
         Command::ToggleFlag => Action::Flag(!all_flagged(marked)),
         Command::MarkImportant(important) if marks_importance(store, messages) => Action::MarkImportant(important),
         Command::MarkImportant(_) => return Outcome::Nothing,
-        Command::MoveTo if store.move_targets(messages, marked, format::now()).is_empty() => return Outcome::Nothing,
+        Command::MoveTo if !store.can_move(messages, marked, format::now()) => return Outcome::Nothing,
         Command::MoveTo => return Outcome::Ask(Asking::MoveTo),
         Command::LabelAs if !store.labels_for(marked).is_empty() => return Outcome::Ask(Asking::LabelAs),
         Command::LabelAs => return Outcome::Nothing,
@@ -388,11 +388,9 @@ pub(crate) fn marking(marked: &[Vec<&Message>]) -> [Filing; 2] {
 
 /// The toolbar's button that runs `command`; its tooltip names the key that does too.
 pub(crate) fn button<H: ReaderHost>((key, glyph, label, command): Filing, keyboard: Keyboard<'_>, k: &Kit) -> El {
-    let mut button = IconButton::new(glyph).variant(IconButtonVariant::GhostMuted).label(label).help(label).on_press(
-        move |host: &mut H| {
-            run(host, command);
-        },
-    );
+    let mut button = widgets::quiet_button(glyph, label).on_press(move |host: &mut H| {
+        run(host, command);
+    });
     if let Some(hint) = hint(command, keyboard) {
         button = button.shortcut(hint);
     }
@@ -409,17 +407,11 @@ pub(crate) fn menu<H: ReaderHost>(host: &H, filing: Filing, label: &str, open: b
         .on_close(dismiss::<H>)
 }
 
-/// Move to…: a button that opens the list of the mailboxes the chosen messages, whose rows show
-/// `rows` whole, can be moved to, as the sidebar lists them. `None` when they can go nowhere together.
-pub(crate) fn move_menu<H: ReaderHost>(host: &H, chosen: &[&Message], rows: &[Vec<&Message>], k: &Kit) -> Option<Menu> {
-    let targets = host.store().move_targets(chosen, rows, format::now());
-    if targets.is_empty() {
-        return None;
-    }
-    let ids: Vec<MessageId> = chosen.iter().map(|m| m.id).collect();
+/// Move to…, as the toolbar has it: a button that opens the list of the mailboxes the chosen messages can
+/// be moved to, with nothing in it yet.
+pub(crate) fn move_menu<H: ReaderHost>(host: &H, k: &Kit) -> Menu {
     let open = matches!(host.reader().asking, Some(Asking::MoveTo));
-    let menu = menu(host, ("move", &icons::FOLDER, "Move to…", Command::MoveTo), "Move to", open, k);
-    Some(move_items::<H>(&targets, &ids, Extent::Rows, "move-to", k).into_iter().fold(menu, Menu::item))
+    menu(host, ("move", &icons::FOLDER, "Move to…", Command::MoveTo), "Move to", open, k)
 }
 
 /// An item for each mailbox in `targets`, as the sidebar lists it, keyed `{prefix}-{mailbox}`:
@@ -474,27 +466,36 @@ fn move_to<H: ReaderHost>(host: &mut H, extent: Extent, messages: &[MessageId], 
     }
 }
 
-/// What the reader lays over the window for triage: the Move to…, Label as… and Snooze menus
-/// while they are open, and the question whether to delete messages for good.
+/// What the reader lays over the window for triage: the toolbar's Move to…, Label as… or Snooze menu
+/// while it is open, or the question whether to delete messages for good.
 pub(crate) fn overlays<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
-    let k = &scheme.kit;
+    let Some(asking) = &host.reader().asking else { return };
+    let (store, k) = (host.store(), &scheme.kit);
     let chosen = chosen(host);
-    let rows = whole_rows(host, &chosen);
-    if let Some(menu) = move_menu(host, &chosen, &rows, k) {
-        menu.build_overlay(k, layer);
-    }
-    if let Some(menu) = labeling::menu(host, &chosen, &rows, k) {
-        menu.build_overlay(k, layer);
-    }
-    if let Some(menu) = snoozing::menu(host, &chosen, k) {
-        menu.build_overlay(k, layer);
-    }
-    if let Some(Asking::DeleteForever(messages)) = &host.reader().asking {
-        let store = host.store();
-        let messages: Vec<&Message> = messages.iter().filter_map(|id| store.message(*id)).collect();
-        if !messages.is_empty() {
-            delete_dialog::<H>(&messages, k, layer);
+    let ids: Vec<MessageId> = chosen.iter().map(|m| m.id).collect();
+    let (menu, items) = match asking {
+        Asking::MoveTo => {
+            let targets = store.move_targets(&chosen, &whole_rows(host, &chosen), format::now());
+            (move_menu(host, k), move_items::<H>(&targets, &ids, Extent::Rows, "move-to", k))
         }
+        Asking::LabelAs => {
+            let labels = store.labels_for(&whole_rows(host, &chosen));
+            (labeling::menu(host, k), labeling::items::<H>(&labels, &ids, Extent::Rows, "label-as", k))
+        }
+        Asking::Snooze if !chosen.is_empty() && discarded(store, &chosen).is_none() => {
+            (snoozing::menu(host, k), snoozing::items::<H>(&ids, Extent::Rows, "snooze"))
+        }
+        Asking::DeleteForever(messages) => {
+            let messages: Vec<&Message> = messages.iter().filter_map(|id| store.message(*id)).collect();
+            if !messages.is_empty() {
+                delete_dialog::<H>(&messages, k, layer);
+            }
+            return;
+        }
+        _ => return,
+    };
+    if !items.is_empty() {
+        items.into_iter().fold(menu, Menu::item).build_overlay(k, layer);
     }
 }
 

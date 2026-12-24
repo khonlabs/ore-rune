@@ -1,9 +1,10 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
-use ore_core::{ChangeSet, RemoteRef, ServerError, SyncScope, ThreadSearch};
+use ore_core::{ChangeSet, ServerError, SyncScope, ThreadSearch};
 
 use crate::Session;
 use crate::imap::testing::{Held, TestServer, mailbox, named, scope};
+use crate::session::known;
 
 /// A message from Ploy about the launch, known by `id`, answering `answers` and following on from
 /// `references`.
@@ -27,7 +28,7 @@ fn mail(subject: &str, id: &str, answers: Option<&str>, references: &[&str]) -> 
 fn asking(session: &mut impl Session, message_ids: &[&str], held: &[(&str, &Held)]) -> ThreadSearch {
     let cursors: HashMap<SyncScope, _> =
         held.iter().filter_map(|(name, held)| Some((scope(name), held.state.progress.cursor.clone()?))).collect();
-    let known: HashSet<RemoteRef> = held.iter().flat_map(|(_, held)| held.state.known.iter().cloned()).collect();
+    let known = known(held.iter().flat_map(|(_, held)| held.state.known.iter().cloned()));
     ThreadSearch {
         hint: None,
         message_ids: message_ids.iter().map(|id| (*id).to_owned()).collect(),

@@ -51,8 +51,7 @@ impl App {
         };
         let said = match found {
             0 => "No mail here matches the filter.".to_owned(),
-            1 => "Filter applied to 1 message.".to_owned(),
-            n => format!("Filter applied to {n} messages."),
+            found => format!("Filter applied to {}.", format::counted(found, "message", "messages")),
         };
         self.notices.say(Notice::Done(said));
         self.follow_change(stood, Cause::Elsewhere);

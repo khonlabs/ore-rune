@@ -5,9 +5,9 @@
 
 use jiff::civil::Date;
 use ore_calendar::grid::six_weeks;
-use ore_ui::{Scheme, icons, space};
+use ore_ui::{Scheme, icons, space, widgets};
 use rune::{El, Icon, TextStyle, Tx, col, el, row, text};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit};
+use rune_kit::{ControlSize, Kit};
 
 use crate::header::show_day;
 use crate::page::month_and_year;
@@ -63,11 +63,8 @@ pub(super) fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
 
 /// The arrow that browses the month `months` on.
 fn browse<H: CalendarHost>(glyph: &'static Icon, label: &str, months: i32, k: &Kit) -> El {
-    IconButton::new(glyph)
-        .variant(IconButtonVariant::GhostMuted)
+    widgets::quiet_button(glyph, label)
         .control_size(ControlSize::Small)
-        .label(label)
-        .help(label)
         .on_press(move |host: &mut H| host.calendar_half_mut().browsing_mut().browse_month(months))
         .build(k)
         .key(if months < 0 { "mini-month-previous" } else { "mini-month-next" })

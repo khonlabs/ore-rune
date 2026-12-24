@@ -42,8 +42,8 @@ sync อ่านแต่ละ mailbox ย้อนไปแค่ช่วง
     snooze ที่หมดเวลาแล้วไม่เหลืออะไรให้ทำ. คืน `Undo` ของแต่ละอัน
   - จบ (`forget_deed`) เมื่อ server ตอบแล้ว, ไม่มีอะไรให้ถาม (server ไม่มีเมลเก่ากว่าที่อ่าน หรือไม่เหลือฉบับไหนให้หา), ผู้ใช้ undo, ทำซ้ำอีกครั้ง (เปิดซ้ำ
     ๆ ตอน offline ไม่สะสม) หรือ account ถูกลบ — ล้มกี่ครั้งก็ไม่ทิ้ง
-- **app (`app/sync/threads`)** — `Threads` ถือแค่จังหวะการถาม (`lookups`, `turns`, `paced`, `unreached`) และว่า deed ไหนเป็นของ
-  `ChangeId` ไหน; ไฟล์เปิดแล้ว `resume` ตั้ง lookup ให้ deed ที่ค้างจากครั้งก่อน. แต่ละ conversation มี `Lookup` ของตัวเอง
+- **app (`app/sync/threads`)** — `Threads` ถือแค่จังหวะการถาม (`lookups` ของแต่ละ conversation, `Queue` ของแต่ละ account: อันที่ถามอยู่ อันที่รอตามคิว อันที่ล้ม,
+  `paced`, `unreached`) และว่า deed ไหนเป็นของ `ChangeId` ไหน; poll ดูแค่หัวคิว archive สองพันแถวไว้จึงไม่ทำให้ทุก frame ต้องไล่ดูสองพันอัน; ไฟล์เปิดแล้ว `resume` ตั้ง lookup ให้ deed ที่ค้างจากครั้งก่อน. แต่ละ conversation มี `Lookup` ของตัวเอง
   ขยับด้วย `step(&mut Lookup, Event)`: `Unasked` | `Waiting(ask, turn)` | `Asking(ask)` | `Failed(ask, until)` | `Answered`.
   ทุก poll (`App::look_up_threads`) ส่งอันถัดไปของแต่ละ account: `thread_search` → `Job::Thread` ให้ worker ค้นของ account
   (`Searching::hand`, worker เดียวกับหน้าของการค้นบน server: `Job` = `Page` | `Thread`, `Answer` = `Page` | `Thread`, `working`

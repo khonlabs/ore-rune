@@ -72,7 +72,7 @@ impl Menu {
 }
 
 /// The bar as it stands for `s`, menu by menu in the order a Mac lays them out.
-fn bar(s: &App) -> Vec<Menu> {
+pub(crate) fn bar(s: &App) -> Vec<Menu> {
     let offered = Offered::by(s);
     let mut menus = vec![ore(&offered), file(&offered), edit(&offered), view(&offered)];
     match s.half() {

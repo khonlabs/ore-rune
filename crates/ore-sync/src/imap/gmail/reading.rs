@@ -12,9 +12,7 @@
 //! its labels, which file it in the account's mailboxes, and the conversation Gmail puts it in
 //! (X-GM-THRID).
 
-use std::collections::HashSet;
-
-use ore_core::{ChangeSet, Header, Reading, RemoteMailboxId, RemoteRef, ServerError, SyncScope, SyncState};
+use ore_core::{ChangeSet, Header, Known, Reading, RemoteMailboxId, RemoteRef, ServerError, SyncScope, SyncState};
 use ore_imap::Fetch;
 
 use super::super::link::{Choose, Dial, Link};
@@ -201,7 +199,7 @@ pub(super) fn thread_of(hint: &str) -> Option<u64> {
 /// Of the messages Ore holds (`known`), those named under no folder this pass reads, or under
 /// a UIDVALIDITY that no longer holds: gone from Ore, to be read anew where they are. What became
 /// of those of a `closed` folder can't be told, so they stay.
-fn stale(passes: &[(Folder, Pass)], closed: &[Closed], known: &HashSet<RemoteRef>) -> Vec<RemoteRef> {
+fn stale(passes: &[(Folder, Pass)], closed: &[Closed], known: &Known) -> Vec<RemoteRef> {
     let read = |name: &Name| {
         passes.iter().any(|(_, pass)| pass.numbers(name)) || closed.iter().any(|folder| folder.mailbox == name.mailbox)
     };

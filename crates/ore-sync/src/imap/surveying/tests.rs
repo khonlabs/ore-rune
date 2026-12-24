@@ -1,9 +1,8 @@
-use std::collections::HashSet;
-
-use ore_core::{Flags, RemoteRef, Standing, Survey, SyncState};
+use ore_core::{Flags, Standing, Survey, SyncState};
 
 use super::super::testing::{Held, TestServer, mailbox, named, note, scope};
 use crate::Session;
+use crate::session::known;
 
 /// What `server` says of an account Ore holds as `state` says.
 fn survey(server: &TestServer, state: &SyncState) -> Survey {
@@ -58,7 +57,7 @@ fn a_mailbox_the_server_cant_read_leaves_the_rest_surveyed() {
     server.deliver("INBOX", &note(1), &[]);
     server.deliver("Archive", &note(2), &[]);
     server.break_mailbox("Archive");
-    let known: HashSet<RemoteRef> = [named("INBOX", 101, 1), named("Archive", 104, 1)].into();
+    let known = known([named("INBOX", 101, 1), named("Archive", 104, 1)]);
     let survey = survey(&server, &SyncState { known, ..SyncState::default() });
     assert!(survey.standings.contains_key(&named("INBOX", 101, 1)));
     assert_eq!(survey.unsaid, [named("Archive", 104, 1)].into(), "there or gone, it can't be told");

@@ -77,27 +77,17 @@ impl MailStore {
                 None => return SyncState { progress, ..SyncState::default() },
             },
         };
-        let mut state = SyncState { progress, let_go: self.let_go(account), mailboxes, ..SyncState::default() };
-        for (id, copy) in self.copies_in(account, filed_in) {
+        let known = self.servers.known(account, filed_in);
+        let (mut stand_ins, mut drafts) = (HashSet::new(), HashSet::new());
+        for (id, copy) in self.servers.unsettled_of(&known) {
             if self.stands_in(id) {
-                state.stand_ins.insert(copy.reference.clone());
+                stand_ins.insert(copy.reference.clone());
             }
             if copy.flags.contains(Flags::DRAFT) {
-                state.drafts.insert(copy.reference.clone());
+                drafts.insert(copy.reference.clone());
             }
-            state.known.insert(copy.reference.clone());
         }
-        state
-    }
-
-    /// `account`'s messages its server files in `mailbox`, all it has for none, each with its copy.
-    fn copies_in(
-        &self,
-        account: AccountId,
-        mailbox: Option<MailboxId>,
-    ) -> impl Iterator<Item = (MessageId, &ServerCopy)> {
-        let copies = self.servers.of(account);
-        copies.filter(move |(_, copy)| mailbox.is_none_or(|mailbox| copy.mailboxes.binary_search(&mailbox).is_ok()))
+        SyncState { progress, known, let_go: self.let_go(account), stand_ins, drafts, mailboxes }
     }
 
     /// The scopes whose servers may keep mail older than any `scope` shows of them: read at least
@@ -491,7 +481,8 @@ impl MailStore {
     /// Keeps `copy` as message `id`'s, for whatever saves the store to write.
     pub(super) fn keep_copy(&mut self, account: AccountId, id: MessageId, mut copy: ServerCopy) {
         copy.mailboxes = self.alike.filing(&copy.mailboxes);
-        if self.servers.keep(account, id, copy) {
+        let described = self.messages.get(&id).is_some_and(|message| message.size.is_some());
+        if self.servers.keep(account, id, copy, described) {
             self.journal.messages.insert(id);
         }
     }
@@ -500,7 +491,7 @@ impl MailStore {
     /// whole account's scope takes each of its mailboxes' with it. A draft written here stays,
     /// to find its copy again by the draft's id.
     fn forget_scope(&mut self, account: AccountId, scope: &SyncScope, mailbox: Option<MailboxId>) {
-        let stale: Vec<MessageId> = self.copies_in(account, mailbox).map(|(id, _)| id).collect();
+        let stale: Vec<MessageId> = self.servers.known(account, mailbox).messages().collect();
         for id in stale {
             if self.drafts.contains_key(&id) {
                 self.servers.forget_copy(account, id);
@@ -550,19 +541,21 @@ impl MailStore {
     /// ([`scheduled_for`](Self::scheduled_for)).
     fn newest_in(&self, account: AccountId, mailbox: Option<MailboxId>) -> Timestamp {
         let from_others = |message: &&Message| self.account(account).is_none_or(|own| !own.owns(&message.from.email));
-        let messages = self.copies_in(account, mailbox).filter_map(|(id, _)| self.message(id));
+        let known = self.servers.known(account, mailbox);
+        let messages = known.messages().filter_map(|id| self.message(id));
         messages.filter(from_others).map(|message| message.received).max().unwrap_or(Timestamp::UNIX_EPOCH)
     }
 
     /// Takes back message `id`'s copy on its server as it was saved.
     pub(super) fn restore_copy(&mut self, id: MessageId, copy: ServerCopy) -> Result<(), StoreError> {
-        let account = self.messages.get(&id).ok_or(StoreError::UnknownMessage(id))?.account;
+        let message = self.messages.get(&id).ok_or(StoreError::UnknownMessage(id))?;
+        let (account, described) = (message.account, message.size.is_some());
         self.check_filing(account, &copy.mailboxes)?;
         if self.servers.named(account, &copy.reference).is_some_and(|other| other != id) {
             return Err(StoreError::DuplicateRemoteRef { account, reference: copy.reference });
         }
         let mailboxes = self.alike.filing(&filing(copy.mailboxes.to_vec()));
-        self.servers.keep(account, id, ServerCopy { mailboxes, ..copy });
+        self.servers.keep(account, id, ServerCopy { mailboxes, ..copy }, described);
         Ok(())
     }
 

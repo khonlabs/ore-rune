@@ -12,10 +12,7 @@ use ore_calendar::intent::CalendarIntent;
 use ore_ui::widgets::{self, Answer, Confirm};
 use ore_ui::{icons, space};
 use rune::{El, TextEdit, Tx, col, el, row, text};
-use rune_kit::{
-    Button, ButtonVariant, Dialog, Field, IconButton, IconButtonVariant, Kit, Select, SelectAppearance, SelectOption,
-    TextInput,
-};
+use rune_kit::{Button, ButtonVariant, Dialog, Field, Kit, Select, SelectAppearance, SelectOption, TextInput};
 
 use crate::CalendarHost;
 use crate::color_picker::ColorPicker;
@@ -260,10 +257,7 @@ fn alert<H: CalendarHost>(
             });
         })
         .build(k, layer);
-    let remove = IconButton::new(&icons::CLOSE)
-        .variant(IconButtonVariant::GhostMuted)
-        .label("Remove Notification")
-        .help("Remove Notification")
+    let remove = widgets::quiet_button(&icons::CLOSE, "Remove Notification")
         .on_press(move |host: &mut H| change(host, |open| open.edit.remove_alert(at)))
         .build(k)
         .key(format!("{KEY}-remove-alert-{at}"));

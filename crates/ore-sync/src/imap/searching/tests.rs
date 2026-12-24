@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use ore_core::server_search::SearchArea;
 use ore_core::{
@@ -8,6 +8,7 @@ use ore_core::{
 
 use crate::Session;
 use crate::imap::testing::{Held, TestServer, mailbox, named, scope};
+use crate::session::known;
 
 /// A plain message from Ploy about `subject`, saying `says`.
 pub(super) fn mail(subject: &str, says: &str) -> String {
@@ -30,7 +31,7 @@ pub(super) fn asking(
 ) -> ServerSearch {
     let cursors: HashMap<SyncScope, _> =
         held.iter().filter_map(|(name, held)| Some((scope(name), held.state.progress.cursor.clone()?))).collect();
-    let known: HashSet<RemoteRef> = held.iter().flat_map(|(_, held)| held.state.known.iter().cloned()).collect();
+    let known = known(held.iter().flat_map(|(_, held)| held.state.known.iter().cloned()));
     ServerSearch {
         query: SearchQuery::parse(input),
         area,

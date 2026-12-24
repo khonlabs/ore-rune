@@ -70,7 +70,25 @@ fn second(second: i64) -> Timestamp {
 
 /// `lookups` under way, conversation 1 the first of them.
 fn looking_up<const N: usize>(lookups: [Lookup; N]) -> Threads {
-    Threads { lookups: (1..).map(ThreadId).zip(lookups).collect(), ..Threads::default() }
+    let mut threads = Threads::default();
+    for (thread, lookup) in (1..).map(ThreadId).zip(lookups) {
+        put(&mut threads, thread, lookup);
+    }
+    threads
+}
+
+/// Has asking about conversation `thread` stand as `lookup` says, whatever it did.
+fn put(threads: &mut Threads, thread: ThreadId, lookup: Lookup) {
+    if let Some(before) = threads.lookups.remove(&thread) {
+        before.ask().into_iter().for_each(|ask| threads.queue(ask.account).remove(thread, &before));
+    }
+    lookup.ask().into_iter().for_each(|ask| threads.queue(ask.account).insert(thread, &lookup));
+    threads.lookups.insert(thread, lookup);
+}
+
+/// When the conversation of `account` first in turn may be asked about, where not at once.
+fn due(threads: &Threads, account: AccountId) -> Option<f64> {
+    threads.queues.get(&account)?.due()
 }
 
 #[test]
@@ -99,17 +117,17 @@ fn those_acted_on_are_asked_about_a_while_apart_and_one_opened_at_once() {
         Lookup::Waiting(acted_on(1, ONE, DEED), Turn::ActedOn(1)),
         Lookup::Waiting(acted_on(2, TWO, DEED), Turn::ActedOn(2)),
     ]);
-    threads.paced.insert(ONE, 5.0);
+    threads.queue(ONE).paced = Some(5.0);
     assert_eq!(threads.next(ONE, 4.0), None);
-    assert_eq!(threads.due(ONE), Some(5.0), "asked for then");
+    assert_eq!(due(&threads, ONE), Some(5.0), "asked for then");
     assert_eq!(threads.next(ONE, 5.0), Some((ThreadId(1), MessageId(1))));
-    assert!(threads.next(TWO, 4.0).is_some() && threads.due(TWO).is_none(), "each account on its own");
+    assert!(threads.next(TWO, 4.0).is_some() && due(&threads, TWO).is_none(), "each account on its own");
 
     threads.step(ThreadId(3), Event::Wanted(shown(3, ONE), opened(3)));
     assert_eq!(threads.next(ONE, 4.0), Some((ThreadId(3), MessageId(3))), "the person waits to read it");
-    assert_eq!(threads.due(ONE), None);
+    assert_eq!(due(&threads, ONE), None);
     threads.step(ThreadId(3), Event::Asked);
-    assert_eq!((threads.next(ONE, 9.0), threads.due(ONE)), (None, None), "until its server answers");
+    assert_eq!((threads.next(ONE, 9.0), due(&threads, ONE)), (None, None), "until its server answers");
 }
 
 #[test]
@@ -148,7 +166,7 @@ fn one_whose_server_couldnt_say_is_asked_again_once_sync_has_reached_it_since_ea
         Lookup::Waiting(acted_on(2, ONE, OTHER), Turn::ActedOn(2)),
     ]);
     for failures in 1..12 {
-        threads.lookups.insert(ThreadId(2), Lookup::Waiting(acted_on(2, ONE, OTHER), Turn::ActedOn(u64::MAX)));
+        put(&mut threads, ThreadId(2), Lookup::Waiting(acted_on(2, ONE, OTHER), Turn::ActedOn(u64::MAX)));
         threads.step(ThreadId(1), Event::Asked);
         let at = format::now();
         threads.failed(ThreadId(1));
@@ -164,7 +182,7 @@ fn one_whose_server_couldnt_say_is_asked_again_once_sync_has_reached_it_since_ea
         threads.reached(ONE, waited, waited);
         assert!(matches!(threads.lookups[&ThreadId(1)], Lookup::Waiting(..)), "however many times it failed");
     }
-    assert_eq!(threads.over, [], "what was done to it is never let go");
+    assert_eq!(threads.take_over(), [].into(), "what was done to it is never let go");
 }
 
 #[test]
@@ -181,7 +199,7 @@ fn one_opened_is_asked_about_at_once_whatever_failed_before() {
         Lookup::Failed(acted_on(1, ONE, DEED), second(1)),
         Lookup::Waiting(acted_on(2, ONE, OTHER), Turn::ActedOn(2)),
     ]);
-    threads.unreached.insert(ONE, second(1));
+    threads.queue(ONE).unreached = Some(second(1));
     assert_eq!(threads.next(ONE, 0.0), None);
     threads.step(ThreadId(1), Event::Wanted(shown(1, ONE), opened(3)));
     assert_eq!(threads.next(ONE, 0.0).map(|(thread, _)| thread), Some(ThreadId(1)));
@@ -232,7 +250,7 @@ fn what_is_done_to_conversations_joined_since_is_done_to_what_comes_of_each() {
         [one, two].iter().map(|&id| store.note_deed(id, Action::Trash, second(1)).unwrap()).collect();
     for (&message, &deed) in [one, two].iter().zip(&deeds) {
         let ask = Ask { account: ONE, message, deeds: vec![deed], failures: 0 };
-        threads.lookups.insert(thread(&store, message), Lookup::Waiting(ask, Turn::ActedOn(deed.0)));
+        put(&mut threads, thread(&store, message), Lookup::Waiting(ask, Turn::ActedOn(deed.0)));
     }
     let both = come(&mut store, "both", &["one", "two"]);
     assert_eq!(thread(&store, one), thread(&store, two), "one conversation now");
@@ -248,11 +266,11 @@ fn what_is_done_to_conversations_joined_since_is_done_to_what_comes_of_each() {
     threads.step(asked, Event::Asked);
     threads.answered(&mut store, asked, one, true);
     assert!(threads.next(ONE, 0.0).is_some_and(|(other, _)| other != asked), "the other is asked about too");
-    assert!(!threads.over.contains(&last) && threads.over.len() == 1, "until then, what was done to both isn't over");
+    let over = threads.take_over();
+    assert!(!over.contains(&last) && over.len() == 1, "until then, what was done to both isn't over");
     let (asked, _) = threads.next(ONE, 0.0).unwrap();
     threads.step(asked, Event::Answered);
-    threads.over.sort_unstable();
-    assert_eq!(threads.over, [deeds[0], deeds[1], last]);
+    assert_eq!(&over | &threads.take_over(), [deeds[0], deeds[1], last].into());
     assert!(threads.changes.is_empty());
 }
 
@@ -265,7 +283,7 @@ fn what_is_done_to_a_conversation_again_takes_the_place_of_what_it_repeats() {
     let message = store.messages_in(Scope::Mailbox(inbox))[0];
     let thread = store.message(message).unwrap().thread;
     let mut threads = Threads::default();
-    threads.lookups.insert(thread, Lookup::Failed(shown(message.0, ONE), second(1)));
+    put(&mut threads, thread, Lookup::Failed(shown(message.0, ONE), second(1)));
     let mut history = History::default();
     let change = history.record(Change::Mail(Undo::default()));
     let read = Action::MarkRead(true);
@@ -273,7 +291,7 @@ fn what_is_done_to_a_conversation_again_takes_the_place_of_what_it_repeats() {
         threads.want(&mut store, &[message], Turn::ActedOn, Some((&read, second(9), change)));
     }
     assert_eq!(threads.lookups[&thread].deeds(), [DeedId(2), DeedId(4)]);
-    assert_eq!(threads.over, [DeedId(1), DeedId(3)]);
+    assert_eq!(threads.take_over(), [DeedId(1), DeedId(3)].into());
 }
 
 /// Opening an answer brings the notes it answers from their server, older than sync has read;
@@ -440,7 +458,7 @@ fn a_conversation_due_again_wakes_no_one_while_a_full_pass_is_under_way() {
     let ask = acted_on(1, SYNCED, DEED);
     rt.update(|app, _| {
         let syncs = &mut app.syncs;
-        syncs.threads.lookups.insert(ThreadId(u64::MAX), Lookup::Failed(ask, format::now()));
+        put(&mut syncs.threads, ThreadId(u64::MAX), Lookup::Failed(ask, format::now()));
         assert_eq!(syncs.next_lookup(5.0), Some(5.0), "due, and the server reached");
         syncs.mail.tell_all(&mut app.store, &ore_core::sync::Event::Refresh, format::now());
         assert_eq!(syncs.next_lookup(5.0), None);
@@ -489,7 +507,7 @@ fn what_sync_brings_of_a_conversation_filed_is_filed_before_its_server_is_asked_
     let (mut rt, woken) = synced(&server);
     let answer = titled(&rt.state, MailboxRole::Inbox, ANSWER).unwrap();
     list(&mut rt, &woken, MailboxRole::Inbox);
-    rt.state.syncs.threads.paced.insert(SYNCED, f64::MAX);
+    rt.state.syncs.threads.queue(SYNCED).paced = Some(f64::MAX);
     act(&mut rt, answer, RowAct::Archive);
     settle(&mut rt, &woken);
     assert_eq!(titled(&rt.state, MailboxRole::Archive, NOTES), None, "not here yet");
@@ -499,7 +517,7 @@ fn what_sync_brings_of_a_conversation_filed_is_filed_before_its_server_is_asked_
     let notes = titled(&rt.state, MailboxRole::Archive, NOTES).expect("filed as it came");
     assert_eq!(titled(&rt.state, MailboxRole::Inbox, NOTES), None);
 
-    rt.state.syncs.threads.paced.clear();
+    rt.state.syncs.threads.queue(SYNCED).paced = None;
     rt.frame(6.0);
     settle(&mut rt, &woken);
     assert_eq!(titled(&rt.state, MailboxRole::Archive, NOTES), Some(notes), "and stays there");
@@ -543,7 +561,7 @@ fn what_comes_of_a_conversation_moved_back_to_the_inbox_stays_there() {
     let (mut rt, woken) = synced(&server);
     let answer = titled(&rt.state, MailboxRole::Inbox, ANSWER).unwrap();
     list(&mut rt, &woken, MailboxRole::Inbox);
-    rt.state.syncs.threads.paced.insert(SYNCED, f64::MAX);
+    rt.state.syncs.threads.queue(SYNCED).paced = Some(f64::MAX);
     act(&mut rt, answer, RowAct::Archive);
     rt.update(|app, _| app.perform_on_rows(ore_core::MailIntent::one(Action::MoveToInbox, answer)));
     rt.update(|app, _| app.load_older(false));

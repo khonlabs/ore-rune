@@ -128,6 +128,13 @@ enum Heard {
     Signed { signed: Signed, awaited: bool },
 }
 
+/// The sign-in the sheet waits for.
+struct Awaited {
+    ticket: u64,
+    /// What stops it waiting for the person on a service's page, once that is ready.
+    stop: Option<Stop>,
+}
+
 /// The window's side of the sign-ins.
 pub(crate) struct SignIns {
     sign_in: Arc<dyn SignIn>,
@@ -140,10 +147,7 @@ pub(crate) struct SignIns {
     /// The ticket the next sign-in takes.
     next: u64,
     /// The sign-in the sheet waits for; none once the person cancelled it, or when none runs.
-    awaited: Option<u64>,
-    /// What stops the sign-in the sheet waits for waiting for the person on a service's page,
-    /// while it does.
-    stop: Option<Stop>,
+    awaited: Option<Awaited>,
     /// Sign-ins started whose end hasn't come in, those cancelled included.
     out: usize,
 }
@@ -156,7 +160,7 @@ impl SignIns {
         wake: Wake,
     ) -> Self {
         let (reports, heard) = mpsc::channel();
-        Self { sign_in, on_web, keychain, reports, heard, wake, next: 0, awaited: None, stop: None, out: 0 }
+        Self { sign_in, on_web, keychain, reports, heard, wake, next: 0, awaited: None, out: 0 }
     }
 
     /// Whether people can sign in on `service`'s page.
@@ -169,7 +173,7 @@ impl SignIns {
     fn start(&mut self, whose: Whose, job: Job) {
         let ticket = self.next;
         self.next += 1;
-        self.awaited = Some(ticket);
+        self.awaited = Some(Awaited { ticket, stop: None });
         self.out += 1;
         let (sign_in, on_web, keychain, reports, wake) =
             (self.sign_in.clone(), self.on_web.clone(), self.keychain.clone(), self.reports.clone(), self.wake.clone());
@@ -190,16 +194,15 @@ impl SignIns {
         }
     }
 
-    /// Whether the sheet waits for the sign-in `ticket`.
-    fn awaits(&self, ticket: u64) -> bool {
-        self.awaited == Some(ticket)
+    /// The sign-in `ticket`, while the sheet waits for it.
+    fn awaited(&mut self, ticket: u64) -> Option<&mut Awaited> {
+        self.awaited.as_mut().filter(|awaited| awaited.ticket == ticket)
     }
 
     /// The person cancelled: what the sign-in under way comes to changes nothing on the sheet, and
     /// one waiting for them on a service's page stops.
     fn stop_waiting(&mut self) {
-        self.awaited = None;
-        if let Some(stop) = self.stop.take() {
+        if let Some(Awaited { stop: Some(stop), .. }) = self.awaited.take() {
             halt(stop);
         }
     }
@@ -211,18 +214,18 @@ impl SignIns {
         let mut heard = Vec::with_capacity(reports.len());
         for report in reports {
             match report {
-                Report::Page { ticket, page } if self.awaits(ticket) => {
-                    self.stop = Some(page.stop);
-                    heard.push(Heard::Page { ticket, address: page.address });
-                }
-                Report::Page { page, .. } => halt(page.stop),
+                Report::Page { ticket, page } => match self.awaited(ticket) {
+                    Some(awaited) => {
+                        awaited.stop = Some(page.stop);
+                        heard.push(Heard::Page { ticket, address: page.address });
+                    }
+                    None => halt(page.stop),
+                },
                 Report::Signed(signed) => {
                     self.out -= 1;
-                    let awaited = self.awaits(signed.ticket);
+                    let awaited = self.awaited(signed.ticket).is_some();
                     if awaited {
                         self.awaited = None;
-                        // The wait it would stop has ended.
-                        self.stop = None;
                     }
                     heard.push(Heard::Signed { signed, awaited });
                 }
@@ -342,7 +345,7 @@ impl App {
         let told = page.clone();
         let asked = tx.open_url_then(&page, move |app: &mut App, opened, _| {
             // The person may have cancelled meanwhile, and started another.
-            if app.sign_ins.awaits(ticket) {
+            if app.sign_ins.awaited(ticket).is_some() {
                 accounts::page_opened(app, told, opened.map_err(unopened));
             }
         });

@@ -1,14 +1,15 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use ore_core::server_search::SearchArea;
 use ore_core::{
-    Attachment, Change, Flags, Header, Reached, SearchHits, SearchPage, SearchQuery, SearchToken, ServerError,
+    Attachment, Change, Flags, Header, Known, Reached, SearchHits, SearchPage, SearchQuery, SearchToken, ServerError,
     ServerSearch, SyncCursor, SyncScope, TimeZone, Timestamp,
 };
 
 use super::super::DemoServer;
 use super::super::tests::{header, listing, name, reference};
 use crate::Session;
+use crate::session::known;
 
 /// What a plain message from Ploy says: `says`.
 fn saying(says: &str) -> Vec<u8> {
@@ -32,7 +33,7 @@ fn asking(input: &str, area: SearchArea) -> ServerSearch {
         area,
         mailboxes: listing(),
         cursors: HashMap::new(),
-        known: HashSet::new(),
+        known: Known::default(),
         after: None,
         limit: 25,
         now: Timestamp::from_second(1_797_000_000).unwrap(),
@@ -111,7 +112,7 @@ fn hits_ore_holds_come_free_and_mail_sync_is_yet_to_read_is_left_to_it() {
     }
     let mut asked = asking("about", SearchArea::AllMail);
     asked.cursors.insert(SyncScope::Account, SyncCursor::new("3"));
-    asked.known = [reference("m2"), reference("m3")].into();
+    asked.known = known([reference("m2"), reference("m3")]);
     asked.limit = 1;
     server.change(&reference("m3"), &Change { set: Flags::FLAGGED, clear: Flags::empty(), refile: None });
     server.put(header("m4", "INBOX", 4));

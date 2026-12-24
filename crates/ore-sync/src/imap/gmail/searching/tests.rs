@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use ore_core::server_search::SearchArea;
 use ore_core::{
@@ -8,6 +8,7 @@ use ore_core::{
 use crate::Session;
 use crate::imap::testing::gmail::{ALL_MAIL, SPAM, TRASH, in_all_mail, in_trash};
 use crate::imap::testing::{Held, TestServer};
+use crate::session::known;
 
 /// A plain message from Ploy about `subject`, saying `says`.
 fn mail(subject: &str, says: &str) -> String {
@@ -128,7 +129,7 @@ fn the_rest_of_a_conversation_is_the_one_gmail_puts_it_in() {
         message_ids: vec!["first@example.com".to_owned()],
         mailboxes: session.mailboxes().unwrap(),
         cursors: HashMap::new(),
-        known: HashSet::from([in_all_mail(1)]),
+        known: known([in_all_mail(1)]),
     };
     let sets = session.search_thread(&thread).unwrap();
     let found: Vec<&str> = sets.iter().flat_map(|set| set.upserts.iter().map(|h| h.subject.as_str())).collect();

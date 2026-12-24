@@ -2,9 +2,8 @@
 //! which the month folds away, or any day's, which the year draws none of. Its heading shows the
 //! day on its own, and a press on an event shows it there, picked. Escape closes it.
 
-use ore_ui::{Scheme, icons, space};
+use ore_ui::{Scheme, icons, space, widgets};
 use rune::{El, ScrollSpec, Tx, col, row, text};
-use rune_kit::{IconButton, IconButtonVariant};
 
 use crate::details::Hang;
 use crate::drawn::Drawn;
@@ -32,10 +31,7 @@ pub(crate) fn view<H: CalendarHost>(host: &H, drawn: &Drawn, scheme: &Scheme) ->
         .help("Show the Day")
         .child(text(when::weekday_and_date(day)).font(k.ty.ui_medium).color(k.c.text_base).truncate());
     let heading = k.interactive(heading).on_press(move |host: &mut H| show_on(host, Kind::Day, day));
-    let close = IconButton::new(&icons::CLOSE)
-        .variant(IconButtonVariant::GhostMuted)
-        .label("Close")
-        .help("Close")
+    let close = widgets::quiet_button(&icons::CLOSE, "Close")
         .on_press(|host: &mut H| host.calendar_half_mut().browsing_mut().close_aside())
         .build(k)
         .key("aside-close");

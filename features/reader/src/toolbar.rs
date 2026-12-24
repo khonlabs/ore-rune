@@ -14,9 +14,9 @@ use ore_ai::Offer;
 use ore_core::chat::ConversationView;
 use ore_core::{Message, MessageId};
 use ore_ui::surface::{self, LINE};
-use ore_ui::{Scheme, format, icons, space};
+use ore_ui::{Scheme, format, icons, space, widgets};
 use rune::{El, Tx, el, row};
-use rune_kit::{IconButton, IconButtonVariant, Kit, Loader, Menu, MenuEntry, MenuItem};
+use rune_kit::{Kit, Menu, MenuEntry, MenuItem};
 
 use crate::menu::{self, Submenu};
 use crate::translation::Whole;
@@ -148,7 +148,7 @@ fn offered<H: ReaderHost>(host: &H, chosen: &[&Message], rows: &[Vec<&Message>])
     let marks = triage::importance(store, &rows.concat()).is_some() || triage::muting(store, chosen).is_some();
     Offered {
         filing: triage::filing(discarded).len(),
-        move_to: !store.move_targets(chosen, rows, format::now()).is_empty(),
+        move_to: store.can_move(chosen, rows, format::now()),
         label_as: !store.labels_for(rows).is_empty(),
         snooze: discarded.is_none(),
         view: open.is_some(),
@@ -211,17 +211,17 @@ pub fn actions<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {
         filing = filing.child(triage::button::<H>(filed, keyboard, k));
     }
     if shows(Tool::MoveTo) {
-        filing = filing.children(triage::move_menu(host, &chosen, &rows, k).map(|menu| menu.build_trigger(k)));
+        filing = filing.child(triage::move_menu(host, k).build_trigger(k));
     }
     if shows(Tool::LabelAs) {
-        filing = filing.children(labeling::menu(host, &chosen, &rows, k).map(|menu| menu.build_trigger(k)));
+        filing = filing.child(labeling::menu(host, k).build_trigger(k));
     }
     let mut marking = row().gap(space::XS).center_y();
     for marked in triage::marking(&rows) {
         marking = marking.child(triage::button::<H>(marked, keyboard, k));
     }
     if shows(Tool::Snooze) {
-        marking = marking.children(snoozing::menu(host, &chosen, k).map(|menu| menu.build_trigger(k)));
+        marking = marking.child(snoozing::menu(host, k).build_trigger(k));
     }
 
     let mut trailing = Vec::new();
@@ -269,11 +269,9 @@ fn view_switch<H: ReaderHost>(host: &H, k: &Kit) -> El {
     let mut switch = row().key("reader-view").gap(space::XS).center_y().label("Conversation view");
     for view in ConversationView::ALL {
         let (glyph, help) = view_look(view);
-        let button = IconButton::new(glyph)
-            .variant(IconButtonVariant::GhostMuted)
+        let button = widgets::quiet_button(glyph, help)
             .pressed(view == reads_as)
             .label(format!("Read as {}", view.title()))
-            .help(help)
             .on_press(move |host: &mut H| host.choose_conversation_view(view))
             .build(k)
             .key(format!("reader-view-{}", view.name()));
@@ -299,14 +297,9 @@ fn more_button<H: ReaderHost>(host: &H, messages: Vec<MessageId>, k: &Kit) -> El
 
 /// The menu under More, `open` or not, without its items.
 fn more_menu<H: ReaderHost>(messages: Vec<MessageId>, gathering: bool, open: bool, k: &Kit) -> Menu {
-    let glyph = match gathering {
-        true => IconButton::from_el(Loader::new().size(space::MD).color(k.c.icon_muted).build(k)),
-        false => IconButton::new(&icons::ELLIPSIS),
-    };
-    let trigger =
-        glyph.variant(IconButtonVariant::GhostMuted).label("More").help("More").on_press(move |host: &mut H| {
-            host.reader_mut().asking = Some(menu::on_toolbar(messages.clone()));
-        });
+    let trigger = widgets::coming_button(k, &icons::ELLIPSIS, gathering, "More").on_press(move |host: &mut H| {
+        host.reader_mut().asking = Some(menu::on_toolbar(messages.clone()));
+    });
     Menu::new("reader-more-menu").label("More").trigger(trigger.build(k).key("reader-more")).open(open)
 }
 
