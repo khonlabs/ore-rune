@@ -30,7 +30,7 @@ sources:
 - `Call` หนึ่งเป็น `Relabel { add, remove }` (flag เป็น Unread/Starred, ที่เหลือ file เมล รวม Spam และ Trash ที่เป็น label ธรรมดา), Sent/Drafts/All Mail ไม่ส่ง: Gmail file เอง และ
   [ปฏิเสธคนที่ขอ](https://developers.google.com/workspace/gmail/api/guides/labels). `Refile::To` เอาออกจากทุก label ที่ file เมล นอกจากที่ย้ายไป
 - `DeleteForever` → draft ลบจริงด้วย `drafts.delete` (id ของ draft จาก `drafts.list` ครั้งเดียวต่อ call; ที่อยู่ใน Trash แล้วก็หาเจอด้วย `includeSpamTrash`), เมลอื่นเข้า Trash ออกจาก Spam และ Inbox (Gmail ลบเองหลัง 30 วัน:
-  `Deletion::Trashed`)
+  `Deletion::Trashed`). สำเนาของ draft ที่ Ore ปล่อย (`LetGo`) ลบเฉพาะที่ยังเป็น draft: ที่ไม่ใช่แล้วคือเมลที่ถูกส่งไป ไม่ทิ้งลง Trash
 - **request เดียวต่อ call**: เมลเดียว `messages/{id}/modify`, หลายฉบับ `messages/batchModify` (ไม่เกิน 1,000 ฉบับต่อครั้ง) — ห้ามแยกเป็น request ต่อฉบับใน batch: Gmail ติด label ที่ conversation ด้วย และเอาออกจาก conversation
   เมื่อเมลฉบับสุดท้ายที่มีมันเสียมันไป, request ที่ทำพร้อมกันแต่ละฉบับเห็นฉบับอื่นยังมี label อยู่ conversation จึงค้างใน Inbox ของ Gmail (ที่แสดงเป็น conversation) ทั้งที่ไม่มีเมลไหนอยู่ใน Inbox แล้ว
 - เมลที่หาย: `modify` ได้ 404 → ข้าม, `batchModify` ถูกปฏิเสธ (404 / `Refused`) → ถามว่ายังมีฉบับไหน (`messages::held`, GET `minimal` ใน batch) แล้วขอใหม่กับฉบับที่ยังมี (ชุดเล็กลงทุกรอบ), ทุกฉบับยังอยู่ → คำปฏิเสธนั้น

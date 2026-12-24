@@ -28,6 +28,7 @@ use ore_net::{FetchError, Http, Request, Response};
 use serde_json::{Value, json};
 
 use super::GmailAccount;
+use super::labels::DRAFT;
 use crate::google::testing::{token_server, tokens};
 use crate::quota::testing::Stopwatch;
 
@@ -405,6 +406,9 @@ impl State {
         let removed: Vec<String> = remove.iter().filter(|label| kept.labels.contains(label)).cloned().collect();
         kept.labels.extend(added.iter().cloned());
         kept.labels.retain(|label| !removed.contains(label));
+        if removed.iter().any(|label| label == DRAFT) {
+            self.drafts.retain(|_, message| message != id);
+        }
         let thread = kept.thread.clone();
         self.threads.entry(thread.clone()).or_default().extend(added.iter().cloned());
         self.unthread(id, &thread, &removed);

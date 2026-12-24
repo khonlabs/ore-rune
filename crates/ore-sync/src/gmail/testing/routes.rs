@@ -227,6 +227,7 @@ fn drafts(state: &State, query: &Query) -> Reply {
     let listed: Vec<(&String, &String)> = state
         .drafts
         .iter()
+        .filter(|(_, message)| !state.passed_over.contains(*message))
         .filter(|(_, message)| {
             spam_and_trash || !state.messages[*message].labels.iter().any(|label| label == SPAM || label == TRASH)
         })

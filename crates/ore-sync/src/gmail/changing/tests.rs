@@ -9,7 +9,7 @@ use ore_net::{FetchError, Http, Method, Request};
 
 use super::*;
 use crate::gmail::testing::{self, Gmail, message, note};
-use crate::{Session, Transport};
+use crate::{Answered, Fate, Session, Transport};
 
 fn ids(labels: &[&str]) -> Vec<RemoteMailboxId> {
     labels.iter().map(|label| RemoteMailboxId::new(*label)).collect()
@@ -33,6 +33,11 @@ fn call(work: Work, references: &[&str]) -> Call {
     }
 }
 
+/// The labels `change` puts on a message, and takes off it, in that account.
+fn relabelled(set: Flags, clear: Flags, refile: Option<Refile<RemoteMailboxId>>) -> Relabel {
+    Relabel::of(&Change { set, clear, refile }, &listed())
+}
+
 /// The labels Gmail lists for an account with the person's label "Travel".
 fn listed() -> Vec<Label> {
     let label = |id: &str, kind: &str| Label { id: id.to_owned(), name: id.to_owned(), kind: kind.to_owned() };
@@ -43,30 +48,28 @@ fn listed() -> Vec<Label> {
 #[test]
 fn a_change_says_its_flags_and_filing_in_labels_ore_may_set() {
     let refile = Refile::Labels { add: ids(&["Label_1", "SENT"]), remove: ids(&["INBOX", "ore:all-mail", "DRAFT"]) };
-    let relabel = Relabel::of(&change(Flags::SEEN, Flags::FLAGGED, Some(refile)), &listed());
+    let relabel = relabelled(Flags::SEEN, Flags::FLAGGED, Some(refile));
     let expected = Relabel { add: strings(&["Label_1"]), remove: strings(&["UNREAD", "STARRED", "INBOX"]) };
     assert_eq!(relabel, expected);
-    let unread = Relabel::of(&change(Flags::FLAGGED, Flags::SEEN, None), &listed());
+    let unread = relabelled(Flags::FLAGGED, Flags::SEEN, None);
     assert_eq!(unread, Relabel { add: strings(&["UNREAD", "STARRED"]), remove: vec![] });
     // Answered and draft are no mark Gmail keeps.
-    assert!(Relabel::of(&change(Flags::ANSWERED, Flags::DRAFT, None), &listed()).is_empty());
+    assert!(relabelled(Flags::ANSWERED, Flags::DRAFT, None).is_empty());
 }
 
 #[test]
 fn trash_and_spam_are_labels_like_any_other() {
     let labels = |add: &[&str], remove: &[&str]| {
         let refile = Refile::Labels { add: ids(add), remove: ids(remove) };
-        Relabel::of(&change(Flags::empty(), Flags::empty(), Some(refile)), &listed())
+        relabelled(Flags::empty(), Flags::empty(), Some(refile))
     };
     assert_eq!(labels(&["TRASH"], &["INBOX"]), Relabel { add: strings(&["TRASH"]), remove: strings(&["INBOX"]) });
     assert_eq!(labels(&["INBOX"], &["TRASH"]), Relabel { add: strings(&["INBOX"]), remove: strings(&["TRASH"]) });
-    let deleted = Relabel::of(&Work::DeleteForever, &listed());
-    assert_eq!(deleted, Relabel { add: strings(&["TRASH"]), remove: strings(&["SPAM", "INBOX"]) });
 }
 
 #[test]
 fn a_message_moved_to_a_mailbox_leaves_every_other_place_it_can() {
-    let moved = Relabel::of(&change(Flags::empty(), Flags::empty(), Some(Refile::To(ids(&["Label_1"])))), &listed());
+    let moved = relabelled(Flags::empty(), Flags::empty(), Some(Refile::To(ids(&["Label_1"]))));
     // Sent, Drafts and the marks stay as they are.
     let expected = Relabel { add: strings(&["Label_1"]), remove: strings(&["INBOX", "IMPORTANT", "SPAM", "TRASH"]) };
     assert_eq!(moved, expected);
@@ -343,6 +346,29 @@ fn a_draft_sent_or_discarded_is_deleted_and_leaves_no_copy_in_trash() {
 
     session.perform(&call(Work::DeleteForever, &[discarded.as_str()])).renamed().unwrap();
     assert_eq!(gmail.drafts().len(), 1, "one gone already is passed over");
+}
+
+#[test]
+fn a_copy_of_a_draft_let_go_of_is_deleted_while_it_is_a_draft_and_no_longer() {
+    let gmail = Gmail::new();
+    let mut session = testing::account(&gmail).session();
+    let mut save = || {
+        let (save, message) = draft(None);
+        session.save_draft(&save, &message).unwrap().reference
+    };
+    let (copy, sent, deleted, unlisted) = (save(), save(), save(), save());
+    gmail.relabel(sent.as_str(), &["SENT"], &["DRAFT"]);
+    gmail.delete(deleted.as_str());
+    gmail.pass_over(unlisted.as_str());
+
+    let of = [&copy, &sent, &deleted, &unlisted].map(|message| message.as_str());
+    let Answered { each, rest } = session.perform(&call(Work::LetGo(None), &of));
+    assert_eq!((each.len(), rest), (4, None));
+    let each: HashMap<RemoteRef, Fate> = each.into_iter().collect();
+    assert_eq!([&copy, &sent, &deleted].map(|message| &each[message]), [&Fate::DONE, &Fate::Elsewhere, &Fate::Gone]);
+    assert!(matches!(each[&unlisted], Fate::Refused(ServerError::Garbled(_))), "asked again, for Gmail to list it");
+    assert_eq!(gmail.labels_of(copy.as_str()), None);
+    assert_eq!(gmail.labels_of(sent.as_str()).unwrap(), ["SENT"], "a message sent is no draft's copy to throw away");
 }
 
 #[test]
