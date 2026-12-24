@@ -19,7 +19,7 @@ machine ของ `rune_update::machine` ทำงานบน worker ของ�
   ditto), `macos-arm64-dmg` (ดาวน์โหลดเองเมื่อ app แทนตัวเองไม่ได้), `windows-x64` (zip: `ore.exe` + notices), `windows-x64-setup`,
   `linux-x64-appimage`. `release.json` เดิมยังเขียนต่อเป็นสะพานให้ copy ก่อนย้ายมา `rune-update`
 - **`ore-update`** — แค่ config ของ Ore: `BUNDLE_ID`, `Copy` (version, folder `Updates/` ใน cache) → `UpdaterConfig` (ดูครั้งแรก 10 s
-  แล้วทุก 1 ชม., ใส่ตอน quit, ไม่ใส่เองตอนพร้อม), `TrustPolicy` (Apple/Windows publisher ยัง `Disabled` เพราะ release ยังไม่ sign),
+  แล้วทุก 1 ชม., ใส่ตอน quit, ไม่ใส่เองตอนพร้อม), `TrustPolicy` (Apple/Windows publisher ยัง `Disabled`: ของ Windows ยังไม่ sign; ของ Mac sign แล้ว แต่ updater ยังไม่เช็กว่าเป็นทีม Khon Labs),
   store ไฟล์ `Updates/updater.json`; `platform` สร้างตาม OS บน worker: `MacPlatform` (สลับ Ore.app ทั้ง bundle หลังเช็ก
   codesign + bundle id + version), `Linux` (AppImage), `windows::platform`; `run_if_asked` ต้นสุดของ `run()` ส่ง process ให้ helper
   ของ Rune (`--apply-update`, Windows: `--uninstall` ด้วย)

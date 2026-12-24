@@ -15,10 +15,12 @@ sources:
   publish สร้าง tag และ GitHub Release ให้; หรือ Run workflow + publish;
   pull request ที่แก้ release ลองด้วย profile `release-quick` และไม่ publish; Mac sign ด้วย Developer ID ของ Khon Labs และ notarize แล้ว
   (ถ้าไม่มี secret ของการ sign มันไม่ล้ม แต่ sign แบบ ad hoc: macOS ถามก่อนเปิดครั้งแรก และ keychain ถามใหม่ทุกครั้งที่อัปเดต เพราะ signature เปลี่ยนทุก build)
+  - `scripts/release/common.sh` — ที่เดียวที่รู้ชื่อไฟล์ของ release และว่าแต่ละไฟล์เป็น target ไหนของ updater; script ทุกตัวและขั้นใน workflow ที่ต้องใช้ชื่อ
+    `source` มัน. ใช้ได้กับ bash 3.2 ของ Mac
   - `scripts/release/macos.sh` (runner `macos-15-intel`) — build `aarch64-apple-darwin` (macOS 13+), ประกอบ `Ore.app` จาก
     `apps/desktop/bundle/`, sign แบบ ad hoc (`UNSIGNED=1`) หรือด้วย Developer ID ที่หมดอายุช้าสุด (hardened runtime; CI import
     .p12 ลง keychain ชั่วคราว) และ
-    เช็กกับ requirement เดียวกับ updater, notarize (API key, Apple ID หรือ keychain profile) + staple app, zip ให้ updater,
+    เช็กว่าเป็น Ore ของ Khon Labs, notarize (API key, Apple ID หรือ keychain profile) + staple app, zip ให้ updater,
     DMG (create-dmg, `scripts/dmg/`), notarize + staple DMG
     - runner เป็น Mac แบบ Intel เพราะ GitHub มีเครื่อง Apple silicon ไม่พอ และยกเลิก job ที่รอเครื่องครบ 15 นาที (`The job was not acquired by Runner`:
       [community #211885](https://github.com/orgs/community/discussions/211885)) release จึงล้มทั้งที่โค้ดไม่ผิด. ไม่เสียอะไร: script บอก target เอง และไม่มีขั้นไหนเปิดแอป
@@ -34,12 +36,13 @@ sources:
       ตัวแทนซึ่งเรียก `ore_update::run_if_asked` และติดตั้ง ถอนการติดตั้งใต้ wine (wine 9.0 ของ Ubuntu ล้มตั้งแต่เริ่มถ้าตั้ง `TMPDIR` ไว้).
       ที่ runner ของ Windows เท่านั้นบอกได้คือ link ด้วย MSVC, ไอคอนและ version ในไฟล์ และ `ore.exe` ตัวจริง
   - ทุก run ลองติดตั้งจริงบน runner: Mac เปิด DMG, copy Ore.app ออกมาเช็ก signature, arm64, library, zip ของ updater;
-    Windows ติดตั้งแบบ silent, เช็ก folder, Start menu, `mailto:`, ไม่พึ่ง VCRUNTIME140, ลองเปิด, แล้วถอนการติดตั้ง
+    Windows ติดตั้งแบบ silent, เช็ก folder, Start menu, `mailto:`, ไม่พึ่ง VCRUNTIME140, ลองเปิด, แล้วถอนการติดตั้ง; Linux แตก AppImage แล้วเปิดบนจอจำลอง.
+    Windows และ Linux ถาม `--version` แบบที่ updater ของตัวเก่าจะถามด้วย ([ตัวใหม่ต้องบอกชื่อตัวเอง](../app/updates.md)); Mac ถามไม่ได้ เพราะ runner เปิด Ore ไม่ได้
   - ไฟล์ของ release อยู่ใน GitHub release `v<version>` ของ ore-rune (workflow สร้างก่อน) ไม่อยู่ใน repo updates
-  - `scripts/release/publish.sh` — ไม่รับ build ที่ quick, หน้าที่มีแล้ว, หรือ version ที่ไม่ใหม่กว่า feed; เขียนหน้า notes ลง
-    `updates/public/ore/releases/` พร้อมลิงก์ดาวน์โหลดไปที่ asset ของ GitHub release แล้วเขียน `release.json` (url ของ zip/AppImage ก็ชี้
-    ไปที่ asset) และ `stable/latest.json` ที่ `rune-update-sign` sign ด้วย secret `ORE_UPDATE_SIGNING_KEY` เป็นอย่างสุดท้าย
-    (ไม่มี key ไม่ publish) และลบหน้าของ release ก่อน — feed เก็บแค่ release ล่าสุด; ไม่วางข้าง `appcast.xml` ของ Ore (Swift)
+  - `scripts/release/publish.sh` — ไม่รับ build ที่ quick, ไฟล์ที่ไม่ครบ หรือไม่มี key `ORE_UPDATE_SIGNING_KEY` แล้วส่งต่อให้ `feed.py` ซึ่งไม่รับหน้าที่มีแล้วหรือ
+    version ที่ไม่ใหม่กว่า feed, ให้ `rune-update-sign` ทำและ sign manifest, อ่านกลับมาเทียบกับไฟล์จริงทุกไฟล์ แล้วจึงแตะ repo: หน้า notes ใน
+    `updates/public/ore/releases/` พร้อมลิงก์ไปที่ asset ของ GitHub release, `release.json` (url ของ zip/AppImage ก็ชี้ไปที่ asset), `stable/latest.json` เป็น
+    อย่างสุดท้าย และลบหน้าของ release ก่อน — feed เก็บแค่ release ล่าสุด; ไม่วางข้าง `appcast.xml` ของ Ore (Swift)
     เพราะ `generate_appcast` เอาทุก archive ใน folder นั้นไปเสนอให้ copy ของ Swift; workflow commit + push repo updates (deploy key)
   - ไฟล์เกิน 100 MiB ไม่ปล่อย ยกเว้น `setup.exe` ซึ่งได้ถึง 150 MiB. zip และ `setup.exe` มี Ore ชุดเดียวที่บีบแล้ว จึงหนักใกล้กัน (ราว 26 MiB):
     `setup.exe` ที่หนักกว่า zip มาก แปลว่ามี Ore ชุดที่สองติดมา
