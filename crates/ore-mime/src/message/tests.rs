@@ -327,3 +327,19 @@ fn a_message_read_whole_lists_the_files_its_page_doesnt_show() {
     let part = "Content-Type: application/octet-stream; name=invoice.pdf";
     assert_eq!(listed(part), (invoice.clone(), invoice));
 }
+
+#[test]
+fn an_encrypted_message_says_nothing_but_that_it_is() {
+    let pgp = "Content-Type: multipart/encrypted; protocol=\"application/pgp-encrypted\"; boundary=\"b\"\r\n\
+        \r\n\
+        --b\r\nContent-Type: application/pgp-encrypted\r\n\r\nVersion: 1\r\n\
+        --b\r\nContent-Type: application/octet-stream; name=\"encrypted.asc\"\r\n\r\n\
+        -----BEGIN PGP MESSAGE-----\r\n--b--\r\n";
+    let smime = "Content-Type: application/pkcs7-mime; smime-type=enveloped-data; name=smime.p7m\r\n\
+        Content-Transfer-Encoding: base64\r\n\r\nMIAGCSqGSIb3DQEHA6CAMIACAQA=\r\n";
+    for source in [pgp, smime] {
+        let content = ParsedMessage::parse(source.as_bytes()).content();
+        assert!(crate::document::of_body(&content.body).is_empty(), "{:?}", content.body);
+        assert!(content.attachments.iter().any(ore_core::Attachment::is_encryption), "{:?}", content.attachments);
+    }
+}

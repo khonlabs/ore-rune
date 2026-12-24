@@ -104,6 +104,16 @@ impl Attachment {
             || self.name.to_lowercase().ends_with(".ics");
         calendar && self.size < LARGEST_INVITATION
     }
+
+    /// Whether it says its message is encrypted: S/MIME's message in a file (RFC 8551 §3.2), or the
+    /// part that goes before one PGP wrote (RFC 3156 §4). One S/MIME only signed is named the same,
+    /// but Ore reads what that says.
+    pub fn is_encryption(&self) -> bool {
+        matches!(
+            self.mime_type.as_str(),
+            "application/pkcs7-mime" | "application/x-pkcs7-mime" | "application/pgp-encrypted"
+        )
+    }
 }
 
 /// What is known of a message's files and inline images.
