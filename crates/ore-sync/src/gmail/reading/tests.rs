@@ -1,4 +1,5 @@
 mod behind;
+mod disorder;
 
 use std::sync::Arc;
 
@@ -495,6 +496,7 @@ fn a_history_gmail_no_longer_keeps_leaves_what_ore_holds_and_reads_what_came_sin
     let back = older(&api, &mut labels(&api), &held.state).unwrap();
     held.take(&back);
     assert!(held.holds(&ids[10]) && !held.holds(&ids[9]));
+    let read_back_to = held.cursor().back;
 
     gmail.delete(&ids[100]);
     gmail.relabel(&ids[50], &["STARRED", "CATEGORY_UPDATES"], &["INBOX", "UNREAD"]);
@@ -522,11 +524,11 @@ fn a_history_gmail_no_longer_keeps_leaves_what_ore_holds_and_reads_what_came_sin
     assert_eq!(references(&read[1])[0], came[69]);
     let all_since: Vec<_> = read.iter().map(|changes| changes.all_since).collect();
     let nothing_left = Some(Timestamp::UNIX_EPOCH);
-    assert_eq!(all_since, [None, Some(at(90_020)), nothing_left, nothing_left]);
+    assert_eq!(all_since, [None, Some(at(90_045)), nothing_left, nothing_left]);
     let said: HashSet<&RemoteRef> = read.iter().flat_map(|changes| changes.came.iter().flatten()).collect();
     assert!(came.iter().all(|id| held.holds(id) && said.contains(&RemoteRef::new(id.as_str()))));
     assert!(!held.holds(&ids[9]), "older mail is still to be read back");
-    assert_eq!(held.cursor().back, Some(at(600).as_millisecond()));
+    assert_eq!(held.cursor().back, read_back_to, "from where it was left");
     assert_eq!((held.cursor().history, held.cursor().left), (gmail_history(&gmail), Left::Nothing));
 }
 
@@ -573,7 +575,7 @@ fn mail_that_comes_while_a_long_gap_is_listed_comes_before_the_rest_of_it() {
     let now = sync(&api, &mut labels, &held.state).unwrap();
     held.take(&now);
     assert_eq!((references(&now), now.changed.len(), now.more()), (vec![late.as_str()], 1, true));
-    assert_eq!(now.all_since, Some(at(670)), "only what came before the batch is left");
+    assert_eq!(now.all_since, Some(at(695)), "only what came before the middle of the batch may be left");
     held.sync(&api);
     assert!(away.iter().all(|id| held.holds(id)), "and the rest of them after");
     assert_eq!(held.cursor().left, Left::Nothing);

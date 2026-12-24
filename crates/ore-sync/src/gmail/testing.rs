@@ -84,6 +84,8 @@ struct State {
     undescribed: BTreeSet<String>,
     /// The messages Gmail's lists pass over, by their ids.
     passed_over: BTreeSet<String>,
+    /// The messages Gmail lists before all others, however old, by their ids.
+    listed_first: BTreeSet<String>,
     /// How many access tokens the token server has handed out.
     trades: u32,
 }
@@ -161,6 +163,7 @@ impl Gmail {
             failure: None,
             undescribed: BTreeSet::new(),
             passed_over: BTreeSet::new(),
+            listed_first: BTreeSet::new(),
             trades: 0,
         };
         Arc::new(Self { state: Mutex::new(state) })
@@ -327,12 +330,19 @@ impl Gmail {
         self.lock().passed_over.insert(id.to_owned());
     }
 
+    /// Lists message `id` before all others from now on, however old it is, as Gmail's lists, newest
+    /// first, now and then have an old one among the new.
+    pub fn list_first(&self, id: &str) {
+        self.lock().listed_first.insert(id.to_owned());
+    }
+
     /// Answers every request as it should again.
     pub fn heal(&self) {
         let mut state = self.lock();
         state.failure = None;
         state.undescribed.clear();
         state.passed_over.clear();
+        state.listed_first.clear();
         state.shown_to = None;
     }
 

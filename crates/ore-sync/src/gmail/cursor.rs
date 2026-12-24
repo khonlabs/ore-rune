@@ -18,7 +18,7 @@ const CAME: char = '+';
 pub(super) struct Cursor {
     /// The number of the last record of the history read.
     pub history: u64,
-    /// When the oldest message read came, in milliseconds since 1970: where reading back goes on
+    /// Since when all that came is read, in milliseconds since 1970: where reading back goes on
     /// from. None while none has been read.
     pub back: Option<i64>,
     /// What is to be listed before the history is read on.
@@ -46,8 +46,8 @@ pub(super) enum Left {
     /// So many more of the newest messages: the first read's.
     First(usize),
     /// What came while Gmail kept no history of it, newest first: all that Ore lacks and that came
-    /// since the oldest message read, up to this moment in milliseconds since 1970, what came
-    /// after it being listed already.
+    /// since the mail it had read, up to this moment in milliseconds since 1970, what came after it
+    /// being listed already.
     Gap(Option<i64>),
 }
 

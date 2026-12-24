@@ -1,6 +1,8 @@
 //! (Tests only.) What the Gmail in memory answers each request: the API under the account's
 //! mailbox, its uploads of whole messages, and batches of requests, as Gmail answers them.
 
+use std::cmp::Reverse;
+
 use ore_core::Timestamp;
 use ore_mime::part;
 use ore_net::{Method, Response};
@@ -113,7 +115,7 @@ fn list(state: &State, query: &Query) -> Reply {
         .filter(|(_, kept)| finds(search, kept))
         .filter(|(id, _)| !state.passed_over.contains(*id))
         .collect();
-    hits.sort_by(|a, b| b.1.received.cmp(&a.1.received).then_with(|| b.0.cmp(a.0)));
+    hits.sort_by_cached_key(|(id, kept)| (!state.listed_first.contains(*id), Reverse((kept.received, (*id).clone()))));
     let (from, size) = (query.number("pageToken").unwrap_or(0), query.number("maxResults").unwrap_or(100));
     let page: Vec<Value> =
         hits.iter().skip(from).take(size).map(|(id, kept)| json!({ "id": id, "threadId": kept.thread })).collect();
