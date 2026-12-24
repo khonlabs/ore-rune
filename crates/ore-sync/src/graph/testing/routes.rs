@@ -8,7 +8,7 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use ore_core::Timestamp;
-use ore_mime::message::HeaderSummary;
+use ore_mime::message::{HeaderSummary, ParsedMessage};
 use ore_net::{Method, Request, Response};
 use serde_json::{Value, json};
 
@@ -114,7 +114,7 @@ fn route(state: &mut State, request: &Request, path: &str, query: &Query, page: 
         }
         (Method::Post, ["me", "messages", id, "move"]) => move_to(state, id, body),
         (Method::Post, ["me", "messages", id, "send"]) => sending::take_on(state, id),
-        (Method::Get, ["me", "messages", id, "attachments"]) => attached(state, id),
+        (Method::Get, ["me", "messages", id, "attachments"]) => attached(state, id, path, query),
         (Method::Post, ["me", "messages", id, "attachments"]) => attach(state, id, body),
         (Method::Post, ["me", "messages", id, "attachments", "createUploadSession"]) => open_upload(state, id, body),
         _ => refused(400, "BadRequest", "Unsupported segment type."),
@@ -124,13 +124,7 @@ fn route(state: &mut State, request: &Request, path: &str, query: &Query, page: 
 /// The folders in `parent` a listing names, a page of `$top` at a time.
 fn children(state: &State, parent: &str, path: &str, query: &Query) -> Reply {
     let children = state.folders.iter().filter(|folder| folder.parent.as_deref() == Some(parent) && !folder.hidden);
-    let folders: Vec<Value> = children.map(|folder| state.describe_folder(folder)).collect();
-    let (skip, top) = (query.number("$skip").unwrap_or(0), query.number("$top").unwrap_or(listing::PAGE));
-    let mut answer = json!({ "value": folders.iter().skip(skip).take(top).collect::<Vec<_>>() });
-    if skip + top < folders.len() {
-        answer["@odata.nextLink"] = json!(format!("{ROOT}{path}?{}", query.with("$skip", &(skip + top).to_string())));
-    }
-    ok(answer)
+    listing::page(children.map(|folder| state.describe_folder(folder)), path, query)
 }
 
 /// Makes a folder of the person's at the top, called as `body` says: none may be called so there yet.
@@ -261,11 +255,13 @@ fn move_to(state: &mut State, id: &str, body: &[u8]) -> Reply {
     if state.file(id, &folder) { made(state.describe(id, &Asked::whole()).unwrap()) } else { not_found() }
 }
 
-/// The files added to message `id`, those its source carries left out.
-fn attached(state: &State, id: &str) -> Reply {
+/// The files message `id` carries, those of its source and those added to it, a page of `$top` at a time.
+fn attached(state: &State, id: &str, path: &str, query: &Query) -> Reply {
     let Some(kept) = state.messages.get(id) else { return not_found() };
-    let files = kept.files.iter().map(|file| json!({ "name": file.name, "size": file.data.len() }));
-    ok(json!({ "value": files.collect::<Vec<_>>() }))
+    let source = ParsedMessage::parse(&kept.source);
+    let carried = source.attachments().into_iter().map(|part| (part.sent_filename(), part.decoded_len()));
+    let added = kept.files.iter().map(|file| (Some(file.name.as_str()), file.data.len()));
+    listing::page(carried.chain(added).map(|(name, size)| json!({ "name": name, "size": size })), path, query)
 }
 
 fn attach(state: &mut State, id: &str, body: &[u8]) -> Reply {

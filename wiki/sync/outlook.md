@@ -22,6 +22,7 @@ sources:
     เป็น `Header::size`: byte ที่ Exchange เก็บ ไฟล์ไม่ได้เป็น base64 จึงน้อยกว่า source ที่ดาวน์โหลดราวหนึ่งในสี่. draft ได้ `changeKey` เป็น mark ของ `Header::version`: Outlook แก้ draft ในที่ id เดิม และ
     [เปลี่ยน changeKey ทุกครั้งที่ item เปลี่ยน](https://learn.microsoft.com/en-us/graph/api/resources/outlookitem) (รวมแค่ flag)
   - draft อ่านทั้งฉบับ (`drafts`) — เมื่ออ่านตาม id (delta บอกว่า draft เปลี่ยน, อ่านกลับ), หลัง upload และก่อนปล่อยสำเนา: body กับชื่อและขนาดของไฟล์ใน batch เดียวกับเมล
+    (Graph [แบ่งรายการเป็นหน้าได้](https://learn.microsoft.com/en-us/graph/paging) จึงตาม `@odata.nextLink` จนครบ ไม่อย่างนั้นไฟล์ที่เพิ่มจากที่อื่นอาจมองไม่เห็นและสำเนานั้นถูกลบ)
     แล้ว version พูดเพิ่มว่า draft *พูดอะไร* (hash ของผู้รับ หัวเรื่อง ข้อความที่ไม่นับรูปแบบและช่องว่าง และไฟล์). `changeKey` อย่างเดียวบอกไม่ได้ว่าใครแก้: flag, การย้าย
     และ Exchange เองก็ขยับมัน. แก้เฉพาะรูปแบบตัวอักษรจึงมองไม่เห็น; ราคาคือหนึ่ง batch ต่อ upload และต่อ draft ที่เปลี่ยน
   - folder, การอ่าน, watch, survey และการค้น: [อ่านเมลจาก Outlook](outlook-reading.md)

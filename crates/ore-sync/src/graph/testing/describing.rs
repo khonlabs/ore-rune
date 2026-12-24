@@ -3,8 +3,9 @@
 
 use ore_core::{Address, Timestamp};
 use ore_mime::headers::Headers;
-use ore_mime::message::HeaderSummary;
+use ore_mime::message::{HeaderSummary, ParsedMessage};
 use ore_mime::part::header_boundary;
+use ore_mime::text::plain_text;
 use serde_json::{Map, Value, json};
 
 use super::{Folder, Kept, State, conversation};
@@ -64,7 +65,9 @@ impl State {
         let recipient =
             |address: &Address| json!({ "emailAddress": { "name": address.name, "address": address.email } });
         let recipients = |addresses: &[Address]| addresses.iter().map(recipient).collect::<Vec<_>>();
-        let content = String::from_utf8_lossy(&kept.source[header_boundary(&kept.source).1..]).trim().to_owned();
+        let body = ParsedMessage::parse(&kept.source).body().clone();
+        let text = body.text.clone().or_else(|| body.html.as_deref().map(plain_text)).unwrap_or_default();
+        let (kind, content) = body.html.map_or(("text", body.text), |html| ("html", Some(html)));
         let version = self.version(id);
         let fields = json!({
             "parentFolderId": kept.folder,
@@ -79,8 +82,8 @@ impl State {
             "bccRecipients": recipients(&summary.bcc),
             "replyTo": recipients(&summary.reply_to),
             "internetMessageId": summary.message_id.as_ref().map(|id| format!("<{id}>")),
-            "bodyPreview": content.chars().take(255).collect::<String>(),
-            "body": { "contentType": "text", "content": content },
+            "bodyPreview": text.trim().chars().take(255).collect::<String>(),
+            "body": { "contentType": kind, "content": content.unwrap_or_default() },
             "hasAttachments": summary.likely_has_attachments || !kept.files.is_empty(),
             "isRead": kept.read,
             "isDraft": kept.draft,

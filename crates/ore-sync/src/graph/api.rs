@@ -185,6 +185,17 @@ impl Api {
         })
     }
 
+    /// All that a list holds, from `page`, the first of it, on: none when Graph lost its place in it.
+    pub fn all<T: DeserializeOwned>(&self, mut page: Page<T>) -> Result<Option<Vec<T>>, ServerError> {
+        let mut all = std::mem::take(&mut page.value);
+        while let Some(next) = page.next_link {
+            let Some(after) = self.get::<Page<T>>(&next)? else { return Ok(None) };
+            page = after;
+            all.append(&mut page.value);
+        }
+        Ok(Some(all))
+    }
+
     /// The bytes Graph keeps at `path`, up to `most`, as they are: none when it keeps nothing there.
     pub fn bytes(&self, path: &str, most: u64) -> Result<Option<Vec<u8>>, ServerError> {
         let request = Request::get(url(path)?).header("Prefer", IMMUTABLE_IDS).taking(most);

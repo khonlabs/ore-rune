@@ -69,11 +69,16 @@ pub(super) fn list(state: &State, folder: Option<&str>, path: &str, query: &Quer
     } else {
         hits.sort_by(|a, b| b.1.received.cmp(&a.1.received).then_with(|| b.0.cmp(a.0)));
     }
-    let (skip, top) = (query.number("$skip").unwrap_or(0), query.number("$top").unwrap_or(PAGE));
     let asked = Asked::by(query);
-    let page: Vec<Value> = hits.iter().skip(skip).take(top).filter_map(|(id, _)| state.describe(id, &asked)).collect();
-    let mut answer = json!({ "value": page });
-    if skip + top < hits.len() {
+    page(hits.iter().filter_map(|(id, _)| state.describe(id, &asked)), path, query)
+}
+
+/// The page of what a list at `path` holds, `items`, that `query` asks for, with the link to the next.
+pub(super) fn page(items: impl Iterator<Item = Value>, path: &str, query: &Query) -> Reply {
+    let (skip, top) = (query.number("$skip").unwrap_or(0), query.number("$top").unwrap_or(PAGE));
+    let mut items = items.skip(skip);
+    let mut answer = json!({ "value": items.by_ref().take(top).collect::<Vec<_>>() });
+    if items.next().is_some() {
         answer["@odata.nextLink"] = json!(format!("{ROOT}{path}?{}", query.with("$skip", &(skip + top).to_string())));
     }
     ok(answer)

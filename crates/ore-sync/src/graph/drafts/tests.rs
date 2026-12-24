@@ -1,14 +1,14 @@
 use std::sync::Arc;
 
 use jiff::SignedDuration;
-use ore_core::{Action, DraftId, DraftVersion, Flags};
+use ore_core::{Action, DraftId, DraftVersion, Flags, OutgoingAttachment};
 use ore_net::{FetchError, Method};
 use serde_json::json;
 
 use super::{is_as_known, read_whole};
 use crate::graph::messages::Message;
 use crate::graph::testing::in_step::{ACCOUNT, InStep};
-use crate::graph::testing::{Dropped, Failure, Graph, account};
+use crate::graph::testing::{Dropped, Failure, Graph, account, note};
 
 /// Has draft `id` say `text` where it said `was`, as written on in Outlook on another device.
 fn write_on(graph: &Graph, id: &str, was: &str, text: &str) {
@@ -177,6 +177,26 @@ fn what_a_draft_says_is_whom_it_goes_to_its_subject_its_text_and_its_files() {
     ] {
         assert_eq!(draft.says_as(&other), Some(false));
     }
+}
+
+/// Outlook lists the files of a message a page at a time.
+#[test]
+fn a_file_added_to_a_draft_that_carries_many_is_something_else_said() {
+    let graph = Graph::new();
+    let carrying = |count: usize| {
+        let file = |number: usize| OutgoingAttachment {
+            name: format!("{number}.txt"),
+            mime_type: "text/plain".to_owned(),
+            data: vec![b'x'; 10].into(),
+        };
+        let note = note((0..count).map(file).collect());
+        let id = graph.put(&note.bytes(), "f-drafts", crate::graph::testing::at(0));
+        graph.set_draft(&id);
+        read_whole(&account(&graph).api, &[&id]).unwrap()[0].as_ref().unwrap().as_ref().unwrap().version().unwrap()
+    };
+    let draft = carrying(25);
+    assert_eq!(draft.says_as(&carrying(25)), Some(true));
+    assert_eq!(draft.says_as(&carrying(26)), Some(false));
 }
 
 #[test]

@@ -231,13 +231,8 @@ fn every_folder(api: &Api, first: Page<Folder>) -> Result<Vec<Folder>, ServerErr
 }
 
 /// The folders `page` lists, with those of the pages after it.
-fn whole(api: &Api, mut page: Page<Folder>) -> Result<Vec<Folder>, ServerError> {
-    let mut folders = std::mem::take(&mut page.value);
-    while let Some(next) = page.next_link.take() {
-        page = api.get(&next)?.ok_or_else(|| ServerError::Garbled("Outlook lost a listing of folders.".to_owned()))?;
-        folders.append(&mut page.value);
-    }
-    Ok(folders)
+fn whole(api: &Api, page: Page<Folder>) -> Result<Vec<Folder>, ServerError> {
+    api.all(page)?.ok_or_else(|| ServerError::Garbled("Outlook lost a listing of folders.".to_owned()))
 }
 
 /// `folders` as mailboxes, `named` giving the id of each folder Graph names that the account has.
