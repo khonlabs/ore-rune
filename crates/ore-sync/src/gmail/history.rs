@@ -51,12 +51,16 @@ pub(super) fn history_since(api: &Api, start: u64) -> Result<Option<Vec<Record>>
 }
 
 /// The page of the history since `start` that `token` names, the first for none; none when Gmail no
-/// longer keeps the history from there.
+/// longer keeps the history from there. It says so with a 404, “typically”: one it turns down as asking
+/// for no history of its own comes to the same, or the account would never be read again.
 fn history_page(api: &Api, start: u64, token: Option<&str>) -> Result<Option<History>, ServerError> {
     let (start, size) = (start.to_string(), HISTORY_PAGE.to_string());
     let mut pairs = vec![("startHistoryId", start.as_str()), ("maxResults", size.as_str()), ("fields", HISTORY_FIELDS)];
     pairs.extend(token.map(|token| ("pageToken", token)));
-    api.get(&format!("/history{}", query(&pairs)), cost::HISTORY)
+    match api.get(&format!("/history{}", query(&pairs)), cost::HISTORY) {
+        Err(ServerError::Refused(_)) => Ok(None),
+        page => page,
+    }
 }
 
 /// What a request for the history asks Gmail for of it (its `fields`): what it promises of each

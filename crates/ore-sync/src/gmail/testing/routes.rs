@@ -181,7 +181,7 @@ fn relabelling(state: &State, body: &[u8]) -> Result<(Value, Vec<String>, Vec<St
 fn history(state: &State, query: &Query) -> Reply {
     let start = query.number("startHistoryId").map_or(0, |start| start as u64);
     if start < state.forgotten {
-        return not_found();
+        return if state.takes_forgotten_for_invalid { refused(400, "Invalid startHistoryId") } else { not_found() };
     }
     let records: Vec<&Record> = state
         .history

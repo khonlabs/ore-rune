@@ -68,8 +68,10 @@ struct State {
     send_as: Value,
     history: Vec<Record>,
     history_id: u64,
-    /// History up to here is gone: a read from before it is answered 404.
+    /// History up to here is gone: a read from before it is answered 404, or as asking for no
+    /// history there is.
     forgotten: u64,
+    takes_forgotten_for_invalid: bool,
     /// Whether the first page of a history with anything in it comes empty, naming the next.
     first_page_empty: bool,
     /// The last record the history shows, while it is behind its own number.
@@ -156,6 +158,7 @@ impl Gmail {
             history: Vec::new(),
             history_id: 100,
             forgotten: 0,
+            takes_forgotten_for_invalid: false,
             first_page_empty: false,
             shown_to: None,
             next: 1,
@@ -254,6 +257,13 @@ impl Gmail {
         let mut state = self.lock();
         state.forgotten = state.history_id;
         state.history.clear();
+    }
+
+    /// Forgets the history so far, a read from before now being answered 400, as Gmail doesn't rule
+    /// out: it says it answers one 404 “typically”.
+    pub fn take_history_for_invalid(&self) {
+        self.forget_history();
+        self.lock().takes_forgotten_for_invalid = true;
     }
 
     /// Forgets the history so far, and where it stands now with it: a read from there is answered

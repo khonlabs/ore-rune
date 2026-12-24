@@ -533,6 +533,25 @@ fn a_history_gmail_no_longer_keeps_leaves_what_ore_holds_and_reads_what_came_sin
 }
 
 #[test]
+fn a_history_gmail_takes_for_none_of_its_own_is_as_good_as_gone() {
+    let (gmail, ids) = filled(3);
+    let api = api(&gmail);
+    let mut held = Held::default();
+    held.sync(&api);
+    gmail.relabel(&ids[0], &["STARRED"], &[]);
+    let came = gmail.put(&message("a@example.com", "x", "came@y"), &["INBOX"], at(900));
+    gmail.take_history_for_invalid();
+    let read = held.sync(&api);
+    assert!(
+        read[0]
+            .changed
+            .iter()
+            .any(|(message, change)| { message.as_str() == ids[0] && change.set.contains(Flags::FLAGGED) })
+    );
+    assert!(held.holds(&came), "the account goes on being read");
+}
+
+#[test]
 fn what_changes_while_ore_catches_up_is_read_after() {
     let (gmail, ids) = filled(3);
     let api = api(&gmail);
