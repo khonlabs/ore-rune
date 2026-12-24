@@ -1,7 +1,7 @@
 //! What the person asked of an account's calendar service, and how it went: a calendar put on the
 //! account's list by the id its service knows it by ([`Adding`]), and when people are busy
 //! ([`Finding`]). Each is a job of the account's passes like any other
-//! ([`Event::Subscribe`](super::Event::Subscribe), [`Event::FindBusy`](super::Event::FindBusy)); it is
+//! ([`Ask::Subscribe`](super::Ask::Subscribe), [`Ask::FindBusy`](super::Ask::FindBusy)); it is
 //! followed until the job has ended: done, failed, or not asked when the account stopped before it was.
 
 use ore_core::ServerError;

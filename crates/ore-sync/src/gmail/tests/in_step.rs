@@ -10,7 +10,8 @@ use std::mem;
 use std::sync::Arc;
 
 use jiff::SignedDuration;
-use ore_core::sync::{Event, Last, State};
+use ore_core::sync::Last;
+use ore_core::sync::mail::{Ask, Event, State};
 use ore_core::{
     Account, AccountId, Action, ChangeSet, Cursors, Flags, MailIntent, MailStore, MessageId, Organization, Placement,
     Provider, RemoteRef, Scope, SyncScope, ThreadSearch, Timestamp,
@@ -456,7 +457,7 @@ fn play(runs: u64, count: usize, besides: Besides) {
                 0..=2 => run.change_there(&mut dice),
                 3 | 4 => run.change_here(&mut dice),
                 5 => run.now += SignedDuration::from_secs(1 + i64::try_from(dice.below(6)).unwrap()),
-                6 => run.refresh(Event::Pushed(SyncScope::Account)),
+                6 => run.refresh(Event::Asked(Ask::Pushed(SyncScope::Account))),
                 7 if besides == Besides::Threads => run.look_up(&mut dice),
                 _ => run.work(),
             }

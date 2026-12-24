@@ -5,12 +5,12 @@
 
 use jiff::{SignedDuration, Timestamp};
 use ore_core::ServerError;
-use ore_core::sync::Status;
+use ore_core::sync::{Status, step};
 
 use super::{HOME, WORK, at, offline, old_month, refused};
 use crate::CalendarId;
 use crate::busy::BusyQuery;
-use crate::sync::{Effect, Event, EventRead, Page, Progress, State, step};
+use crate::sync::{Answer, Ask, CalendarTask, Effect, Event, EventRead, Page, Progress, State};
 
 /// Draws numbers from a seed, the same ones each time (xorshift).
 struct Dice(u64);
@@ -49,12 +49,12 @@ impl Run {
         self.log.push(format!("{} {event:?} -> {effect:?}", self.now));
         if !matches!(effect, Effect::None | Effect::Changed) {
             assert_eq!(self.job, None, "two jobs at once\n{}", self.history());
-            if let Effect::Subscribe { remote } = &effect {
+            if let Effect::Do(CalendarTask::Subscribe { remote }) = &effect {
                 self.adding.retain(|adding| adding != remote);
             }
             self.job = Some(effect);
         }
-        assert_eq!(matches!(self.state, State::Working(_)), self.job.is_some(), "{}", self.history());
+        assert_eq!(matches!(self.state, State::Working { .. }), self.job.is_some(), "{}", self.history());
         if self.state.stopped_for().is_some() {
             // The person was told they aren't added.
             self.adding.clear();
@@ -88,16 +88,20 @@ impl Run {
         self.hear(match job {
             Effect::List { .. } => Event::Listed([WORK, HOME, CalendarId(3)][..dice.below(4)].to_vec()),
             Effect::Perform => Event::Performed,
-            Effect::Read { page, .. } => match dice.below(4) {
+            Effect::Do(CalendarTask::Read { page, .. }) => match dice.below(4) {
                 0 => {
                     let read = page.map_or(EventRead::Changes("sync-1".to_owned()), |page| page.read);
-                    Event::Read(Progress::More { page: Some(Page { read, token: Some("page-2".to_owned()) }) })
+                    Event::Did(Answer::Read(Progress::More {
+                        page: Some(Page { read, token: Some("page-2".to_owned()) }),
+                    }))
                 }
-                1 => Event::Read(Progress::Later),
-                _ => Event::Read(Progress::Done),
+                1 => Event::Did(Answer::Read(Progress::Later)),
+                _ => Event::Did(Answer::Read(Progress::Done)),
             },
-            Effect::Subscribe { .. } => Event::Subscribed((dice.below(2) == 0).then_some(CalendarId(4))),
-            Effect::FindBusy { .. } => Event::FoundBusy,
+            Effect::Do(CalendarTask::Subscribe { .. }) => {
+                Event::Did(Answer::Subscribed((dice.below(2) == 0).then_some(CalendarId(4))))
+            }
+            Effect::Do(CalendarTask::FindBusy { .. }) => Event::Did(Answer::FoundBusy),
             Effect::None | Effect::Changed => unreachable!("no job"),
         });
     }
@@ -109,20 +113,20 @@ impl Run {
             1 => Event::Refresh,
             2 => Event::SignedIn,
             3 => Event::Reconnect,
-            4 => Event::Invited,
-            5 => Event::Look,
-            6 => Event::LookBack(vec![(WORK, old_month(1)), (HOME, old_month(2))]),
-            7 => Event::Search(vec![(WORK, "kickoff".to_owned()), (HOME, "kickoff".to_owned())]),
+            4 => Event::Asked(Ask::Invited),
+            5 => Event::Asked(Ask::Look),
+            6 => Event::Asked(Ask::LookBack(vec![(WORK, old_month(1)), (HOME, old_month(2))])),
+            7 => Event::Asked(Ask::Search(vec![(WORK, "kickoff".to_owned()), (HOME, "kickoff".to_owned())])),
             8 => {
                 self.asked += 1;
                 self.adding.push(remote(self.asked));
-                Event::Subscribe(remote(self.asked))
+                Event::Asked(Ask::Subscribe(remote(self.asked)))
             }
             9 => {
                 let people = vec![format!("guest{}@example.com", dice.below(9))];
-                Event::FindBusy(BusyQuery { people, window: old_month(0) })
+                Event::Asked(Ask::FindBusy(BusyQuery { people, window: old_month(0) }))
             }
-            10 => Event::Shown(vec![HOME, CalendarId(3)]),
+            10 => Event::Asked(Ask::Shown(vec![HOME, CalendarId(3)])),
             11 => {
                 self.now -= SignedDuration::from_hours(24);
                 Event::Tick

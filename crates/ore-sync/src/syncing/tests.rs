@@ -6,7 +6,8 @@ use ore_core::filter::{Actions, Criteria, Filter};
 use ore_core::new_mail::RECENT;
 use ore_core::outbox::Failure;
 use ore_core::request::HOLD;
-use ore_core::sync::{Event, FULL_PASS_EVERY, Last, State};
+use ore_core::sync::mail::{Ask, Event, State};
+use ore_core::sync::{FULL_PASS_EVERY, Last};
 use ore_core::{
     Account, AccountEdit, AccountId, Action, Address, Change, ChangeSet, Draft, DraftId, Flags, Header, MailIntent,
     MailStore, MailboxRole, MessageId, OutboxId, Prefill, Provider, Reading, RemoteMailbox, Scope, SenderAlias,
@@ -537,7 +538,7 @@ fn new_mail_waits_for_the_rest_of_its_burst_and_not_for_older_mail() {
         assert_eq!(turn.inserted, turn.arrived);
         turn.arrived.iter().map(|id| store.server_copy(*id).unwrap().reference.to_string()).collect()
     };
-    syncing.handle(&mut store, Event::Pushed(SyncScope::Account), now);
+    syncing.handle(&mut store, Event::Asked(Ask::Pushed(SyncScope::Account)), now);
 
     // More came than one batch lists, over a day and more: one burst.
     let turn = syncing.finished(&mut store, read_part(&[("a", ago(1)), ("b", ago(2))], None), now);
@@ -559,7 +560,7 @@ fn new_mail_waits_for_the_rest_of_its_burst_and_not_for_older_mail() {
 fn what_came_before_a_pass_ended_short_is_told_of_at_once_and_fetched_once_its_server_is_back() {
     let server = server();
     let (mut store, mut syncing) = synced(&server);
-    syncing.handle(&mut store, Event::Pushed(SyncScope::Account), at(70));
+    syncing.handle(&mut store, Event::Asked(Ask::Pushed(SyncScope::Account)), at(70));
     let turn = syncing.finished(&mut store, read_part(&[("a", 60)], None), at(70));
     assert_eq!((turn.inserted, turn.arrived), (Vec::new(), Vec::new()));
     let turn = syncing.finished(&mut store, Done::Synced(Err(offline())), at(70));

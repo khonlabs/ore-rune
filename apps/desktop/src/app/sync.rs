@@ -37,7 +37,8 @@ use std::io;
 use std::sync::mpsc::{Receiver, SendError, Sender, TryRecvError};
 
 use ore_calendar::CalendarStore;
-use ore_core::sync::{Event, State, Status};
+use ore_core::sync::Status;
+use ore_core::sync::mail::{Ask, Event};
 use ore_core::{Account, AccountId, Body, MailStore, MessageId, ServerError, Timestamp};
 use ore_feature_composer as composer;
 use ore_feature_reader as reader;
@@ -185,7 +186,7 @@ impl Syncs {
     }
 
     /// When `account`'s server was last reached, while the account stands where that left it
-    /// ([`State::synced_at`]).
+    /// ([`synced_at`](ore_core::sync::State::synced_at)).
     fn synced_at(&self, account: AccountId) -> Option<Timestamp> {
         self.lines.get(&account)?.syncing.state().synced_at()
     }
@@ -199,7 +200,7 @@ impl Syncs {
     /// Whether no account's worker is at a job, nor any message downloading, nor any server
     /// searching or saying how its mail stands, nor any calendar service read.
     pub(crate) fn is_idle(&self) -> bool {
-        self.lines.values().all(|line| !matches!(line.syncing.state(), State::Working(_)))
+        self.lines.values().all(|line| !line.syncing.state().is_at_work())
             && self.downloads.values().all(Downloads::is_idle)
             && self.searching.is_idle()
             && self.surveys.is_idle()
@@ -493,7 +494,7 @@ impl Line {
         let mut moved = self.take_finished(store, now, taken)?;
         moved |= self.start_due(store, now)?;
         for scope in self.watcher.take_news(self.syncing.state()) {
-            self.handle(store, Event::Pushed(scope), now)?;
+            self.handle(store, Event::Asked(Ask::Pushed(scope)), now)?;
         }
         Ok(moved)
     }

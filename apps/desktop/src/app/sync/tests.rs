@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use jiff::SignedDuration;
 use ore_core::request::HOLD;
-use ore_core::sync::State;
+use ore_core::sync::mail::State;
 use ore_core::{
     Account, AccountId, Action, Address, Attachments, Body, ChangeSet, Directory, Draft, DraftId, DraftSave, Flags,
     Header, MailIntent, MailboxId, MailboxRole, MessageId, Prefill, Provider, RemoteMailbox, RemoteMailboxId,

@@ -10,7 +10,8 @@ use std::mem;
 use std::sync::Arc;
 
 use jiff::SignedDuration;
-use ore_core::sync::{Event, Last, State};
+use ore_core::sync::Last;
+use ore_core::sync::mail::{Ask, Event, State};
 use ore_core::{
     Account, AccountId, Action, Call, ChangeSet, Cursors, Directory, Flags, MailIntent, MailStore, MailboxId,
     MailboxRole, Message, MessageId, Placement, Provider, RemoteMailboxId, RemoteRef, Scope, ServerError, Survey,
@@ -692,7 +693,7 @@ fn play(runs: u64, count: usize, besides: Besides) {
                 5 => run.now += SignedDuration::from_secs(1 + i64::try_from(dice.below(6)).unwrap()),
                 6 => {
                     let folder = run.called_there(dice.one_of(&FOLDERS)).unwrap_or_else(|| "archive".to_owned());
-                    run.refresh(Event::Pushed(SyncScope::Mailbox(RemoteMailboxId::new(folder))));
+                    run.refresh(Event::Asked(Ask::Pushed(SyncScope::Mailbox(RemoteMailboxId::new(folder)))));
                 }
                 7 if besides == Besides::Threads => run.look_up(&mut dice),
                 7 if besides == Besides::Unsaid => run.survey(),

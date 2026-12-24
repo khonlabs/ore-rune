@@ -10,9 +10,11 @@ use ore_calendar::busy::{BusyQuery, BusyTimes};
 use ore_calendar::request::Setback;
 use ore_calendar::store::{EventPage, Listing};
 use ore_calendar::sync::{
-    Adding, Effect, Event, EventRead, Finding, HORIZON, Page, Past, Progress, Search, Searched, State, step,
+    Adding, Answer, Ask, CalendarTask, Event, EventRead, Finding, HORIZON, Page, Past, Progress, Search, Searched,
+    State, looking_back,
 };
 use ore_calendar::{Calendar, CalendarId, CalendarStore, Window};
+use ore_core::sync::{Effect, step};
 use ore_core::{AccountId, ServerError};
 
 use super::{AccountRead, Done, EventsRead, Job, Next, Performed};
@@ -140,13 +142,13 @@ impl Syncing {
                     // Nothing came due after all: done at once.
                     event = Event::Performed;
                 }
-                Effect::Read { calendar, page } => match read(store, calendar, page, now) {
+                Effect::Do(CalendarTask::Read { calendar, page }) => match read(store, calendar, page, now) {
                     Some(job) => return Some(job),
                     // Gone from the list since: nothing left to read of it.
-                    None => event = Event::Read(Progress::Done),
+                    None => event = Event::Did(Answer::Read(Progress::Done)),
                 },
-                Effect::Subscribe { remote } => return Some(Job::Subscribe { remote }),
-                Effect::FindBusy { query } => return Some(Job::Busy { query }),
+                Effect::Do(CalendarTask::Subscribe { remote }) => return Some(Job::Subscribe { remote }),
+                Effect::Do(CalendarTask::FindBusy { query }) => return Some(Job::Busy { query }),
             }
         }
     }
@@ -166,10 +168,10 @@ impl Syncing {
         let failed: Vec<CalendarId> = self.state.unread().iter().map(|(calendar, _)| *calendar).collect();
         let is_new = |id: &CalendarId| store.listing(*id) == Some(&Listing::Unread) && !failed.contains(id);
         let new: Vec<CalendarId> = shown.iter().copied().filter(is_new).collect();
-        let first = if new.is_empty() { None } else { self.handle(store, Event::Shown(new), now) };
-        let reading: Vec<(CalendarId, Window)> = self.state.looking_back().collect();
+        let first = if new.is_empty() { None } else { self.handle(store, Event::Asked(Ask::Shown(new)), now) };
+        let reading: Vec<(CalendarId, Window)> = looking_back(&self.state).collect();
         let wanted = self.past.wanted(&shown, window, now, &reading);
-        let back = if wanted.is_empty() { None } else { self.handle(store, Event::LookBack(wanted), now) };
+        let back = if wanted.is_empty() { None } else { self.handle(store, Event::Asked(Ask::LookBack(wanted)), now) };
         first.or(back)
     }
 
@@ -183,7 +185,7 @@ impl Syncing {
             .flat_map(|calendar| words.iter().map(move |words| (calendar, words.clone())))
             .collect();
         self.search = Some(Search::new(words));
-        self.handle(store, Event::Search(searches), now)
+        self.handle(store, Event::Asked(Ask::Search(searches)), now)
     }
 
     /// How the last search of the account's calendar service stands, when it asked for `words`.
@@ -201,7 +203,7 @@ impl Syncing {
     /// list. The job for the worker, when one starts.
     pub fn add(&mut self, store: &mut CalendarStore, remote: String, now: Timestamp) -> Option<Job> {
         self.adding.push(Adding::new(remote.clone()));
-        self.handle(store, Event::Subscribe(remote), now)
+        self.handle(store, Event::Asked(Ask::Subscribe(remote)), now)
     }
 
     /// How adding each calendar the person asked for ended, since it was last asked, each by the id
@@ -215,7 +217,7 @@ impl Syncing {
     /// before. The job for the worker, when one starts.
     pub fn find_busy(&mut self, store: &mut CalendarStore, query: BusyQuery, now: Timestamp) -> Option<Job> {
         self.finding = Some(Finding::new(query.clone()));
-        self.handle(store, Event::FindBusy(query), now)
+        self.handle(store, Event::Asked(Ask::FindBusy(query)), now)
     }
 
     /// How the last time the person asked when people are busy ended, once it has: what they asked,
@@ -296,7 +298,7 @@ impl Syncing {
             Ok(calendar) => {
                 let id = store.take_added(self.account, *calendar);
                 let read = store.to_read(self.account).contains(&id).then_some(id);
-                (Ok(id), Event::Subscribed(read))
+                (Ok(id), Event::Did(Answer::Subscribed(read)))
             }
             Err(error) => (Err(error.clone()), Event::Failed(error)),
         };
@@ -310,7 +312,7 @@ impl Syncing {
     /// What the person moved on from is let go.
     fn take_found(&mut self, query: &BusyQuery, result: Result<BusyTimes, ServerError>) -> Event {
         let event = match &result {
-            Ok(_) => Event::FoundBusy,
+            Ok(_) => Event::Did(Answer::FoundBusy),
             Err(error) => Event::Failed(error.clone()),
         };
         if let Some(finding) = self.finding.as_mut().filter(|finding| finding.is_for(query)) {
@@ -334,7 +336,7 @@ impl Syncing {
             EventsRead::Page { events, removed, next } => (events, removed, next),
             EventsRead::Expired => {
                 store.begin_rereading(calendar, now - HORIZON);
-                return Event::Read(Progress::More { page: None });
+                return Event::Did(Answer::Read(Progress::More { page: None }));
             }
         };
         let (listing, progress) = match next {
@@ -350,7 +352,7 @@ impl Syncing {
             },
         };
         store.apply_events(EventPage { calendar, events, removed, listing });
-        Event::Read(progress)
+        Event::Did(Answer::Read(progress))
     }
 }
 

@@ -6,7 +6,7 @@ sources:
 
 # Sync ในหน้าต่าง (`app/sync`)
 
-เกี่ยวข้อง: [Sync ต่อ account](account-sync.md), [Sync ปฏิทิน](../calendar/sync.md), [เมลเก่า: Load Older](older-mail.md), [ค้นบน server](server-search.md), [ดาวน์โหลดเมลทั้งฉบับ](downloads.md), [Conversation ที่เหลือจาก server](rest-of-conversation.md)
+เกี่ยวข้อง: [รอบของ sync](passes.md), [Sync ต่อ account](account-sync.md), [Sync ปฏิทิน](../calendar/sync.md), [เมลเก่า: Load Older](older-mail.md), [ค้นบน server](server-search.md), [ดาวน์โหลดเมลทั้งฉบับ](downloads.md), [Conversation ที่เหลือจาก server](rest-of-conversation.md)
 
 - **app (`app/sync`)** — `Servers::session(account)` ให้ session ที่ยังไม่ทำงานจน worker ส่ง job ให้ (`None` = Ore ยังไปถึง
   server แบบนั้นไม่ได้ → account นั้นอยู่ที่นี่อย่างเดียว: `unreached`), `Servers::transport(account)` ให้ transport ที่ยังไม่
@@ -69,7 +69,7 @@ sources:
   - เริ่มเมื่อ full pass ที่จบหลัง `after` ไปถึง server แล้ว (`State::synced_at() > after`) — ไม่เริ่มคู่กับ pass แรก (รหัสผิดจะได้
     ไม่ถูกปฏิเสธสองครั้ง); รันบน `rune::task::spawn` ("ore-watch"), ทุกข่าว/การจบส่งเข้า channel แล้วปลุกหน้าต่าง (`Teller`:
     channel drop ก่อน wake หน้าต่างจึงเห็นว่า watch ที่ panic หายไป)
-  - ทุก poll: ข่าว → `Event::Pushed(scope)` (เมลใหม่มาทันทีโดย full pass ถัดไปยังถึงเวลาเดิม); account หยุดพักหรือ `SignedOut`
+  - ทุก poll: ข่าว → `Ask::Pushed(scope)` (เมลใหม่มาทันทีโดย full pass ถัดไปยังถึงเวลาเดิม); account หยุดพักหรือ `SignedOut`
     → หยุด watch (`Off { after: None }`: ระหว่างนั้น Ore ไม่ถาม server อะไร); watch ล้ม/panic หรือถูกปล่อยเพราะ connection อาจตายแล้ว
     (`let_go`) → `Off { after: synced_at }` เริ่มใหม่หลัง full pass *ถัดไป* (`synced_at` ที่เป็นอันอื่น ไม่ใช่ที่มากกว่า: นาฬิกาอาจถูกตั้งถอย) — server ที่ตัด watch ซ้ำ ๆ ถูกลองครั้งละ pass ไม่วน; `Unsupported` / ไม่มี watch → `Never`
   - `Watching` drop (account ถูกลบ, worker หยุด, หยุดพัก) → `WatchHandle::stop` วางสายทันที; watch ที่ถูกหยุดไม่บอกอะไรอีก (channel ปิดแล้ว);

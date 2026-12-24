@@ -19,7 +19,7 @@
 use std::time::{Duration, Instant};
 
 use ore_calendar::CalendarStore;
-use ore_core::sync::{Event, State};
+use ore_core::sync::mail::{Event, State};
 use ore_core::{MailStore, Timestamp};
 use ore_sync::Pace;
 use ore_ui::format;
@@ -84,8 +84,7 @@ impl Line {
     /// is left waiting on it: the copy the server keeps of a draft sent or thrown away since has to go
     /// from it again.
     fn is_owed_an_answer(&self, store: &MailStore) -> bool {
-        let at_work = matches!(self.syncing.state(), State::Working(_));
-        self.syncing.is_handing_over() || at_work && store.has_unsent(self.syncing.account())
+        self.syncing.is_handing_over() || self.syncing.state().is_at_work() && store.has_unsent(self.syncing.account())
     }
 }
 

@@ -8,7 +8,7 @@
 //! is checked whole: what a watch missed comes with that.
 
 use ore_calendar::CalendarStore;
-use ore_core::sync::Event;
+use ore_core::sync::mail::Event;
 use ore_core::{MailStore, Timestamp};
 use ore_ui::format;
 use rune::{NetworkStatus, PowerEvent, Tx};

@@ -1,6 +1,6 @@
 //! Hearing from each account's server unasked. Once a full pass has reached an account's server, a
 //! watch of it ([`Watch`]) runs on a thread of its own: each change it tells of moves the account's
-//! syncing on to read that scope ([`Event::Pushed`](ore_core::sync::Event::Pushed)), so new mail
+//! syncing on to read that scope ([`Ask::Pushed`](ore_core::sync::mail::Ask::Pushed)), so new mail
 //! comes as it arrives rather than with the next full pass.
 //!
 //! While the account's syncing is paused, or waits for the person to sign in again, its server is
@@ -13,7 +13,7 @@
 use std::io;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 
-use ore_core::sync::State;
+use ore_core::sync::mail::State;
 use ore_core::{SyncScope, Timestamp};
 use ore_sync::{Pace, Unwatched, Watch, WatchHandle};
 

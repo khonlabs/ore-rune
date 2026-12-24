@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use ore_core::request::HOLD;
-use ore_core::sync::Event;
+use ore_core::sync::mail::Event;
 use ore_core::{
     Account, AccountId, Action, Directory, Draft, DraftId, MailIntent, MailStore, MailboxRole, Message, MessageId,
     Prefill, Provider, RemoteMailboxId, RemoteRef, Scope, Stamp, Timestamp,

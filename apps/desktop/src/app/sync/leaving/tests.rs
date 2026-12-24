@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use jiff::SignedDuration;
-use ore_core::sync::{Event, State};
+use ore_core::sync::mail::{Event, State};
 use ore_core::{
     Account, AccountId, Action, Flags, MailIntent, MailStore, MailboxRole, MessageId, Provider, RemoteRef, Scope,
     ServerError, SyncState,

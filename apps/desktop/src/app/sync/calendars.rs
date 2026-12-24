@@ -18,7 +18,7 @@ use std::sync::mpsc::{Receiver, SendError, Sender, TryRecvError};
 
 use ore_calendar::busy::{BusyQuery, BusyTimes};
 use ore_calendar::request::{RequestId, Work};
-use ore_calendar::sync::{Event, Searched, State};
+use ore_calendar::sync::{Ask, Event, Searched};
 use ore_calendar::{CalendarId, CalendarStore, Setback, Window};
 use ore_core::sync::Status;
 use ore_core::{Account, AccountId, MailStore, ServerError, Timestamp};
@@ -438,7 +438,7 @@ impl Line {
     }
 
     fn is_at_work(&self) -> bool {
-        matches!(self.syncing.state(), State::Working(_))
+        self.syncing.state().is_at_work()
     }
 
     /// Takes in what the worker finished, gathering the changes that didn't go through in
@@ -637,9 +637,10 @@ impl App {
     }
 
     /// The person looks at their calendars: each account's are read again when they were last
-    /// read over a minute ago ([`Event::Look`]).
+    /// read over a minute ago ([`Ask::Look`]).
     pub(crate) fn look_at_calendars(&mut self) {
-        let problems = self.syncs.calendars.tell_all(&self.store, &mut self.calendars, &Event::Look, format::now());
+        let problems =
+            self.syncs.calendars.tell_all(&self.store, &mut self.calendars, &Event::Asked(Ask::Look), format::now());
         self.tell_all(problems);
     }
 
@@ -686,8 +687,13 @@ impl App {
 
     /// Has `account`'s calendars read again: mail brought an invitation they don't show yet.
     pub(crate) fn await_invitation(&mut self, account: AccountId) {
-        let problems =
-            self.syncs.calendars.tell(&self.store, &mut self.calendars, account, Event::Invited, format::now());
+        let problems = self.syncs.calendars.tell(
+            &self.store,
+            &mut self.calendars,
+            account,
+            Event::Asked(Ask::Invited),
+            format::now(),
+        );
         self.tell_all(problems);
     }
 

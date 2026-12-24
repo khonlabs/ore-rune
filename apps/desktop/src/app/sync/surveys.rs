@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use jiff::SignedDuration;
-use ore_core::sync::State;
+use ore_core::sync::mail::State;
 use ore_core::{AccountId, MailStore, ServerError, Survey, SyncScope, Timestamp};
 
 use super::Syncs;

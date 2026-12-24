@@ -8,11 +8,11 @@ sources:
 
 # ปฏิทินบน service (`ore_sync::calendar`)
 
-เกี่ยวข้อง: [รอบของ sync](sync-passes.md), [Google Calendar API](google-calendar.md), [แก้ปฏิทิน](changing-events.md),
-[Sync ต่อ account](../sync/account-sync.md)
+เกี่ยวข้อง: [รอบของ sync ปฏิทิน](sync-passes.md), [Google Calendar API](google-calendar.md), [แก้ปฏิทิน](changing-events.md),
+[รอบของ sync](../sync/passes.md)
 
 หน้านี้คือสิ่งที่ถาม service, สิ่งที่คำตอบทำกับ store และใครเดินมันใน app. เมื่อไรถามอะไรตามลำดับไหน เป็นเรื่องของ state machine ใน
-[รอบของ sync](sync-passes.md).
+[รอบของ sync ปฏิทิน](sync-passes.md).
 
 ## ชั้นต่าง ๆ
 

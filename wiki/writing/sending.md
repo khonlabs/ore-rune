@@ -39,7 +39,7 @@ Schedule Send ([ถามก่อนส่ง](drafts.md)): ไฟล์ที�
   server: สำเนาต้อง file ใน Sent ของ server ด้วย. `stage` คือ `request::Stage` (`Due { at, tries }` → `Asked { since, tries }`)
   ผ่าน `request::step` เหมือน request: `Tick` → ขอ, `Later` → รอ `wait_after(tries)`; ไม่แสดงใน Outbox (เมลไปแล้วสำหรับผู้ใช้)
   - `Failure` บอกว่าลองใหม่ได้ไหม: `Later` (ไม่มีเน็ต, server ยุ่งหรือล่ม) → `Retrying` 15 s แล้วเท่าตัวทุกครั้ง ไม่เกินชั่วโมง;
-    หรือทันทีที่ sync ของ account กลับมาอ่าน server ได้จนจบ (`Hurry`, ดู `Reach` ใน [Sync ต่อ account](../sync/account-sync.md));
+    หรือทันทีที่ sync ของ account กลับมาอ่าน server ได้จนจบ (`Hurry`, ดู `Reach` ใน [รอบของ sync](../sync/passes.md));
     `Refused` (ผู้รับที่ server ไม่รับ, เมลใหญ่เกิน) → `Unsent` ไม่ลองเองจนกว่าผู้ใช้สั่ง; `Uncertain` (คำตอบของ server ไม่มา) → ขณะประกอบ: `Retrying`,
     ส่งด้วยชื่อ: `Settling`, ส่งทั้งฉบับ: `Unsent { maybe_sent: true }` เพราะไม่มีใครตอบได้
   - event ที่ไม่มีความหมายใน phase นั้นเป็น `Effect::None`. `Found` (server list สำเนาของมันแล้ว) จบได้จากทุก phase ที่ลองไปแล้ว ไม่ว่า try ไหนเคยได้คำตอบอะไร;

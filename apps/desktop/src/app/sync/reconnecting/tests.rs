@@ -5,7 +5,7 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Arc, mpsc};
 
 use jiff::SignedDuration;
-use ore_core::sync::State;
+use ore_core::sync::mail::State;
 use ore_core::{Account, RemoteRef, ServerError};
 use ore_sync::demo::DemoServer;
 use ore_sync::{CalendarSession, Session, Transport, Watch};

@@ -8,7 +8,8 @@ use std::collections::BTreeMap;
 use std::mem;
 
 use ore_core::new_mail::is_recent;
-use ore_core::sync::{Effect, Event, State, step};
+use ore_core::sync::mail::{self, Ask, Event, Fetch, State};
+use ore_core::sync::{Effect, step};
 use ore_core::{
     AccountId, Call, ChangeSet, DraftSave, MailStore, MessageId, Outcome, Reading, RemoteMailbox, Rest, SaveOutcome,
     SenderAlias, ServerError, StoreError, SyncScope, Timestamp, Upload, Work,
@@ -104,7 +105,7 @@ impl Syncing {
     /// and the ask fails at once for that reason. The job for the worker, when one starts.
     pub fn load_older(&mut self, store: &mut MailStore, scope: SyncScope, now: Timestamp) -> Option<Job> {
         self.older.insert(scope.clone(), Older::Loading);
-        let job = self.handle(store, Event::Older(scope), now);
+        let job = self.handle(store, Event::Asked(Ask::Older(scope)), now);
         self.settle_older(None);
         job
     }
@@ -114,7 +115,7 @@ impl Syncing {
     pub fn retry_older(&mut self, store: &mut MailStore, scope: SyncScope, now: Timestamp) -> Option<Job> {
         let refreshed = match self.state {
             State::Paused { .. } | State::SignedOut => self.handle(store, Event::Refresh, now),
-            State::Resting { .. } | State::Working(_) => None,
+            State::Resting { .. } | State::Working { .. } => None,
         };
         let job = self.load_older(store, scope, now);
         refreshed.or(job)
@@ -129,12 +130,7 @@ impl Syncing {
     /// Settles each ask for older mail the state machine no longer reads back: read, or failed for
     /// `failure` when the step that ended it failed, or for what stopped the account.
     fn settle_older(&mut self, failure: Option<&ServerError>) {
-        let stopped = match &self.state {
-            State::Paused { error, .. } => Some(error.clone()),
-            State::SignedOut => Some(ServerError::NoCredentials),
-            State::Resting { .. } | State::Working(_) => None,
-        };
-        let why = failure.cloned().or(stopped);
+        let why = failure.cloned().or_else(|| self.state.stopped_for());
         let state = &self.state;
         self.older.retain(|scope, older| match (&*older, &why) {
             (Older::Failed(_), _) => true,
@@ -196,11 +192,11 @@ impl Syncing {
                     // Nothing came due after all: done at once.
                     event = Event::Performed;
                 }
-                Effect::Sync(scope) => {
+                Effect::Do(Fetch::Sync(scope)) => {
                     let state = store.read_on(self.account, &scope, now);
                     return Some(Job::Sync { scope, state });
                 }
-                Effect::Older(scope) => {
+                Effect::Do(Fetch::Older(scope)) => {
                     let state = store.sync_state(self.account, &scope);
                     return Some(Job::Older { scope, state });
                 }
@@ -230,9 +226,9 @@ impl Syncing {
                             store.settle_strays(self.account, &scope, now);
                         }
                         more_may_come = rest == Rest::New;
-                        Event::Synced { rest }
+                        Event::Did(mail::Answer::Synced { rest })
                     }
-                    Err(StoreError::UnknownRemoteMailbox { .. }) => Event::Unlisted,
+                    Err(StoreError::UnknownRemoteMailbox { .. }) => Event::Did(mail::Answer::Unlisted),
                     Err(error) => Event::Failed(not_taken(error)),
                 }
             }
@@ -241,7 +237,7 @@ impl Syncing {
         };
         let failure = match &event {
             Event::Failed(error) => Some(error.clone()),
-            Event::Unlisted => Some(ServerError::unlisted()),
+            Event::Did(mail::Answer::Unlisted) => Some(ServerError::unlisted()),
             _ => None,
         };
         // Requests that came due during the job go before the pass's next one: noted, they start
@@ -270,8 +266,8 @@ impl Syncing {
     fn tell(&mut self, store: &MailStore, more_may_come: bool, now: Timestamp) -> Came {
         let is_new = |id: &MessageId| store.message(*id).is_some_and(|message| is_recent(message.received, now));
         match self.state {
-            State::Working(_) if more_may_come || !self.came.arrived.iter().any(is_new) => Came::default(),
-            State::Working(_) | State::Resting { .. } => mem::take(&mut self.came),
+            State::Working { .. } if more_may_come || !self.came.arrived.iter().any(is_new) => Came::default(),
+            State::Working { .. } | State::Resting { .. } => mem::take(&mut self.came),
             State::Paused { .. } | State::SignedOut => {
                 Came { arrived: mem::take(&mut self.came.arrived), ..Came::default() }
             }

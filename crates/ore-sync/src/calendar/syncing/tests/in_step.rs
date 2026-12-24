@@ -21,11 +21,12 @@ use ore_calendar::event::{Reminder, Reminders};
 use ore_calendar::intent::{Change, Scope, new_event};
 use ore_calendar::request::RequestId;
 use ore_calendar::store::Listing;
-use ore_calendar::sync::{Event as SyncEvent, Last, State};
+use ore_calendar::sync::{Event as SyncEvent, State};
 use ore_calendar::{
     AccessRole, Attendee, Calendar, CalendarIntent, CalendarStore, Event, EventId, EventTime, Occurrence, Recurrence,
     Response, Series, Window,
 };
+use ore_core::sync::Last;
 use ore_net::{FetchError, Http, Request};
 use serde_json::json;
 
