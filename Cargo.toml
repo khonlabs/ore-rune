@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "apps/desktop",
+    "apps/patch",
     "apps/setup",
     "crates/ore-ai",
     "crates/ore-calendar",

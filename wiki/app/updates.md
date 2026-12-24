@@ -18,6 +18,13 @@ machine ของ `rune_update::machine` ทำงานบน worker ของ�
   เมื่อไม่มี copy ที่เชื่อแค่ key เดิมเหลือแล้ว. targets: `darwin-aarch64` (zip ของ Ore.app, แตกด้วย
   ditto), `macos-arm64-dmg` (ดาวน์โหลดเองเมื่อ app แทนตัวเองไม่ได้), `windows-x64` (zip: `ore.exe` + notices), `windows-x64-setup`,
   `linux-x64-appimage`. `release.json` เดิมยังเขียนต่อเป็นสะพานให้ copy ก่อนย้ายมา `rune-update`
+- **ดาวน์โหลดเฉพาะที่เปลี่ยน** — target ของ Mac และ Windows มี `patches` จาก release ก่อนหน้าไม่กี่ตัว แต่ละอัน sign ด้วย key เดียวกัน. updater
+  ของ Rune เลือกอันที่เริ่มจากตัวที่รันอยู่ ประกอบตัวใหม่จากไฟล์ที่ติดตั้งอยู่แล้ว (Ore.app หรือ folder ของ `ore.exe`) และเช็ก SHA-256 ของทุกไฟล์ที่ได้.
+  ไม่มีอันที่ตรง, ไฟล์ในเครื่องไม่เหมือนตอน release หรือประกอบไม่สำเร็จ = ดาวน์โหลด zip ทั้งไฟล์เหมือนเดิม โดยผู้ใช้ไม่ต้องทำอะไร (แถบความคืบหน้า
+  เริ่มนับใหม่ เพราะนับตามไฟล์ที่กำลังดาวน์โหลดจริง)
+  - รู้ว่าตัวที่รันอยู่คือตัวไหนได้สองทาง: SHA-256 ของ zip ที่ updater เคยใส่เอง (จำไว้ใน `updater.json`) หรือ `from_version`. copy ที่ติดตั้งจาก DMG หรือ
+    `setup.exe` แล้วยังไม่เคยอัปเดตมีแต่ทางหลัง. `from_version` ไม่อยู่ในสิ่งที่ sign แต่ผิดแล้วเสียแค่ดาวน์โหลดทั้งไฟล์ เพราะ patch บอกในตัวว่าใช้กับอะไร
+  - Linux ดาวน์โหลด AppImage ทั้งไฟล์ทุกครั้ง: ทำไม และตัวเลขของทุกระบบอยู่ที่ [ขนาดของแอป](../tooling/size.md); patch ทำขึ้นอย่างไรอยู่ที่ [Release](../tooling/release.md)
 - **`ore-update`** — แค่ config ของ Ore: `BUNDLE_ID`, `Copy` (version, folder `Updates/` ใน cache) → `UpdaterConfig` (ดูครั้งแรก 10 s
   แล้วทุก 1 ชม., ใส่ตอน quit, ไม่ใส่เองตอนพร้อม), `TrustPolicy` (Apple/Windows publisher ยัง `Disabled`: ของ Windows ยังไม่ sign; ของ Mac sign แล้ว แต่ updater ยังไม่เช็กว่าเป็นทีม Khon Labs),
   store ไฟล์ `Updates/updater.json`; `platform` สร้างตาม OS บน worker: `MacPlatform` (สลับ Ore.app ทั้ง bundle หลังเช็ก

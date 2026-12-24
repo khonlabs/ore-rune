@@ -27,7 +27,7 @@ source "$(dirname "$0")/common.sh"
 
 TARGET="x86_64-pc-windows-msvc"
 # The largest each download may be, in MiB: a person waits for it. The installer is downloaded once; every
-# update after that is the zip.
+# update after that is the zip, or a patch in place of it.
 MAX_ZIP=100
 MAX_SETUP=150
 

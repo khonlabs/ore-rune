@@ -2,7 +2,8 @@
 # DMG and the Mac updater's zip (signed and notarized once the signing secrets are set, ad hoc until
 # then); scripts/release/windows.sh builds the Windows updater's zip, and the installer that carries it
 # (apps/setup); scripts/release/linux.sh builds the AppImage, which is Linux's updater
-# download as well; they go up as the assets of ore-rune's GitHub release v<version>, and
+# download as well; scripts/release/patches.sh makes what the updater downloads in place of a zip, from
+# each of the last few releases; they go up as the assets of ore-rune's GitHub release v<version>, and
 # scripts/release/publish.sh points the release feeds in khonlabs/updates at them, which this pushes, and
 # the self-hosted site (Dokploy) then serves: https://updates.khonlabs.com/ore/stable/latest.json, the
 # manifest rune-update-sign builds and signs with Khon Labs' update key, which Ore reads, and
@@ -51,6 +52,7 @@ on:
       - scripts/release/**
       - apps/desktop/bundle/**
       - apps/desktop/build.rs
+      - apps/patch/**
       - apps/setup/**
       - crates/ore-update/**
 
@@ -485,10 +487,53 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+  # What copies of Ore download in place of a whole zip. A release goes out without them when there are
+  # none to be had, or when this fails.
+  patches:
+    name: Patches
+    needs: [plan, macos, windows]
+    # For a release, or to try them: a push that releases nothing needs none.
+    if: needs.plan.outputs.publish == 'true' || github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: ore-*
+          merge-multiple: true
+          path: dist
+
+      - name: Make and prove the patches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # As the builds were made: a release's version, or the workspace's when only trying them, where
+          # one release back is enough.
+          VERSION: ${{ needs.plan.outputs.publish == 'true' && needs.plan.outputs.version || '' }}
+          BACK: ${{ needs.plan.outputs.publish == 'true' && '4' || '1' }}
+        run: scripts/release/patches.sh dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ore-patches
+          path: dist/*.rnpatch
+          retention-days: 14
+          # None is worth it, or there is no release before this one.
+          if-no-files-found: ignore
+
   publish:
     name: Publish
-    needs: [plan, macos, windows, linux]
-    if: needs.plan.outputs.publish == 'true'
+    needs: [plan, macos, windows, linux, patches]
+    # Never without a system's build; without the patches, if it comes to that.
+    if: >-
+      !cancelled() && needs.plan.outputs.publish == 'true' && needs.macos.result == 'success'
+      && needs.windows.result == 'success' && needs.linux.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
@@ -575,12 +620,13 @@ jobs:
           source scripts/release/common.sh
           release "$VERSION"
           cd ../dist
+          shopt -s nullglob
           gh release create "v$VERSION" \
             --repo "$REPO" \
             --target "$GITHUB_SHA" \
             --title "Ore $VERSION" \
             --notes-file "$ROOT/ReleaseNotes/$VERSION.html" \
-            "${TARGETS[@]#*=}"
+            "${TARGETS[@]#*=}" *.rnpatch
 
       # latest.json signed with the update key (the Plan job saw it set), and release.json beside it.
       - name: Add to the feed

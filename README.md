@@ -45,6 +45,8 @@ else (`docs:`, `chore:`, a plain title) releases nothing. The workflow builds as
 - `scripts/release/linux.sh` builds Ore for 64-bit Linux PCs (x86_64) on Ubuntu 22.04, so it needs no newer glibc
   than 2.35: an AppImage, one file a person marks as a program and opens, which copies of Ore also update from, in
   place, wherever the person keeps it. It isn't signed.
+- `scripts/release/patches.sh` makes what a Mac's and a PC's copy of Ore downloads in place of a whole zip: patches from
+  each of the last few releases, by `apps/patch`, which proves each one gives the new release before it is kept.
 - The workflow puts them all up as the assets of ore-rune's GitHub release `v<version>`. Then
   `scripts/release/publish.sh` writes a page with the notes and links to those downloads into the khonlabs/updates
   checkout's `public/ore/`, taking out the page of the release before, and then the feeds naming the downloads:
@@ -270,14 +272,15 @@ Ore's icon in the Dock or on the taskbar counts the mail unread in your inboxes,
 the single keys off or on and lists every key Ore has, from the same tables the keys are read by. Each choice holds at
 once and from one launch to the next.
 
-On a Mac, on Windows and in Linux's AppImage, General ends with Updates: which Ore this is, and whether a newer one
-is out. Ore looks a little after it opens and every hour, downloads a newer Ore on its own (the row shows how far the
-download has come), and puts it in place as you quit, or at once with Restart to Update. It uses Rune's own updater,
-as opencode does: a download goes in only when Khon Labs' release key signed it in the feed
+On a Mac, on Windows and in Linux's AppImage, General ends with Updates: which Ore this is, and whether a newer one is
+out. Ore looks a little after it opens and every hour, downloads a newer Ore on its own (the row shows how far the
+download has come; on a Mac and on Windows it is what changed since the Ore you have, a few megabytes most times), and
+puts it in place as you quit, or at once with Restart to Update. It uses Rune's own updater, as opencode does: a
+download goes in only when Khon Labs' release key signed it in the feed
 (`https://updates.khonlabs.com/ore/stable/latest.json`), the feed's release never goes backwards and, on a Mac, Ore.app
 checks out whole. A copy that can't replace itself (still on its disk image, or in a folder it can't write to) offers
-the download instead. On Windows `setup.exe` puts Ore in `%LOCALAPPDATA%\Programs\Ore`, and Settings › Apps
-uninstalls it; a copy the earlier Inno Setup installer put there is taken over on its next launch.
+the download instead. On Windows `setup.exe` puts Ore in `%LOCALAPPDATA%\Programs\Ore`, and Settings › Apps uninstalls
+it; a copy the earlier Inno Setup installer put there is taken over on its next launch.
 
 Accounts lists your accounts in the order the sidebar shows them: drag one by its handle, or press ⌥↑ or ⌥↓, to
 move it. Open one to change what the sidebar calls it, the name people see on mail you send, the other addresses you

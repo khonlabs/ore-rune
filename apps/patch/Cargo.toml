@@ -1,0 +1,22 @@
+[package]
+name = "ore-patch"
+description = "The release's tool for making the patch that turns an older Ore into a newer one"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Rune's diff for release machines: patches a fifth smaller, over every core. The crates it brings are
+# built for a release alone (scripts/release/patches.sh).
+fast-diff = ["rune-update/fast-diff"]
+
+[dependencies]
+rune-update = { workspace = true, features = ["diff", "manifest-sign"] }
+
+[dev-dependencies]
+ore-update.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

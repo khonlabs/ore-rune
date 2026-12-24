@@ -2,6 +2,7 @@
 sources:
   - .github/workflows/release.yml
   - scripts/release
+  - apps/patch
   - apps/setup
 ---
 
@@ -38,9 +39,16 @@ sources:
   - ทุก run ลองติดตั้งจริงบน runner: Mac เปิด DMG, copy Ore.app ออกมาเช็ก signature, arm64, library, zip ของ updater;
     Windows ติดตั้งแบบ silent, เช็ก folder, Start menu, `mailto:`, ไม่พึ่ง VCRUNTIME140, ลองเปิด, แล้วถอนการติดตั้ง; Linux แตก AppImage แล้วเปิดบนจอจำลอง.
     Windows และ Linux ถาม `--version` แบบที่ updater ของตัวเก่าจะถามด้วย ([ตัวใหม่ต้องบอกชื่อตัวเอง](../app/updates.md)); Mac ถามไม่ได้ เพราะ runner เปิด Ore ไม่ได้
+  - **patch (`scripts/release/patches.sh`, job `patches`)** — จาก zip ของ Mac และ Windows ของ 4 release ก่อนหน้า (asset ใน GitHub) มาเป็นตัวนี้ ทำโดย `ore-patch`
+    (`apps/patch`) ซึ่งเรียก `create_patch` ของ Rune เพราะ `rune-update-sign` แค่ใส่ patch ที่มีอยู่แล้วลง manifest. 4 เพราะวันหนึ่งออกหลาย release: คนที่
+    ปิดเครื่องไปวันสองวันยังได้ patch
+    - patch ทุกอันถูกใส่กับตัวเก่าจริงใน job นั้น แล้วเทียบกับตัวใหม่ทุกไฟล์ทุก byte ก่อนจะนับว่าใช้ได้; อันที่ประหยัดไม่ถึงหนึ่งในห้าของ zip ไม่ส่ง
+    - ไม่มี release ก่อนหน้าหรือไม่มีไฟล์ของมัน = เตือนใน log แล้วไปต่อ; job นี้ล้ม = release ออกโดยไม่มี patch แต่ run เป็นสีแดงให้เห็น
+    - folder ที่เทียบต้องเป็นอันเดียวกับที่ updater ถือเป็นฐาน: บน Mac คือ *ใน* `Ore.app` ไม่ใช่ที่ที่ zip แตกออกมา
+    - feature `fast-diff` (diff ของ Rune สำหรับเครื่องที่ทำ release, ใช้ libzstd ตัวจริง) เล็กลงอีกราวหนึ่งในห้า แต่ดึง crate เพิ่ม จึงเปิดเฉพาะตอนทำ release
   - ไฟล์ของ release อยู่ใน GitHub release `v<version>` ของ ore-rune (workflow สร้างก่อน) ไม่อยู่ใน repo updates
   - `scripts/release/publish.sh` — ไม่รับ build ที่ quick, ไฟล์ที่ไม่ครบ หรือไม่มี key `ORE_UPDATE_SIGNING_KEY` แล้วส่งต่อให้ `feed.py` ซึ่งไม่รับหน้าที่มีแล้วหรือ
-    version ที่ไม่ใหม่กว่า feed, ให้ `rune-update-sign` ทำและ sign manifest, อ่านกลับมาเทียบกับไฟล์จริงทุกไฟล์ แล้วจึงแตะ repo: หน้า notes ใน
+    version ที่ไม่ใหม่กว่า feed, ให้ `rune-update-sign` ทำและ sign manifest, อ่านกลับมาเทียบกับไฟล์จริงทุกไฟล์และทุก patch แล้วจึงแตะ repo: หน้า notes ใน
     `updates/public/ore/releases/` พร้อมลิงก์ไปที่ asset ของ GitHub release, `release.json` (url ของ zip/AppImage ก็ชี้ไปที่ asset), `stable/latest.json` เป็น
     อย่างสุดท้าย และลบหน้าของ release ก่อน — feed เก็บแค่ release ล่าสุด; ไม่วางข้าง `appcast.xml` ของ Ore (Swift)
     เพราะ `generate_appcast` เอาทุก archive ใน folder นั้นไปเสนอให้ copy ของ Swift; workflow commit + push repo updates (deploy key)

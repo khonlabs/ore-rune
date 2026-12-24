@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Points Ore's release feed in the khonlabs/updates checkout at a release that macos.sh, windows.sh and
-# linux.sh built into one folder: a page with the release notes and a link to each download in
-# public/ore/releases/, then the two feeds that name the updater's download for each kind of computer,
-# last (feed.py). The files themselves are the assets of
+# linux.sh built into one folder, with the patches patches.sh made there, if any: a page with the
+# release notes and a link to each download in public/ore/releases/, then the two feeds that name the
+# updater's download for each kind of computer, last (feed.py). The files themselves are the assets of
 # ore-rune's GitHub release v<version>, which must be up before the feeds name them; the feeds hold
 # only the latest release, so the page of the one before is taken out. Commits and pushes nothing: CI's
 # publish job does that, or you do.
@@ -10,9 +10,10 @@
 #   public/ore/stable/latest.json   what Ore reads (rune-update, through crates/ore-update), served as
 #                                   https://updates.khonlabs.com/ore/stable/latest.json: a schema 1
 #                                   manifest built and signed by Rune's own rune-update-sign, as app
-#                                   "ore", artifact "desktop", channel "stable". Each download in it is
-#                                   signed with Khon Labs' update key, and a copy of Ore takes one
-#                                   only when that signature holds against the public key built into it. What each target in it is: common.sh.
+#                                   "ore", artifact "desktop", channel "stable". Each download and each
+#                                   patch in it is signed with Khon Labs' update key, and a copy of Ore
+#                                   takes one only when that signature holds against the public key
+#                                   built into it. What each target in it is: common.sh.
 #   public/ore/release.json         the feed copies of Ore from before rune-update read, kept as it was
 #                                   so they still find the release that moves them onto latest.json.
 #

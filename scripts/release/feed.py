@@ -21,6 +21,7 @@ FEED_URL = "https://updates.khonlabs.com/ore"
 APP, ARTIFACT, CHANNEL = "ore", "desktop", "stable"
 # The feed from before rune-update names the updater's downloads its own way.
 OLD_TARGETS = {"macos-arm64": "darwin-aarch64", "windows-x64": "windows-x64", "linux-x64": "linux-x64-appimage"}
+PATCH_FORMAT, PATCH_MAGIC = "rnpatch-v1", b"RNPATCH1"
 
 
 def check(ok, what):
@@ -44,6 +45,18 @@ class File:
     def signed_as(self):
         """<file>@<url>: rune-update-sign hashes the file, and signs its length and SHA-256 with the URL."""
         return f"{self.path}@{self.named['url']}"
+
+
+class Patch(File):
+    """What turns an older release into this one: <file>-from-<older version>.rnpatch."""
+
+    def __init__(self, path, download_url):
+        super().__init__(path, download_url)
+        self.from_version = path.stem.rpartition("-from-")[2]
+        with path.open("rb") as patch:
+            check(patch.read(8) == PATCH_MAGIC, f"{path.name} isn't a patch")
+            header = json.loads(patch.read(int.from_bytes(patch.read(4), "little")))
+        self.from_sha256, self.to_sha256 = header["from_sha256"], header["to_sha256"]
 
 
 def parts(version):
@@ -72,8 +85,8 @@ def only_forward(version, old_feed, manifest):
         )
 
 
-def sign(tool, version, notes_url, files):
-    """The manifest rune-update-sign builds of `files`, by target, and signs."""
+def sign(tool, version, notes_url, files, patches):
+    """The manifest rune-update-sign builds of `files` and their `patches`, by target, and signs."""
     with tempfile.TemporaryDirectory() as scratch:
         out = Path(scratch, "latest.json")
         command = [tool, "manifest", "--app", APP, "--artifact", ARTIFACT, "--channel", CHANNEL]
@@ -81,13 +94,15 @@ def sign(tool, version, notes_url, files):
         command += ["--key-env", "ORE_UPDATE_SIGNING_KEY", "--out", str(out)]
         for target, file in files.items():
             command += ["--target", f"{target}={file.signed_as}"]
+            for patch in patches[target]:
+                command += ["--patch", f"{target}:{PATCH_FORMAT}:{patch.from_sha256}={patch.signed_as}"]
         check(subprocess.run(command).returncode == 0, "rune-update-sign didn't sign latest.json")
         return json.loads(out.read_text())
 
 
-def read_back(doc, version, files):
+def read_back(doc, version, files, patches):
     """Holds the signed manifest to what a copy of Ore looks for in it: Ore's, this version, and each
-    download as it is in the release's folder, signed."""
+    download and patch as it is in the release's folder, signed."""
     signed = "the signed latest.json"
     check(doc.get("schema") == 1, f"{signed} isn't schema 1")
     whose = tuple(doc.get(key) for key in ("app", "artifact", "channel"))
@@ -98,10 +113,23 @@ def read_back(doc, version, files):
     targets = release.get("targets", {})
     check(set(targets) == set(files), f"{signed} names {sorted(targets)}, not {sorted(files)}")
 
-    for target, file in files.items():
-        entry = targets[target]
+    def holds(entry, file):
         check(file.named.items() <= entry.items(), f"{signed} doesn't name {file.path.name} as it is")
         check(entry.get("signature"), f"{signed} leaves {file.path.name} unsigned")
+
+    for target, file in files.items():
+        holds(targets[target], file)
+        entries = {entry.get("url"): entry for entry in targets[target].get("patches", [])}
+        check(len(entries) == len(patches[target]), f"{signed} has {len(entries)} patches for {target}, not {len(patches[target])}")
+        for patch in patches[target]:
+            entry = entries.get(patch.named["url"], {})
+            holds(entry, patch)
+            check(
+                (entry.get("format"), entry.get("from_sha256")) == (PATCH_FORMAT, patch.from_sha256),
+                f"{signed} doesn't say what {patch.path.name} is from",
+            )
+            check(patch.to_sha256 == file.named["sha256"], f"{patch.path.name} isn't for {file.path.name}")
+            check(patch.named["size"] < file.named["size"], f"{patch.path.name} is no smaller than {file.path.name}")
 
 
 def page(version, notes, files):
@@ -146,9 +174,21 @@ def main():
     check(not (pages / page_name).exists(), f"{page_name} is already in the feed; raise the version")
     only_forward(version, old_feed, manifest)
 
-    files = {target: File(dist / name, download_url) for target, name in (entry.split("=", 1) for entry in targets)}
-    doc = sign(tool, version, page_url, files)
-    read_back(doc, version, files)
+    files, patches = {}, {}
+    for target, name in (entry.split("=", 1) for entry in targets):
+        files[target] = File(dist / name, download_url)
+        made = dist.glob(f"{Path(name).stem}-from-*.rnpatch")
+        patches[target] = [Patch(path, download_url) for path in sorted(made)]
+
+    doc = sign(tool, version, page_url, files, patches)
+    read_back(doc, version, files, patches)
+    # rune-update-sign has no word for the version a patch is from, which isn't signed: a copy that was
+    # installed and never updated knows itself by its version alone. A wrong one costs that copy the whole
+    # download, for a patch says itself what it applies to.
+    versions = {patch.named["url"]: patch.from_version for of in patches.values() for patch in of}
+    for entry in doc["release"]["targets"].values():
+        for patch in entry.get("patches", []):
+            patch["from_version"] = versions[patch["url"]]
 
     # The page, then the feeds, latest.json last: a copy of Ore that reads one finds all it names in place.
     pages.mkdir(parents=True, exist_ok=True)
@@ -167,6 +207,8 @@ def main():
     print(f"Pointed {feed} at Ore {version} (sequence {sequence_of(version)}), downloaded from {download_url}:")
     for target, file in files.items():
         print(f"  {target}: {file.path.name}, {file.named['size']} bytes")
+        for patch in patches[target]:
+            print(f"    from {patch.from_version}: {patch.named['size']} bytes")
 
 
 main()
