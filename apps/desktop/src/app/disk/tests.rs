@@ -8,6 +8,7 @@ use ore_calendar::{Calendar, CalendarId, Event, EventId, EventTime, Palette, Swa
 use ore_core::{
     Account, AccountId, Address, Body, MailStore, Mailbox, MailboxId, MailboxRole, NewMessage, Provider, Scope, fixture,
 };
+use ore_store::Database;
 
 use super::*;
 use crate::testing::kept_at;

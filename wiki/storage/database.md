@@ -39,7 +39,7 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
   - **ใครอ่านได้ (`private.rs`)** — ไฟล์เมลเป็น `0600` ใน folder `0700` ที่ Ore สร้าง: home บน Linux หลายที่เปิดให้ทุกคนในเครื่องอ่าน และ SQLite สร้าง
     ไฟล์ตาม umask. สร้างไฟล์ว่างก่อน SQLite เปิด เพราะ `-wal`/`-shm` ได้สิทธิ์ตามไฟล์หลัก; ไฟล์จาก Ore ก่อนหน้านี้ถูกปรับเมื่อเปิด.
     ห้ามเปิดแล้วปิดไฟล์นี้เองใน process ที่ SQLite เปิดมันอยู่: POSIX ปล่อย lock ทั้งหมดของ process เมื่อ fd ใดของไฟล์ถูกปิด
-- **disk thread (`app/disk.rs`)** — `rune::task::serve` ทำ job ทีละอันตามลำดับที่ส่ง (Open → Tidy → Save → Body
+- **disk thread** (`app/disk.rs` คือฝั่งหน้าต่าง, `disk/keeper.rs` ฝั่ง thread) — `rune::task::serve` ทำ job ทีละอันตามลำดับที่ส่ง (Open → Tidy → Save → Body
   → WriteFile → Close): body และไฟล์ที่ขอหลัง save จึงเจอเสมอ; logo (`RecallLogo` / `KeepLogo` / `ClearLogos`) ใช้ queue
   เดียวกัน
   - `App::poll` ทุก frame: รับผลจาก disk → ส่ง `take_changes()` ของ `MailStore` และ `CalendarStore` ไป save ใน job
