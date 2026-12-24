@@ -20,7 +20,7 @@
 
 use std::sync::Arc;
 
-use ore_core::ServerError;
+use ore_core::{ServerError, Timestamp};
 use ore_mime::builder::Built;
 use ore_net::{Http, Method, Request, Response};
 use ore_oauth::AccessTokens;
@@ -29,7 +29,7 @@ use serde::de::DeserializeOwned;
 
 use super::batch::{self, Answer, Item};
 use crate::SendError;
-use crate::google::{self, Google, Service, is_throttled};
+use crate::google::{self, Google, Limit, Service, limit};
 pub(super) use crate::google::{asked_again, query};
 use crate::quota::{Budget, Sent, TRIES, Timer, Units};
 
@@ -162,7 +162,7 @@ impl Api {
         let url = format!("{HOST}{UPLOAD}{path}{}", query(&[("uploadType", "multipart")]));
         let request = Request::post(url).body(&format!("multipart/related; boundary=\"{boundary}\""), body);
         let response = self.google.ask(request, units)?;
-        if response.status >= 500 && response.status != 503 && !is_throttled(response.status, &response.body) {
+        if response.status >= 500 && response.status != 503 {
             return Err(SendError::Uncertain(format!("Gmail failed taking it in ({}).", response.status)));
         }
         // Any other refusal, busy for a moment (503) too, came before Gmail did anything.
@@ -196,13 +196,16 @@ impl Api {
         for round in 1..=TRIES {
             let (answers, sent) = self.ask_batch(&asking.iter().map(|&index| &items[index]).collect::<Vec<_>>())?;
             let mut again = Vec::new();
-            let mut throttled = false;
+            // Turned down for asking too much, until when the last of them says.
+            let mut throttled: Option<Option<Timestamp>> = None;
             for (index, Answer { status, body }) in asking.into_iter().zip(answers) {
-                let slow_down = is_throttled(status, &body);
-                throttled |= slow_down;
+                let limit = limit(status, &body);
+                if let Some(Limit::Requests { until }) = limit {
+                    throttled = throttled.max(Some(until));
+                }
                 answered[index] = match status {
                     401 => Ok(self.single(&items[index])?),
-                    _ if (slow_down && round < TRIES) || (!slow_down && status >= 500 && round == 1) => {
+                    _ if (limit.is_some() && round < TRIES) || (status >= 500 && round == 1) => {
                         again.push(index);
                         continue;
                     }
@@ -212,10 +215,9 @@ impl Api {
                     },
                 };
             }
-            if throttled {
-                self.google.throttled(sent);
-            } else {
-                self.google.taken(sent);
+            match throttled {
+                Some(until) => self.google.throttled(sent, until),
+                None => self.google.taken(sent),
             }
             if again.is_empty() {
                 break;

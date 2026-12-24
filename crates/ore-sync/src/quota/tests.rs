@@ -101,7 +101,7 @@ fn a_large_request_never_waits_behind_small_ones_asked_after_it() {
 fn a_small_request_goes_at_once_when_there_is_room_for_those_before_it_too() {
     let mut allowance = allowance();
     let large = allowance.ask(60, Priority::Person);
-    step(&mut allowance, Event::Throttled { sent: secs(0) }, secs(0));
+    step(&mut allowance, Event::Throttled { sent: secs(0), asked: None }, secs(0));
     assert_eq!(step(&mut allowance, Event::Asking(large), secs(0)), Effect::Wait(secs(1)));
     assert_eq!(ask(&mut allowance, 40, 1), Effect::Send, "woken before the 60, whose room it leaves");
     assert_eq!(step(&mut allowance, Event::Asking(large), secs(1)), Effect::Send);
@@ -112,7 +112,7 @@ fn a_refusal_holds_every_request_back_twice_as_long_each_time_in_a_row() {
     let mut allowance = allowance();
     assert_eq!(ask(&mut allowance, 1, 0), Effect::Send);
     let throttled = |allowance: &mut Allowance, sent, now| {
-        step(allowance, Event::Throttled { sent: secs(sent) }, secs(now));
+        step(allowance, Event::Throttled { sent: secs(sent), asked: None }, secs(now));
     };
     throttled(&mut allowance, 0, 1);
     assert_eq!(ask(&mut allowance, 1, 1), Effect::Wait(secs(1)));
@@ -128,11 +128,24 @@ fn a_refusal_holds_every_request_back_twice_as_long_each_time_in_a_row() {
 }
 
 #[test]
+fn an_api_that_says_how_long_is_left_alone_as_long_and_none_waits_out_a_long_hold() {
+    let mut allowance = allowance();
+    step(&mut allowance, Event::Throttled { sent: secs(0), asked: Some(secs(40)) }, secs(1));
+    assert_eq!(ask(&mut allowance, 1, 1), Effect::Wait(secs(40)));
+    step(&mut allowance, Event::Throttled { sent: secs(41), asked: Some(secs(600)) }, secs(42));
+    let gave_up = allowance.ask(1, Priority::Person);
+    assert_eq!(step(&mut allowance, Event::Asking(gave_up), secs(43)), Effect::GiveUp);
+    assert!(allowance.waiting.iter().all(|waiting| *waiting != gave_up), "it is in no one's way");
+    assert_eq!(ask(&mut allowance, 1, 640), Effect::Wait(secs(2)), "nearly over, it is waited out");
+    assert_eq!(ask(&mut allowance, 1, 642), Effect::Send);
+}
+
+#[test]
 fn a_request_that_went_before_the_hold_began_doesnt_hold_it_longer_or_end_it() {
     let mut allowance = allowance();
-    step(&mut allowance, Event::Throttled { sent: secs(0) }, secs(2));
+    step(&mut allowance, Event::Throttled { sent: secs(0), asked: None }, secs(2));
     // Sent with the first, turned down after it: the hold has them in hand.
-    step(&mut allowance, Event::Throttled { sent: secs(1) }, secs(2));
+    step(&mut allowance, Event::Throttled { sent: secs(1), asked: None }, secs(2));
     step(&mut allowance, Event::Taken { sent: secs(1) }, secs(2));
     assert_eq!(ask(&mut allowance, 1, 2), Effect::Wait(secs(1)));
     assert_eq!(allowance.standing, Standing::Held { since: secs(2), until: secs(3), strikes: 1 });
@@ -141,11 +154,11 @@ fn a_request_that_went_before_the_hold_began_doesnt_hold_it_longer_or_end_it() {
 #[test]
 fn a_request_the_api_takes_once_held_clears_the_hold() {
     let mut allowance = allowance();
-    step(&mut allowance, Event::Throttled { sent: secs(0) }, secs(0));
-    step(&mut allowance, Event::Throttled { sent: secs(1) }, secs(1));
+    step(&mut allowance, Event::Throttled { sent: secs(0), asked: None }, secs(0));
+    step(&mut allowance, Event::Throttled { sent: secs(1), asked: None }, secs(1));
     step(&mut allowance, Event::Taken { sent: secs(3) }, secs(4));
     assert_eq!(allowance.standing, Standing::Clear);
-    step(&mut allowance, Event::Throttled { sent: secs(5) }, secs(5));
+    step(&mut allowance, Event::Throttled { sent: secs(5), asked: None }, secs(5));
     assert_eq!(ask(&mut allowance, 1, 5), Effect::Wait(secs(1)), "the first in a row again");
 }
 
@@ -153,21 +166,21 @@ fn a_request_the_api_takes_once_held_clears_the_hold() {
 fn a_quota_waits_out_what_its_allowance_says_on_the_thread_asking() {
     let stopwatch = Stopwatch::new();
     let quota = Quota::new(HUNDRED, stopwatch.clone());
-    let first = quota.spend(70, Priority::Person);
+    let first = quota.spend(70, Priority::Person).unwrap();
     stopwatch.pass(secs(10));
-    let second = quota.spend(70, Priority::Person);
+    let second = quota.spend(70, Priority::Person).unwrap();
     assert_eq!(stopwatch.waits(), [secs(50)]);
     assert_eq!(second, Sent(secs(60)));
 
-    quota.throttled(second);
-    quota.throttled(first);
-    let third = quota.spend(1, Priority::Person);
+    quota.throttled(second, None);
+    quota.throttled(first, None);
+    let third = quota.spend(1, Priority::Person).unwrap();
     assert_eq!(stopwatch.waits(), [secs(50), secs(1)], "one strike: the first went before the hold");
     quota.taken(third);
-    quota.spend(1, Priority::Person);
+    quota.spend(1, Priority::Person).unwrap();
     assert_eq!(stopwatch.waits().len(), 2);
 
     // Every clone spends from the same allowance.
-    quota.clone().spend(30, Priority::Person);
+    quota.clone().spend(30, Priority::Person).unwrap();
     assert_eq!(stopwatch.waits().len(), 3);
 }

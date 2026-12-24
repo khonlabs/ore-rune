@@ -21,13 +21,10 @@ use ore_core::ServerError;
 
 use crate::Timer;
 use crate::quota::Priority;
-use crate::standing::{LONGEST_HOLD, Standing};
+use crate::standing::{LONGEST_WAIT, Standing};
 
 /// How many of an app's requests Outlook runs on one mailbox at once.
 pub(super) const PLACES: usize = 4;
-
-/// The longest a request waits for the gate to open again, before the account's syncing is told to.
-const LONGEST_WAIT: Duration = LONGEST_HOLD.saturating_add(Duration::from_secs(1));
 
 /// Which of an account's requests are under way, which wait, and whether Outlook holds them back.
 #[derive(Clone, Debug, PartialEq, Eq)]

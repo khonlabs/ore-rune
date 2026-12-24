@@ -15,15 +15,20 @@
 //! account's spends its cost from the one allowance all of them share, waiting for room when there
 //! is none ([`quota`](crate::quota)). One the API turns down for asking too much all the same is
 //! asked again once the account may, a few times, before the account stops for a while
-//! ([`ServerError::RateLimited`]).
+//! ([`ServerError::RateLimited`]): at once, where the API says it may for longer than anyone waits.
+//! Too much mail sent holds back nothing but mail ([`Limit::Sending`]).
 //!
 //! A request whose answer never came may have been done: asked again, most requests do nothing
 //! more, and their failure is the API unavailable for now ([`Google::send`]). A request that does
 //! more each time it goes says so instead ([`Google::ask`]). An answer that isn't the API's says
 //! nothing of the request ([`web`]).
 
-use std::sync::Arc;
+mod refusals;
 
+use std::sync::Arc;
+use std::time::Duration;
+
+use jiff::Timestamp;
 use ore_core::{Secret, ServerError};
 use ore_net::{Http, Request, Response, TAKING_IN};
 use ore_oauth::{AccessTokens, Client};
@@ -33,6 +38,8 @@ use crate::SendError;
 use crate::quota::{Budget, Priority, Quota, Sent, TRIES, Timer, Units};
 use crate::web::{self, bearer};
 pub(crate) use crate::web::{asked_again, query, segment};
+use refusals::Said;
+pub(crate) use refusals::{Limit, is_not_allowed, limit, reasons};
 
 /// Google's page people sign in on.
 const AUTHORIZE: &str = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -56,15 +63,9 @@ const SCOPES: [&str; 8] = [
     "https://www.googleapis.com/auth/calendar.events.freebusy",
 ];
 
-/// Why Google turns down a request when an account asks too much too fast.
-const THROTTLED: [&str; 4] = ["rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded", "quotaExceeded"];
-
-/// Why Google turns down a request the person didn't allow Ore when they signed in.
-const NOT_ALLOWED: [&str; 2] = ["insufficientPermissions", "ACCESS_TOKEN_SCOPE_INSUFFICIENT"];
-
-/// Why Google turns down all a client asks of an account, whatever it is: the account's
-/// administrator lets no such app in, or the client isn't one of the API's.
-const SHUT_OUT: [&str; 3] = ["domainPolicy", "accessNotConfigured", "SERVICE_DISABLED"];
+/// The longest an account's requests are held back at Google's word before one tries it again: when
+/// they may go is told by the clock of Google's, which this computer's may be far from.
+const LONGEST_ASKED: Duration = Duration::from_secs(10 * 60);
 
 /// The client Ore is at Google, registered there as a desktop app with `id`, and the `secret`
 /// Google gave it, when it gave one.
@@ -142,7 +143,7 @@ impl Google {
     /// What the API answers `request`, costing `units` of the quota, as [`Self::ask`] says.
     fn answer(&self, request: Request, units: Units) -> Result<Response, SendError> {
         let (response, sent) = self.ask_when(request, units)?;
-        if !is_throttled(response.status, &response.body) {
+        if limit(response.status, &response.body).is_none() {
             self.quota.taken(sent);
         }
         Ok(response)
@@ -161,9 +162,21 @@ impl Google {
     }
 
     /// The API turned down for asking too much what was asked in a request that went at `sent`,
-    /// though it took the request: every request of the account waits a while.
-    pub fn throttled(&self, sent: Sent) {
-        self.quota.throttled(sent);
+    /// though it took the request: every request of the account waits `until` then, where it said
+    /// when, or a while.
+    pub fn throttled(&self, sent: Sent, until: Option<Timestamp>) {
+        self.hold(sent, until.and_then(|until| self.left(until)));
+    }
+
+    /// Holds every request of the account back for as long as the API `asked`, where it did, having
+    /// turned down for asking too much one that went at `sent`.
+    fn hold(&self, sent: Sent, asked: Option<Duration>) {
+        self.quota.throttled(sent, asked.map(|asked| asked.min(LONGEST_ASKED)));
+    }
+
+    /// How long there is `until` then; none when it has gone by.
+    fn left(&self, until: Timestamp) -> Option<Duration> {
+        Duration::try_from(until.duration_since(self.tokens.now())).ok()
     }
 
     /// As [`Self::ask`], with when the request went, the quota told of the API turning it down for
@@ -173,7 +186,7 @@ impl Google {
         request.headers.push(("Authorization", String::new()));
         for _ in 1..TRIES {
             let (response, sent) = self.exchange(&mut request, authorization, units)?;
-            if !is_throttled(response.status, &response.body) {
+            if !matches!(limit(response.status, &response.body), Some(Limit::Requests { .. })) {
                 return Ok((response, sent));
             }
         }
@@ -201,12 +214,12 @@ impl Google {
     /// `request` sent once the quota has room for `units`, the quota told if the API turned it
     /// down for asking too much. A page in the API's place is no answer: it wasn't asked.
     fn spend(&self, request: &Request, units: Units) -> Result<(Response, Sent), SendError> {
-        let sent = self.quota.spend(units, self.priority);
         let name = self.service.name;
+        let sent = self.quota.spend(units, self.priority).ok_or_else(|| SendError::TurnedBack(self.slow_down()))?;
         let response = self.http.send(request).map_err(|error| web::unanswered(name, request, error))?;
         let response = web::answered(name, response)?;
-        if is_throttled(response.status, &response.body) {
-            self.quota.throttled(sent);
+        if let Some(Limit::Requests { until }) = limit(response.status, &response.body) {
+            self.hold(sent, response.retry_after.or_else(|| self.left(until?)));
         }
         Ok((response, sent))
     }
@@ -241,6 +254,13 @@ impl Google {
     /// large to ever be taken.
     pub fn refusal(&self, status: u16, body: &[u8]) -> ServerError {
         let name = self.service.name;
+        match limit(status, body) {
+            Some(Limit::Requests { .. }) => return self.slow_down(),
+            Some(Limit::Sending) => {
+                return ServerError::RateLimited(format!("{name} lets this account send no more mail for now."));
+            }
+            None => {}
+        }
         let said = reasons(body);
         let message = said.as_ref().map(|said| said.message.trim()).filter(|message| !message.is_empty());
         let why = |otherwise: String| message.map_or(otherwise, str::to_owned);
@@ -249,75 +269,34 @@ impl Google {
                 "Google no longer lets Ore reach this account’s {}.",
                 self.service.reaches
             )),
-            _ if is_throttled(status, body) => {
-                ServerError::RateLimited(format!("{name} asked Ore to slow down for a while."))
-            }
             // The person didn't allow Ore all it asked for when they signed in.
             403 if is_not_allowed(body) => ServerError::SignInRefused(format!(
                 "Google didn’t let Ore {}: sign in again, and allow it.",
                 self.service.allows
             )),
-            403 if said.as_ref().is_some_and(|said| said.has_any(&SHUT_OUT)) => {
+            403 if said.as_ref().is_some_and(Said::shuts_out) => {
                 ServerError::SignInRefused(why(format!("{name} doesn’t let Ore in to this account.")))
             }
             413 => ServerError::Refused(why(format!("{name} takes nothing so large."))),
             408 | 500.. => ServerError::Unavailable(why(format!("{name} isn’t answering right now ({status})."))),
+            // It met another at the same thing, and says nothing of what was asked.
+            _ if said.as_ref().is_some_and(Said::is_aborted) => {
+                ServerError::Unavailable(why(format!("{name} was busy with something else ({status}).")))
+            }
             _ if said.is_some() => ServerError::Refused(why(format!("{name} answered {status}."))),
             _ => ServerError::Unavailable(format!("{name} answered {status}, and didn’t say why.")),
         }
+    }
+
+    /// What the account is told while the API holds it back for asking too much.
+    fn slow_down(&self) -> ServerError {
+        ServerError::RateLimited(format!("{} asked Ore to slow down for a while.", self.service.name))
     }
 }
 
 /// `body`, JSON `service` answered, read as `T`.
 pub(crate) fn read<'a, T: Deserialize<'a>>(service: &Service, body: &'a [u8]) -> Result<T, ServerError> {
     web::read(service.name, body)
-}
-
-/// Whether Google turned a request down, by what its `body` says, as one the person didn't allow
-/// Ore when they signed in.
-pub(crate) fn is_not_allowed(body: &[u8]) -> bool {
-    reasons(body).is_some_and(|said| said.has_any(&NOT_ALLOWED))
-}
-
-/// Whether Google turned a request down with `status` and `body` for an account asking too much
-/// too fast.
-pub(crate) fn is_throttled(status: u16, body: &[u8]) -> bool {
-    status == 429 || status == 403 && reasons(body).is_some_and(|said| said.has_any(&THROTTLED))
-}
-
-/// Why Google turned a request down, by what `body` says; none when it said nothing Ore reads.
-pub(crate) fn reasons(body: &[u8]) -> Option<Said> {
-    serde_json::from_slice::<Refusal>(body).ok().map(|refusal| refusal.error)
-}
-
-/// How Google says why it turned a request down (Google's JSON error format).
-#[derive(Deserialize)]
-struct Refusal {
-    error: Said,
-}
-
-#[derive(Deserialize)]
-pub(crate) struct Said {
-    #[serde(default)]
-    pub message: String,
-    #[serde(default)]
-    errors: Vec<Reason>,
-    /// Where newer APIs give their reasons.
-    #[serde(default)]
-    details: Vec<Reason>,
-}
-
-impl Said {
-    /// Whether one of the reasons given is among `reasons`.
-    pub fn has_any(&self, reasons: &[&str]) -> bool {
-        self.errors.iter().chain(&self.details).any(|given| reasons.contains(&given.reason.as_str()))
-    }
-}
-
-#[derive(Deserialize)]
-struct Reason {
-    #[serde(default)]
-    reason: String,
 }
 
 #[cfg(test)]

@@ -27,6 +27,8 @@ account เดียวกันถือ clone เดียวกัน จึ�
 | 403 `insufficientPermissions` / `ACCESS_TOKEN_SCOPE_INSUFFICIENT` (ใน `errors` หรือ `details`) | ขออีกครั้งเฉพาะเมื่อผู้ใช้ sign in ใหม่หลังได้ token นั้น (`AccessTokens::renewed_since`: token ของการ sign in ก่อนหน้าไม่มีสิ่งที่เพิ่งอนุญาต) → `SignInRefused` |
 | 403 ที่ไม่ให้ Ore เข้า account เลย (`SHUT_OUT`: ผู้ดูแล domain, API ที่ไม่เปิดให้ client) | `SignInRefused` |
 | 429, 403 `rateLimitExceeded` / `userRateLimitExceeded` … | เร็วเกินไป: ทั้ง account รอ แล้วขอใหม่ (ด้านล่าง) |
+| 429 ที่ข้อความมี `(Mail sending)` | ส่งเมลเกินจำนวนของวัน: `RateLimited` ของเมลฉบับนั้น ไม่ขอซ้ำทันที และอย่างอื่นไปต่อตามปกติ |
+| 409 `ABORTED` | ชนกับการเปลี่ยนอื่นที่ทำพร้อมกัน ไม่ใช่คำตัดสินของคำขอนี้: `Unavailable`. 409 อื่น (`duplicate` ของปฏิทิน) = ปฏิเสธ |
 | 404 | ไม่มี: ผู้ขอตีความเอง |
 | 408, 5xx | `Unavailable` |
 | 413 | `Refused`: ใหญ่เกิน |
@@ -47,6 +49,8 @@ account เดียวกันถือ clone เดียวกัน จึ�
 - ข้อจำกัด: worker ของ sync รอ quota อยู่กลาง batch → สิ่งที่ผู้ใช้ทำตอนนั้นส่งหลัง batch นั้น (ไม่เกินราวหนึ่งนาที)
 - ถูกปัดเพราะเร็วเกินทั้งที่คุมแล้ว (copy อื่นของ Ore ใช้ quota เดียวกัน) → ทุก request ของ account รอ 1 วินาที เท่าตัวทุกครั้งที่ติดกัน (สูงสุด 64 วิ + เศษวินาทีตามเวลาที่ถูกปัด), request ที่ส่งไปก่อน
   ช่วงรอไม่เพิ่มมัน, request ที่ส่งหลังจากนั้นแล้วผ่าน → เลิกรอ (`Standing`); request ที่ถูกปัดขออีกครั้งหลังรอ รวมไม่เกิน `TRIES` (6) ครั้ง แล้วจึงเป็น `RateLimited` ให้ account หยุดพัก
+- **Google บอกว่าเมื่อไร → รอถึงตอนนั้น** ([คู่มือ error](https://developers.google.com/workspace/gmail/api/guides/handle-errors)): `Retry-After` หรือในข้อความ (`User-rate limit exceeded.  Retry after 2026-12-24T09:30:00.123Z`). นานกว่า 65 s (`LONGEST_WAIT`)
+  ไม่มีใครรอ → `RateLimited` ทันที และไม่มี request ไหนออกจนกว่าจะครบ. เวลานั้นเทียบกับนาฬิกาของเครื่องซึ่งอาจผิด จึงเชื่อครั้งละไม่เกิน 10 นาที (`LONGEST_ASKED`) แล้วลองหนึ่ง request
 
 ## batch (`gmail::batch`)
 
