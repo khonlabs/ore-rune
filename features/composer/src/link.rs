@@ -56,7 +56,7 @@ pub(crate) fn dialog<H: ComposerHost>(
         .label("Web address or email address")
         .placeholder("https://")
         .spellcheck(false)
-        .on_edit(move |host: &mut H| host.dock_mut().address_mut(id))
+        .on_edit_opt(move |host: &mut H| host.dock_mut().address_mut(id))
         .on_submit(move |host: &mut H, tx: &mut Tx| apply(host, id, tx.clock()))
         .build(k)
         .key(id.key("link-address"));

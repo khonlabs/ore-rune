@@ -343,7 +343,7 @@ fn asking<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Kit,
         .label("What to write")
         .placeholder(placeholder)
         .leading_icon(&icons::SPARKLES)
-        .on_edit(move |host: &mut H| host.dock_mut().instructions_mut(id))
+        .on_edit_opt(move |host: &mut H| Some(&mut host.dock_mut().writing_mut(id)?.assist.instructions))
         .on_submit(move |host: &mut H, _: &mut Tx| ask(host, id, Kind::Write))
         .build(k)
         .key(id.key("assist-instructions"))

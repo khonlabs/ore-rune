@@ -22,7 +22,7 @@ use ore_ui::{Scheme, icons};
 use rune::El;
 use rune_kit::{IconButton, IconButtonVariant};
 
-pub use state::{Attempt, Browser, Effect, Event, Form, Phase, Purpose, Said, Sheet, State, step};
+pub use state::{Attempt, Browser, Effect, Event, Form, Phase, Purpose, Said, Sheet, step};
 pub use welcome::view as welcome;
 
 /// What adding accounts needs from the app that embeds it.

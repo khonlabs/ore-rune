@@ -254,7 +254,7 @@ fn input<H: SettingsHost>(editor: &Editor, field: Field, placeholder: &str, k: &
         .width(Some(FIELD_WIDTH))
         .label(field.name())
         .placeholder(placeholder)
-        .on_edit(move |host: &mut H| host.settings_mut().accounts_mut().field_mut(field))
+        .on_edit_opt(move |host: &mut H| host.settings_mut().accounts_mut().field_mut(field))
         .on_change(move |host: &mut H, _: &mut Tx| typed(host, field))
         .build(k)
         .key(field.key())
@@ -288,7 +288,7 @@ fn aliases<H: SettingsHost>(editor: &Editor, k: &Kit) -> El {
         .placeholder("alias@example.com")
         .spellcheck(false)
         .invalid(!editor.invalid.is_empty())
-        .on_edit(move |host: &mut H| host.settings_mut().accounts_mut().field_mut(field))
+        .on_edit_opt(move |host: &mut H| host.settings_mut().accounts_mut().field_mut(field))
         .on_change(|host: &mut H, _: &mut Tx| revised_aliases(host))
         .on_submit(|host: &mut H, _: &mut Tx| keep_aliases(host))
         .on_focus_change(|host: &mut H, focused, _: &mut Tx| {
@@ -317,7 +317,7 @@ fn signature<H: SettingsHost>(editor: &Editor, k: &Kit) -> El {
         .width(None)
         .rows(SIGNATURE_ROWS)
         .label(field.name())
-        .on_edit(move |host: &mut H| host.settings_mut().accounts_mut().field_mut(field))
+        .on_edit_opt(move |host: &mut H| host.settings_mut().accounts_mut().field_mut(field))
         .on_change(move |host: &mut H, _: &mut Tx| typed(host, field))
         .build(k)
         .key(field.key());

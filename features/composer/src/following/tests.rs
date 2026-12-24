@@ -78,7 +78,7 @@ fn what_was_typed_ahead_of_an_answer_outlives_the_account_of_its_message() {
     let going = host.store.message(lunch).unwrap().account;
     assert!(open(&mut host, Request::Answer(lunch, Answer::Reply)));
     let id = host.dock.composers()[0].id;
-    host.dock.ahead_mut(id).insert("Friday works");
+    host.dock.ahead_mut(id).unwrap().insert("Friday works");
 
     account_removed(&mut host, going);
     host.store.remove_account(going).unwrap();

@@ -23,50 +23,36 @@ const RECONNECT: &str = "Needs to reconnect";
 /// The Accounts page: the list, or the account opened from it.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Accounts {
-    view: View,
+    /// The account open, with what is being written for it.
+    opened: Option<Box<Editor>>,
     /// The list's drag, or its move by keyboard, while one is under way.
     sorting: SortableState,
-    /// Where an edit lands that comes for a field whose account isn't open: never shown.
-    nowhere: TextEdit,
     /// Whether the menu of labels of the filter being written is open.
     labels: SelectState,
-}
-
-#[derive(Clone, Debug, Default)]
-enum View {
-    #[default]
-    List,
-    Account(Box<Editor>),
 }
 
 impl Accounts {
     /// The account open, with what is being written for it.
     pub(crate) fn opened(&self) -> Option<&Editor> {
-        match &self.view {
-            View::Account(editor) => Some(editor),
-            View::List => None,
-        }
+        self.opened.as_deref()
     }
 
     pub(crate) fn opened_mut(&mut self) -> Option<&mut Editor> {
-        match &mut self.view {
-            View::Account(editor) => Some(editor),
-            View::List => None,
-        }
+        self.opened.as_deref_mut()
     }
 
     pub(crate) fn open(&mut self, account: &Account) {
-        self.view = View::Account(Box::new(Editor::new(account)));
+        self.opened = Some(Box::new(Editor::new(account)));
     }
 
     /// Back to the list.
     pub(crate) fn back(&mut self) {
-        self.view = View::List;
+        self.opened = None;
     }
 
     /// Starts writing `draft`, a filter for the account open, over its page.
     pub(crate) fn write_filter(&mut self, draft: Draft) {
-        if let View::Account(editor) = &mut self.view {
+        if let Some(editor) = &mut self.opened {
             editor.filter = Some(Box::new(draft));
             self.labels = SelectState::default();
         }
@@ -74,7 +60,7 @@ impl Accounts {
 
     /// Stops writing a filter, keeping nothing of it.
     pub(crate) fn stop_filter(&mut self) {
-        if let View::Account(editor) = &mut self.view {
+        if let Some(editor) = &mut self.opened {
             editor.filter = None;
         }
     }
@@ -82,17 +68,6 @@ impl Accounts {
     /// The filter being written for the account open.
     pub(crate) fn filter_mut(&mut self) -> Option<&mut Draft> {
         self.opened_mut()?.filter.as_deref_mut()
-    }
-
-    /// Field `field` of the filter being written, for its edits to land in.
-    pub(crate) fn filter_field_mut(&mut self, field: filters::Field) -> &mut TextEdit {
-        match &mut self.view {
-            View::Account(editor) => match editor.filter.as_deref_mut() {
-                Some(draft) => draft.field_mut(field),
-                None => &mut self.nowhere,
-            },
-            View::List => &mut self.nowhere,
-        }
     }
 
     pub(crate) fn labels(&self) -> &SelectState {
@@ -103,12 +78,9 @@ impl Accounts {
         &mut self.labels
     }
 
-    /// The open account's `field`, for its edits to land in.
-    pub(crate) fn field_mut(&mut self, field: Field) -> &mut TextEdit {
-        match &mut self.view {
-            View::Account(editor) => editor.field_mut(field),
-            View::List => &mut self.nowhere,
-        }
+    /// The open account's `field`, for its edits to land in; none once its page closed.
+    pub(crate) fn field_mut(&mut self, field: Field) -> Option<&mut TextEdit> {
+        Some(self.opened_mut()?.field_mut(field))
     }
 }
 

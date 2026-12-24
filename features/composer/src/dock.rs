@@ -206,10 +206,8 @@ pub struct Dock {
     /// The composer whose answer quitting waits for, while it does.
     quit_waits_on: Option<ComposerId>,
     next: u64,
-    /// Typing that reaches a field of a composer that has just closed lands here, and goes no
-    /// further.
-    nowhere: TextEdit,
-    /// As does a time picked for one that has closed, or stopped asking for it.
+    /// A time picked for a composer that has just closed, or stopped asking for it, lands here,
+    /// and goes no further: the kit's field always has one to edit.
     nowhen: DateTimeFieldState,
 }
 
@@ -487,28 +485,18 @@ impl Dock {
         }
     }
 
-    /// Composer `id`'s field `field`, for the field to edit; a field of no composer left edits
-    /// nothing that stays.
-    pub(crate) fn edit_mut(&mut self, id: ComposerId, field: Field) -> &mut TextEdit {
-        self.editing(id, |writing| writing.edit_mut(field))
+    /// Composer `id`'s field `field`, for the field to edit; none once the composer closed.
+    pub(crate) fn edit_mut(&mut self, id: ComposerId, field: Field) -> Option<&mut TextEdit> {
+        Some(self.writing_mut(id)?.edit_mut(field))
     }
 
-    /// What the person types in composer `id` ahead of its start, for its field to edit; one that
-    /// started or closed meanwhile edits nothing that stays.
-    pub(crate) fn ahead_mut(&mut self, id: ComposerId) -> &mut TextEdit {
-        match self.composers.iter_mut().find(|composer| composer.id == id).map(|composer| &mut composer.stage) {
-            Some(Stage::Preparing(preparing)) => &mut preparing.ahead,
-            Some(Stage::Writing(_)) | None => {
-                self.nowhere = TextEdit::default();
-                &mut self.nowhere
-            }
+    /// What the person types in composer `id` ahead of its start, for its field to edit; none once
+    /// it started or closed.
+    pub(crate) fn ahead_mut(&mut self, id: ComposerId) -> Option<&mut TextEdit> {
+        match &mut self.composer_mut(id)?.stage {
+            Stage::Preparing(preparing) => Some(&mut preparing.ahead),
+            Stage::Writing(_) => None,
         }
-    }
-
-    /// What composer `id`'s assistant is told to write, for its field to edit; one of no composer
-    /// left edits nothing that stays.
-    pub(crate) fn instructions_mut(&mut self, id: ComposerId) -> &mut TextEdit {
-        self.editing(id, |writing| &mut writing.assist.instructions)
     }
 
     /// The time composer `id` asks for, to send it then, for its field to edit; one asked for by no
@@ -523,25 +511,12 @@ impl Dock {
         }
     }
 
-    /// The address composer `id` asks a link to go to, for its field to edit; one asked for by no
-    /// composer edits nothing that stays.
-    pub(crate) fn address_mut(&mut self, id: ComposerId) -> &mut TextEdit {
-        match self.composers.iter_mut().find(|composer| composer.id == id).and_then(|c| c.questions.asked_mut()) {
-            Some(Asking::Link(address)) => address,
-            _ => {
-                self.nowhere = TextEdit::default();
-                &mut self.nowhere
-            }
-        }
-    }
-
-    fn editing(&mut self, id: ComposerId, pick: impl FnOnce(&mut Writing) -> &mut TextEdit) -> &mut TextEdit {
-        match self.composers.iter_mut().find(|composer| composer.id == id).and_then(Composer::writing_mut) {
-            Some(writing) => pick(writing),
-            None => {
-                self.nowhere = TextEdit::default();
-                &mut self.nowhere
-            }
+    /// The address composer `id` asks a link to go to, for its field to edit; none once it stopped
+    /// asking.
+    pub(crate) fn address_mut(&mut self, id: ComposerId) -> Option<&mut TextEdit> {
+        match self.composer_mut(id)?.questions.asked_mut()? {
+            Asking::Link(address) => Some(address),
+            _ => None,
         }
     }
 }

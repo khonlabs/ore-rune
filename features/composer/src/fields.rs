@@ -93,7 +93,7 @@ pub(crate) fn body<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing,
         .rows(rows)
         .label(Field::Body.name())
         .reveal_caret_on_focus(!writing.comes_up)
-        .on_edit(move |host: &mut H| host.dock_mut().edit_mut(id, Field::Body))
+        .on_edit_opt(move |host: &mut H| host.dock_mut().edit_mut(id, Field::Body))
         .on_change(move |host: &mut H, tx: &mut Tx| typed(host, id, Field::Body, tx))
         .on_focus_change(move |host: &mut H, focused, tx: &mut Tx| {
             entered(host, id, Field::Body, focused, tx.clock());
@@ -129,24 +129,27 @@ pub(crate) fn ahead<H: ComposerHost>(id: ComposerId, field: Field, edit: &TextEd
         let input = TextInput::new(edit).plain().width(None).label(field.name()).spellcheck(false);
         let input = input
             .placeholder(EXAMPLE)
-            .on_edit(move |host: &mut H| host.dock_mut().ahead_mut(id))
+            .on_edit_opt(move |host: &mut H| host.dock_mut().ahead_mut(id))
             .on_focus_change(entered)
             .on_input_paste(move |host: &mut H, content: &ClipboardContent, tx: &mut Tx| {
                 if pictures::pasted(host, id, content, Place::Files, tx.clock()) {
                     return true;
                 }
-                let lines = is_across_lines(content.text());
-                if lines {
-                    recipients::paste_words(host.dock_mut().ahead_mut(id), content.text());
+                match host.dock_mut().ahead_mut(id) {
+                    Some(ahead) if is_across_lines(content.text()) => {
+                        recipients::paste_words(ahead, content.text());
+                        true
+                    }
+                    _ => false,
                 }
-                lines
             })
             .build(k)
             .key(id.key(key(field)))
             .child(takes_drops().on_drop_text(move |host: &mut H, text: &str, _: &mut Tx| {
-                let ahead = host.dock_mut().ahead_mut(id);
-                ahead.set_caret(ahead.text.len());
-                recipients::paste_words(ahead, text);
+                if let Some(ahead) = host.dock_mut().ahead_mut(id) {
+                    ahead.set_caret(ahead.text.len());
+                    recipients::paste_words(ahead, text);
+                }
             }));
         return col().w_full().px(space::MD).child(labelled(k, field.name(), input));
     }
@@ -156,7 +159,7 @@ pub(crate) fn ahead<H: ComposerHost>(id: ComposerId, field: Field, edit: &TextEd
         .wrap_anywhere()
         .rows(rows)
         .label(field.name())
-        .on_edit(move |host: &mut H| host.dock_mut().ahead_mut(id))
+        .on_edit_opt(move |host: &mut H| host.dock_mut().ahead_mut(id))
         .on_focus_change(entered)
         .on_input_paste(move |host: &mut H, content: &ClipboardContent, tx: &mut Tx| {
             pictures::pasted(host, id, content, Place::Text, tx.clock())
@@ -203,7 +206,7 @@ fn field<H: ComposerHost>(id: ComposerId, writing: &Writing, field: Field, k: &K
             });
     }
     input
-        .on_edit(move |host: &mut H| host.dock_mut().edit_mut(id, field))
+        .on_edit_opt(move |host: &mut H| host.dock_mut().edit_mut(id, field))
         .on_change(move |host: &mut H, tx: &mut Tx| {
             typed(host, id, field, tx);
             if field.takes_people() {

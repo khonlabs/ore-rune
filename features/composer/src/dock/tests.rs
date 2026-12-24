@@ -135,12 +135,11 @@ fn only_the_composer_in_front_asks_over_the_window() {
 }
 
 #[test]
-fn typing_that_reaches_a_closed_composer_stays_nowhere() {
+fn typing_that_reaches_a_closed_composer_edits_nothing() {
     let mut dock = Dock::default();
     let id = dock.add(Opened::New, Seat::Corner, writing("D-1"));
     dock.remove(id);
-    dock.edit_mut(id, Field::To).replace_text("lost".to_owned());
-    assert_eq!(dock.edit_mut(id, Field::To).text, "");
+    assert!(dock.edit_mut(id, Field::To).is_none());
 }
 
 #[test]

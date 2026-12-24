@@ -21,7 +21,7 @@ fn writing(text: &str) -> Runtime<Host> {
 fn select(rt: &mut Runtime<Host>, range: std::ops::Range<usize>) {
     rt.update(|host, _| {
         let id = host.dock.expanded().expect("expanded");
-        host.dock.edit_mut(id, Field::Body).set_selection(range.start, range.end);
+        host.dock.edit_mut(id, Field::Body).unwrap().set_selection(range.start, range.end);
     });
     settle(rt);
 }

@@ -332,7 +332,7 @@ mod with_words {
         let mut rt = pasted(PAGE, "A and a dog");
         rt.update(|host, _| {
             let id = host.dock.composers()[0].id;
-            host.dock.edit_mut(id, Field::To).insert("ploy@ore.example");
+            host.dock.edit_mut(id, Field::To).unwrap().insert("ploy@ore.example");
             host.dock.writing_mut(id).unwrap().typed(Field::To, 0.0);
         });
         let id = rt.state.dock.composers()[0].id;
@@ -342,7 +342,7 @@ mod with_words {
         // The other is taken out: Backspace after it takes it whole.
         rt.update(|host, _| {
             let at = host.dock.writing(id).unwrap().edit(Field::Body).text.find(" dog").unwrap();
-            host.dock.edit_mut(id, Field::Body).set_caret(at);
+            host.dock.edit_mut(id, Field::Body).unwrap().set_caret(at);
         });
         rt.key(rune::KeyEvent { key: Key::Backspace, mods: rune::Mods::default() });
         settle(&mut rt);
