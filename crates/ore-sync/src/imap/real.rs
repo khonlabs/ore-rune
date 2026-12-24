@@ -1,0 +1,174 @@
+//! Sessions with the real IMAP servers of `scripts/mail-servers.sh`: mailboxes and mail as awkward as
+//! people and programs make them, read as they are.
+
+mod awkward;
+
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use ore_core::{Attachments, Flags, Header, MailboxRole, RemoteMailboxId, Security, Server, SyncScope};
+use ore_imap::{Client, UidSet};
+use ore_mime::message::ParsedMessage;
+use ore_net::stream::Secure;
+
+use super::names::Name;
+use super::testing::{Held, keeping};
+use super::{Dial, ImapServer, ImapSession};
+use crate::Session;
+
+/// A server on this computer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Real {
+    Dovecot,
+    Cyrus,
+}
+
+/// An account on one, that no other test uses now.
+struct Account {
+    on: Real,
+    username: String,
+}
+
+impl Account {
+    /// An account on `on`, with nothing in the mailboxes it has.
+    fn new(on: Real) -> Self {
+        static MADE: AtomicU32 = AtomicU32::new(0);
+        let made = MADE.fetch_add(1, Ordering::Relaxed);
+        let username = match on {
+            // It takes any name: one of this run's own has nothing.
+            Real::Dovecot => format!("real-{}-{made}", std::process::id()),
+            Real::Cyrus => format!("user{}", 99 - made % 19),
+        };
+        let account = Self { on, username };
+        let mut device = account.device();
+        for mailbox in device.list().expect("it lists its mailboxes") {
+            let exists = device.select(&mailbox.name).expect("it is there").exists;
+            if exists > 0 {
+                let uids = device.uid_search("ALL").expect("a search").uids;
+                device.uid_expunge(&UidSet::of(uids)).expect("an expunge");
+            }
+        }
+        account
+    }
+
+    fn dial(&self) -> ImapServer {
+        let port = match self.on {
+            Real::Dovecot => 10_993,
+            Real::Cyrus => 11_993,
+        };
+        ImapServer::new(Server::new("localhost", port, Security::Tls, &self.username), keeping(Some("secret")))
+    }
+
+    /// Another device, signed in.
+    fn device(&self) -> Client<Secure> {
+        self.dial().dial().expect("scripts/mail-servers.sh has started it")
+    }
+
+    fn session(&self) -> ImapSession<ImapServer> {
+        ImapSession::new(self.dial())
+    }
+
+    /// The name of a mailbox made at the levels `levels` say, as it is written on the wire.
+    fn named(&self, levels: &[&str]) -> String {
+        match self.on {
+            Real::Dovecot => levels.join("/"),
+            Real::Cyrus => format!("INBOX.{}", levels.join(".")),
+        }
+    }
+}
+
+const BOTH: [Real; 2] = [Real::Dovecot, Real::Cyrus];
+
+/// What the server says message `uid` of `mailbox` is, whole.
+fn whole(device: &mut Client<Secure>, uid: u32) -> Vec<u8> {
+    let fetched = device.uid_fetch(&UidSet::of([uid]), "(UID BODY.PEEK[])", None).expect("a fetch");
+    fetched.into_iter().find_map(|fetch| fetch.into_body("")).expect("the message whole")
+}
+
+#[test]
+#[ignore = "it needs the servers of scripts/mail-servers.sh"]
+fn mailboxes_of_any_name_are_read() {
+    for on in BOTH {
+        let account = Account::new(on);
+        let mut device = account.device();
+        let mut made = Vec::new();
+        for (wire, levels) in awkward::NAMES {
+            let name = account.named(wire);
+            // There since the run before, or a name the server won't have.
+            let is_made = device.create(name.as_bytes()).is_ok();
+            if is_made || device.select(name.as_bytes()).is_ok() {
+                let source = format!("Subject: In {name}\r\n\r\nHello.\r\n");
+                device.append(name.as_bytes(), &[], None, source.as_bytes()).expect("it is taken in");
+                made.push((name, levels));
+            }
+        }
+        assert!(made.len() >= 14, "{on:?} made {} of them", made.len());
+
+        let mut session = account.session();
+        let listed = session.mailboxes().expect("they are listed");
+        for (name, levels) in made {
+            let mailbox = listed.iter().find(|mailbox| mailbox.id.as_str() == name);
+            let mailbox = mailbox.unwrap_or_else(|| panic!("{on:?} lists no {name}: {listed:?}"));
+            assert_eq!(mailbox.role, MailboxRole::Custom, "{on:?}: {name}");
+            assert_eq!(mailbox.path, *levels, "{on:?}: {name}");
+            let mut held = Held::default();
+            held.sync_through(&mut session, &SyncScope::Mailbox(mailbox.id.clone()));
+            assert_eq!(held.subjects(), [format!("In {name}")], "{on:?}");
+        }
+    }
+}
+
+/// Whether a server can't say all of the message `what` that shows once it is read whole.
+fn is_listed_with_less(on: Real, what: &str) -> bool {
+    match what {
+        // It says of the parts more than Ore goes down into: that there are files, not which.
+        "parts forty deep" => true,
+        // It says of a multipart whose parts nothing divides that it holds one with nothing in it.
+        "a boundary that never comes" | "a multipart without a boundary" => true,
+        // Cyrus keeps the start of so long a header.
+        "a 2 MB header" => on == Real::Cyrus,
+        _ => false,
+    }
+}
+
+/// `header` without what is told from outside the message, or only about.
+fn comparable(mut header: Header) -> Header {
+    (header.size, header.mailboxes, header.flags) = (None, Vec::new(), Flags::empty());
+    if let Attachments::Listed(files) = &mut header.attachments {
+        files.iter_mut().for_each(|file| file.size = file.size.next_multiple_of(4));
+    }
+    header
+}
+
+#[test]
+#[ignore = "it needs the servers of scripts/mail-servers.sh"]
+fn mail_of_any_kind_is_listed_as_it_reads_whole() {
+    for on in BOTH {
+        let account = Account::new(on);
+        let mut device = account.device();
+        let mut taken = Vec::new();
+        for (what, source) in awkward::mail() {
+            // Cyrus refuses mail that breaks its rules (a NUL, a bare line feed), Dovecot only nothing at all.
+            if let Ok(filed) = device.append(b"INBOX", &[], None, &source) {
+                taken.push((what, filed.expect("it says where").uid));
+            }
+        }
+        assert!(taken.len() >= 24, "{on:?} took {} of them", taken.len());
+        let mut session = account.session();
+        let inbox = RemoteMailboxId::new("INBOX");
+        let mut held = Held::default();
+        held.sync_through(&mut session, &SyncScope::Mailbox(inbox.clone()));
+        assert_eq!(held.messages.len(), taken.len(), "{on:?}");
+
+        let validity = device.select(b"INBOX").unwrap().uid_validity;
+        for (what, uid) in taken {
+            let reference = Name::new(&inbox, validity, uid).reference();
+            let source = whole(&mut device, uid);
+            assert_eq!(session.source(&reference).unwrap(), source, "{on:?}: {what}");
+            let listed = held.messages[&reference].clone();
+            assert_eq!(listed.size, Some(source.len() as u64), "{on:?}: {what}");
+            let read = comparable(ParsedMessage::parse(&source).listed(reference, listed.received));
+            let listed = comparable(listed);
+            assert_eq!(listed != read, is_listed_with_less(on, what), "{on:?}: {what}:\n{listed:#?}\n{read:#?}");
+        }
+    }
+}

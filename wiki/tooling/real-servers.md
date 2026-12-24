@@ -2,6 +2,7 @@
 sources:
   - scripts/mail-servers.sh
   - crates/ore-sync/src/in_step.rs
+  - crates/ore-sync/src/imap/real.rs
 ---
 
 # ลองกับ mail server จริง และรอบที่สุ่ม (`scripts/mail-servers.sh`, `ore_sync::in_step`)
@@ -16,6 +17,9 @@ server ใน memory ที่เทสต์ใช้พูดอย่าง�
 `INBOX.`) และ Postfix (SMTP, 10465 TLS / 10587 STARTTLS; ส่งต่อเข้ากล่องของ Dovecot) ด้วย certificate ที่ทำขึ้นใหม่; `SSL_CERT_FILE` ให้ Ore เชื่อ certificate นั้น เทสต์จึงผ่าน
 ทางเดียวกับของจริงทุกชั้นรวม TLS. `scripts/mail-servers.sh test` เปิดแล้วรันเทสต์ที่ต้องใช้มัน (`#[ignore]`, ชื่อมี `real`). สองตัวนี้ต่างกันพอให้เห็นว่าอะไรเป็นของ IMAP อะไรเป็นของ
 server ตัวหนึ่ง: ลำดับ response, ตัวคั่นชั้น, namespace, `HIGHESTMODSEQ` ที่บอกเองหรือต้องขอ. ที่ไม่มีให้ลอง: iCloud, Yahoo, Exchange, Gmail และ API ทุกตัว
+
+`imap::real` ให้สองตัวนี้ถือ folder กับเมลที่พิลึกเท่าที่คนและโปรแกรมทำได้ (`imap/real/awkward.rs`) แล้วเทียบว่าที่ list จากคำของ server ตรงกับที่อ่านได้จากเมลทั้งฉบับ.
+ที่ server บอกได้ไม่ครบมีสามอย่าง ซึ่งเปิดเมลแล้วจึงเห็น: part ที่ซ้อนลึกกว่าที่ Ore ตามลงไป, multipart ที่ไม่มีอะไรแบ่ง และ header ยาวสองล้านตัวที่ Cyrus เก็บแค่ต้น
 
 ## รอบที่สุ่ม
 

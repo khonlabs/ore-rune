@@ -28,6 +28,8 @@ mod names;
 mod outline;
 mod pass;
 mod reading;
+#[cfg(test)]
+mod real;
 mod searching;
 mod surveying;
 #[cfg(test)]
