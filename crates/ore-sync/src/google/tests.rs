@@ -163,12 +163,12 @@ fn only_what_the_api_says_of_the_request_itself_refuses_it() {
         "errors":[{"reason":"domainPolicy"}]}}"#;
     assert_eq!(
         refusal(403, policy),
-        ServerError::SignInRefused("The domain administrators have disabled Tasks apps.".to_owned()),
-        "none of the account's changes would be made"
+        ServerError::Unavailable("The domain administrators have disabled Tasks apps.".to_owned()),
+        "none of the account's changes would be made, and signing in again wouldn't have them made"
     );
     let disabled =
         r#"{"error":{"code":403,"message":"Tasks API has not been used.","details":[{"reason":"SERVICE_DISABLED"}]}}"#;
-    assert!(refusal(403, disabled).stops_all());
+    assert_eq!(refusal(403, disabled), ServerError::Unavailable("Tasks API has not been used.".to_owned()));
 
     let timeout = r#"{"error":{"code":408,"message":"Request timed out."}}"#;
     assert_eq!(refusal(408, timeout), ServerError::Unavailable("Request timed out.".to_owned()));

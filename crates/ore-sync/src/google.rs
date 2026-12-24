@@ -66,7 +66,8 @@ const THROTTLED: [&str; 4] = ["rateLimitExceeded", "userRateLimitExceeded", "dai
 const NOT_ALLOWED: [&str; 2] = ["insufficientPermissions", "ACCESS_TOKEN_SCOPE_INSUFFICIENT"];
 
 /// Why Google turns down all a client asks of an account, whatever it is: the account's
-/// administrator lets no such app in, or the client isn't one of the API's.
+/// administrator lets no such app in, or the client isn't one of the API's. Signing in again
+/// changes neither, so the account waits, as for a service that is down, and says why.
 const SHUT_OUT: [&str; 3] = ["domainPolicy", "accessNotConfigured", "SERVICE_DISABLED"];
 
 /// The client Ore is at Google, registered there as a desktop app with `id`, and the `secret`
@@ -262,7 +263,7 @@ impl Google {
                 self.service.allows
             )),
             403 if said.as_ref().is_some_and(|said| said.has_any(&SHUT_OUT)) => {
-                ServerError::SignInRefused(why(format!("{name} doesn’t let Ore in to this account.")))
+                ServerError::Unavailable(why(format!("{name} doesn’t let Ore in to this account.")))
             }
             413 => ServerError::Refused(why(format!("{name} takes nothing so large."))),
             408 | 500.. => ServerError::Unavailable(why(format!("{name} isn’t answering right now ({status})."))),

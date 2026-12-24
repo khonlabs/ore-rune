@@ -17,8 +17,9 @@ sources:
   เฉพาะเมื่อผู้ใช้ sign in ใหม่หลังได้ token นั้นมา (`AccessTokens::renewed_since`: refresh token ที่เก็บตอนนี้ไม่ใช่ตัวที่แลก
   token นั้นมา — token เดิมของการ sign in ก่อนหน้าไม่มีสิ่งที่เพิ่งอนุญาต); คำขอที่ถูกปฏิเสธไม่ได้ทำ ขออีกครั้งจึงทำอย่างมาก
   ครั้งเดียว; 404 = ไม่มี (ให้ผู้เรียกตีความ), 401 และ 403
-  `insufficientPermissions` / `ACCESS_TOKEN_SCOPE_INSUFFICIENT` (ใน `errors` หรือ `details`) หรือที่ไม่ให้ Ore เข้า account เลย
-  (`SHUT_OUT`: ผู้ดูแล domain, API ที่ไม่เปิดให้ client) → `SignInRefused`, 429/403
+  `insufficientPermissions` / `ACCESS_TOKEN_SCOPE_INSUFFICIENT` (ใน `errors` หรือ `details`) → `SignInRefused`,
+  ที่ไม่ให้ Ore เข้า account เลย (`SHUT_OUT`: ผู้ดูแล domain, API ที่ไม่เปิดให้ client) → `Unavailable` ด้วยคำของ Google
+  เพราะ sign in ใหม่ไม่เปลี่ยนอะไร, 429/403
   จำกัดอัตรา → `RateLimited`, 408/5xx → `Unavailable`, 413 → `Refused` (ใหญ่เกิน), ที่เหลือ → `Refused` ด้วยข้อความของ Google
   เฉพาะเมื่ออ่านเหตุผลของ API ออก ไม่งั้น `Unavailable`; หน้าเว็บที่มาแทนคำตอบ (`is_page`: proxy, network ที่ต้อง sign in) →
   `Unavailable` ไม่ว่า status ใด — การปฏิเสธทำให้สิ่งที่ผู้ใช้ทำถูกถอน จึงต้องเป็นคำของ API เอง — ทุกข้อความเป็นคำของ API
