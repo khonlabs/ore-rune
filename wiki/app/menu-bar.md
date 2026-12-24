@@ -15,7 +15,7 @@ sources:
   — ชื่อตามสิ่งที่จะทำ (Unflag เมื่อทุกข้อความติดธงแล้ว, Not Junk ใน Junk, Delete Forever… ใน Trash, Show/Hide Sidebar) และเปิด
   เฉพาะเมื่อจะทำอะไรจริง (Mark as Read เมื่อมีข้อความที่ยังไม่อ่าน, Move to… เมื่อมีที่ให้ย้าย, Send เมื่อปุ่มส่งกดได้)
 - **`menus::bar(s) -> Vec<Menu>`** — function ละเมนู หยิบรายการจาก `Offered` (สิ่งที่ทำได้ตอนนี้ แยกตามเจ้าของ) จัดเป็นเมนูตามลำดับของ Mac และตามครึ่งที่แสดง (แบบ `WindowCommands` ของ Swift) คีย์ที่
-  มีความหมายต่างกันในสองครึ่ง (⌘+, ⇧⌘N, ⌘N) จึงมีรายการเดียวให้สั่ง: เมนู Ore (ต่อจาก About: Check for Updates… หรือ
+  มีความหมายต่างกันในสองครึ่ง (⌘+, ⌘R, ⌘N) จึงมีรายการเดียวให้สั่ง: เมนู Ore (ต่อจาก About: Check for Updates… หรือ
   Restart to Update เมื่อมีตัวใหม่ที่ดาวน์โหลดแล้ว เฉพาะ copy ที่อัปเดตตัวเอง, ─, Settings…), File (ครึ่งปฏิทิน:
   New Event ⌘N, New Message ไม่มีคีย์ — `keys::offer` ทิ้งคีย์ที่ `calendar::keys::takes` บอกว่าเป็นของปฏิทิน — ─, Save Event;
   แล้ว Attach / Discard ของ composer), Edit (ต่อจาก

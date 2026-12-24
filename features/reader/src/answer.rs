@@ -3,9 +3,8 @@
 //! conversation offers it ([`foot`]); each message of a thread shown in full offers its first way
 //! for itself, Reply or Edit Draft, as Gmail's do, and the rest under its More button ([`first`]);
 //! a chat's bubble shown whole offers every way, having no More button ([`buttons`]); the row menu
-//! offers it for the one message it is opened on; and r, a and f, or Apple Mail's
-//! ⌘R, ⇧⌘R and ⇧⌘F, answer the open
-//! message ([`answer`]). The reader writes nothing itself: it asks the app to open a composer
+//! offers it for the one message it is opened on; and r, a and f, or ⌥⌘R, ⇧⌘R and ⇧⌘F, answer the
+//! open message ([`answer`]). The reader writes nothing itself: it asks the app to open a composer
 //! ([`ReaderHost::compose_answer`], [`ReaderHost::edit_draft`]).
 
 use ore_core::{Address, Answer, Message, MessageId, replies_to};
@@ -36,9 +35,9 @@ static ANSWERS: [Writing; 3] = [
 static DRAFT: [Writing; 1] = [("edit-draft", &icons::COMPOSE, "Edit Draft", Write::EditDraft)];
 
 /// The keys that answer the open message: Gmail's single keys, as the reader's others are, and
-/// Apple Mail's chords.
+/// Apple Mail's chords, but for Reply's: ⌘R gets new mail, so Reply has ⌥⌘R beside Reply All's ⇧⌘R.
 pub(crate) const KEYS: [(Answer, Keys); 3] = [
-    (Answer::Reply, Keys::single('r').or(&[command(ChordKey::Char('r'))])),
+    (Answer::Reply, Keys::single('r').or(&[command(ChordKey::Char('r')).with(ChordMod::Alt)])),
     (Answer::ReplyAll, Keys::single('a').or(&[command(ChordKey::Char('r')).with(ChordMod::Shift)])),
     (Answer::Forward, Keys::single('f').or(&[command(ChordKey::Char('f')).with(ChordMod::Shift)])),
 ];

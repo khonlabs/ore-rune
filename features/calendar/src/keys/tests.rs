@@ -262,9 +262,11 @@ fn the_menu_offers_what_would_do_something_now() {
 fn refresh_asks_the_calendar_services_while_there_are_any() {
     let mut rt = window(host(Kind::Week));
     let shift_command = Mods { shift: true, cmd: true, ..Mods::default() };
+    assert!(press(&mut rt, Key::Command('r'), command()));
     assert!(press(&mut rt, Key::Command('n'), shift_command));
-    assert_eq!(rt.state.refreshed, 1);
+    assert_eq!(rt.state.refreshed, 2);
     rt.update(|host, _| host.statuses.clear());
+    assert!(!press(&mut rt, Key::Command('r'), command()));
     assert!(!press(&mut rt, Key::Command('n'), shift_command));
 }
 

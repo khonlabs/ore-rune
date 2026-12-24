@@ -141,12 +141,13 @@ fn r_a_and_f_answer_the_open_message() {
 }
 
 #[test]
-fn apple_mails_chords_answer_the_open_message_too() {
+fn chords_answer_the_open_message_too() {
     let (mut rt, open, _) = design();
     let shift_command = Mods { shift: true, ..command() };
-    assert!(press(&mut rt, Key::Command('r'), command()));
+    assert!(press(&mut rt, Key::Command('r'), Mods { alt: true, ..command() }));
     assert!(press(&mut rt, Key::Command('r'), shift_command));
     assert!(press(&mut rt, Key::Command('f'), shift_command));
+    assert!(!press(&mut rt, Key::Command('r'), command()), "⌘R is the window's: get new mail");
     assert!(!press(&mut rt, Key::Command('f'), command()), "⌘F is the window's: search");
     assert_eq!(rt.state.answers, [(open, Answer::Reply), (open, Answer::ReplyAll), (open, Answer::Forward)]);
 }

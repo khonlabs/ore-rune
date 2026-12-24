@@ -75,6 +75,9 @@ sources:
   Deselect Event ของตัวเอง. ไม่อยู่ใน menu bar (แบบ Deselect Event) แต่อยู่ในหน้า Shortcuts
 - **แท็บ (`TABS`)** — คีย์ของ browser: ⌘T แท็บใหม่, ⌘W ปิดแท็บ เหลือแท็บเดียวจึงปิดหน้าต่าง (`App::close_current`), ⌃Tab / ⌃⇧Tab
   แท็บถัดไป/ก่อนหน้า
+- **โหลดใหม่** — ⌘R (Ctrl+R) แบบหน้าเว็บ และ ⇧⌘N แบบ Apple Mail: Get All New Mail ในครึ่งเมล (จากช่องที่พิมพ์อยู่ก็ได้), Refresh
+  Calendars ในครึ่งปฏิทิน ด้วยคีย์ชุดเดียวกัน. Reply จึงไม่ได้ ⌘R ของ Apple Mail แต่เป็น ⌥⌘R (ข้าง Reply All ⇧⌘R): ต้องมี chord
+  เพราะเมื่อปิดคีย์เดี่ยว r ไม่ทำอะไร
 - **สลับครึ่ง** — ⌃⌘1 / ⌃⌘2 (Show Mail / Show Calendar) บน Mac แบบ Swift; ที่อื่นเป็น Alt+1 / Alt+2 เพราะ ⌃⌘ เหลือ Ctrl
   ซึ่ง Ctrl+1–5 คือ view ของปฏิทิน (`mac_or`); Search (/ ⌘F) ไปที่ช่องค้นของครึ่งที่แสดง (ของปฏิทินอยู่หัว sidebar: sidebar ที่ซ่อนอยู่เปิดก่อน)
 - **ขนาดตัวอักษร** — ⌘+ (และ ⌘= ซึ่งคือ ⌘+ ที่ไม่ได้กด Shift บนคีย์บอร์ด US; chord บนตัวอักษรที่ต้องกด Shift ตรงกันทั้งกดและ
