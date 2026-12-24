@@ -5,7 +5,7 @@ sources:
 
 # Google Calendar (`ore_sync::google_calendar`)
 
-เกี่ยวข้อง: [Sync ปฏิทิน](sync.md), [แก้ทั้ง series](series-changes.md), [Gmail API](../sync/gmail.md)
+เกี่ยวข้อง: [Sync ปฏิทิน](sync.md), [แก้ทั้ง series](series-changes.md), [การถาม Gmail API](../sync/gmail-api.md)
 
 ปฏิทินของ Google account ผ่าน Google Calendar API v3 โดยใช้ token ชุดเดียวกับ Gmail. หน้านี้คือสิ่งที่ Google ทำต่างจากที่คาด และที่ Ore ทำเพราะ
 เหตุนั้น. ท้ายหน้าคือสิ่งที่เอกสารไม่บอกและ Ore ทำตามที่เชื่อ.

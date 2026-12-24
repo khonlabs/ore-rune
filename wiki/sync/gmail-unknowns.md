@@ -7,14 +7,13 @@ sources:
 
 # สิ่งที่ยังต้องถาม Gmail จริง
 
-เกี่ยวข้อง: [Gmail API](gmail.md), [Gmail ผ่าน IMAP](gmail-imap.md), [เมลที่อาจไม่ตรงกับ server](in-doubt.md)
+เกี่ยวข้อง: [Gmail API](gmail.md), [อ่านเมลจาก Gmail](gmail-reading.md), [ส่งผ่าน Gmail](gmail-sending.md), [Gmail ผ่าน IMAP](gmail-imap.md), [เมลที่อาจไม่ตรงกับ server](in-doubt.md)
 
 สิ่งที่เอกสารของ Google ไม่ได้บอก และ Ore ต้องเลือกว่าจะถือว่าอย่างไร. เทสต์ทั้งหมดคุยกับ Gmail ใน memory ซึ่งทำตามที่ถือไว้นี้ จึงพิสูจน์มันไม่ได้:
 ต้องลองกับ account จริงที่ทิ้งได้. ได้คำตอบแล้วย้ายไปไว้ในหน้าของเรื่องนั้น แก้ Gmail ใน memory ให้ตรง และลบข้อนั้นออกจากหน้านี้
 
 ## Gmail API
 
-- **`historyId` วิ่งนำ record ที่ยังไม่ปรากฏไหม** — ถือว่าไม่; ถ้าวิ่งนำได้ การเปลี่ยนนั้นตกหล่นจน survey มาเจอ. วิธีตรวจอยู่ใน [Gmail API](gmail.md)
 - **record ที่มีแต่ `messages`** เกิดเมื่อไร — ถือว่าบอกแค่ว่าเมลเปลี่ยน จึงดึงทั้งฉบับ. จด record แบบนี้ไว้คู่กับสิ่งที่ทำบนหน้า Gmail
 - **`messages.list` ให้แชตเก่ามาด้วยไหม** — ถือว่าให้ จึงขอรายการของ label `CHAT` มาตัดออก. ตรวจได้เฉพาะ account ที่เคยใช้ Google Talk
 - **เมลใน Trash ยังมี `INBOX` ไหม** เมื่อทิ้งจากหน้า Gmail — ถือว่า Trash/Spam ชนะเสมอ

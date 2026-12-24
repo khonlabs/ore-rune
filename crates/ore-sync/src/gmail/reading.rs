@@ -2,7 +2,7 @@
 //! again, and a message whole.
 //!
 //! Gmail is read as one scope, the whole account, Spam and Trash included. Gmail numbers each
-//! change it keeps a history of, and the cursor holds the number Ore has read the history up to
+//! change it keeps a history of, and the cursor holds the number of the last Ore has read
 //! ([`Cursor`]). A first read takes that number before it lists anything, so whatever changes while
 //! it lists is read after; it then lists the newest messages, a batch at a time, up to
 //! [`FIRST_READ`]. Each read after takes the whole history since ([`Fold`]): messages that came are
@@ -169,16 +169,16 @@ fn read_history(
     cursor: Cursor,
     mut changes: ChangeSet,
 ) -> Result<ChangeSet, ServerError> {
-    let (records, now) = match history_since(api, cursor.history)? {
-        Some(history) => history,
+    let records = match history_since(api, cursor.history)? {
+        Some(records) => records,
         None => match history_now(api)? {
             // Nothing happened since: it is the history before that Gmail let go of.
-            now if now == cursor.history => (Vec::new(), now),
+            now if now == cursor.history => Vec::new(),
             now => return catch_up(api, labels, state, Cursor { history: now, ..cursor }, changes),
         },
     };
     if let (Left::Gap(before), true) = (cursor.left, records.is_empty()) {
-        return read_gap(api, labels, state, Cursor { history: now, ..cursor }, before, changes);
+        return read_gap(api, labels, state, cursor, before, changes);
     }
     let places = labels.placing(records.iter().flat_map(Record::labels))?;
     let mut fold = Fold::new(state, &cursor.failing);
@@ -216,7 +216,8 @@ fn read_history(
     changes.reading = Reading::On { more: cut_at.is_some() || cursor.left != Left::Nothing };
     // Cut where it began, it has more that came than one batch lists.
     changes.all_since = cursor.all_since().filter(|_| cut_at != Some(cursor.history));
-    changes.cursor = Some(Cursor { history: cut_at.unwrap_or(now), failing, ..cursor }.write());
+    let history = cut_at.or(fold.last()).unwrap_or(cursor.history);
+    changes.cursor = Some(Cursor { history, failing, ..cursor }.write());
     Ok(changes)
 }
 

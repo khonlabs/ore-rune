@@ -16,7 +16,7 @@ const CAME: char = '+';
 /// How far Ore has read the account.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Cursor {
-    /// The history read up to.
+    /// The number of the last record of the history read.
     pub history: u64,
     /// When the oldest message read came, in milliseconds since 1970: where reading back goes on
     /// from. None while none has been read.

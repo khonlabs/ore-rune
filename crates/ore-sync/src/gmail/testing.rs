@@ -72,6 +72,8 @@ struct State {
     forgotten: u64,
     /// Whether the first page of a history with anything in it comes empty, naming the next.
     first_page_empty: bool,
+    /// The last record the history shows, while it is behind its own number.
+    shown_to: Option<u64>,
     /// The number the next message, thread or draft is named by.
     next: u64,
     /// Every request to Gmail itself, batches whole.
@@ -153,6 +155,7 @@ impl Gmail {
             history_id: 100,
             forgotten: 0,
             first_page_empty: false,
+            shown_to: None,
             next: 1,
             asked: Vec::new(),
             failure: None,
@@ -226,6 +229,20 @@ impl Gmail {
     /// of Gmail's lists may.
     pub fn leave_first_history_page_empty(&self) {
         self.lock().first_page_empty = true;
+    }
+
+    /// Has the history show no record of what happens from now on, its number counting it all the
+    /// same, until it [catches up](Self::let_history_catch_up): as Gmail's does for a few seconds
+    /// now and then.
+    pub fn let_history_fall_behind(&self) {
+        let mut state = self.lock();
+        let now = state.history_id;
+        state.shown_to.get_or_insert(now);
+    }
+
+    /// Has the history show every record it holds.
+    pub fn let_history_catch_up(&self) {
+        self.lock().shown_to = None;
     }
 
     /// Forgets the history so far, as Gmail does after a while: a read from before now is
@@ -316,6 +333,7 @@ impl Gmail {
         state.failure = None;
         state.undescribed.clear();
         state.passed_over.clear();
+        state.shown_to = None;
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {

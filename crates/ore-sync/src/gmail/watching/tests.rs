@@ -3,7 +3,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use ore_core::{ServerError, SyncScope, SyncState, Timestamp};
+use ore_core::{ChangeSet, ServerError, SyncScope, SyncState, Timestamp};
 use ore_net::FetchError;
 
 use crate::gmail::GmailAccount;
@@ -71,6 +71,57 @@ fn what_a_session_fails_to_read_is_news_again() {
     gmail.heal();
     assert_eq!(news.recv_timeout(PATIENCE), Ok(SyncScope::Account), "it is still to be read");
     assert_eq!(news.recv_timeout(QUIET), Err(RecvTimeoutError::Timeout), "told of once");
+
+    handle.stop();
+    assert_eq!(ended.join().unwrap(), Unwatched::Stopped);
+}
+
+/// Reads the account on from `state`, as its worker does at the watch's news.
+fn read_on(account: &GmailAccount, state: &mut SyncState) -> ChangeSet {
+    let changes = account.session().sync(&SyncScope::Account, state).unwrap();
+    state.progress.cursor = changes.cursor.clone();
+    changes
+}
+
+#[test]
+fn what_the_history_didnt_show_when_read_is_news_once_more() {
+    let gmail = Gmail::new();
+    arrive(&gmail, "Before");
+    let account = testing::account(&gmail);
+    let mut state = SyncState::default();
+    while read_on(&account, &mut state).more() {}
+    let (handle, news, ended) = watching(&account, Duration::from_millis(1));
+
+    gmail.let_history_fall_behind();
+    arrive(&gmail, "Late");
+    assert_eq!(news.recv_timeout(PATIENCE), Ok(SyncScope::Account));
+    assert_eq!(read_on(&account, &mut state).upserts, [], "its number is told before its record");
+    gmail.let_history_catch_up();
+    assert_eq!(news.recv_timeout(PATIENCE), Ok(SyncScope::Account), "so it is asked for again");
+    assert_eq!(read_on(&account, &mut state).upserts.len(), 1);
+    assert_eq!(news.recv_timeout(QUIET), Err(RecvTimeoutError::Timeout), "read, it is no news");
+
+    handle.stop();
+    assert_eq!(ended.join().unwrap(), Unwatched::Stopped);
+}
+
+#[test]
+fn a_number_no_record_comes_to_is_told_of_no_more_than_twice() {
+    let gmail = Gmail::new();
+    let account = testing::account(&gmail);
+    let mut state = SyncState::default();
+    while read_on(&account, &mut state).more() {}
+    let (handle, news, ended) = watching(&account, Duration::from_millis(1));
+
+    gmail.let_history_fall_behind();
+    arrive(&gmail, "Never shown");
+    for _ in 0..2 {
+        assert_eq!(news.recv_timeout(PATIENCE), Ok(SyncScope::Account));
+        read_on(&account, &mut state);
+    }
+    assert_eq!(news.recv_timeout(QUIET), Err(RecvTimeoutError::Timeout));
+    arrive(&gmail, "Next");
+    assert_eq!(news.recv_timeout(PATIENCE), Ok(SyncScope::Account), "what changes after it is news again");
 
     handle.stop();
     assert_eq!(ended.join().unwrap(), Unwatched::Stopped);

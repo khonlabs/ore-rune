@@ -3,6 +3,10 @@
 //! what is gone ([`Fold`]). A record promises which labels were put on a message or taken off it,
 //! never which others it carries; and some name a message without a word of what happened to it,
 //! which is then read whole.
+//!
+//! The number Gmail gives for the whole history may be ahead of the records it shows: for a few
+//! seconds now and then it counts mail that no record brings yet. So the history is read as far as
+//! its last record shown, and never as far as that number.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -19,7 +23,7 @@ pub(super) const BATCH: usize = 50;
 /// How many history records one read takes at most: the most Gmail gives at once.
 const HISTORY_PAGE: usize = 500;
 
-/// The number of the newest change in the account's history.
+/// The number of the newest change in the account's history, whose record may not show yet.
 pub(super) fn history_now(api: &Api) -> Result<u64, ServerError> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -32,11 +36,9 @@ pub(super) fn history_now(api: &Api) -> Result<u64, ServerError> {
     number(&profile.history_id)
 }
 
-/// Every record of the history since `start`, and the history's number as the first of them were
-/// read; none when Gmail no longer keeps the history from there.
-pub(super) fn history_since(api: &Api, start: u64) -> Result<Option<(Vec<Record>, u64)>, ServerError> {
+/// Every record the history shows since `start`; none when Gmail no longer keeps it from there.
+pub(super) fn history_since(api: &Api, start: u64) -> Result<Option<Vec<Record>>, ServerError> {
     let Some(first) = history_page(api, start, None)? else { return Ok(None) };
-    let now = number(&first.history_id)?;
     let mut records = first.history;
     let mut next = first.next_page_token;
     // A page may hold nothing, and name the next all the same.
@@ -45,7 +47,7 @@ pub(super) fn history_since(api: &Api, start: u64) -> Result<Option<(Vec<Record>
         records.extend(page.history);
         next = page.next_page_token;
     }
-    Ok(Some((records, now)))
+    Ok(Some(records))
 }
 
 /// The page of the history since `start` that `token` names, the first for none; none when Gmail no
@@ -59,7 +61,7 @@ fn history_page(api: &Api, start: u64, token: Option<&str>) -> Result<Option<His
 
 /// What a request for the history asks Gmail for of it (its `fields`): what it promises of each
 /// record, and what [`History`] reads.
-const HISTORY_FIELDS: &str = "historyId,nextPageToken,history(id,messages/id,messagesAdded/message/id,\
+const HISTORY_FIELDS: &str = "nextPageToken,history(id,messages/id,messagesAdded/message/id,\
                               messagesDeleted/message/id,labelsAdded(message/id,labelIds),\
                               labelsRemoved(message/id,labelIds))";
 
@@ -69,8 +71,6 @@ const HISTORY_FIELDS: &str = "historyId,nextPageToken,history(id,messages/id,mes
 struct History {
     #[serde(default)]
     history: Vec<Record>,
-    /// The history's number now.
-    history_id: String,
     #[serde(default)]
     next_page_token: Option<String>,
 }
@@ -142,6 +142,8 @@ pub(super) struct Fold<'s> {
     state: &'s SyncState,
     /// The messages Gmail failed to describe before, asked for apart.
     failing: &'s [Failing],
+    /// The number of the last record taken.
+    last: Option<u64>,
     /// The messages that came, by their ids, in the order they did.
     came: Vec<String>,
     /// Messages to list, read whole as they are now, by their ids: each with where it stands among
@@ -173,6 +175,7 @@ impl<'s> Fold<'s> {
         Self {
             state,
             failing,
+            last: None,
             came: Vec::new(),
             list: HashMap::new(),
             relabeled: BTreeMap::new(),
@@ -182,6 +185,7 @@ impl<'s> Fold<'s> {
 
     pub fn take(&mut self, record: &Record, places: &Places) -> Result<(), ServerError> {
         let number = number(&record.id)?;
+        self.last = self.last.max(Some(number));
         for added in &record.messages_added {
             let id = &added.message.id;
             self.deleted.remove(id);
@@ -206,6 +210,11 @@ impl<'s> Fold<'s> {
             }
         }
         Ok(())
+    }
+
+    /// The number of the last record taken: how far the history is read once all of it is listed.
+    pub fn last(&self) -> Option<u64> {
+        self.last
     }
 
     /// Message `id` is gone, as a record says, or as Gmail hasn't it when asked: nothing else that

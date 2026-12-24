@@ -181,7 +181,11 @@ fn history(state: &State, query: &Query) -> Reply {
     if start < state.forgotten {
         return not_found();
     }
-    let records: Vec<&Record> = state.history.iter().filter(|record| record.id > start).collect();
+    let records: Vec<&Record> = state
+        .history
+        .iter()
+        .filter(|record| record.id > start && state.shown_to.is_none_or(|shown| record.id <= shown))
+        .collect();
     let (from, size) = match query.number("pageToken") {
         None if state.first_page_empty => (0, 0),
         from => (from.unwrap_or(0), query.number("maxResults").unwrap_or(100)),
