@@ -10,10 +10,9 @@
 //! by message, counted once in its conversation and read once in it, by the copy that shows it,
 //! while what is done to it reaches every copy.
 
-use std::collections::HashSet;
 use std::ops::Deref;
 
-use foldhash::HashMap;
+use foldhash::{HashMap, HashSet};
 use jiff::Timestamp;
 
 use super::copies::Copies;
@@ -62,7 +61,7 @@ impl Gathering {
     /// that is; else each message with the copies of it the list shows. A message the list doesn't
     /// show, as a notification names one, goes by where it lies itself.
     pub fn whole_rows(&self, store: &MailStore, chosen: impl IntoIterator<Item = MessageId>) -> Vec<Vec<MessageId>> {
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         let mut whole = Vec::new();
         for id in chosen {
             let mut shown = match self.each {
@@ -305,7 +304,7 @@ impl MailStore {
         let first = messages.first()?;
         let mine = |email: &str| self.accounts().iter().any(|account: &Account| account.can_send_from(email));
         let mut senders: Vec<String> = Vec::new();
-        let mut emails: HashSet<String> = HashSet::new();
+        let mut emails: HashSet<String> = HashSet::default();
         for message in &messages {
             let from = &message.from;
             if !emails.insert(from.email.to_lowercase()) {

@@ -58,14 +58,13 @@ impl MailStore {
     pub fn unread_in_tabs(&self, scope: Scope, tabs: Tabs, conversations: bool) -> TabCounts {
         let mut counts = TabCounts::default();
         for conversation in self.listings(scope).flat_map(Listing::unread) {
-            let messages = conversation.iter().filter_map(|id| self.message(*id));
-            let mut under: Vec<Category> = messages.map(|message| self.tab_of(message, tabs)).collect();
+            let under = conversation.iter().filter_map(|id| self.message(*id)).map(|m| self.tab_of(m, tabs) as usize);
             if conversations {
-                under.sort_unstable();
-                under.dedup();
-            }
-            for tab in under {
-                counts.0[tab as usize] += 1;
+                let mut holds = TabCounts::default();
+                under.for_each(|tab| holds.0[tab] = 1);
+                counts.0.iter_mut().zip(holds.0).for_each(|(count, held)| *count += held);
+            } else {
+                under.for_each(|tab| counts.0[tab] += 1);
             }
         }
         counts

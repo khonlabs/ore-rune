@@ -5,7 +5,7 @@
 //! [`Action::Labels`] that ⌘Z takes back. Only mail that lives under labels has them: folders file
 //! mail in one place, which Move to… does.
 
-use ore_core::{Action, Labeled, MailIntent, Mailbox, MailboxId, Message, MessageId};
+use ore_core::{Action, Labeled, MailIntent, Mailbox, MailboxId, MessageId};
 use ore_ui::{icons, space};
 use rune::{El, icon, row};
 use rune_kit::{Kit, Menu, MenuItem};
@@ -23,18 +23,11 @@ pub(crate) fn toggled(label: MailboxId, labeled: Labeled, messages: &[MessageId]
     MailIntent::new(action, messages.iter().copied())
 }
 
-/// Label as…: a button that opens the labels the chosen messages, whose rows show `rows` whole, can
-/// wear. `None` when they can wear none together: mail that lives in folders, mail of more than one
-/// account, an account with no labels of the person's.
-pub(crate) fn menu<H: ReaderHost>(host: &H, chosen: &[&Message], rows: &[Vec<&Message>], k: &Kit) -> Option<Menu> {
-    let labels = host.store().labels_for(rows);
-    if labels.is_empty() {
-        return None;
-    }
-    let ids: Vec<MessageId> = chosen.iter().map(|m| m.id).collect();
+/// Label as…, as the toolbar has it: a button that opens the labels the chosen messages can wear, with
+/// nothing in it yet.
+pub(crate) fn menu<H: ReaderHost>(host: &H, k: &Kit) -> Menu {
     let open = matches!(host.reader().asking, Some(Asking::LabelAs));
-    let menu = triage::menu(host, ("label", &icons::LABEL, "Label as…", Command::LabelAs), "Label as", open, k);
-    Some(items::<H>(&labels, &ids, Extent::Rows, "label-as", k).into_iter().fold(menu, Menu::item))
+    triage::menu(host, ("label", &icons::LABEL, "Label as…", Command::LabelAs), "Label as", open, k)
 }
 
 /// An item for each of `labels`, as the sidebar lists it, keyed `{prefix}-{label}`: checked when

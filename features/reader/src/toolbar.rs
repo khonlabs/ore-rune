@@ -211,17 +211,17 @@ pub fn actions<H: ReaderHost>(host: &H, scheme: &Scheme) -> El {
         filing = filing.child(triage::button::<H>(filed, keyboard, k));
     }
     if shows(Tool::MoveTo) {
-        filing = filing.children(triage::move_menu(host, &chosen, &rows, k).map(|menu| menu.build_trigger(k)));
+        filing = filing.child(triage::move_menu(host, k).build_trigger(k));
     }
     if shows(Tool::LabelAs) {
-        filing = filing.children(labeling::menu(host, &chosen, &rows, k).map(|menu| menu.build_trigger(k)));
+        filing = filing.child(labeling::menu(host, k).build_trigger(k));
     }
     let mut marking = row().gap(space::XS).center_y();
     for marked in triage::marking(&rows) {
         marking = marking.child(triage::button::<H>(marked, keyboard, k));
     }
     if shows(Tool::Snooze) {
-        marking = marking.children(snoozing::menu(host, &chosen, k).map(|menu| menu.build_trigger(k)));
+        marking = marking.child(snoozing::menu(host, k).build_trigger(k));
     }
 
     let mut trailing = Vec::new();

@@ -409,17 +409,11 @@ pub(crate) fn menu<H: ReaderHost>(host: &H, filing: Filing, label: &str, open: b
         .on_close(dismiss::<H>)
 }
 
-/// Move to…: a button that opens the list of the mailboxes the chosen messages, whose rows show
-/// `rows` whole, can be moved to, as the sidebar lists them. `None` when they can go nowhere together.
-pub(crate) fn move_menu<H: ReaderHost>(host: &H, chosen: &[&Message], rows: &[Vec<&Message>], k: &Kit) -> Option<Menu> {
-    let targets = host.store().move_targets(chosen, rows, format::now());
-    if targets.is_empty() {
-        return None;
-    }
-    let ids: Vec<MessageId> = chosen.iter().map(|m| m.id).collect();
+/// Move to…, as the toolbar has it: a button that opens the list of the mailboxes the chosen messages can
+/// be moved to, with nothing in it yet.
+pub(crate) fn move_menu<H: ReaderHost>(host: &H, k: &Kit) -> Menu {
     let open = matches!(host.reader().asking, Some(Asking::MoveTo));
-    let menu = menu(host, ("move", &icons::FOLDER, "Move to…", Command::MoveTo), "Move to", open, k);
-    Some(move_items::<H>(&targets, &ids, Extent::Rows, "move-to", k).into_iter().fold(menu, Menu::item))
+    menu(host, ("move", &icons::FOLDER, "Move to…", Command::MoveTo), "Move to", open, k)
 }
 
 /// An item for each mailbox in `targets`, as the sidebar lists it, keyed `{prefix}-{mailbox}`:
@@ -474,27 +468,36 @@ fn move_to<H: ReaderHost>(host: &mut H, extent: Extent, messages: &[MessageId], 
     }
 }
 
-/// What the reader lays over the window for triage: the Move to…, Label as… and Snooze menus
-/// while they are open, and the question whether to delete messages for good.
+/// What the reader lays over the window for triage: the toolbar's Move to…, Label as… or Snooze menu
+/// while it is open, or the question whether to delete messages for good.
 pub(crate) fn overlays<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
-    let k = &scheme.kit;
+    let Some(asking) = &host.reader().asking else { return };
+    let (store, k) = (host.store(), &scheme.kit);
     let chosen = chosen(host);
-    let rows = whole_rows(host, &chosen);
-    if let Some(menu) = move_menu(host, &chosen, &rows, k) {
-        menu.build_overlay(k, layer);
-    }
-    if let Some(menu) = labeling::menu(host, &chosen, &rows, k) {
-        menu.build_overlay(k, layer);
-    }
-    if let Some(menu) = snoozing::menu(host, &chosen, k) {
-        menu.build_overlay(k, layer);
-    }
-    if let Some(Asking::DeleteForever(messages)) = &host.reader().asking {
-        let store = host.store();
-        let messages: Vec<&Message> = messages.iter().filter_map(|id| store.message(*id)).collect();
-        if !messages.is_empty() {
-            delete_dialog::<H>(&messages, k, layer);
+    let ids: Vec<MessageId> = chosen.iter().map(|m| m.id).collect();
+    let (menu, items) = match asking {
+        Asking::MoveTo => {
+            let targets = store.move_targets(&chosen, &whole_rows(host, &chosen), format::now());
+            (move_menu(host, k), move_items::<H>(&targets, &ids, Extent::Rows, "move-to", k))
         }
+        Asking::LabelAs => {
+            let labels = store.labels_for(&whole_rows(host, &chosen));
+            (labeling::menu(host, k), labeling::items::<H>(&labels, &ids, Extent::Rows, "label-as", k))
+        }
+        Asking::Snooze if !chosen.is_empty() && discarded(store, &chosen).is_none() => {
+            (snoozing::menu(host, k), snoozing::items::<H>(&ids, Extent::Rows, "snooze"))
+        }
+        Asking::DeleteForever(messages) => {
+            let messages: Vec<&Message> = messages.iter().filter_map(|id| store.message(*id)).collect();
+            if !messages.is_empty() {
+                delete_dialog::<H>(&messages, k, layer);
+            }
+            return;
+        }
+        _ => return,
+    };
+    if !items.is_empty() {
+        items.into_iter().fold(menu, Menu::item).build_overlay(k, layer);
     }
 }
 
