@@ -72,9 +72,7 @@ impl AssistantHost for Host {
     fn people_matching(&self, typed: &str, limit: usize) -> Vec<Address> {
         let mut people = ore_core::people::People::default();
         self.store.meet_correspondents(&mut people, 1000);
-        for sender in self.store.accounts().iter().flat_map(ore_core::Account::senders) {
-            people.forget(&sender.email);
-        }
+        people.forget(|email| self.store.is_person(email));
         people.matching(typed, limit)
     }
 
