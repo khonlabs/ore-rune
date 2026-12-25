@@ -25,7 +25,7 @@ use crate::app::{App, Half, stamp};
 use crate::testing::{self, click, command, press, reading, said, settle, shift_command, shows, told, window};
 
 mod by_draft;
-mod noted;
+pub(in crate::app) mod noted;
 
 /// A server that takes every message, or gives the answers it was told to give, one per message, in the
 /// steps its account's takes mail in. It sends the mail of every account, and syncs none.
@@ -484,7 +484,7 @@ fn what_may_have_gone_as_ore_closed_is_told_of_as_it_opens() {
     let path = folder.path().join("Mail.sqlite");
     let server = Server::default();
     let mailboxes = [MailboxRole::Drafts, MailboxRole::Sent];
-    let on_file = || noted::on_file_of(&path, &server, Provider::Gmail, &mailboxes);
+    let on_file = || noted::on_file_of(&path, Box::new(server.clone()), Provider::Gmail, &mailboxes);
     let (mut rt, woken) = on_file();
     server.refuse_next(SendError::Uncertain("The connection dropped.".to_owned()));
     rt.update(|app, _| {
@@ -656,9 +656,10 @@ impl Transport for Quiet {
     }
 }
 
-/// Servers that send the work account's mail through `quiet`, and every other account's through
+/// Servers that send the mail of `account` through `quiet`, and every other account's through
 /// `server`. They sync none.
 pub(in crate::app) struct OneQuiet {
+    account: AccountId,
     quiet: Quiet,
     server: Server,
 }
@@ -667,9 +668,14 @@ impl OneQuiet {
     /// The work account's server keeps quiet until let go through what is returned, or until that is
     /// dropped; it takes mail as `server` does.
     pub(in crate::app) fn until_let_go(server: &Server) -> (Self, Sender<()>) {
+        Self::of(fixture::WORK, server)
+    }
+
+    /// [`until_let_go`](Self::until_let_go), of the server of `account`.
+    pub(in crate::app) fn of(account: AccountId, server: &Server) -> (Self, Sender<()>) {
         let (let_go, waiting) = mpsc::channel();
         let quiet = Quiet { let_go: Arc::new(Mutex::new(waiting)), server: server.clone() };
-        (Self { quiet, server: server.clone() }, let_go)
+        (Self { account, quiet, server: server.clone() }, let_go)
     }
 }
 
@@ -679,7 +685,7 @@ impl Servers for OneQuiet {
     }
 
     fn transport(&mut self, account: &Account) -> Option<Box<dyn Transport>> {
-        if account.id == fixture::WORK {
+        if account.id == self.account {
             Some(Box::new(self.quiet.clone()))
         } else {
             Some(Box::new(self.server.clone()))

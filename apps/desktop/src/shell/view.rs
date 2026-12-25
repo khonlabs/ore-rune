@@ -103,11 +103,12 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     if s.shows_pane(Shows::Calendar) {
         calendar::overlays(s, scheme, &mut layer);
     }
-    composer::overlays(s, scheme, &mut layer);
     outbox::overlays(s, scheme, &mut layer);
     settings::overlay(s, scheme, &mut layer);
     // Over Settings, which opens it too.
     accounts::overlay(s, scheme, &mut layer);
+    // Quitting has it ask, whatever is open.
+    composer::overlays(s, scheme, &mut layer);
     unopened::dialog(s, scheme, &mut layer);
     quitting::dialog(s, scheme, &mut layer);
     // Hover snaps at once across controls, menus and row reveals, without spinning frames on a sweep.

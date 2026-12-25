@@ -3,13 +3,15 @@ use std::sync::Arc;
 
 use ore_ai::AskId;
 use ore_core::{DraftId, Missing, OutgoingAttachment, OutgoingMessage};
-use rune::{Key, Runtime};
+use rune::{ClipboardContent, Key, Runtime};
 
 use super::said;
 use crate::assist::{Event, Job, Kind, step};
-use crate::tests::{Host, asked, can_send, click, command, drop_on, file, only, settle, texts, type_text, writing_new};
+use crate::tests::{
+    Host, asked, can_send, click, command, drop_on, file, only, says, settle, texts, type_text, writing_new,
+};
 use crate::writing::Field;
-use crate::{Unattached, assisted, attach};
+use crate::{Request, Unattached, assisted, attach};
 
 /// A new message saying `words`, the keyboard after them.
 fn saying(words: &str) -> Runtime<Host> {
@@ -253,4 +255,79 @@ fn what_is_kept_meanwhile_names_the_files_on_their_way_until_each_came_or_wont()
     rt.update(|host, tx| attach(host, batch, 1, Err(locked), tx.clock()));
     settle(&mut rt);
     assert_eq!(lacks(&mut rt), Missing::Nothing, "the person was told");
+}
+
+/// Closes the one composer with files on their way into it, opens its draft again, and has it go to Ploy.
+fn closed_and_opened_again(rt: &mut Runtime<Host>) {
+    rt.update(|host, _| crate::leaving::close(host, host.dock.composers()[0].id));
+    settle(rt);
+    click(rt, "composer-1-close-without-files-confirm");
+    assert!(rt.state.dock.is_empty());
+    rt.update(|host, _| {
+        let kept = host.store.draft_message(&DraftId::new("D-1")).expect("in Drafts");
+        assert!(crate::open(host, Request::Edit(kept)));
+    });
+    settle(rt);
+    rt.update(|host, _| {
+        let id = host.dock.composers()[0].id;
+        host.dock.edit_mut(id, Field::To).unwrap().insert("ploy@ore.example");
+        host.dock.writing_mut(id).unwrap().typed(Field::To, 0.0);
+    });
+}
+
+/// Sends the message of the composer in front: whether it goes with nothing asked first.
+fn goes(rt: &mut Runtime<Host>) -> bool {
+    command(rt, Key::Enter, false, false);
+    settle(rt);
+    rt.state.sent.len() == 1
+}
+
+#[test]
+fn a_file_still_missing_is_asked_about_though_one_of_its_name_was_there_before() {
+    let mut rt = saying("Here is the plan");
+    drop_on(&mut rt, "composer-1-title-bar", &["/tmp/plan.pdf"]);
+    comes(&mut rt, file("plan.pdf", "application/pdf"));
+    // Its newer version, still being read as the person closes.
+    drop_on(&mut rt, "composer-1-title-bar", &["/Volumes/Far/plan.pdf"]);
+    closed_and_opened_again(&mut rt);
+    assert!(!goes(&mut rt) && says(&rt, "“plan.pdf” isn’t attached."));
+
+    click(&mut rt, "composer-2-send-anyway-cancel");
+    drop_on(&mut rt, "composer-2-title-bar", &["/Volumes/Far/plan.pdf"]);
+    comes(&mut rt, file("plan.pdf", "application/pdf"));
+    assert!(goes(&mut rt), "there it is");
+}
+
+#[test]
+fn a_picture_put_back_among_the_words_is_missing_no_more() {
+    let mut rt = saying("Our trip");
+    drop_on(&mut rt, "composer-1-body", &["/Volumes/Far/doi.jpg"]);
+    closed_and_opened_again(&mut rt);
+    drop_on(&mut rt, "composer-2-body", &["/Volumes/Far/doi.jpg"]);
+    comes(&mut rt, file("doi.jpg", "image/jpeg"));
+    assert!(goes(&mut rt));
+    assert_eq!(rt.state.sent[0].pictures.len(), 1);
+}
+
+#[test]
+fn a_picture_pasted_with_words_that_never_came_is_asked_about() {
+    let mut rt = saying("Here: ");
+    let html = r#"<p>A <img src="https://ore.example/cat.png" alt="cat" width="120" height="80"> it is</p>"#;
+    let paste = |rt: &mut Runtime<Host>| {
+        rt.paste_content(ClipboardContent::new("A it is").with_html(html));
+        settle(rt);
+    };
+    paste(&mut rt);
+    closed_and_opened_again(&mut rt);
+    assert!(!goes(&mut rt) && says(&rt, "“cat” isn’t attached."), "whoever gets it would see its name alone");
+
+    click(&mut rt, "composer-2-send-anyway-cancel");
+    let id = rt.state.dock.composers()[0].id;
+    rt.update(|host, _| host.dock.writing_mut(id).unwrap().focus(Field::Body));
+    settle(&mut rt);
+    paste(&mut rt);
+    let (batch, _) = *rt.state.fetches.last().expect("a picture being fetched");
+    rt.update(|host, tx| attach(host, batch, 0, Ok(file("cat.png", "image/png")), tx.clock()));
+    settle(&mut rt);
+    assert!(goes(&mut rt), "pasted again, it came");
 }

@@ -155,7 +155,15 @@ impl Composer {
     pub(crate) fn leave(&mut self) -> Effect {
         match &mut self.stage {
             Stage::Writing(writing) => writing.leave(),
-            Stage::Preparing(preparing) => preparing.leave(),
+            Stage::Preparing(preparing) => preparing.set_down(),
+        }
+    }
+
+    /// The person may leave it any moment, as the app is to quit: whether to keep what it holds now.
+    pub(crate) fn set_down(&mut self) -> Effect {
+        match &mut self.stage {
+            Stage::Writing(writing) => writing.set_down(),
+            Stage::Preparing(preparing) => preparing.set_down(),
         }
     }
 

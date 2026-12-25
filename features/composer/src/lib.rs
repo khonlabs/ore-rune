@@ -261,9 +261,9 @@ pub fn poll<H: ComposerHost>(host: &mut H, now: f64) -> bool {
 }
 
 /// Whether the app may quit with nothing of what is being written lost, a message kept nowhere or files still
-/// on their way into one say, and no message sent that waits for its files to go. Where one would be, its
-/// composer asks about it in front of the others, or says that it is waited for; what comes of it comes from
-/// [`quit_answered`].
+/// on their way into one say, and no message sent that waits for its files to go: each draft is then kept as
+/// it stands. Where one would be, its composer asks about it in front of the others, or says that it is waited
+/// for; what comes of it comes from [`quit_answered`].
 pub fn may_quit<H: ComposerHost>(host: &mut H) -> bool {
     quitting::may_quit(host)
 }
@@ -355,7 +355,8 @@ pub fn footprint(dock: &Dock) -> f32 {
     panel::footprint(dock)
 }
 
-/// What the composer in front asks, laid over the window above everything else.
+/// What the composer in front asks. It lies over all that may be open as it asks: quitting asks from over
+/// whatever covers the window.
 pub fn overlays<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
     asking::overlays(host, scheme, layer);
 }

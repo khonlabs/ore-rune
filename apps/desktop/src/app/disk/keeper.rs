@@ -96,6 +96,10 @@ impl Keeper {
                 self.again.is_set = false;
                 self.save_unsaved();
             }
+            Job::Ask => {
+                self.save_unsaved();
+                self.answer(Done::Asked { has_all: self.failing.is_none() });
+            }
             Job::Note(going) => self.answer(match &self.failing {
                 Some(why) if !self.unsaved.is_empty() => Done::Unnoted(going, why.clone()),
                 _ => Done::Noted(going),

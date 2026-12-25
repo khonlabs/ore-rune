@@ -143,12 +143,22 @@ fn a_message_that_lacks_what_it_was_to_have_is_asked_about_until_the_person_atta
     let doubts: Vec<Doubt> = draft.doubts(&account()).collect();
     assert_eq!(doubts, [Doubt::Incomplete(draft.left_out.clone())], "once: that is the file it speaks of");
 
+    // One of that name was there before, of the two there are.
     draft.files.push(OutgoingAttachment::read("contract.pdf".to_owned(), b"%PDF"[..].into()));
+    assert_eq!(draft.doubts(&account()).next(), Some(Doubt::Incomplete(draft.left_out.clone())));
+    draft.left_out.files.supply("contract.pdf");
     assert_eq!(draft.doubts(&account()).next(), Some(Doubt::Incomplete(without(&["terms.pdf"]))));
-    draft.files.push(OutgoingAttachment::read("terms.pdf".to_owned(), b"%PDF"[..].into()));
+    draft.left_out.files.supply("lunch.pdf");
+    assert_eq!(draft.left_out, without(&["terms.pdf"]), "not one it lacks");
+    draft.left_out.files.supply("terms.pdf");
     assert_eq!(draft.doubts(&account()).next(), None);
 
+    draft.left_out = without(&["image001.png", "image001.png"]);
+    draft.left_out.files.supply("image001.png");
+    assert_eq!(draft.left_out, without(&["image001.png"]), "each stands for one");
+
     draft.left_out = LeftOut { text: true, files: Missing::Unnamed };
+    draft.left_out.files.supply("contract.pdf");
     assert!(matches!(draft.doubts(&account()).next(), Some(Doubt::Incomplete(_))), "of no name, none can tell");
 }
 

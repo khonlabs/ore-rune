@@ -105,15 +105,15 @@ pub(crate) enum Spot {
 }
 
 impl Coming {
-    /// Whether the message waits for any of them: not for a picture the person has taken out of the words
-    /// since, which `stands` tells.
-    pub(crate) fn is_awaited(&self, stands: impl Fn(&str) -> bool) -> bool {
-        self.batches.iter().any(|batch| match &batch.goes {
+    /// The files the message waits for, by name: not a picture the person has taken out of the words since,
+    /// which `stands` tells.
+    pub(crate) fn awaited(&self, stands: impl Fn(&str) -> bool) -> impl Iterator<Item = &str> {
+        let files = self.batches.iter().flat_map(|batch| batch.files.iter().map(move |file| (batch, file)));
+        let files = files.filter(move |(batch, file)| match &batch.goes {
             Goes::Attached | Goes::At(_) => true,
-            Goes::Standing(pictures) => {
-                batch.files.iter().filter_map(|file| pictures.get(file.index)).any(|stand| stands(&stand.content_id))
-            }
-        })
+            Goes::Standing(pictures) => pictures.get(file.index).is_some_and(|stand| stands(&stand.content_id)),
+        });
+        files.map(|(_, file)| file.name.as_str())
     }
 
     /// Waits for none of them any longer.

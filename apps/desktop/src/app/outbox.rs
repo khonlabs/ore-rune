@@ -351,7 +351,7 @@ impl App {
 }
 
 #[cfg(test)]
-pub(super) use tests::{OneQuiet, Server, note_from};
+pub(super) use tests::{OneQuiet, Server, note_from, noted};
 
 #[cfg(test)]
 mod tests;

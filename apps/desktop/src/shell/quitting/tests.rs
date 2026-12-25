@@ -75,17 +75,43 @@ fn what_is_asked_is_true_of_each_message() {
 
 #[test]
 fn the_window_asks_before_ore_quits_with_what_the_disk_doesnt_have() {
-    let unsaved = Unfinished { is_unsaved: true, ..Unfinished::default() };
-    let nothing_sent = asked(&unsaved);
-    assert_eq!(nothing_sent.title, "Quit without saving?");
+    let unsaved = |sending: usize, saving: usize, waiting: &[&str]| {
+        let waiting = waiting.iter().map(|left| Waiting { subject: (*left).to_owned(), until: Until::Tried });
+        let waiting = waiting.collect();
+        let asks = asked(&Unfinished { waiting, keeps: Keeps::Not, ..unfinished(sending, 0, saving) });
+        assert_eq!(asks.title, "Quit without saving?");
+        asks.body.strip_prefix("Ore can’t save anything on this computer right now. ").unwrap().to_owned()
+    };
+    assert_eq!(unsaved(0, 0, &[]), "If you quit, what you changed last is lost.");
     assert_eq!(
-        nothing_sent.body,
-        "Ore can’t save anything on this computer right now. What you changed last is lost if you quit."
+        unsaved(0, 0, &["Contract"]),
+        "If you quit, what you changed last is lost, and “Contract” may be lost without being sent."
     );
-    let waiting = vec![Waiting { subject: "Contract".to_owned(), until: Until::Tried }];
     assert_eq!(
-        asked(&Unfinished { waiting, ..unsaved }).body,
-        "Ore can’t save anything on this computer right now. “Contract” isn’t sent if you quit, and may be lost, with \
-         what you changed last."
+        unsaved(1, 1, &["Contract"]),
+        "If you quit, what you changed last is lost, and “0” and “Contract” may be lost without being sent, and “0” \
+         isn’t saved."
+    );
+}
+
+#[test]
+fn the_window_says_that_ore_waits_for_the_disk() {
+    let writing = Unfinished { keeps: Keeps::Asked, ..Unfinished::default() };
+    assert_eq!(title(&writing), "Saving your mail before quitting…");
+    assert_eq!(cut_short(&writing), "If you quit now, what you changed last may be lost.");
+    let sending = Unfinished { keeps: Keeps::Asked, ..unfinished(1, 0, 0) };
+    assert_eq!(title(&sending), "Sending your message before quitting…");
+    assert_eq!(
+        cut_short(&sending),
+        "If you quit now, your message may not be sent, and waits in the Outbox, and what you changed last may be lost."
+    );
+}
+
+#[test]
+fn quitting_now_says_of_the_messages_that_wait_too() {
+    let waiting = vec![Waiting { subject: "Lunch".to_owned(), until: Until::SignedIn }];
+    assert_eq!(
+        cut_short(&Unfinished { waiting, ..unfinished(1, 0, 0) }),
+        "If you quit now, your message may not be sent, and waits in the Outbox, and “Lunch” stays in the Outbox."
     );
 }

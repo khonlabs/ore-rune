@@ -358,23 +358,27 @@ impl Writing {
     /// it lacks those files. That, and an address settled as it is left, is worth keeping, but not putting
     /// back in Drafts what left.
     pub(crate) fn leave(&mut self) -> Effect {
-        let lacks = self.coming.files().next().is_some();
+        let lacks = self.awaits_files();
         self.draft = self.to_keep();
         self.coming.clear();
         self.assist = Assist::default();
+        let effect = self.set_down();
+        if (self.settle() || lacks) && !self.has_left() { Effect::Save } else { effect }
+    }
+
+    /// The person may leave it any moment, as the app is to quit: whether to keep the draft now.
+    pub(crate) fn set_down(&mut self) -> Effect {
         // What they did last is their own, and here alone even where the draft has left Drafts.
         let did = if self.take_unfinished() { self.saving.step(Event::Changed) } else { Effect::None };
-        let differs = (self.settle() || lacks) && !self.has_left();
         let effect = self.saving.step(Event::Leave);
-        if differs || did == Effect::Save { Effect::Save } else { effect }
+        if did == Effect::Save { did } else { effect }
     }
 
     /// The draft as it is kept, should it be opened again from there: it says that it lacks the files still on
-    /// their way into it.
+    /// their way into it, a picture pasted among its words too, which would be no more than its name there.
     pub(crate) fn to_keep(&self) -> Draft {
         let mut draft = self.draft.clone();
-        let coming = self.coming.files().map(|(_, _, name)| name.to_owned()).collect();
-        draft.left_out.files = draft.left_out.files.and(coming);
+        draft.left_out.files = draft.left_out.files.and(self.awaited().map(str::to_owned).collect());
         draft
     }
 
@@ -563,9 +567,15 @@ impl Writing {
     /// Attaches `files` at `now`.
     pub(crate) fn attach(&mut self, files: Vec<OutgoingAttachment>, now: f64) {
         if !files.is_empty() {
-            self.draft.files.extend(files);
+            files.into_iter().for_each(|file| self.put_file(file));
             self.edited(now);
         }
+    }
+
+    /// Puts `file` with those the message goes with: one it lacked by that name, it lacks no more.
+    fn put_file(&mut self, file: OutgoingAttachment) {
+        self.draft.left_out.files.supply(&file.name);
+        self.draft.files.push(file);
     }
 
     /// Takes what the draft encloses off it at `now`: a reply that quotes nothing.

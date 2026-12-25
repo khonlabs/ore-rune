@@ -32,6 +32,17 @@ impl Missing {
             Self::Unnamed => Self::Unnamed,
         }
     }
+
+    /// The person put in a file called `name`: one it was missing by that name is missing no more. It is only
+    /// one, for a message can have more than one file of a name; and a file that was there already, by the
+    /// name of one still missing, isn't that one.
+    pub fn supply(&mut self, name: &str) {
+        let Self::Named(names) = self else { return };
+        if let Some(at) = names.iter().position(|missing| missing == name) {
+            names.remove(at);
+            *self = Self::named(std::mem::take(names));
+        }
+    }
 }
 
 /// What a draft lacks.
@@ -40,7 +51,7 @@ pub struct LeftOut {
     /// What the message it answers says, but for its preview where it quotes or forwards that.
     pub text: bool,
     /// Files: of the message it forwards, or of the draft it is a copy of, that couldn't be read, or the
-    /// person's own, still on their way into it as its composer closed.
+    /// person's own, still on their way into it as its composer closed, pictures among its words too.
     pub files: Missing,
 }
 
@@ -51,19 +62,10 @@ impl LeftOut {
 }
 
 impl Draft {
-    /// What it goes without as it stands, that whoever gets it is to know of: a file the person attached
-    /// since, by the name of one it lacked, is lacked no more, and a reply that quotes a preview says enough
-    /// of a message they have.
+    /// What it goes without as it stands, that whoever gets it is to know of: a reply that quotes a preview
+    /// says enough of a message they have.
     pub(super) fn lacks(&self) -> LeftOut {
-        let LeftOut { text, files } = self.left_out.clone();
-        let text = text && self.enclosure.as_ref().is_none_or(|enclosure| enclosure.kind == Enclosed::Forward);
-        let files = match files {
-            Missing::Named(mut names) => {
-                names.retain(|name| !self.files.iter().any(|file| file.name == *name));
-                Missing::named(names)
-            }
-            files => files,
-        };
-        LeftOut { text, files }
+        let quotes = self.enclosure.as_ref().is_some_and(|enclosure| enclosure.kind != Enclosed::Forward);
+        LeftOut { text: self.left_out.text && !quotes, files: self.left_out.files.clone() }
     }
 }

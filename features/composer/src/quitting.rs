@@ -1,7 +1,8 @@
 //! Quitting while something would be lost by it: a message kept nowhere, one whose files are still on their
 //! way, or one sent that waits for those, or for the message it replies to, to go. The first two ask what
 //! closing them asks, and quitting waits for the answer; the last quitting waits for, as for any message on
-//! its way. One composer is waited on at a time: quitting gone on with looks at the next.
+//! its way. One composer is waited on at a time: quitting gone on with looks at the next. Once none is, each
+//! draft is kept as it stands, for the app to see it on the disk before it quits.
 //!
 //! So it is as the session ends too, where Ore waits for nothing else: the message would be one the person
 //! believes sent and wasn't. Should the system go on without Ore, it is in Drafts since they sent it.
@@ -9,7 +10,7 @@
 use crate::ComposerHost;
 use crate::asking::{Asking, ask, stop_asking};
 use crate::dock::{Composer, ComposerId};
-use crate::leaving::{close_as_is, loses};
+use crate::leaving::{close_as_is, loses, set_down};
 use crate::{following, inline};
 
 /// What came of what quitting waited on.
@@ -35,8 +36,8 @@ pub(crate) enum Quitting {
     CalledOff,
 }
 
-/// Whether nothing is lost by quitting now. Else the first composer that would lose something asks
-/// about it, in front, or shows that its message is waited for.
+/// Whether nothing is lost by quitting now, each draft kept as it stands. Else the first composer that would
+/// lose something asks about it, in front, or shows that its message is waited for.
 pub(crate) fn may_quit<H: ComposerHost>(host: &mut H) -> bool {
     let composers = host.dock().composers();
     let mut written = composers.iter().filter(|composer| !composer.is_going());
@@ -50,12 +51,21 @@ pub(crate) fn may_quit<H: ComposerHost>(host: &mut H) -> bool {
         (None, Some(id)) => (id, Quitting::Sending(id)),
         (None, None) => {
             host.dock_mut().quitting = Quitting::No;
+            keep_all(host);
             return true;
         }
     };
     host.dock_mut().quitting = quitting;
     inline::bring_in_sight(host, id);
     false
+}
+
+/// Keeps every draft as it stands, where it changed since it was last kept: the composers stay open.
+fn keep_all<H: ComposerHost>(host: &mut H) {
+    let open: Vec<ComposerId> = host.dock().composers().iter().map(|composer| composer.id).collect();
+    for id in open {
+        set_down(host, id);
+    }
 }
 
 /// What came of what quitting waits on: none while that composer is still at it, or nothing waits. A

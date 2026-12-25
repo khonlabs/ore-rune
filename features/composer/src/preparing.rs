@@ -77,8 +77,8 @@ impl Preparing {
         }
     }
 
-    /// Its composer is leaving it, closing or the window quitting: whether to keep what it holds first.
-    pub(crate) fn leave(&mut self) -> Effect {
+    /// The person leaves it, its composer closing or the app to quit: whether to keep what it holds now.
+    pub(crate) fn set_down(&mut self) -> Effect {
         let finished = self.ahead.finish_composition();
         self.saving.step(if finished { Event::Changed } else { Event::Leave })
     }

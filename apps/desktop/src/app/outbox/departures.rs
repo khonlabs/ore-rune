@@ -248,16 +248,17 @@ impl App {
     }
 
     /// The mail opened: what waited for another try has one now, as nothing it failed for need still be so,
-    /// and the person is told of what goes, of what Ore finds out about, and of what can't go until they deal
-    /// with it. What they took for sent yesterday isn't to go today without a word.
+    /// and the person is told of what goes, now or as soon as it is no longer held, of what Ore finds out
+    /// about, and of what can't go until they deal with it. What they took for sent yesterday isn't to go today
+    /// without a word.
     pub(crate) fn tell_left_unsent(&mut self) {
         self.departures = Departures::default();
         self.try_all_again();
         let now = format::now();
-        let left: Vec<(OutboxId, bool)> =
-            self.store.outbox().map(|queued| (queued.id, self.store.is_going(queued.id, now))).collect();
-        for (id, is_going) in left {
-            if is_going { self.tell_sending(id, None) } else { self.tell_failed(id) }
+        let goes = |queued: &Queued| matches!(queued.phase, Phase::Held { .. }) || self.store.is_going(queued.id, now);
+        let left: Vec<(OutboxId, bool)> = self.store.outbox().map(|queued| (queued.id, goes(queued))).collect();
+        for (id, goes) in left {
+            if goes { self.tell_sending(id, None) } else { self.tell_failed(id) }
         }
     }
 

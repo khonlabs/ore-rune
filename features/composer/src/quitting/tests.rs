@@ -90,6 +90,21 @@ fn nothing_is_asked_where_all_that_is_written_is_kept() {
 }
 
 #[test]
+fn what_is_written_is_kept_as_it_stands_before_quitting_and_stays_open() {
+    let mut rt = window();
+    rt.update(|host, _| assert!(open(host, Request::New(Box::default()))));
+    settle(&mut rt);
+    type_text(&mut rt, "ploy@ore.example");
+    assert!(kept(&rt).is_none(), "typed a moment ago");
+    assert!(quit(&mut rt));
+    assert_eq!(kept(&rt).unwrap().to, "ploy@ore.example", "for the app to see on the disk before it goes");
+    assert_eq!(only(&rt).draft.to, "ploy@ore.example", "should the person stay, they go on");
+    type_text(&mut rt, ", mika@ore.example");
+    assert!(quit(&mut rt));
+    assert!(kept(&rt).unwrap().to.ends_with("mika@ore.example"));
+}
+
+#[test]
 fn a_message_kept_nowhere_is_asked_about_and_quitting_waits_for_the_answer() {
     let mut rt = kept_nowhere();
     click(&mut rt, "composer-1-minimize");

@@ -94,20 +94,20 @@ fn closing_starts_on_no_message_it_has_too_little_time_for() {
 
 /// A window on the mail file at `path`, with an account that sends through `server`, which keeps no
 /// copy of what it sends.
-pub(super) fn on_file(path: &Path, server: &Server) -> (Runtime<App>, Receiver<()>) {
-    on_file_of(path, server, Provider::Imap(fixture::servers()), &[MailboxRole::Drafts])
+pub(in crate::app) fn on_file(path: &Path, server: &Server) -> (Runtime<App>, Receiver<()>) {
+    on_file_of(path, Box::new(server.clone()), Provider::Imap(fixture::servers()), &[MailboxRole::Drafts])
 }
 
-/// A window on the mail file at `path`, with an account of `provider`'s that sends through `server`,
-/// and has `mailboxes`.
-pub(super) fn on_file_of(
+/// A window on the mail file at `path`, with an account of `provider`'s that sends through what `servers`
+/// give it, and has `mailboxes`.
+pub(in crate::app) fn on_file_of(
     path: &Path,
-    server: &Server,
+    servers: Box<dyn Servers>,
     provider: Provider,
     mailboxes: &[MailboxRole],
 ) -> (Runtime<App>, Receiver<()>) {
     let outside = Outside::memory(Arc::new(FakeWeb::default()), None);
-    let mut app = App::on_file(path.to_owned(), outside).syncing_with(Box::new(server.clone()));
+    let mut app = App::on_file(path.to_owned(), outside).syncing_with(servers);
     app.choices.undo_send = Duration::ZERO;
     let (mut rt, woken) = window(app);
     settle(&mut rt, &woken);
@@ -121,13 +121,14 @@ pub(super) fn on_file_of(
     (rt, woken)
 }
 
-pub(super) const HOME: AccountId = AccountId(1);
+pub(in crate::app) const HOME: AccountId = AccountId(1);
 
 /// Has a mail file take no message on its way out, as a full disk doesn't.
-const FULL: &str = "CREATE TRIGGER full BEFORE INSERT ON outbox BEGIN SELECT RAISE(ABORT, 'disk full'); END";
+pub(in crate::app) const FULL: &str =
+    "CREATE TRIGGER full BEFORE INSERT ON outbox BEGIN SELECT RAISE(ABORT, 'disk full'); END";
 
 /// Runs `statement` on the mail file at `path`, as nothing of Ore's would.
-fn meddle(path: &Path, statement: &str) {
+pub(in crate::app) fn meddle(path: &Path, statement: &str) {
     rusqlite::Connection::open(path).unwrap().execute_batch(statement).unwrap();
 }
 
@@ -179,61 +180,26 @@ fn the_outbox_shows_a_message_the_disk_turned_back_as_it_stands() {
 }
 
 #[test]
-fn quitting_asks_over_what_a_full_disk_doesnt_have_until_there_is_room() {
+fn a_message_held_as_ore_was_cut_off_is_told_of_as_it_goes() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("Mail.sqlite");
     let server = Server::default();
     let (mut rt, woken) = on_file(&path, &server);
-    meddle(&path, FULL);
+    rt.state.choices.undo_send = Duration::from_secs(60);
     rt.update(|app, _| {
         let draft = note_from(app, HOME, "Contract");
         app.send(draft);
     });
     settle(&mut rt, &woken);
-    assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Defer);
-    settle(&mut rt, &woken);
-    assert!(shows(&rt, "Quit without saving?"));
-    assert!(shows(&rt, "“Contract” isn’t sent if you quit, and may be lost, with what you changed last."));
-    rt.click("quit-stay");
-    rt.frame(1.0 / 60.0);
+    drop((rt, woken));
 
-    // It is tried once more as they quit again.
-    meddle(&path, "DROP TRIGGER full");
-    assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Defer);
+    let (mut rt, woken) = on_file(&path, &server);
+    assert!(matches!(only_queued(&rt.state).1, Phase::Held { .. }) && server.taken().is_empty());
+    assert_eq!(said(&rt), ["Sending “Contract”…"], "it goes in a moment, and not without a word");
+    rt.update(|app, _| app.send_all());
     settle(&mut rt, &woken);
     assert_eq!(server.taken().len(), 1);
-    assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Quit);
-}
-
-#[test]
-fn quitting_asks_over_changes_the_disk_doesnt_have_with_nothing_to_send() {
-    let folder = tempfile::tempdir().unwrap();
-    let path = folder.path().join("Mail.sqlite");
-    let (mut rt, woken) = on_file(&path, &Server::default());
-    meddle(&path, "CREATE TRIGGER full BEFORE INSERT ON message BEGIN SELECT RAISE(ABORT, 'disk full'); END");
-    rt.update(|app, _| {
-        let draft = note_from(app, HOME, "Contract");
-        app.store.save_draft(draft, None, stamp(format::now())).unwrap();
-    });
-    until_disk(&mut rt, &woken, true);
-    assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Defer);
-    rt.frame(1.0 / 60.0);
-    assert!(shows(&rt, "What you changed last is lost if you quit."));
-    rt.click("quit-stay");
-    rt.frame(1.0 / 60.0);
-    meddle(&path, "DROP TRIGGER full");
-    rt.request_quit(QuitReason::User);
-    until_disk(&mut rt, &woken, false);
-    assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Quit, "saved after all");
-}
-
-/// Runs frames until the disk can't save, `failing`, or can again.
-fn until_disk(rt: &mut Runtime<App>, woken: &Receiver<()>, failing: bool) {
-    rt.frame(1.0 / 60.0);
-    while rt.state.disk.is_failing() != failing {
-        woken.recv_timeout(Duration::from_secs(10)).expect("the disk answers");
-        rt.frame(1.0 / 60.0);
-    }
+    assert!(said(&rt).iter().any(|said| said.starts_with("“Contract” was sent.")), "{:?}", said(&rt));
 }
 
 #[test]

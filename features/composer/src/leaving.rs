@@ -90,6 +90,14 @@ pub(crate) fn leave<H: ComposerHost>(host: &mut H, id: ComposerId) {
     host.finish_draft(&draft);
 }
 
+/// Keeps what composer `id` holds as it stands, if it changed since it was last kept: it stays open, and
+/// may be cut off any moment.
+pub(crate) fn set_down<H: ComposerHost>(host: &mut H, id: ComposerId) {
+    if host.dock_mut().composer_mut(id).map(Composer::set_down) == Some(Effect::Save) {
+        crate::save(host, id);
+    }
+}
+
 /// Throws composer `id`'s draft away after asking, when there is anything of the person's own in it
 /// to lose.
 pub(crate) fn ask_to_discard<H: ComposerHost>(host: &mut H, id: ComposerId) {

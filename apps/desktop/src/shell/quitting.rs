@@ -1,7 +1,7 @@
 //! What the window says as Ore is to quit ([`Quitting`](crate::app::Quitting)): the messages on their way,
-//! the copies going to Sent and the files being saved it waits for, and what quitting now does to them; or
-//! the messages that can't go yet, and what each waits for, or that nothing can be saved. Not quitting is the
-//! default of both: Return and Escape lose nothing.
+//! the copies going to Sent, the files being saved and the disk's word it waits for, and what quitting now
+//! does to them; or the messages that can't go yet, and what each waits for, or that nothing can be saved. Not
+//! quitting is the default of both: Return and Escape lose nothing.
 
 use ore_ui::widgets::{self, Answer, Confirm};
 use ore_ui::{Scheme, format, space};
@@ -9,13 +9,13 @@ use rune::{El, Tx, col, row, text};
 use rune_kit::{ButtonVariant, Loader};
 
 use crate::App;
-use crate::app::{Quitting, Unfinished, Until};
+use crate::app::{Keeps, Quitting, Unfinished, Until};
 
 pub(super) fn dialog(s: &App, scheme: &Scheme, layer: &mut Vec<El>) {
     match s.quitting {
         Quitting::Saying => waits(&s.unfinished(), scheme, layer),
         Quitting::Asking => asks(&s.unfinished(), scheme, layer),
-        Quitting::No | Quitting::Waiting { .. } | Quitting::Failed | Quitting::Now => {}
+        Quitting::No | Quitting::Waiting { .. } | Quitting::Failed | Quitting::Done | Quitting::Now => {}
     }
 }
 
@@ -24,11 +24,12 @@ fn waits(unfinished: &Unfinished, scheme: &Scheme, layer: &mut Vec<El>) {
     let k = &scheme.kit;
     let Unfinished { sending, filing, saving, .. } = unfinished;
     let names: Vec<&str> = [sending, filing, saving].into_iter().flatten().map(String::as_str).collect();
+    let what = if names.is_empty() { "What you changed last".to_owned() } else { format::quoted(&names) };
     let under_way = row()
         .gap(space::SM)
         .center_y()
         .child(Loader::new().size(space::MD).build(k))
-        .child(line(format::quoted(&names), scheme).shrink());
+        .child(line(what, scheme).shrink());
     let body = col().gap(space::SM).child(under_way).child(line(cut_short(unfinished), scheme));
     confirm("quit-waits", title(unfinished), body, "Quit Now", scheme, layer);
 }
@@ -66,8 +67,8 @@ struct Asks {
 
 /// What is asked before quitting leaves messages behind, or loses what can't be saved.
 fn asked(unfinished: &Unfinished) -> Asks {
-    let Unfinished { sending, waiting, is_unsaved, .. } = unfinished;
-    if *is_unsaved {
+    let Unfinished { sending, waiting, keeps, .. } = unfinished;
+    if *keeps == Keeps::Not {
         return unsaved(unfinished);
     }
     let that_are = |until: Until| -> Vec<&str> {
@@ -80,55 +81,52 @@ fn asked(unfinished: &Unfinished) -> Asks {
     // One that waited is tried again meanwhile, as its time comes.
     let sending: Vec<&str> = sending.iter().map(String::as_str).collect();
     let body = [
-        said(
+        each(
             &sending,
             "is on its way now, and may not go if you quit",
             "are on their way now, and may not go if you quit",
         ),
-        said(
+        each(
             &that_are(Until::Tried),
             "hasn’t been sent, and Ore can’t send it until you open Ore again",
             "haven’t been sent, and Ore can’t send them until you open Ore again",
         ),
-        said(
+        each(
             &that_are(Until::SignedIn),
             "hasn’t been sent, and waits for you to reconnect its account",
             "haven’t been sent, and wait for you to reconnect their account",
         ),
-        said(
+        each(
             &that_are(Until::FoundOut),
             "may not have been sent, and Ore can’t find out until you open Ore again",
             "may not have been sent, and Ore can’t find out until you open Ore again",
         ),
     ];
-    Asks { title, body: body.into_iter().flatten().collect::<Vec<_>>().join(" ") }
-}
-
-/// “Contract” `one`, or “Contract” and “Lunch” `more`, as a sentence; none of no message.
-fn said(subjects: &[&str], one: &str, more: &str) -> Option<String> {
-    let says = if subjects.len() == 1 { one } else { more };
-    (!subjects.is_empty()).then(|| format!("{} {says}.", format::quoted(subjects)))
+    let sentences = body.into_iter().flatten().map(|sentence| format!("{sentence}."));
+    Asks { title, body: sentences.collect::<Vec<_>>().join(" ") }
 }
 
 /// What is asked while the disk can't be written to.
-fn unsaved(Unfinished { sending, waiting, .. }: &Unfinished) -> Asks {
+fn unsaved(Unfinished { sending, waiting, saving, .. }: &Unfinished) -> Asks {
     let unsent: Vec<&str> =
         sending.iter().map(String::as_str).chain(waiting.iter().map(|left| left.subject.as_str())).collect();
-    let lost = said(
-        &unsent,
-        "isn’t sent if you quit, and may be lost, with what you changed last",
-        "aren’t sent if you quit, and may be lost, with what you changed last",
-    );
-    let lost = lost.unwrap_or_else(|| "What you changed last is lost if you quit.".to_owned());
+    let saving: Vec<&str> = saving.iter().map(String::as_str).collect();
+    let lost = [
+        Some("what you changed last is lost".to_owned()),
+        // One on its way may go all the same, or have gone.
+        each(&unsent, "may be lost without being sent", "may be lost without being sent"),
+        each(&saving, "isn’t saved", "aren’t saved"),
+    ];
     Asks {
         title: "Quit without saving?".to_owned(),
-        body: format!("Ore can’t save anything on this computer right now. {lost}"),
+        body: format!("Ore can’t save anything on this computer right now. {}", if_quit("If you quit", lost)),
     }
 }
 
 /// What Ore does before it quits.
 fn title(Unfinished { sending, filing, saving, .. }: &Unfinished) -> String {
     let doing = match (sending.len(), filing.len(), saving.len()) {
+        (0, 0, 0) => "Saving your mail".to_owned(),
         (1, 0, 0) => "Sending your message".to_owned(),
         (messages, 0, 0) => format!("Sending {messages} messages"),
         (0, 1, 0) => "Copying your message to Sent".to_owned(),
@@ -141,25 +139,41 @@ fn title(Unfinished { sending, filing, saving, .. }: &Unfinished) -> String {
 }
 
 /// What becomes of them when Ore quits at once.
-fn cut_short(Unfinished { sending, filing, saving, .. }: &Unfinished) -> String {
-    let said = |names: &[String], one: &'static str, more: &'static str| match names.len() {
+fn cut_short(Unfinished { sending, filing, saving, waiting, keeps }: &Unfinished) -> String {
+    let said = |names: &[String], one: &str, more: &str| match names.len() {
         0 => None,
-        1 => Some(one),
-        _ => Some(more),
+        1 => Some(one.to_owned()),
+        _ => Some(more.to_owned()),
     };
-    let sent = said(
-        sending,
-        "your message may not be sent, and waits in the Outbox",
-        "your messages may not be sent, and wait in the Outbox",
-    );
-    let copied = said(
-        filing,
-        "the message you sent is copied to Sent when you open Ore again",
-        "the messages you sent are copied to Sent when you open Ore again",
-    );
-    let saved = said(saving, "your file isn’t saved", "your files aren’t saved");
-    let becomes: Vec<&str> = [sent, copied, saved].into_iter().flatten().collect();
-    format!("If you quit now, {}.", becomes.join(", and "))
+    let left: Vec<&str> = waiting.iter().map(|left| left.subject.as_str()).collect();
+    let becomes = [
+        said(
+            sending,
+            "your message may not be sent, and waits in the Outbox",
+            "your messages may not be sent, and wait in the Outbox",
+        ),
+        each(&left, "stays in the Outbox", "stay in the Outbox"),
+        said(
+            filing,
+            "the message you sent is copied to Sent when you open Ore again",
+            "the messages you sent are copied to Sent when you open Ore again",
+        ),
+        said(saving, "your file isn’t saved", "your files aren’t saved"),
+        (*keeps == Keeps::Asked).then(|| "what you changed last may be lost".to_owned()),
+    ];
+    if_quit("If you quit now", becomes)
+}
+
+/// “Contract” `one`, or “Contract” and “Lunch” `more`; none of nothing.
+fn each(names: &[&str], one: &str, more: &str) -> Option<String> {
+    let says = if names.len() == 1 { one } else { more };
+    (!names.is_empty()).then(|| format!("{} {says}", format::quoted(names)))
+}
+
+/// What comes of it `when` the person quits, as a sentence.
+fn if_quit<const N: usize>(when: &str, comes: [Option<String>; N]) -> String {
+    let comes: Vec<String> = comes.into_iter().flatten().collect();
+    format!("{when}, {}.", comes.join(", and "))
 }
 
 #[cfg(test)]

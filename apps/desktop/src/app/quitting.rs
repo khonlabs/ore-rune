@@ -1,13 +1,14 @@
 //! Quitting Ore: the one place that knows what still has to finish first. What a composer would lose
-//! is asked about by it; then the messages on their way, those that wait for another try tried once
-//! more among them, the copies of those that went, for Sent on their servers, and the files being saved are
-//! waited for, as long as they take. The window goes on as it was at first, for most are done in a moment,
-//! and then says what Ore waits for, with a way to quit at once and one not to quit. A message that still
-//! can't go is asked about: it would wait for Ore to be opened again, and the person may count on it having
-//! gone. So is what a disk full or failing doesn't have: it would be lost.
+//! is asked about by it; then all there is to keep goes to the disk, what is being written as it stands among
+//! it, for the disk to say whether it has it; and the messages on their way, those that wait for another try
+//! tried once more among them, the copies of those that went, for Sent on their servers, and the files being
+//! saved are waited for, as long as they take. The window goes on as it was at first, for most are done in a
+//! moment, and then says what Ore waits for, with a way to quit at once and one not to quit. A message that
+//! still can't go is asked about: it would wait for Ore to be opened again, and the person may count on it
+//! having gone. So is what a disk full or failing doesn't have: it would be lost.
 //!
-//! Logging out and shutting down don't wait: the system goes on without Ore soon enough, and Ore
-//! gives what is under way the little time there is as it closes ([`App::finish_under_way`]). What
+//! Logging out and shutting down wait for the disk's word alone: the system goes on without Ore soon enough,
+//! and Ore gives what is under way the little time there is as it closes ([`App::finish_under_way`]). What
 //! isn't done by then is as it is when Ore is cut off: a message waits in the Outbox, and a file
 //! isn't saved.
 //!
@@ -22,9 +23,17 @@ use ore_ui::format;
 use rune::{QuitReason, QuitResponse, Tx};
 
 use super::App;
+use super::disk::Keeps;
 
 /// How long quitting waits before it says what for, in seconds.
 const QUIET_SECS: f64 = 1.0;
+
+/// How long the window stands still for the disk's word as the person quits, before it waits for that as for
+/// the rest. The disk mostly answers well within it.
+const DISK_ANSWERS: Duration = Duration::from_millis(250);
+
+/// The same as the session ends, where nothing waits any longer.
+const DISK_ANSWERS_LAST: Duration = Duration::from_secs(2);
 
 /// The longest closing waits for what is under way, where nothing more waits for it.
 const CLOSE_WAIT: Duration = Duration::from_secs(10);
@@ -45,6 +54,9 @@ pub(crate) enum Quitting {
     /// Something went wrong meanwhile, which a notice says: the system has yet to hear that Ore
     /// stays.
     Failed,
+    /// All that Ore waited for is done: the quit it asks for goes on, whatever the disk is given to write
+    /// meanwhile. Closing waits for that.
+    Done,
     /// The person quits without waiting.
     Now,
 }
@@ -53,9 +65,13 @@ pub(crate) enum Quitting {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Remains {
     Nothing,
-    /// Something is under way, and done soon.
-    UnderWay,
-    /// Nothing is under way, but messages wait to be tried again later, or the disk to be written to.
+    /// The disk is yet to say whether it has it all, and that is the last of it.
+    Writing,
+    /// Files being saved and copies of what went are under way, and no message is yet to go.
+    Finishing,
+    /// Messages are yet to go, and something is under way: one of them, or what would be [`Finishing`](Self::Finishing).
+    Sending,
+    /// Nothing is under way, but messages wait to be tried again later; or the disk can't be written to.
     Stuck,
 }
 
@@ -88,19 +104,29 @@ impl Quitting {
     fn step(&mut self, event: Event) -> Effect {
         let (next, effect) = match (*self, event) {
             (Self::Now, Event::Asked(..)) => (Self::Now, Effect::GoOn),
-            (_, Event::Asked(Remains::Nothing, _))
-            | (Self::Waiting { .. } | Self::Saying | Self::Asking, Event::Looked(Remains::Nothing, _)) => {
+            (_, Event::Asked(Remains::Nothing, _)) | (Self::Done, Event::Asked(Remains::Writing, _)) => {
                 (Self::No, Effect::GoOn)
+            }
+            (Self::Waiting { .. } | Self::Saying | Self::Asking, Event::Looked(Remains::Nothing, _)) => {
+                (Self::Done, Effect::GoOn)
             }
             (_, Event::Asked(Remains::Stuck, _))
             | (Self::Waiting { .. } | Self::Saying, Event::Looked(Remains::Stuck, _)) => (Self::Asking, Effect::None),
-            (Self::No | Self::Failed, Event::Asked(Remains::UnderWay, now)) => {
+            (Self::No | Self::Failed | Self::Done, Event::Asked(_, now)) => {
                 (Self::Waiting { says_at: now + QUIET_SECS }, Effect::None)
             }
             // Asked twice, the person is told at once what keeps it.
-            (_, Event::Asked(Remains::UnderWay, _)) => (Self::Saying, Effect::None),
+            (_, Event::Asked(..))
+            // The messages it asked about went.
+            | (Self::Asking, Event::Looked(Remains::Writing | Remains::Finishing, _)) => (Self::Saying, Effect::None),
             (Self::Waiting { says_at }, Event::Looked(_, now)) if now >= says_at => (Self::Saying, Effect::None),
-            (Self::Waiting { .. } | Self::Saying | Self::Asking, Event::Told) => (Self::Failed, Effect::None),
+            // More to do came before the quit it asked for.
+            (Self::Done, Event::Looked(Remains::Finishing | Remains::Sending | Remains::Stuck, _)) => {
+                (Self::No, Effect::None)
+            }
+            (Self::Waiting { .. } | Self::Saying | Self::Asking | Self::Done, Event::Told) => {
+                (Self::Failed, Effect::None)
+            }
             // The system waits for a word however quitting stands, and the next quit starts anew.
             (Self::Failed, Event::Looked(..)) | (_, Event::Stay) => (Self::No, Effect::CallOff),
             (Self::Waiting { .. } | Self::Saying | Self::Asking, Event::QuitNow) => (Self::Now, Effect::GoOn),
@@ -132,8 +158,8 @@ pub(crate) struct Unfinished {
     pub(crate) saving: Vec<String>,
     /// The messages that can't go yet, or may not have gone.
     pub(crate) waiting: Vec<Waiting>,
-    /// Whether what changed can't be written to the disk, these messages among it.
-    pub(crate) is_unsaved: bool,
+    /// Whether the disk has what changed, these messages among it.
+    pub(crate) keeps: Keeps,
 }
 
 /// A message left in the Outbox, by its subject.
@@ -156,42 +182,62 @@ pub(crate) enum Until {
 
 impl Unfinished {
     fn remains(&self) -> Remains {
-        if [&self.sending, &self.filing, &self.saving].iter().any(|under_way| !under_way.is_empty()) {
-            Remains::UnderWay
-        } else if !self.waiting.is_empty() || self.is_unsaved {
-            Remains::Stuck
-        } else {
-            Remains::Nothing
+        let is_finishing = !self.filing.is_empty() || !self.saving.is_empty();
+        match (self.sending.is_empty(), self.waiting.is_empty()) {
+            // Nothing of what is under way is worth waiting for while it is lost by quitting then.
+            _ if self.keeps == Keeps::Not => Remains::Stuck,
+            (false, _) => Remains::Sending,
+            (true, false) if is_finishing => Remains::Sending,
+            (true, false) => Remains::Stuck,
+            (true, true) if is_finishing => Remains::Finishing,
+            (true, true) if self.keeps == Keeps::Asked => Remains::Writing,
+            (true, true) => Remains::Nothing,
         }
+    }
+
+    /// What is left as the session ends: nothing waits any longer then, but for what is lost for good.
+    fn remains_at_session_end(&self) -> Remains {
+        if self.keeps == Keeps::Not { Remains::Stuck } else { Remains::Nothing }
     }
 }
 
 impl App {
     /// Whether the app may quit now, asked as the person or the system quits it for `reason`: not
-    /// while what is being written would lose something by it, which the composer asks about, nor,
-    /// where there is time, while a message is on its way or a file being saved.
-    /// [`App::follow_quit`] goes on from there. Settings closes, not to cover what is asked or told.
+    /// while what is being written would lose something by it, which the composer asks about, nor while the
+    /// disk doesn't have it all, nor, where there is time, while a message is on its way or a file being saved.
+    /// [`App::follow_quit`] goes on from there. Settings closes: what it has written is kept too, and it
+    /// doesn't cover what is asked or told.
     pub(crate) fn may_quit(&mut self, reason: QuitReason, tx: &mut Tx) -> QuitResponse {
+        self.close_settings();
         if !composer::may_quit(self) {
-            self.close_settings();
             return QuitResponse::Defer;
         }
-        if reason == QuitReason::SessionEnd {
-            return QuitResponse::Quit;
-        }
+        let is_last = reason == QuitReason::SessionEnd;
         if self.quitting != Quitting::Now {
             self.send_all();
-            // Room may have been made for it since.
-            self.disk.save_again();
+            self.write_all(if is_last { DISK_ANSWERS_LAST } else { DISK_ANSWERS }, tx);
         }
-        let event = Event::Asked(self.unfinished().remains(), tx.clock());
-        if self.quitting.step(event) == Effect::GoOn {
+        let unfinished = self.unfinished();
+        let remains = if is_last { unfinished.remains_at_session_end() } else { unfinished.remains() };
+        if self.quitting.step(Event::Asked(remains, tx.clock())) == Effect::GoOn {
             return QuitResponse::Quit;
         }
-        self.close_settings();
         // A window out of sight draws no frame for this, to look at what is due.
         self.wake_for_next(tx.clock(), tx);
         QuitResponse::Defer
+    }
+
+    /// Has the disk write all that changed, with what earlier saves couldn't, and say whether it has it: the
+    /// window waits up to `wait` for that.
+    fn write_all(&mut self, wait: Duration, tx: &mut Tx) {
+        self.save_changes();
+        self.disk.ask();
+        let deadline = rune::time::now() + wait;
+        while self.disk.keeps() == Keeps::Asked
+            && let Some(done) = self.disk.finished_by(deadline)
+        {
+            self.take_done(done, tx);
+        }
     }
 
     /// Goes on quitting, or calls it off, once the person answered what a composer asked, or what
@@ -270,7 +316,7 @@ impl App {
             saving: saving.map(str::to_owned).collect(),
             waiting: waiting.collect(),
             // Without an account there is no mail to lose.
-            is_unsaved: self.disk.is_failing() && !self.store.accounts().is_empty(),
+            keeps: if self.store.accounts().is_empty() { Keeps::All } else { self.disk.keeps() },
         }
     }
 

@@ -39,7 +39,8 @@
 //!
 //! A save that fails (a disk full or failing) is kept, and tried again with the next save, the
 //! later records standing over its own, or before it by the clock ([`SAVE_AGAIN`]), and once more
-//! as the file closes; until then, a body it holds is read from it. A save that
+//! as the file closes; until then, a body it holds is read from it. As Ore is to quit it asks whether the
+//! disk has it all ([`Disk::ask`], [`Keeps`]): what it doesn't have by then is lost. A save that
 //! removes an account is followed by a scrub of the file ([`Database::scrub`](ore_store::Database::scrub)), so nothing of its
 //! mail can be read back from it. The file says while one is owed: one that fails, or that a quit
 //! cuts off, is tried again when the file closes and when it next opens. Closing
@@ -103,6 +104,8 @@ pub(crate) enum Done {
     SaveFailed(String),
     /// What failed saves left is written: saving works again.
     SavedAgain,
+    /// Whether all that was given to the disk before it was asked ([`Disk::ask`]) is written.
+    Asked { has_all: bool },
     /// These messages may go to their servers: that they are on their way is written.
     Noted(Vec<OutboxId>),
     /// These messages may not go yet: that they are on their way couldn't be written, for this reason.
@@ -134,6 +137,18 @@ pub(crate) enum Done {
     Closed,
 }
 
+/// Whether the disk has all that it was given, as far as the window has heard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Keeps {
+    /// It has, or writes the last of it in a moment: no save has failed.
+    #[default]
+    All,
+    /// It was asked, and is yet to say.
+    Asked,
+    /// What changed last isn't written, and can't be for now, or at all: it is lost should Ore quit.
+    Not,
+}
+
 /// The window's side of the disk thread.
 pub(crate) struct Disk {
     /// Where jobs go, until the disk is closed.
@@ -142,8 +157,7 @@ pub(crate) struct Disk {
     finished: Receiver<Done>,
     /// The messages that wait to go to their servers for the disk to have them on their way.
     noting: Vec<OutboxId>,
-    /// Whether what changed isn't written, and can't be for now, or at all: it is lost should Ore quit.
-    is_failing: bool,
+    keeps: Keeps,
     /// How many finds have been asked for, shared with the thread: a find that is no longer the
     /// last by its turn is skipped.
     finds: Arc<AtomicU64>,
@@ -159,6 +173,8 @@ enum Job {
     Save(Box<Changes>, CalendarChanges),
     /// Write what failed saves left: it is time to try again.
     SaveAgain,
+    /// Write what failed saves left, and say whether all that was given before is written.
+    Ask,
     /// Say that these messages, on their way in what was saved before, may go.
     Note(Vec<OutboxId>),
     Body(MessageId),
@@ -255,7 +271,7 @@ impl Disk {
         let finds = Arc::new(AtomicU64::new(0));
         let again = SaveAgain::through(&jobs, again);
         let mut keeper = Keeper::new(again, answers.clone(), wake, finds.clone());
-        let disk = Self { jobs: Some(jobs), finished, noting: Vec::new(), is_failing: false, finds };
+        let disk = Self { jobs: Some(jobs), finished, noting: Vec::new(), keeps: Keeps::All, finds };
         if let Err(err) = rune::task::serve("ore-disk", inbox, move |job| keeper.run(job)) {
             let why = format!("Ore couldn’t start the thread that keeps your mail: {err}.");
             // The receiving end is this disk's own, so it is there to take it.
@@ -284,17 +300,18 @@ impl Disk {
         }
     }
 
-    /// Tries once more now to write what failed saves left, where they left anything; it comes as
-    /// [`Done::SavedAgain`] once it is.
-    pub(crate) fn save_again(&mut self) {
-        if self.is_failing {
-            self.send(Job::Save(Box::default(), CalendarChanges::default()));
+    /// Asks the disk whether it has all that it was given so far: it tries once more to write what failed
+    /// saves left, for room may have been made since. It [`keeps`](Self::keeps) what it then says.
+    pub(crate) fn ask(&mut self) {
+        // A thread that stopped says nothing more: what is known of it stands.
+        if self.send(Job::Ask) {
+            self.keeps = Keeps::Asked;
         }
     }
 
-    /// Whether what changed isn't written, and can't be for now, or at all.
-    pub(crate) fn is_failing(&self) -> bool {
-        self.is_failing
+    /// Whether the disk has all that it was given, as far as the window has heard.
+    pub(crate) fn keeps(&self) -> Keeps {
+        self.keeps
     }
 
     /// Says when `going`, messages whose servers are to have them, may go to them: once what was
@@ -405,13 +422,12 @@ impl Disk {
     /// Keeps up with what `done` says of the messages that wait for the disk, and of whether it writes.
     fn heed(&mut self, done: &Done) {
         match done {
-            Done::Noted(going) => self.noting.retain(|id| !going.contains(id)),
-            Done::Unnoted(going, _) => {
-                self.noting.retain(|id| !going.contains(id));
-                self.is_failing = true;
-            }
-            Done::SaveFailed(_) | Done::Failed(_) => self.is_failing = true,
-            Done::SavedAgain => self.is_failing = false,
+            Done::Noted(going) | Done::Unnoted(going, _) => self.noting.retain(|id| !going.contains(id)),
+            // Asked, it says so for itself, and after what else it was given.
+            Done::SaveFailed(_) if self.keeps != Keeps::Asked => self.keeps = Keeps::Not,
+            Done::SavedAgain if self.keeps != Keeps::Asked => self.keeps = Keeps::All,
+            Done::Asked { has_all } => self.keeps = if *has_all { Keeps::All } else { Keeps::Not },
+            Done::Failed(_) => self.keeps = Keeps::Not,
             _ => {}
         }
     }

@@ -163,12 +163,17 @@ fn a_failed_save_is_kept_and_written_with_the_next() {
 fn refused_a_save(path: &Path, again: Duration) -> (Disk, MailStore) {
     let mut disk = Disk::trying_again_after(again, Source::File(path.to_owned()), Wake::default());
     assert!(matches!(next(&disk), Done::Loaded(_)));
-    let full = "CREATE TRIGGER full BEFORE INSERT ON message BEGIN SELECT RAISE(ABORT, 'disk full'); END";
-    rusqlite::Connection::open(path).unwrap().execute_batch(full).unwrap();
+    fill(path);
     let mut store = fixture::demo();
     save(&mut disk, store.take_changes());
     assert!(matches!(next(&disk), Done::SaveFailed(_)));
     (disk, store)
+}
+
+/// The file at `path` refuses the mail saved to it, as a full disk does.
+fn fill(path: &Path) {
+    let full = "CREATE TRIGGER full BEFORE INSERT ON message BEGIN SELECT RAISE(ABORT, 'disk full'); END";
+    rusqlite::Connection::open(path).unwrap().execute_batch(full).unwrap();
 }
 
 /// The file at `path` takes what is saved to it again.
@@ -557,11 +562,35 @@ fn a_message_may_go_only_once_it_is_written_that_it_does() {
 
     free(&path);
     save(&mut disk, fixture::demo().take_changes());
-    assert!(disk.note(going.clone()) && disk.is_failing());
+    assert!(disk.note(going.clone()));
     let mut next = || disk.finished_by(rune::time::now() + Duration::from_secs(10));
     assert!(matches!(next(), Some(Done::SavedAgain)));
     assert!(matches!(next(), Some(Done::Noted(ids)) if ids == going));
-    assert!(!disk.is_failing());
+}
+
+#[test]
+fn the_disk_says_whether_it_has_all_that_it_was_given() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let (mut disk, _) = refused_a_save(&path, Duration::from_secs(3600));
+    let ask = |disk: &mut Disk| {
+        disk.ask();
+        assert_eq!(disk.keeps(), Keeps::Asked);
+        while disk.keeps() == Keeps::Asked {
+            disk.finished_by(rune::time::now() + Duration::from_secs(10)).expect("it answers");
+        }
+        disk.keeps()
+    };
+    assert_eq!(ask(&mut disk), Keeps::Not);
+    free(&path);
+    assert_eq!(ask(&mut disk), Keeps::All, "it is tried once more");
+
+    fill(&path);
+    save(&mut disk, fixture::demo().take_changes());
+    assert_eq!(ask(&mut disk), Keeps::Not, "what was given before it was asked counts");
+
+    disk.trip();
+    assert_eq!(ask(&mut disk), Keeps::Not, "one that stopped writes no more");
 }
 
 #[test]

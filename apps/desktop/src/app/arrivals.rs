@@ -7,7 +7,7 @@ use ore_ui::format;
 use rune::Tx;
 
 use super::disk::{Done, Loaded};
-use super::{App, MailEvent, files};
+use super::{App, MailEvent, Notice, files};
 
 impl App {
     /// Sends what changed in the mail and the calendars since the last save to the disk, for whatever it
@@ -80,12 +80,13 @@ impl App {
                 self.step_mail(MailEvent::Failed(why));
                 true
             }
+            // Quitting looks at these by itself, and asks about what isn't saved.
             Done::SaveFailed(why) => {
-                self.tell(format!("Couldn’t save your changes: {why}. Ore keeps them and tries again."));
+                let problem = format!("Couldn’t save your changes: {why}. Ore keeps them and tries again.");
+                self.notices.say(Notice::Problem(problem));
                 false
             }
-            // Quitting looks at it by itself.
-            Done::SavedAgain => false,
+            Done::SavedAgain | Done::Asked { .. } => false,
             Done::Noted(going) => self.hand_over(going),
             Done::Unnoted(going, why) => {
                 self.hold_back(going, &format!("Ore couldn’t save it on this computer first: {why}."));
