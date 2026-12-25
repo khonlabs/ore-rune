@@ -2,20 +2,24 @@ use ore_core::{SenderAlias, ServerError};
 use ore_net::{FetchError, Method};
 use serde_json::json;
 
-use super::aliases;
+use super::listed;
 use crate::gmail::testing::{self, Gmail, note};
 use crate::job::{Done, Job, run};
 use crate::{SendError, Transport};
 
-/// The account's own address, an alias of the person's with its own name and Reply-To, another
+/// The account's own address, with a Reply-To, an alias of the person's with its own name and Reply-To,
+/// which new mail goes from, another
 /// mailbox they send as, one Gmail waits to have verified, and one an administrator gave, which
 /// says nothing of being verified.
 fn send_as() -> serde_json::Value {
     json!([
-        { "sendAsEmail": "me@gmail.com", "displayName": "", "isPrimary": true },
+        {
+            "sendAsEmail": "me@gmail.com", "displayName": "Me at Gmail", "replyToAddress": "me@work.example",
+            "isPrimary": true, "treatAsAlias": false
+        },
         {
             "sendAsEmail": "nok@work.example", "displayName": " Nok Chaiyo ", "replyToAddress": "nok@gmail.com",
-            "treatAsAlias": true, "verificationStatus": "accepted"
+            "isDefault": true, "treatAsAlias": true, "verificationStatus": "accepted"
         },
         {
             "sendAsEmail": "help@work.example", "displayName": "Help Desk", "treatAsAlias": false,
@@ -35,19 +39,20 @@ fn lists(gmail: &Gmail) -> usize {
 }
 
 #[test]
-fn the_accounts_aliases_are_the_addresses_gmail_sends_as_but_its_own_and_those_pending() {
+fn the_account_sends_from_the_addresses_gmail_sends_as_but_those_pending_the_default_first() {
     let gmail = Gmail::new();
     gmail.send_as(send_as());
 
-    let listed = aliases(&testing::account(&gmail).api).unwrap();
+    let listed = listed(&testing::account(&gmail).api).unwrap();
 
     let nok = SenderAlias {
         name: "Nok Chaiyo".into(),
         reply_to: "nok@gmail.com".into(),
         ..SenderAlias::new("nok@work.example")
     };
+    let own = SenderAlias { reply_to: "me@work.example".into(), ..SenderAlias::new("me@gmail.com") };
     let help = SenderAlias { name: "Help Desk".into(), is_own: false, ..SenderAlias::new("help@work.example") };
-    assert_eq!(listed, [nok, help, SenderAlias::new("staff@work.example")]);
+    assert_eq!(listed, [nok, own, help, SenderAlias::new("staff@work.example")]);
 }
 
 #[test]
@@ -57,7 +62,7 @@ fn the_senders_come_with_the_mailboxes_and_a_list_that_isnt_the_accounts_leaves_
     let account = testing::account(&gmail);
 
     let Done::Listed(Ok(listing)) = run(&mut account.session(), Job::List) else { panic!("listed") };
-    assert_eq!(listing.senders.map(|senders| senders.len()), Some(3));
+    assert_eq!(listing.senders.map(|senders| senders.len()), Some(4));
 
     gmail.send_as(json!([{ "sendAsEmail": "staff@work.example" }]));
     let Done::Listed(Ok(listing)) = run(&mut account.session(), Job::List) else { panic!("listed") };

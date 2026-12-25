@@ -83,17 +83,17 @@ pub struct Signature {
 
 impl Draft {
     /// A draft starting with `prefill`, from `account`: from the address the prefill asks for when
-    /// the account sends from it, else from the account's own. The account's signature goes under
-    /// the person's text: at the end of a new message, set apart by "-- " as signatures are, or
-    /// above the quote or the forwarded message, without the "-- " that would make what follows
-    /// read as part of it.
+    /// the account sends from it, else from the one its new mail goes from. The account's signature
+    /// goes under the person's text: at the end of a new message, set apart by "-- " as signatures
+    /// are, or above the quote or the forwarded message, without the "-- " that would make what
+    /// follows read as part of it.
     pub fn start(id: DraftId, prefill: &Prefill, account: &Account) -> Self {
         let block = signature_block(&account.signature, prefill.enclosure.is_some());
-        let from = prefill.from.as_deref().map(str::trim).filter(|email| account.can_send_from(email));
+        let asked_for = prefill.from.as_deref().map(str::trim).filter(|email| account.can_send_from(email));
         Self {
             id,
             account: account.id,
-            from: from.unwrap_or(&account.email).to_owned(),
+            from: asked_for.map_or_else(|| account.default_sender().email, str::to_owned),
             to: written(&prefill.to),
             cc: written(&prefill.cc),
             bcc: written(&prefill.bcc),

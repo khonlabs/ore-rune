@@ -104,8 +104,9 @@ sources:
     draft เดิมลบด้วย `DeleteForever`; Gmail ไม่รับ flag พร้อม draft (`Provider::flags_kept`: อ่านแล้ว ไม่ติดดาว) ดาวจึงขอทีหลังแบบการเปลี่ยนอื่น;
     reply (draft และที่ส่ง) ได้ `threadId` ของเมลที่ตอบ (`rfc822msgid:` ของ In-Reply-To, หาไม่เจอ → ของ References ก่อนหน้าทีเดียว
     `{…}` ไม่เกิน 20 อัน: เมลที่ตอบอาจถูกลบไปแล้ว)
-  - send-as (`senders`) — `GET /settings/sendAs` (ได้ด้วย `gmail.modify`): ไม่มี entry หลัก → `Garbled`; alias = ที่ไม่ใช่ address
-    หลักและ Gmail verify แล้ว (`verificationStatus` ไม่ใช่ `pending`), ชื่อจาก `displayName` (trim), `replyToAddress`,
+  - send-as (`senders`) — `GET /settings/sendAs` (ได้ด้วย `gmail.modify`): ไม่มี entry หลัก → `Garbled`; ให้ทุก address
+    ที่ Gmail verify แล้ว (`verificationStatus` ไม่ใช่ `pending`) โดย address ที่เมลใหม่ส่งจาก (`isDefault`) มาก่อน รวม address หลักด้วยเพราะมันมี
+    `replyToAddress` ของตัวเองได้; ชื่อจาก `displayName` (trim) ยกเว้น address หลักที่ใช้ชื่อซึ่งผู้ใช้ตั้งให้ account ใน Ore,
     `treatAsAlias` (ไม่มี = จริง) → `is_own`; อ่านทุก `List` (`GmailSession::senders`); `confirm(api, from)` ก่อนส่งจาก address
     อื่นที่ไม่ใช่ของ account เอง (address หลัก Gmail ส่งได้เสมอ จึงไม่ถาม) อ่านรายการทุกครั้ง (เปลี่ยนได้ใน settings ของ Gmail): address
     ที่ไม่อยู่ในรายการหรือรอ verify → `Refused` พร้อมเหตุผลที่บอกว่าแก้ที่ไหน (Gmail จะส่งในนาม address หลักแทนเงียบ ๆ),

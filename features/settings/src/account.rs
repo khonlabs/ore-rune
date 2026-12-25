@@ -266,13 +266,12 @@ fn send_as<H: SettingsHost>(account: &Account, editor: &Editor, k: &Kit) -> El {
 /// Also Send As, as the account's server lists it.
 fn listed_aliases(account: &Account, k: &Kit) -> El {
     let shown = |address: &str| text(address.to_owned()).font(k.ty.ui).color(k.c.text_muted).truncate();
-    let addresses = if account.aliases.is_empty() {
-        col().child(shown("None"))
-    } else {
-        col().children(account.aliases.iter().map(|alias| shown(&alias.email)))
-    };
+    let mut addresses: Vec<El> = account.other_senders().map(|alias| shown(&alias.email)).collect();
+    if addresses.is_empty() {
+        addresses.push(shown("None"));
+    }
     let detail = format!("Read from your {} settings. Add or verify addresses there.", account.provider.name());
-    let addresses = addresses.items_end().max_w(FIELD_WIDTH).key("settings-account-listed-aliases");
+    let addresses = col().children(addresses).items_end().max_w(FIELD_WIDTH).key("settings-account-listed-aliases");
     setting(k, Field::Aliases.name(), &detail, addresses)
 }
 

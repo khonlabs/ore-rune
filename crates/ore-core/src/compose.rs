@@ -36,8 +36,8 @@ pub enum Answer {
 /// elsewhere isn't among them, as Gmail has it. A reply goes from the address the original came to
 /// ([`Account::reply_sender`]), and quotes the original under who wrote it and when.
 ///
-/// A forward goes from the account's own address, to no one yet, carrying the original under a
-/// block naming who it was from and to, and its files.
+/// A forward goes from the address the account's new mail does, to no one yet, carrying the original
+/// under a block naming who it was from and to, and its files.
 pub fn answer(
     store: &MailStore,
     original: &Message,
@@ -122,7 +122,7 @@ fn forward(account: &Account, original: &Message) -> Prefill {
     Prefill {
         subject: forward_subject(&original.subject),
         account: Some(account.id),
-        from: Some(account.email.clone()),
+        from: Some(account.default_sender().email),
         forwards: Some(original.id),
         ..Prefill::default()
     }

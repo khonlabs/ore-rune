@@ -332,7 +332,7 @@ fn bcc_button<H: ComposerHost>(id: ComposerId, writing: &Writing, k: &Kit) -> El
 /// there is only the one.
 fn from<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
     let accounts = host.store().accounts();
-    if accounts.len() < 2 && accounts.iter().all(|account| account.aliases.is_empty()) {
+    if accounts.len() < 2 && accounts.iter().all(|account| account.other_senders().next().is_none()) {
         return None;
     }
     let options: Vec<SelectOption> = accounts

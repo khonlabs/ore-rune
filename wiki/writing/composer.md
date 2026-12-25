@@ -5,7 +5,7 @@ sources:
 
 # Composer ในหน้าต่าง (`features/composer`)
 
-เกี่ยวข้อง: [เขียนเมล: เนื้อหาและ draft](drafts.md), [ไฟล์ในข้อความ](files.md), [รูปในเนื้อความ](pictures.md), [ตั้งเวลาส่ง](scheduling.md)
+เกี่ยวข้อง: [เขียนเมล: เนื้อหาและ draft](drafts.md), [ตอบและส่งต่อ](answers.md), [ไฟล์ในข้อความ](files.md), [รูปในเนื้อความ](pictures.md), [ตั้งเวลาส่ง](scheduling.md)
 
 - **`Dock`** — composer ทั้งหมดของหน้าต่าง แต่ละอันมีที่ (`Seat`): `Corner` เกาะมุมล่างด้านท้าย หรือ `Inline` ใต้ conversation ที่มัน
   ตอบ. `Shown` = `Minimized` | `Corner(id)` | `FullSize(id)` | `Inline(id)` คืออันที่อยู่ข้างหน้า (กำลังเขียน: `front()`; key,

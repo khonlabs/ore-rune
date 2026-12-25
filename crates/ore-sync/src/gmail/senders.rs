@@ -17,6 +17,8 @@ struct SendAs {
     /// Where replies to mail sent from it go; empty or absent when Gmail adds no Reply-To.
     reply_to_address: Option<String>,
     is_primary: Option<bool>,
+    /// The one address new mail goes from.
+    is_default: Option<bool>,
     /// False for another mailbox the account sends as (a shared support@); true when absent.
     treat_as_alias: Option<bool>,
     /// "pending" while its owner hasn't confirmed it, when Gmail sends from the account's own
@@ -33,21 +35,27 @@ impl SendAs {
         self.verification_status.as_deref() == Some("pending")
     }
 
+    /// The address as one the account sends from. Its own goes out under the name the person gave the
+    /// account in Ore, and is theirs whatever Gmail says of aliases.
     fn alias(self) -> SenderAlias {
+        let is_primary = self.is_primary();
+        let name = self.display_name.filter(|_| !is_primary).unwrap_or_default();
         SenderAlias {
             email: self.send_as_email,
-            name: self.display_name.unwrap_or_default().trim().to_owned(),
+            name: name.trim().to_owned(),
             reply_to: self.reply_to_address.unwrap_or_default().trim().to_owned(),
-            is_own: self.treat_as_alias.unwrap_or(true),
+            is_own: is_primary || self.treat_as_alias.unwrap_or(true),
         }
     }
 }
 
-/// The addresses besides its own Gmail lets the account send from: every one it sends as but the
-/// account's own and those still pending.
-pub(super) fn aliases(api: &Api) -> Result<Vec<SenderAlias>, ServerError> {
-    let listed = send_as(api)?.into_iter().filter(|entry| !entry.is_primary() && !entry.is_pending());
-    Ok(listed.map(SendAs::alias).collect())
+/// The addresses Gmail lets the account send from: every one it sends as but those still pending, the
+/// one new mail goes from first.
+pub(super) fn listed(api: &Api) -> Result<Vec<SenderAlias>, ServerError> {
+    let mut listed = send_as(api)?;
+    listed.retain(|entry| !entry.is_pending());
+    listed.sort_by_key(|entry| (entry.is_default != Some(true), !entry.is_primary()));
+    Ok(listed.into_iter().map(SendAs::alias).collect())
 }
 
 /// Refuses mail from `from` when Gmail wouldn't send it from there: an address the account doesn't
