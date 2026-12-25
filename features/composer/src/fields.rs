@@ -3,16 +3,19 @@
 //! then the message. The address fields suggest people as they are typed in ([`suggestions`]).
 
 use ore_core::{Account, AccountId, Address, Draft, ends_line, joined_lines};
+use ore_ui::suggestions::ListKey;
 use ore_ui::widgets::writing_area;
 use ore_ui::{Scheme, space};
-use rune::{AutoComplete, ClipboardContent, El, InputCause, InputPress, KeyEvent, TextEdit, Tx, col, el, row, text};
+use rune::{
+    AutoComplete, ClipboardContent, El, InputCause, InputPress, Key, KeyEvent, TextEdit, Tx, col, el, row, text,
+};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Select, SelectOption, State, TextAreaMetrics, TextInput};
 
 use crate::asking::{InMenu, has_open, stop_asking, toggle};
 use crate::dock::ComposerId;
 use crate::files::Place;
 use crate::writing::{Field, Writing};
-use crate::{ComposerHost, dropping, picked, pictures, recipients, suggestions};
+use crate::{ComposerHost, dropping, link, picked, pictures, recipients, suggestions};
 
 /// The labels' column, wide enough for "Subject".
 const LABEL_WIDTH: f32 = 7.0 * space::GRID;
@@ -97,7 +100,14 @@ pub(crate) fn body<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing,
         .on_focus_change(move |host: &mut H, focused, tx: &mut Tx| {
             entered(host, id, Field::Body, focused, tx.clock());
         })
+        .on_key(move |host: &mut H, ev: &KeyEvent, _: &mut Tx| {
+            if matches!(ev.key, Key::Text(_)) {
+                after_a_link(host, id);
+            }
+            false
+        })
         .on_input_paste(move |host: &mut H, content: &ClipboardContent, tx: &mut Tx| {
+            after_a_link(host, id);
             pictures::pasted(host, id, content, Place::Text, tx.clock())
         })
         .on_input_press(move |host: &mut H, press: &InputPress, _: &mut Tx| picked::pressed(host, id, press))
@@ -116,6 +126,13 @@ pub(crate) fn body<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing,
     dropping::message::<H>(picked::over::<H>(body, id, writing, scheme), id).px(space::MD).py(space::SM)
 }
 
+/// What goes in next right after a link in composer `id`'s message isn't part of it ([`link::end_with_it`]).
+fn after_a_link<H: ComposerHost>(host: &mut H, id: ComposerId) {
+    if let Some(writing) = host.dock_mut().writing_mut(id) {
+        link::end_with_it(writing.edit_mut(Field::Body));
+    }
+}
+
 /// `field` of a composer that waits to start, holding what the person types ahead in `edit`: where
 /// that field will be, and as tall, so it stays put as the composer starts.
 pub(crate) fn ahead<H: ComposerHost>(id: ComposerId, field: Field, edit: &TextEdit, rows: usize, k: &Kit) -> El {
@@ -130,6 +147,13 @@ pub(crate) fn ahead<H: ComposerHost>(id: ComposerId, field: Field, edit: &TextEd
             .placeholder(EXAMPLE)
             .on_edit_opt(move |host: &mut H| host.dock_mut().ahead_mut(id))
             .on_focus_change(entered)
+            .on_key(move |host: &mut H, ev: &KeyEvent, _: &mut Tx| match host.dock_mut().ahead_mut(id) {
+                Some(ahead) if ListKey::of(ahead, ev) == Some(ListKey::Choose) => {
+                    recipients::end_entry(ahead);
+                    true
+                }
+                _ => false,
+            })
             .on_input_paste(move |host: &mut H, content: &ClipboardContent, tx: &mut Tx| {
                 if pictures::pasted(host, id, content, Place::Files, tx.clock()) {
                     return true;
@@ -202,7 +226,7 @@ fn field<H: ComposerHost>(id: ComposerId, writing: &Writing, field: Field, k: &K
             .auto_complete(AutoComplete::List)
             .active_descendant(suggestions::active_row(id, writing, field))
             .on_key(move |host: &mut H, ev: &KeyEvent, tx: &mut Tx| {
-                suggestions::on_key(host, id, field, ev, tx.clock())
+                suggestions::on_key(host, id, field, ev, tx.clock()) || returned(host, id, field, ev, tx.clock())
             });
     }
     input
@@ -221,6 +245,20 @@ fn field<H: ComposerHost>(id: ComposerId, writing: &Writing, field: Field, k: &K
         .build(k)
         .key(id.key(key(field)))
         .child(drop_zone::<H>(id, field))
+}
+
+/// Return in address `field` of composer `id`, which ends the entry typed there. True for that key: a
+/// word still being composed keeps it.
+fn returned<H: ComposerHost>(host: &mut H, id: ComposerId, field: Field, ev: &KeyEvent, now: f64) -> bool {
+    let Some(writing) = host.dock_mut().writing_mut(id) else { return false };
+    let edit = writing.edit_mut(field);
+    if ListKey::of(edit, ev) != Some(ListKey::Choose) {
+        return false;
+    }
+    if recipients::end_entry(edit) {
+        writing.typed(field, now);
+    }
+    true
 }
 
 /// What takes text let go anywhere on header `field`, over all of it: the field's editor would
@@ -315,7 +353,8 @@ fn is_across_lines(text: &str) -> bool {
 }
 
 /// Shows or hides the Bcc row. It can't hide while anyone is in it: they would get the message
-/// unseen.
+/// unseen. Tab passes it by, on its way from To to the next field: the person types on without
+/// looking, and ⌥⌘3 goes to Bcc.
 fn bcc_button<H: ComposerHost>(id: ComposerId, writing: &Writing, k: &Kit) -> El {
     let shows = writing.shows_bcc();
     let mut button = Button::new(if shows { "Hide Bcc" } else { "Bcc" })
@@ -326,7 +365,7 @@ fn bcc_button<H: ComposerHost>(id: ComposerId, writing: &Writing, k: &Kit) -> El
     if writing.has_bcc() {
         button = button.state(State::Disabled);
     }
-    button.build(k).key(id.key("bcc-toggle"))
+    button.build(k).key(id.key("bcc-toggle")).focusable(false)
 }
 
 /// Whether `draft` goes from an address its account doesn't send from, removed since the person chose

@@ -39,6 +39,11 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     // (e, j, ⌘Z…) keep working after it, and a button that goes with what it did leaves no
     // focus behind to fall into the search field. Fields and lists still take it.
     cx.keyboard_focus_only();
+    // Nor does a composer that goes, sent say, hand it to what stands nearest, a link of the message
+    // behind it, for the next Space or Return to press. One in front keeps it among its own.
+    if !s.dock.is_in_front() {
+        cx.no_focus_rescue();
+    }
     let dark = s.choices.appearance.is_dark(cx.system_dark());
     let scheme = s.theme.scheme(dark, Contrast::of(cx), s.choices.panes);
     // What Ore draws itself, such as a message's file, shows the keys' focus as the kit's controls

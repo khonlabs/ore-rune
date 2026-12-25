@@ -63,6 +63,20 @@ fn a_reply_switched_to_reply_all_keeps_what_was_written() {
 }
 
 #[test]
+fn the_person_writes_on_in_the_message_after_switching_how_it_answers() {
+    let (mut rt, ..) = answering(Answer::ReplyAll, read_as("Lunch?", Vec::new()));
+    type_text(&mut rt, "Friday");
+    switch_to(&mut rt, "reply");
+    type_text(&mut rt, " works");
+    // A forward goes to no one yet: To comes first, and the message again once it answers.
+    switch_to(&mut rt, "forward");
+    assert_eq!(focused(only(&rt)), Some(Field::To));
+    switch_to(&mut rt, "reply-all");
+    type_text(&mut rt, ".");
+    assert!(only(&rt).draft.text.starts_with("Friday works."), "{:?}", only(&rt).draft.text);
+}
+
+#[test]
 fn a_reply_made_a_forward_goes_to_whom_the_person_picks_and_carries_the_files_of_its_message() {
     let (mut rt, lunch, composer) = answering(Answer::Reply, read_as("Lunch?", Vec::new()));
     type_text(&mut rt, "Friday works.");

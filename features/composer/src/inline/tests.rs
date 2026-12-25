@@ -1,5 +1,5 @@
 use ore_core::{Answer, MessageId};
-use rune::{Key, Runtime};
+use rune::{Key, KeyEvent, Mods, Runtime};
 
 use crate::tests::{Host, click, command, enter, focused, message, only, read_original, settle, type_text, window};
 use crate::writing::Field;
@@ -62,6 +62,27 @@ fn pop_out_moves_the_answer_to_the_corner_as_it_was() {
     assert!(only(&rt).draft.text.starts_with("Friday works."));
     assert_eq!(focused(only(&rt)), Some(Field::Body), "the keyboard where it was");
     assert_eq!(rt.state.dock.expanded(), rt.state.dock.front());
+}
+
+#[test]
+fn escape_takes_away_an_answer_with_nothing_written_in_it_and_leaves_one_that_says_something() {
+    let (mut rt, _) = answering();
+    let escape = |rt: &mut Runtime<Host>| {
+        rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+        settle(rt);
+    };
+    type_text(&mut rt, "Friday");
+    escape(&mut rt);
+    type_text(&mut rt, " works.");
+    assert!(only(&rt).draft.text.starts_with("Friday works."), "{:?}", only(&rt).draft.text);
+
+    for _ in 0.."Friday works.".len() {
+        rt.key(KeyEvent { key: Key::Backspace, mods: Mods::default() });
+    }
+    settle(&mut rt);
+    escape(&mut rt);
+    assert!(rt.state.dock.is_empty());
+    assert_eq!(rt.state.saves, 0, "nor is it kept in Drafts");
 }
 
 #[test]

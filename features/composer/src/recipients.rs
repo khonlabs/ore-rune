@@ -3,7 +3,7 @@
 //! id is the entry as it goes (`Ploy Srisuk <ploy@example.com>`), so the caret steps over it and
 //! Backspace takes it whole, and copying it copies the address. The draft keeps the field as text
 //! ([`field`]); an entry becomes a chip where it stands once finished: at a comma or semicolon, past
-//! a `>`, typed in full with a space after, chosen among the people suggested, or when the caret or
+//! a `>`, typed in full with a space or Return after, chosen among the people suggested, or when the caret or
 //! the keyboard moves on from it. What names no address stays words, for the person to put right.
 
 use std::ops::Range;
@@ -65,7 +65,12 @@ pub(crate) fn joined(entries: &[Typed], added: &[Typed]) -> String {
 
 /// The words `typed`, without the space and the separators around them.
 fn words(typed: &str) -> &str {
-    typed.trim_matches(|c: char| c.is_whitespace() || SEPARATORS.contains(&c))
+    typed.trim_matches(ends_word)
+}
+
+/// Whether `c` ends the word before it, as space and what sets entries apart do.
+fn ends_word(c: char) -> bool {
+    c.is_whitespace() || SEPARATORS.contains(&c)
 }
 
 /// What is being typed in `edit`: the words before the caret, back to the chip before them.
@@ -142,11 +147,25 @@ pub(crate) fn choose(edit: &mut TextEdit, person: &Address) {
         !typed.is_empty() && name.starts_with(&typed.to_lowercase())
     });
     let after = &edit.text[edit.focus..around.end];
-    let ends_word = |c: char| c.is_whitespace() || SEPARATORS.contains(&c);
     let rest = &after[after.find(ends_word).unwrap_or(after.len())..];
     let end = around.end - rest.trim_start_matches(ends_word).len();
     let entry = around.start + named.unwrap_or(entry)..end;
     edit.undo_group(|edit| put(edit, entry, person));
+}
+
+/// Ends the entry the caret is on in `edit`, as a comma after it would, for the next to be typed: what
+/// Return does. False where nothing is typed there, or some of it is selected.
+pub(crate) fn end_entry(edit: &mut TextEdit) -> bool {
+    let (start, end) = edit.range();
+    let typed = typing(edit).trim_end();
+    if start != end || typed.is_empty() || typed.ends_with(SEPARATORS) {
+        return false;
+    }
+    let after = &edit.text[edit.focus..words_at(edit, edit.focus).end];
+    let rest = after.find(ends_word).unwrap_or(after.len());
+    edit.set_caret(edit.focus + rest);
+    edit.insert(", ");
+    true
 }
 
 /// Puts the entries `text` holds, a line each, in place of what is selected in `edit`, apart from

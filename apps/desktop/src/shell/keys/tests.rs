@@ -10,7 +10,9 @@ use rune::{Key, KeyEvent, KeyPlatform, Mods, PhysicalInput, PhysicalKeyCode, Run
 
 use super::shortcuts;
 use crate::app::{App, Half};
-use crate::testing::{click, command, press, reading, rows, settle, shift_command, texts, type_key, typing, window};
+use crate::testing::{
+    click, command, press, reading, rows, settle, shift_command, texts, type_key, type_text, typing, window,
+};
 
 /// Ore with the first message of the personal Inbox open.
 fn reading_inbox() -> (Runtime<App>, mpsc::Receiver<()>, MessageId) {
@@ -641,4 +643,149 @@ fn z_takes_back_and_question_mark_lists_the_keys() {
     assert!(filed_in(&rt, open, fixture::PERSONAL_INBOX));
     type_key(&mut rt, '?');
     assert_eq!(rt.state.settings.page(), Some(Page::Shortcuts));
+}
+
+#[test]
+fn what_is_typed_with_the_keyboard_on_a_composers_button_acts_on_none_of_the_mail_behind_it() {
+    let (mut rt, woken, open) = reading_inbox();
+    rt.set_full_keyboard_access(true);
+    let on_a_button = |rt: &mut Runtime<App>, button: &str| {
+        for _ in 0..40 {
+            press(rt, Key::Tab, Mods::default());
+            settle(rt, &woken);
+            let mut focused = None;
+            rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
+            if focused.as_deref() == Some(button) {
+                return;
+            }
+        }
+        panic!("Tab never came to {button}");
+    };
+    let typed_there = |rt: &mut Runtime<App>| {
+        let before = rt.state.store.message(open).unwrap().clone();
+        for typed in ['e', 'm', '#', 's', 'j', '/', 'c', 'g', 't'] {
+            type_key(rt, typed);
+        }
+        press(rt, Key::Backspace, Mods::default());
+        press(rt, Key::Down, Mods::default());
+        settle(rt, &woken);
+        assert_eq!(rt.state.store.message(open), Some(&before), "it stays as it was");
+        assert_eq!(rt.state.selection.open(), Some(open), "and open");
+        assert!(!typing(rt), "search isn’t opened");
+    };
+    press(&mut rt, Key::Command('n'), command());
+    settle(&mut rt, &woken);
+    on_a_button(&mut rt, "composer-1-attach");
+    typed_there(&mut rt);
+    assert!(rt.find("composer-2-page").is_none(), "no message is begun over it");
+    press(&mut rt, Key::Text("n".to_owned()), command());
+    settle(&mut rt, &woken);
+    assert!(rt.find("composer-2-page").is_some(), "a chord that works while typing works here");
+    click(&mut rt, &woken, "composer-2-close");
+    click(&mut rt, &woken, "composer-1-close");
+
+    // An answer under its conversation is no different.
+    type_key(&mut rt, 'r');
+    settle(&mut rt, &woken);
+    on_a_button(&mut rt, "composer-3-attach");
+    typed_there(&mut rt);
+}
+
+#[test]
+fn tab_and_escape_in_the_message_leave_what_is_typed_after_them_to_the_message() {
+    let (mut rt, woken, open) = reading_inbox();
+    // As a Mac comes, where Tab visits fields alone: the next one after the message is not in it.
+    rt.set_full_keyboard_access(false);
+    let before = rt.state.store.message(open).unwrap().clone();
+    type_key(&mut rt, 'r');
+    settle(&mut rt, &woken);
+    for (key, words) in [(Key::Tab, "See"), (Key::Escape, " me"), (Key::Tab, " there")] {
+        press(&mut rt, key, Mods::default());
+        settle(&mut rt, &woken);
+        type_text(&mut rt, words);
+    }
+    settle(&mut rt, &woken);
+    assert!(texts(&rt).iter().any(|text| text.starts_with("See me there")), "{:?}", texts(&rt));
+    assert_eq!(rt.state.store.message(open), Some(&before));
+    assert_eq!(rt.state.selection.open(), Some(open));
+}
+
+/// What takes a press in the composer that shows, by key: its buttons and fields, or the items of the menu
+/// it has open. Not its own ways out of it.
+fn pressable_in_a_composer(rt: &Runtime<App>, menu: bool) -> Vec<String> {
+    let takes = |role: &str| match role {
+        "menuitem" | "menuitemradio" | "radio" | "option" => menu,
+        "button" | "textbox" | "combobox" => !menu,
+        _ => false,
+    };
+    let leaves = |key: &str| {
+        let sends = key.ends_with("-send") || (key.contains("-schedule-") && !key.ends_with("-pick"));
+        sends || ["-close", "-minimize", "-title-bar"].iter().any(|out| key.ends_with(out))
+    };
+    let shown = rt.elements().into_iter().filter(|e| !e.exiting && !e.inert && !e.disabled && takes(e.role));
+    shown.filter_map(|e| e.key).filter(|key| key.starts_with("composer-") && !leaves(key)).collect()
+}
+
+#[test]
+fn whatever_is_pressed_in_a_composer_what_is_typed_next_goes_in_it() {
+    // A new message in the corner, and an answer under its conversation.
+    for begin in ['c', 'a'] {
+        let written = || {
+            let (mut rt, woken, open) = reading_inbox();
+            type_key(&mut rt, begin);
+            settle(&mut rt, &woken);
+            (rt, woken, open)
+        };
+        let types_on = |rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>, open: MessageId, pressed: &str| {
+            if rt.state.dock.is_asking() {
+                press(rt, Key::Escape, Mods::default());
+                settle(rt, woken);
+            }
+            let before = rt.state.store.message(open).unwrap().clone();
+            assert!(typing(rt), "nothing takes what is typed after {pressed}");
+            type_text(rt, "e");
+            settle(rt, woken);
+            assert_eq!(rt.state.store.message(open), Some(&before), "after {pressed}");
+        };
+        let (mut rt, woken, open) = written();
+        for button in pressable_in_a_composer(&rt, false) {
+            click(&mut rt, &woken, &button);
+            let items = pressable_in_a_composer(&rt, true);
+            types_on(&mut rt, &woken, open, &button);
+            // Each item of the menu it opens, in a composer as it opened.
+            for item in items {
+                let (mut rt, woken, open) = written();
+                click(&mut rt, &woken, &button);
+                click(&mut rt, &woken, &item);
+                types_on(&mut rt, &woken, open, &item);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_composer_that_goes_leaves_the_keyboard_to_the_window_not_to_what_stands_nearest() {
+    let ways: [(&str, fn(&mut Runtime<App>, &mpsc::Receiver<()>)); 4] = [
+        ("sent by its key", |rt, _| press(rt, Key::Enter, command())),
+        ("sent by its button", |rt, woken| click(rt, woken, "composer-1-send")),
+        ("closed", |rt, woken| click(rt, woken, "composer-1-close")),
+        ("minimized", |rt, woken| click(rt, woken, "composer-1-minimize")),
+    ];
+    for (how, go) in ways {
+        let (mut rt, woken, _) = reading_inbox();
+        press(&mut rt, Key::Command('n'), command());
+        settle(&mut rt, &woken);
+        type_text(&mut rt, "ploy@ore.example ");
+        click(&mut rt, &woken, "composer-1-body");
+        type_text(&mut rt, "Hello");
+        go(&mut rt, &woken);
+        settle(&mut rt, &woken);
+        rt.settle_all();
+        assert!(rt.find("composer-1-page").is_none(), "{how}");
+        press(&mut rt, Key::Enter, Mods::default());
+        type_key(&mut rt, ' ');
+        settle(&mut rt, &woken);
+        assert_eq!(rt.take_url_requests(), [""; 0], "{how}");
+        rt.update(|_, tx| assert_eq!(tx.focused(), None, "{how}"));
+    }
 }
