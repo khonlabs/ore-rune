@@ -301,7 +301,11 @@ fn astray(elements: &[ElementInfo]) -> Vec<String> {
         }
         let laid =
             [e.target[0] - e.scrolled[0] + held[0], e.target[1] - e.scrolled[1] + held[1], e.target[2], e.target[3]];
-        if e.rect.iter().zip(laid).any(|(at, to)| (at - to).abs() > 0.5) {
+        // What hangs from a button over the window goes where the button does: laid out again once its page
+        // came to rest, its place has the page's scroll in it already.
+        let hangs = !e.path.starts_with("kit-root/shell/");
+        let lies_at = |place: [f32; 4]| e.rect.iter().zip(place).all(|(at, to)| (at - to).abs() <= 0.5);
+        if !lies_at(laid) && !(hangs && lies_at(e.target)) {
             astray.push(format!("{} at {:?}, not {laid:?}", e.path, e.rect));
         }
     }
