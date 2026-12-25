@@ -15,9 +15,12 @@ sources:
 - kind เก็บเป็น tag คงที่ (`codec::Tagged`, match ครบทุก variant) ไม่ใช้ชื่อที่แสดงผู้ใช้ ไม่ใช้ตัวเลข
 - draft ที่เขียนที่นี่: ตาราง `draft` (V4) ข้างเมลที่มัน file ไว้ใน Drafts (field ตามที่พิมพ์, signature ที่ Ore วาง) — body ของเมล
   คือ text ของมัน ไฟล์คือไฟล์ของเมล; `Changes::draft(id)` มากับเมลนั้น
-- เมลที่ส่งแล้วยังไม่ไป: ตาราง `outbox` (V5) — ดู [ส่งเมล](../writing/sending.md). ของ server ที่ส่ง draft (V36): `left_as` + `left_name` (สิ่งที่อาจมีของฉบับนั้นใน Drafts ของ server:
-  `unnamed` / `spoiled` / `ready` และชื่อของมัน; `Left`), `looks` + `asked` (ถามแล้วกี่ครั้งว่าไปหรือยัง). ฉบับ Outlook ที่ค้างมาจาก Ore ก่อน V36 เริ่มเป็น `unnamed`: รุ่นนั้นอาจทิ้ง draft ของ
-  เมลใหญ่ไว้โดยไม่ได้จดชื่อ
+- เมลที่ส่งแล้วยังไม่ไป: ตาราง `outbox` (V5) — ดู [ส่งเมล](../writing/sending.md). แถวมีสำเนาของสิ่งที่เขียนและไฟล์ของมันเอง (ออกจาก Drafts แล้ว) เขียนครั้งเดียว ต่อจากนั้นเปลี่ยนแค่
+  [`Phase`](../writing/outbox-phases.md) (`stage` กับ column ที่ phase นั้นถือ) และชื่อของเมลที่มันตอบ. ฉบับที่ไปแล้วแต่[สำเนายังต้อง file](../writing/sent-copies.md) อยู่ต่อในแถวเดิม (`copy-due` / `copy-asked`)
+  - `left_as` + `left_name` (V36) — สิ่งที่มีของฉบับนั้นบน server และชื่อของมัน (`Left`): draft ของ Outlook หรือที่ของ upload ของ Gmail (JSON). `ready` ในแถวที่กำลังส่งหรือกำลังถูกถามคือชื่อที่ใช้ส่ง;
+    ว่าง = server นั้นไม่ตั้งชื่อ หรือยังไม่มีอะไร
+  - `looks` + `asked` (V36) — server ตอบแล้วกี่ครั้งว่ายังไม่รู้ และถามไปกี่ครั้งตั้งแต่คำตอบล่าสุด
+  - ฉบับ Outlook ที่ค้างมาจาก Ore ก่อน V36 เริ่มเป็น `unnamed`: รุ่นนั้นอาจทิ้ง draft ของเมลใหญ่ไว้โดยไม่ได้จดชื่อ
 - draft ที่ฉบับซึ่งออกจาก outbox แล้วอาจทิ้งไว้บน server: ตาราง `leftover` (V36: Message-ID, `left_as`/`left_name` และ `stage` ของการขอลบ; ไม่มีเนื้อหา) ห้อยกับ account; id คือ id ที่มันมีใน
   outbox จึงไม่ถูกใช้ซ้ำตราบที่ยังอยู่
 - `MessageId` ไม่ถูกใช้ซ้ำแม้เมลถูกลบถาวรแล้ว: ตาราง `last_message` (V28) เก็บ id ล่าสุดที่เคยให้ (`Changes::last_message` → `Saved::last_message`) เพราะแชต,

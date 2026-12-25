@@ -26,8 +26,8 @@ notification: `App::perform_on_rows_unseen`; เมนูของข้อค�
   (`change.account`) และปิด notice ของมัน
 - error จาก store และจาก disk/ลิงก์ไม่ panic: กลายเป็น notice ปัญหา (`Notice::Problem`) อยู่จนผู้ใช้ปิด
 
-**ส่ง:** composer → `ComposerHost::save_draft` + `send` → `MailStore::queue` (Held) → `App::poll` → `send_due` → disk จด phase →
-`Mailer` (worker) ทำ `Errand` → `Report` + wake → `Report::keep` ใส่ลง store: ขั้นต่อไป, ไปแล้ว (file ใน Sent) หรือล้ม (`Phase`) → `outbox::refresh` (ทุก poll)
+**[ส่ง](../writing/sending.md):** composer → `ComposerHost::save_draft` + `send` → `MailStore::queue` (Held) → `App::poll` → `MailStore::ask_due` เลือก account ละอย่างเดียว → disk จด phase →
+`Mailer` (worker) ทำ `Errand` → `Report` + wake → `Report::keep` ใส่ลง store: ขั้นต่อไป, ไปแล้ว (file ใน Sent) หรือล้ม (`Phase`) → [บอกผู้ใช้](../writing/departures.md) และ `outbox::refresh` (ทุก poll)
 
 **`App::poll` (`app/poll.rs`)** ดูทุกอย่างใหม่ทุก frame เป็นขั้นที่พึ่งขั้นก่อนหน้า: `take_news` (สิ่งที่ thread อื่นและระบบส่งมา; ก่อน sync
 account ที่เพิ่งเพิ่มจึงเริ่มเลย) → `move_mail_on` (sync, ส่ง แล้ว save ก่อนขอ body ใด ๆ เพราะ disk ทำงานตามลำดับ) → `follow_mail` (list,

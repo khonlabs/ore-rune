@@ -83,7 +83,10 @@
 - [รูปในเนื้อความ](writing/pictures.md) — วางรูปจากที่ไหนได้ คลิกเพื่อเปลี่ยนขนาด และรูปแบบไหนเอามาไม่ได้
 - [Composer](writing/composer.md) — dock และที่ของ composer, คำตอบใต้ conversation, สิ่งที่ถาม, คีย์ และช่องผู้รับ
 - [เก็บ ส่ง ปิด และเอากลับ](writing/leaving.md) — autosave, อะไรทำให้ยังส่งไม่ได้, การปิดและออกจาก Ore, Undo Send กลับมาที่เดิม
-- [ส่งเมล](writing/sending.md) — `Phase` ของ outbox, Undo Send, การลองใหม่ และสำเนาใน Sent
+- [ส่งเมล](writing/sending.md) — server แต่ละแบบรับเมลอย่างไร, account ละอย่างเดียว, disk ก่อน server, การลองใหม่ และ test ที่พิสูจน์ว่าไปครั้งเดียว
+- [เมลที่อาจไปแล้ว](writing/outbox-phases.md) — `Phase` ของ outbox, คำตอบที่ไม่มา และ Ore ถูกปิดหรือไฟดับตรงไหนแล้วเปิดใหม่เป็นอย่างไร
+- [สำเนาใน Sent](writing/sent-copies.md) — ตัวแทนที่นี่ สำเนาบน server ใครเก็บ และ draft ที่ฉบับซึ่งไม่ส่งแล้วทิ้งไว้
+- [บอกผู้ใช้ว่าเมลไปถึงไหน](writing/departures.md) — บอกอะไรเมื่อไรจนเมลไป และเมื่อไรที่ค้างไว้หรือเงียบ
 - [Outbox](writing/outbox.md) — รายการของเมลที่ยังไม่ไปและ draft ที่ไม่ได้ save: แต่ละแถวบอกอะไรและให้ทำอะไร
 - [ตั้งเวลาส่ง](writing/scheduling.md) — ตั้งใน Ore และเมลที่ตั้งไว้บน Gmail
 

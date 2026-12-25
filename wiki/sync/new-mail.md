@@ -7,9 +7,9 @@ sources:
 
 # เมลใหม่ (`ore_core::new_mail`, `app/notify`, `settings/notifications`)
 
-เกี่ยวข้อง: [แจ้งเตือนก่อน event](../calendar/alerts.md)
+เกี่ยวข้อง: [แจ้งเตือนก่อน event](../calendar/alerts.md), [บอกผู้ใช้ว่าเมลไปถึงไหน](../writing/departures.md)
 
-เมลใหม่คือเมลที่*มาถึง* (`Applied::arrived`) แล้วรออยู่ใน Inbox: กฎอยู่ใน domain ส่วน app แค่ post, ให้ปุ่ม และเก็บคืน
+เมลใหม่คือเมลที่*มาถึง* (`Applied::arrived`) แล้วรออยู่ใน Inbox: กฎอยู่ใน domain ส่วน app แค่ post, ให้ปุ่ม และเก็บคืน. ทางไปถึงระบบ (ขออนุญาต, post, click) เป็นของร่วมกับ alert ของปฏิทินและเมลที่ไปไม่ได้
 
 - **กฎ (`ore_core::new_mail`)** — `announce(store, account, arrived, now, Rule, &mut Told) -> Option<Announcement>`
   - นับเมื่อ: ยังไม่อ่านและไม่ใช่ draft; อยู่ใน mailbox ที่ role เป็น Inbox และไม่อยู่ใน Junk/Trash/Sent/Drafts; ไม่ได้มาจาก
@@ -46,7 +46,7 @@ sources:
     ของระบบตอน Ore อยู่ข้างหลัง ซึ่งไม่มี `Returned`; คำตอบถัดไป (`release`) post ที่พักไว้ถ้าตอนนี้อนุญาต ไม่งั้นทิ้ง (ไม่บอก
     ทีหลัง); ขณะ `Asking`/ยังไม่รู้/`Unavailable` → ทิ้งเหมือนเดิม
   - consent (`notify/consent`): `Reading` → `Known(p)`; `Wanted` ขณะ `Known(NotDetermined)` → `Asking` → `Answered(p)` — ถาม
-    คนเฉพาะเมื่อ notifications เปิดและมี account ที่ sync ถึง server แล้ว (`Syncs::has_synced`), ไม่เกินครั้งละ run แม้ระบบยัง
+    คนเฉพาะเมื่อมีอะไรจะบอก: notifications เปิดและมี account ที่ sync ถึง server แล้ว (`Syncs::has_synced`), alert ของปฏิทิน หรือเมลที่ไปไม่ได้, ไม่เกินครั้งละ run แม้ระบบยัง
     ตอบว่าไม่เคยถาม; กลับมาหน้าสุด (`Returned`) อ่านใหม่โดยถือคำตอบเดิมไว้ระหว่างรอ; `Refused` ขณะ `Known(Denied)` /
     `Answered(Denied)` → `Read` (สถานะไม่เปลี่ยน), อย่างอื่นไม่ทำอะไร; `is_settled` รอคำตอบแรก
   - ใน `poll`: `hear_notifications` (คำตอบ + click; สิ่งที่ click ขอ server ไปใน pass นี้) → `poll_sync` บอกเมลที่มาถึง
@@ -55,6 +55,8 @@ sources:
   - click: เมล → ปิด Settings, เปิดเมลที่ list แสดงอยู่ ไม่งั้นใน All Inboxes (ยังรอใน Inbox) หรือ mailbox ที่มัน file แล้ว
     `bring_to_front`; summary → Inbox ของ account นั้น (All Inboxes ถ้าไม่มี); Mark as Read / Archive / Move to Trash ทำที่ Ore
     อยู่กับทั้ง conversation แบบเดียวกับแถวของมัน (`perform_on_rows_unseen`; undo ได้, ไม่ดึงหน้าต่างขึ้นมา, ไม่เปิดอะไรแทนในหน้าต่าง); Reply → เปิดเมล + composer + `bring_to_front`; เมลที่หายไปแล้ว → ไม่ทำอะไร
+- **เมลที่ไปไม่ได้** ("Mail Not Sent") — อันเดียวชื่อ `unsent` สำหรับทุกฉบับ [พูดตาม notice ที่ค้างอยู่](../writing/departures.md) เฉพาะเมื่อหน้าต่างไม่ได้ focus และไม่ขึ้นกับ Notify about new mail: ผู้ใช้ที่ปิดเสียงเมลเข้ายังต้องรู้ว่าเมลของตัวเองไม่ไป.
+  click → Outbox. เก็บคืนเมื่อไม่เหลือฉบับไหน; ที่ค้างจากการเปิดครั้งก่อนเก็บคืนเมื่อไม่มีฉบับที่รอผู้ใช้ (`Unsent`) แล้ว. ไม่เคยถูกขออนุญาต → ถามตอนนั้นเลย แต่อันที่ทำให้ถามไม่แสดงแม้เขาอนุญาต
 - **Settings › General › Notifications (`settings/notifications`)** — Notify about new mail เลือก Off / Primary / All
   (`Choice::NotifyNewMail(Notify)`, เก็บเป็น `notifications.new-mail` = `Notify::name`; bool ของ Ore รุ่นก่อนอ่านเป็น Primary
   หรือ Off); ขณะไม่ใช่ Off: ระบบปิดของ Ore (`NotificationAccess::Denied`) → แถวเตือน + Open System

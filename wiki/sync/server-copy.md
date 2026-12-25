@@ -51,7 +51,7 @@ sources:
   - upsert ชื่อใหม่ที่พูดเหมือนฉบับหนึ่งใน `vanished` ของชุดเดียวกัน หรือฉบับที่[ยังไม่รู้ชื่อ](names.md)ใน mailbox นั้น (`found`) = ฉบับนั้นได้ชื่อใหม่ `MessageId` เดิม:
     ถ้านับเป็นเมลใหม่จะเตือนว่ามีเมลเข้า และเสีย body, snooze, การปิดเสียงของมันไป. หาจากเวลาที่ server ได้รับก่อน (`Adrift`) เพราะ mailbox ที่ UIDVALIDITY เปลี่ยนมีทั้งกล่องให้เทียบ
   - `is_through` — scope ถูกอ่านทั่วแล้วเมื่อรับชุดนี้: ฉบับที่ยังไม่รู้ชื่อซึ่งควรอยู่ที่นั่นและไม่มา ไม่มีแล้ว. เฉพาะ server ที่ตั้งชื่อตาม mailbox
-  - upsert สำเนาของเมลที่ส่ง — ตัวแทนที่ file ไว้ที่นี่ตอนส่ง (stand-in, `store/standing_in.rs`, [ส่งเมล](../writing/sending.md)) ออก (body และไฟล์ไปด้วย)
+  - upsert สำเนาของเมลที่ส่ง — ตัวแทนที่ file ไว้ที่นี่ตอนส่ง (stand-in, [สำเนาใน Sent](../writing/sent-copies.md)) ออก (body และไฟล์ไปด้วย)
     สำเนาของ server เข้าแทนด้วย `MessageId` ใหม่ เพราะ body ของ id หนึ่งไม่เคยเปลี่ยน (reader และ disk ถือตามนั้น). รู้จักกันด้วยชื่อบน
     server ที่ตัวแทนถืออยู่แล้ว (`SyncState::stand_ins` บอก provider ว่าฉบับไหนยังรอคำบอกของ server: Gmail ส่งด้วย Message-ID ของมันเอง)
     ไม่มีชื่อก็ด้วย Message-ID ที่มันมีหรือที่มันถูกส่งมา (`Header::message_ids`; `stand_in_for` หาผ่าน index ของ Message-ID, `Threads::carriers`, ไม่ไล่ทุกฉบับ และไม่ว่าอยู่ conversation ไหน). แทนได้เฉพาะสำเนาที่

@@ -6,10 +6,11 @@ sources:
 
 # ส่งผ่าน SMTP (`ore-smtp`, `ore_sync::smtp`)
 
-เกี่ยวข้อง: [คุยกับ mail server](../accounts/connections.md), [ส่งเมล](../writing/sending.md), [เปลี่ยนและเก็บเมลบน IMAP](imap-changing.md), [Mail format](../mail/format.md)
+เกี่ยวข้อง: [คุยกับ mail server](../accounts/connections.md), [ส่งเมล](../writing/sending.md), [เมลที่อาจไปแล้ว](../writing/outbox-phases.md), [สำเนาใน Sent](../writing/sent-copies.md), [เปลี่ยนและเก็บเมลบน IMAP](imap-changing.md),
+[Gmail ผ่าน IMAP](gmail-imap.md), [Mail format](../mail/format.md)
 
 server SMTP รับข้อความทั้งฉบับแล้วไม่มีใครถามมันได้อีกว่าไปหรือยัง ทุกอย่างในหน้านี้จึงมีไว้ให้รู้แน่ว่า **ไปแล้ว** หรือ **ไม่ได้ไป** และให้เหลือ "ไม่รู้"
-น้อยที่สุด. account IMAP ส่งด้วย `ImapTransport<S: Submission, D: Dial>`: SMTP ส่ง, IMAP เก็บสำเนาใน Sent
+น้อยที่สุด. account IMAP ส่งด้วย `ImapTransport<S: Submission, D: Dial>`: SMTP ส่ง, IMAP เก็บสำเนาใน Sent. Gmail ที่ใช้ app password พูด SMTP เหมือนกัน แต่[เก็บสำเนาเอง](gmail-imap.md) จึงยังมีที่ให้หา
 
 ## บทสนทนา (`Client::send`)
 
@@ -30,7 +31,7 @@ server SMTP รับข้อความทั้งฉบับแล้ว�
   - ก่อนจุด: เนื้อหา (dot-stuffing + CRLF ทุกบรรทัด; SIZE นับตาม RFC 1870 ไม่นับจุดที่เติม) เขียนและ flush จนหมด. พังตรงไหน = `Closed` และ connection ถูกปิดโดยไม่
     พูดอะไรอีก: สิ่งที่ค้างใน buffer ถูกทิ้ง (`BufWriter` ที่ถูก drop จะลองเขียนอีกครั้ง) server จึงไม่มีวันเห็นจุดจบของข้อความที่ Ore บอกว่าไม่ได้ไปและจะส่งใหม่
   - ก่อนปิดอ่านคำสุดท้ายของ server (`last_words`, 3 s): `552`/`421` บอกเหตุผลที่ดีกว่า "connection หลุด". `Secure` ใน `ore-net` อ่านได้แม้เขียนไม่ได้แล้ว
-  - ตั้งแต่ส่งจุด มีแต่คำตอบของ server ที่บอกได้: ไม่มา อ่านไม่ออก หรือไม่ใช่คำตอบ = `Uncertain` (outbox ไม่ส่งซ้ำเอง)
+  - ตั้งแต่ส่งจุด มีแต่คำตอบของ server ที่บอกได้: ไม่มา อ่านไม่ออก หรือไม่ใช่คำตอบ = `Uncertain` ([outbox ไม่ส่งซ้ำเอง](../writing/outbox-phases.md): ผู้ใช้ตัดสิน หรือ Gmail ถูกหาใน Sent)
 - **รอ** — greeting ถึง sign in 60 s ต่อคำตอบ (ยังไม่มีข้อความไหนเสียอะไร และผู้ใช้ที่เพิ่ม account ด้วย port ผิดกำลังรออยู่), MAIL/RCPT/DATA 5 นาที
   (`ENVELOPE_TIMEOUT`: server อาจไปถาม server อื่นก่อน), เขียน 3 นาทีต่อครั้ง (`SEND_TIMEOUT`), หลังจุด 10 นาที (`MESSAGE_TIMEOUT`: ตรวจ virus ก่อนตอบ) —
   ตาม RFC 5321 §4.5.3.2. ผลของการส่งคือคำตอบหลังจุด: QUIT ส่งไปโดยไม่รอคำลา
@@ -40,18 +41,21 @@ server SMTP รับข้อความทั้งฉบับแล้ว�
 แบ่งตามว่า server พูดถึงอะไร:
 
 - **ก่อนเอ่ยถึงข้อความ** (greeting, EHLO, STARTTLS, ไม่มีวิธี sign in, อ่านไม่ออก) → `Unavailable` เสมอ แม้ตอบ 5xx: server ไม่รับ Ore ไม่ใช่ไม่รับเมล จึงลองใหม่เอง.
-  AUTH: 5xx ใดก็ตาม → `SignInRefused` (RFC 4954), 4xx → `Unavailable`
+  AUTH: 5xx ใดก็ตาม → `SignInRefused` (RFC 4954) ซึ่ง outbox [ลองห่างกว่าอย่างอื่น](../writing/sending.md) ไม่ให้ server ล็อก account, 4xx → `Unavailable`
 - **ผู้รับ** → `RecipientsRefused` หรือ `RecipientsPutOff` (4xx ทุกคน เช่น greylisting: ลองใหม่เฉพาะฉบับนี้ ไม่หยุดทั้ง account) ถือชื่อผู้รับกับคำของ server เป็น
   ข้อมูล (`TurnedDown`) ไม่ใช่แค่ประโยค; มีทั้งสองแบบ → `RecipientsRefused` ของคนที่ 5xx เพราะต้องแก้เขาก่อนถึงจะไปได้
 - **ที่เหลือ** — หลุดหรืออ่านไม่ออกก่อนข้อความจบ และ 4xx → `Unavailable`, 530/534/535 → `SignInRefused`, 5xx/Unsendable/TooLarge/ผู้รับมากไป → `Refused`,
   ไม่มีคำตอบหลังข้อความ → `SendError::Uncertain`
 
-## สำเนาใน Sent (`file_sent`)
+## สำเนาใน Sent (`file_sent`, `find_sent`)
 
 ผ่าน IMAP `Link` ของตัวเอง (ทำเมื่อ file ครั้งแรกแล้วเก็บไว้, หลุดทำใหม่ครั้งเดียว): SELECT Sent → หา Message-ID (ตรวจ id ทั้งตัว) → ไม่มีจึง APPEND
 (ไม่มี Sent ก็สร้าง) สำเนาของผู้ส่ง (`Built::senders_copy`: มี Bcc) พร้อม `\Seen` ลงวันที่จาก Date → หา Message-ID อีกครั้ง.
 server บางแห่ง file เมลที่ส่งเองโดยไม่บอกก่อน (Yahoo, AOL, Exchange) และอาจทำขณะที่ของ Ore กำลังขึ้นไป (ไฟล์แนบใหญ่ใช้เวลาเป็นนาที): เจอฉบับอื่นด้วย →
 ลบของ Ore ตามชื่อที่ APPENDUID บอก (server ที่ไม่บอกชื่อไม่ถูกลบอะไร: ไม่มีทางรู้แน่ว่าฉบับไหนเป็นของ Ore). ฉบับที่ server เพิ่ง file หลังจากนั้นอยู่ด้วยกันสองฉบับ
+
+ฉบับที่อาจไปแล้วซึ่งผู้ใช้สั่งส่งอีกครั้งถูกหาใน Sent ด้วย Message-ID ก่อน (`find_sent`): พบ = ไปแล้ว ไม่ส่งซ้ำ. ไม่พบไม่ได้แปลว่าไม่ไป (server ส่วนใหญ่ไม่ file ให้) แต่ผู้ใช้ตัดสินไปแล้ว จึงส่ง.
+หาไม่ได้เพราะต่อไม่ติด = รอจนหาได้ ไม่ส่งโดยไม่ดู
 
 ## Test
 
