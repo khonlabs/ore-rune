@@ -217,7 +217,10 @@ pub(super) struct Payload {
 
 #[derive(Clone, Debug, Default, Deserialize)]
 pub(super) struct Field {
+    #[serde(default)]
     pub name: String,
+    /// Left out where it's empty, as Google leaves out all that is.
+    #[serde(default)]
     pub value: String,
 }
 
