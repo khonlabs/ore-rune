@@ -2,7 +2,7 @@
 //! its name, and settled by it, with every sync that lists the draft or its copy on the way.
 
 use super::{at, lost, message_id, phase, sending_from};
-use crate::outbox::{Failed, Failure, Left, Look, Unclear};
+use crate::outbox::{Earlier, Failed, Failure, Left, Look, Unclear};
 use crate::store::sync::tests::{HOME, header, home_listing, mailbox, name, named, reference, upserts};
 use crate::{
     Account, AccountId, ChangeSet, Directory, DraftId, Flags, Header, MailStore, MailboxRole, MessageId, OutboxId,
@@ -66,7 +66,7 @@ fn reopened(store: &MailStore) -> MailStore {
 fn a_message_is_put_together_before_it_is_on_its_way_by_its_servers_name() {
     let mut store = outlook();
     let id = sending_from(&mut store, HOME);
-    assert_eq!(phase(&store, id), Phase::Preparing { tries: 1, maybe_sent: false, left: Left::Nothing });
+    assert_eq!(phase(&store, id), Phase::Preparing { tries: 1, earlier: Earlier::Unsent, left: Left::Nothing });
     assert!(store.prepared(id, reference("D1"), at(5)));
     assert_eq!(phase(&store, id), Phase::Sending { tries: 1, maybe_sent: false, name: Some(reference("D1")) });
     let kept: Vec<_> = store.take_changes().queued().map(|queued| queued.phase.name().cloned()).collect();
@@ -204,7 +204,7 @@ fn what_was_under_way_as_ore_closed_goes_on_by_itself() {
     let id = sending_from(&mut store, HOME);
     let mut half_made = reopened(&store);
     assert_eq!(half_made.ask_due(at(100)), [id], "it hadn’t gone");
-    assert_eq!(phase(&half_made, id), Phase::Preparing { tries: 2, maybe_sent: false, left: Left::Unnamed });
+    assert_eq!(phase(&half_made, id), Phase::Preparing { tries: 2, earlier: Earlier::Unsent, left: Left::Unnamed });
 
     assert!(store.prepared(id, reference("D1"), at(5)));
     let mut sent = reopened(&store);
@@ -239,6 +239,6 @@ fn a_try_that_failed_says_what_it_left() {
     assert!(store.not_delivered(id, half_made, at(6)));
     assert_eq!(phase(&store, id).name(), Some(&reference("D1")));
     assert_eq!(store.ask_due(at(21)), [id]);
-    let again = Phase::Preparing { tries: 2, maybe_sent: false, left: Left::Spoiled(reference("D1")) };
+    let again = Phase::Preparing { tries: 2, earlier: Earlier::Unsent, left: Left::Spoiled(reference("D1")) };
     assert_eq!(phase(&store, id), again, "that goes first");
 }

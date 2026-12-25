@@ -1,4 +1,5 @@
-use ore_core::{Draft, DraftId, Left, Prefill, Stage, fixture};
+use ore_core::outbox::Untold;
+use ore_core::{Draft, DraftId, Earlier, Left, Prefill, Stage, fixture};
 
 use super::*;
 
@@ -111,7 +112,8 @@ fn what_is_said_of_a_message_says_why_and_what_becomes_of_it() {
     let queued =
         |phase| Queued { id: OutboxId(1), draft: draft.clone(), stamp: fixture::stamp(DATE), given: DATE, phase };
     let error = || "No connection.".to_owned();
-    let retrying = |maybe_sent| Phase::Retrying { at: DATE, tries: 1, error: error(), maybe_sent, left: Left::Nothing };
+    let retrying = |earlier| Phase::Retrying { at: DATE, tries: 1, error: error(), earlier, left: Left::Nothing };
+    let untold = Earlier::Untold(Untold { times: 1, since: DATE });
     let stage = Stage::first(DATE);
     let settling = Phase::Settling { tries: 1, maybe_sent: false, name: None, error: error(), looks: None, stage };
     let unsent = |maybe_sent| Phase::Unsent { tries: 1, error: error(), maybe_sent, left: Left::Nothing };
@@ -119,12 +121,14 @@ fn what_is_said_of_a_message_says_why_and_what_becomes_of_it() {
     let said = |phase, minutes| told(failing(&queued(phase), DATE + SignedDuration::from_mins(minutes)));
 
     let late = "“Lunch” hasn’t been sent yet. No connection. Ore keeps trying while it’s open.";
-    assert_eq!(said(retrying(false), 1), Some((Failing::Late, late.to_owned())));
-    assert_eq!(said(retrying(false), 15), Some((Failing::Overdue, late.to_owned())));
+    assert_eq!(said(retrying(Earlier::Unsent), 1), Some((Failing::Late, late.to_owned())));
+    assert_eq!(said(retrying(Earlier::Unsent), 15), Some((Failing::Overdue, late.to_owned())));
     let doubted = "“Lunch” may not have been sent yet. No connection. Ore keeps trying while it’s open.";
-    assert_eq!(said(retrying(true), 1).unwrap().1, doubted);
+    assert_eq!(said(retrying(Earlier::Risked), 1).unwrap().1, doubted);
     let asked = "“Lunch” may not have been sent yet. No connection. Ore finds out while it’s open.";
-    assert_eq!(said(settling.clone(), 1), Some((Failing::Late, asked.to_owned())));
+    for phase in [settling.clone(), retrying(untold)] {
+        assert_eq!(said(phase, 1), Some((Failing::Late, asked.to_owned())));
+    }
     let refused = "Couldn’t send “Lunch”. No connection.";
     assert_eq!(said(unsent(false), 0), Some((Failing::Unsent, refused.to_owned())));
     let lost = "“Lunch” may not have been sent. No connection.";
@@ -133,9 +137,9 @@ fn what_is_said_of_a_message_says_why_and_what_becomes_of_it() {
 
     let barred = |phase| told(barred(&queued(phase)));
     let signed_out = "“Lunch” hasn’t been sent yet. No connection. Reconnect its account, and it goes.";
-    assert_eq!(barred(retrying(false)), Some((Failing::Barred(WORK), signed_out.to_owned())));
+    assert_eq!(barred(retrying(Earlier::Unsent)), Some((Failing::Barred(WORK), signed_out.to_owned())));
     let doubted = "“Lunch” may not have been sent yet. No connection. Reconnect its account, and it goes.";
-    assert_eq!(barred(retrying(true)), Some((Failing::Barred(WORK), doubted.to_owned())));
+    assert_eq!(barred(retrying(Earlier::Risked)), Some((Failing::Barred(WORK), doubted.to_owned())));
     let asked = "“Lunch” may not have been sent yet. No connection. Reconnect its account, and Ore finds out.";
     assert_eq!(barred(settling), Some((Failing::Barred(WORK), asked.to_owned())));
     assert_eq!(barred(unsent(false)), None);

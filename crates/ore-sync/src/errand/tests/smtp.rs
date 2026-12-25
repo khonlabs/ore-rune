@@ -4,6 +4,7 @@
 
 use ore_core::{RemoteMailbox, Security, Server, Servers};
 
+use super::chance::{Chancy, Dice, PLAYS, by_chance};
 use super::*;
 use crate::imap::testing::{PASSWORD, TestServer, USERNAME, keeping, mailbox};
 use crate::imap::{GmailImapTransport, ImapTransport};
@@ -293,7 +294,7 @@ fn a_message_that_may_have_gone_unkept_waits_until_sent_can_be_looked_in() {
     ore.world.imap.change_password("another");
     ore.reopen_as_of(saved, at(60));
     ore.work();
-    assert!(matches!(ore.phase(), Some(Phase::Retrying { maybe_sent: false, .. })), "{:?}", ore.phase());
+    assert!(matches!(ore.phase(), Some(Phase::Retrying { earlier: Earlier::Unsent, .. })), "{:?}", ore.phase());
 
     ore.world.imap.change_password(PASSWORD);
     ore.go_on();
@@ -324,5 +325,57 @@ fn a_server_that_files_its_own_copy_has_no_second_one_from_ore() {
             ore.go_on();
             ore.went_once(&format!("its own after {files_after} s, synced: {syncs}"));
         }
+    }
+}
+
+/// Whether it went is asked of Sent on another server than takes it, which may be out of reach on its own.
+#[test]
+fn a_message_that_may_have_gone_goes_again_as_the_person_says_though_sent_is_out_of_reach() {
+    let mut ore = Ore::new(Servings { files_after: None, ..Servings::of(Host::Gmail) });
+    ore.world.smtp.hang_up_after_message();
+    let id = ore.send(Vec::new());
+    ore.go_on();
+    assert!(matches!(ore.phase(), Some(Phase::Unsent { maybe_sent: true, .. })), "{:?}", ore.phase());
+
+    ore.world.imap.turn_sign_ins_away("NO [UNAVAILABLE] Try later");
+    assert!(ore.store.send_now(id, ore.now));
+    ore.work();
+    assert_eq!((ore.phase(), ore.world.smtp.taken().len()), (None, 2));
+}
+
+impl Chancy for Servings {
+    fn leave_to_chance(&mut self, _: Dice) {}
+
+    fn mishap(&mut self, dice: &mut Dice) {
+        let command = dice.one_of(["EHLO", "AUTH", "MAIL", "RCPT", "DATA", "."]);
+        match dice.below(6) {
+            0 => self.fuse.burn_after(1 + dice.below(25), dice.falls(50)),
+            1 => self.smtp.hang_up_after_message(),
+            2 => self.smtp.answer(command, "451 4.7.1 later"),
+            3 => self.smtp.answer(command, "550 5.7.1 no"),
+            4 => self.imap.change_password("another"),
+            _ => self.imap.change_password(PASSWORD),
+        }
+    }
+
+    fn calm(&mut self) {
+        self.imap.change_password(PASSWORD);
+    }
+
+    fn tells(&self) -> bool {
+        self.files_after == Some(0)
+    }
+
+    fn times_sent(&self) -> usize {
+        self.smtp.taken().len()
+    }
+}
+
+#[test]
+fn a_message_goes_whatever_happens_and_no_more_often_than_the_person_risked() {
+    for (host, files_after) in
+        [(Host::Own, None), (Host::Own, Some(0)), (Host::Gmail, Some(0)), (Host::Gmail, Some(300))]
+    {
+        by_chance(PLAYS / 4, |_| Ore::new(Servings { files_after, ..Servings::of(host) }));
     }
 }

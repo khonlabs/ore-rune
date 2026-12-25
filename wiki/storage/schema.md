@@ -36,7 +36,8 @@ sources:
 - รูปแบบข้อความของ draft และ Outbox: column `formatting` (V21, `formattings.rs`: บรรทัดเป็น token `p b0 n1 c q` แล้ว mark
   ทีละตัว รูปมีช่องที่ห้าเป็นความกว้างเมื่อไม่ใช่ขนาดของมันเอง) — ไม่มีรูปแบบคือ NULL
 - สิ่งที่[ต้องถามก่อนส่ง](../writing/drafts.md)ของ draft และ Outbox (V41): `left_out` (list ของที่ขาด: `text`, `files` เมื่อไม่รู้ชื่อ, `file:ชื่อ`; NULL = ไม่ขาด)
-  และ `maybe_sent_as` (list ของ Message-ID; '' = ยังไม่เคยไป). ที่เก็บก่อน V41 ไม่ได้จดไว้ จึงอ่านเป็นไม่ขาดและยังไม่เคยไป
+  และ `maybe_sent_as` (list ของ Message-ID; '' = ยังไม่เคยไป). ที่เก็บก่อน V41 ไม่ได้จดไว้ จึงอ่านเป็นไม่ขาดและยังไม่เคยไป.
+  Outbox มี `untold_since` ด้วย (NULL = ไม่มี): server [บอกไม่ได้](../writing/outbox-phases.md)ตั้งแต่เมื่อไรว่าครั้งก่อนไปหรือยัง โดย `looks` คือกี่ครั้งแล้ว; `maybe_sent` ของฉบับที่จะลองใหม่จึงเหลือความหมายเดียวคือผู้ใช้ยอมเสี่ยง ซึ่งเป็นอย่างนั้นในไฟล์เก่าอยู่แล้ว
 - ขนาดของเมลบน server: column `message.size` (V23, bytes; NULL = server ไม่บอก หรือเมลที่เก็บก่อน V23 จนกว่า server
   จะ list มันอีกครั้ง) — IMAP `RFC822.SIZE`, Gmail `sizeEstimate`, demo ความยาว source, Outlook ขนาดที่ Exchange
   เก็บ (`PidTagMessageSize`)

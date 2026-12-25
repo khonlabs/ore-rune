@@ -330,6 +330,27 @@ fn a_message_ore_is_finding_out_about_says_so_with_nothing_to_press() {
     }
 }
 
+/// Unlike one that was just sent, it isn't on its way, and its server may never say: the person needn't wait.
+#[test]
+fn a_message_its_server_cant_say_went_before_is_checked_again_or_goes_as_the_person_says() {
+    let mut store = store();
+    let lease = sent(&mut store, "Lease", "ploy@ore.example", Some(Failure::Untold("Backend Error".to_owned())));
+    assert_eq!(title(&waiting(&store)), "1 Message Being Checked");
+    let mut rt = window(store);
+    click(&mut rt, "outbox-button");
+    assert!(shows(&rt, "This message may already have been sent. Check Sent before sending it again."));
+    assert!(shows(&rt, "Backend Error"));
+    let at = rt.state.store.queued(lease).unwrap().phase.due().unwrap();
+    assert!(shows(&rt, &format!("Checking again at {}.", format::time_of_day(at))));
+
+    click(&mut rt, &format!("outbox-{}-send", lease.0));
+    assert!(shows(&rt, "Send “Lease” again?"));
+    assert!(rt.state.store.queued(lease).unwrap().phase.is_unsettled(), "not before the yes");
+    click(&mut rt, "outbox-question-confirm");
+    let phase = &rt.state.store.queued(lease).unwrap().phase;
+    assert!(matches!(phase, Phase::Preparing { earlier: Earlier::Risked, .. }), "{phase:?}");
+}
+
 #[test]
 fn a_message_says_how_large_the_files_it_carries_are() {
     let file = |name: &str, size: usize| OutgoingAttachment {
@@ -368,7 +389,7 @@ fn sending_again_puts_the_message_on_its_way_with_nothing_to_press() {
 
     assert_eq!(
         rt.state.store.queued(plan).unwrap().phase,
-        Phase::Preparing { tries: 2, maybe_sent: false, left: Left::Nothing }
+        Phase::Preparing { tries: 2, earlier: Earlier::Unsent, left: Left::Nothing }
     );
     assert!(shows(&rt, "Sending…"));
     assert!(!shown(&rt, &format!("outbox-{}-send", plan.0)));
@@ -426,7 +447,10 @@ fn a_message_that_may_have_arrived_says_so_and_asks_before_going_again() {
     assert!(shows(&rt, "Send “Contract” again?"));
     assert!(matches!(rt.state.store.queued(lost).unwrap().phase, Phase::Unsent { .. }), "not before the yes");
     click(&mut rt, "outbox-question-confirm");
-    assert!(matches!(rt.state.store.queued(lost).unwrap().phase, Phase::Preparing { tries: 2, maybe_sent: true, .. }));
+    assert!(matches!(
+        rt.state.store.queued(lost).unwrap().phase,
+        Phase::Preparing { tries: 2, earlier: Earlier::Risked, .. }
+    ));
     assert_eq!(rt.state.outbox, Outbox::Open);
 }
 
@@ -463,7 +487,7 @@ fn a_message_that_may_have_arrived_still_says_so_while_it_is_tried_again() {
     assert!(store.send_now(lost, now));
     assert_eq!(store.ask_due(now), [lost]);
     store.not_delivered(lost, later().unwrap(), now);
-    assert!(matches!(store.queued(lost).unwrap().phase, Phase::Retrying { maybe_sent: true, .. }));
+    assert!(matches!(store.queued(lost).unwrap().phase, Phase::Retrying { earlier: Earlier::Risked, .. }));
     let mut rt = window(store);
     click(&mut rt, "outbox-button");
     assert!(shows(&rt, "This message may already have been sent. Check Sent before sending it again."));
@@ -633,7 +657,7 @@ fn a_scheduled_message_says_when_it_goes_and_can_go_now_or_be_changed() {
     click(&mut rt, &format!("outbox-{}-send", soon.0));
     assert_eq!(
         rt.state.store.queued(soon).unwrap().phase,
-        Phase::Preparing { tries: 1, maybe_sent: false, left: Left::Nothing }
+        Phase::Preparing { tries: 1, earlier: Earlier::Unsent, left: Left::Nothing }
     );
     click(&mut rt, &format!("outbox-{}-edit", edited.0));
     assert_eq!(rt.state.edited, [edited]);

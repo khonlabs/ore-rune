@@ -1,9 +1,10 @@
-//! The way to a web service, which may fail one request, or close Ore as it asks one.
+//! The way to a web service, which may fail one request, or many by chance, or close Ore as it asks one.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
 use ore_net::{FetchError, Http, Progress, Request, Response};
 
+use super::chance::Dice;
 use super::{Ore, World};
 
 /// What becomes of a request.
@@ -56,6 +57,26 @@ struct State {
     /// How many requests were asked since the break was set.
     asked: usize,
     breaks: Option<Break>,
+    chance: Option<Chance>,
+    /// The status every request whose address holds this is answered with, nothing done.
+    turned_back: Option<(&'static str, u16)>,
+}
+
+/// Which requests fail by chance, and how.
+#[derive(Debug)]
+struct Chance {
+    dice: Dice,
+    /// How many of a hundred.
+    percent: usize,
+    /// How many requests more are left to it.
+    requests: usize,
+}
+
+impl Chance {
+    fn fate(&mut self) -> Option<Fate> {
+        self.requests = self.requests.checked_sub(1)?;
+        self.dice.falls(self.percent).then(|| FATES[self.dice.below(FATES.len())])
+    }
 }
 
 impl Wire {
@@ -70,17 +91,42 @@ impl Wire {
     }
 
     fn set(&self, breaks: Break) {
-        self.with(|state| *state = State { asked: 0, breaks: Some(breaks) });
+        self.with(|state| *state = State { breaks: Some(breaks), ..State::default() });
+    }
+
+    /// Has `percent` of a hundred of the next `requests` fail, as `dice` fall.
+    pub(super) fn leave_to_chance(&self, dice: Dice, percent: usize, requests: usize) {
+        self.with(|state| state.chance = Some(Chance { dice, percent, requests }));
+    }
+
+    /// Has every request whose address holds `at` answered with `status`, nothing done.
+    pub(super) fn turn_back(&self, at: &'static str, status: u16) {
+        self.with(|state| state.turned_back = Some((at, status)));
+    }
+
+    /// Has every request get there again.
+    pub(super) fn heal(&self) {
+        self.with(|state| *state = State::default());
     }
 
     fn with<T>(&self, does: impl FnOnce(&mut State) -> T) -> T {
         does(&mut self.state.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
-    /// What comes of a request the service `answers`.
-    fn meet<T: From<Response>>(&self, answers: impl FnOnce() -> Result<T, FetchError>) -> Result<T, FetchError> {
+    /// What comes of `request`, which the service `answers`.
+    fn meet<T: From<Response>>(
+        &self,
+        request: &Request,
+        answers: impl FnOnce() -> Result<T, FetchError>,
+    ) -> Result<T, FetchError> {
         let fate = self.with(|state| {
             state.asked += 1;
+            if let Some((_, status)) = state.turned_back.filter(|(at, _)| request.url.contains(at)) {
+                return Some(Fate::TurnedBack(status));
+            }
+            if let Some(chance) = &mut state.chance {
+                return chance.fate();
+            }
             let broken = state.breaks?;
             if state.asked < broken.at {
                 None
@@ -115,11 +161,11 @@ impl Wire {
 
 impl Http for Wire {
     fn send(&self, request: &Request) -> Result<Response, FetchError> {
-        self.meet(|| self.service.send(request))
+        self.meet(request, || self.service.send(request))
     }
 
     fn upload(&self, request: &Request) -> Result<Progress, FetchError> {
-        self.meet(|| self.service.upload(request))
+        self.meet(request, || self.service.upload(request))
     }
 }
 

@@ -6,10 +6,10 @@
 //! away, it leaves at once: what it may have left among the drafts on its server is one `leftover`
 //! row, of its names there and nothing it says, until that is taken away.
 
-use ore_core::outbox::{Looks, Unclear};
+use ore_core::outbox::{Looks, Unclear, Untold};
 use ore_core::{
-    AccountId, Changes, Draft, Left, Leftover, MessageId, OutboxId, Phase, Queued, RemoteRef, SentCopy, Stage, Stamp,
-    Timestamp,
+    AccountId, Changes, Draft, Earlier, Left, Leftover, MessageId, OutboxId, Phase, Queued, RemoteRef, SentCopy, Stage,
+    Stamp, Timestamp,
 };
 use rusqlite::{Connection, Row, Transaction, params};
 
@@ -153,6 +153,7 @@ fn message(tx: &Transaction<'_>, id: OutboxId, draft: &Draft, stamp: &Stamped, c
             ("left_name", &name.map(RemoteRef::as_str)),
             ("looks", &columns.looks),
             ("asked", &columns.asked),
+            ("untold_since", &columns.untold_since.map(micros)),
         ],
     )?;
     let mut file = tx.prepare_cached(
@@ -169,8 +170,8 @@ fn message(tx: &Transaction<'_>, id: OutboxId, draft: &Draft, stamp: &Stamped, c
 pub(crate) fn load(connection: &Connection) -> Result<Loaded, Error> {
     let drafts = drafts::load(connection, Holder::Outbox)?;
     let standing =
-        "SELECT sent, stamp, stage, due, tries, error, maybe_sent, filed_as, left_as, left_name, looks, asked
-                    FROM outbox ORDER BY id";
+        "SELECT sent, stamp, stage, due, tries, error, maybe_sent, filed_as, left_as, left_name, looks, asked,
+                    untold_since FROM outbox ORDER BY id";
     let standing = rows::read(connection, standing, read)?;
 
     let mut loaded = Loaded { outbox: Vec::new(), sent_copies: Vec::new(), leftovers: leftovers(connection)? };
@@ -202,6 +203,7 @@ fn read(row: &Row<'_>) -> Result<(Stamped, Standing), Error> {
         left: left(row.get(8)?, row.get(9)?)?,
         looks: count(10)?,
         asked: count(11)?,
+        untold_since: row.get::<_, Option<i64>>(12)?.map(timestamp).transpose()?,
     };
     Ok((stamp, columns.standing()?))
 }
@@ -234,7 +236,8 @@ fn settling_tag(tag: &str) -> Result<(&str, Option<Unclear>), Error> {
 /// or was at `due`, for the `asked`th time since it last answered. What its last `looks` in a row found
 /// ends the tag, where there were any: a file from before that was kept has their number alone, of whatever
 /// they found, and they are begun anew. What a message is sent or looked for by, where its server named
-/// it, is what is `left` there, ready to go.
+/// it, is what is `left` there, ready to go. One to be made ready again, whose server can't say
+/// `untold_since` whether an earlier try sent it, has how often it couldn't in `looks`.
 struct Columns {
     tag: String,
     due: Option<Timestamp>,
@@ -245,6 +248,7 @@ struct Columns {
     left: Left,
     looks: u32,
     asked: u32,
+    untold_since: Option<Timestamp>,
 }
 
 tags!("what a look found", Unclear {
@@ -264,14 +268,33 @@ impl Columns {
         left: Left::Nothing,
         looks: 0,
         asked: 0,
+        untold_since: None,
     };
+
+    /// These, with what is known of the `earlier` tries.
+    fn after(self, earlier: Earlier) -> Self {
+        match earlier {
+            Earlier::Unsent => self,
+            Earlier::Untold(Untold { times, since }) => Self { looks: times, untold_since: Some(since), ..self },
+            Earlier::Risked => Self { maybe_sent: true, ..self },
+        }
+    }
+
+    /// What is known of the tries before.
+    fn earlier(&self) -> Earlier {
+        match self.untold_since {
+            Some(since) => Earlier::Untold(Untold { times: self.looks, since }),
+            None if self.maybe_sent => Earlier::Risked,
+            None => Earlier::Unsent,
+        }
+    }
 
     fn of(phase: &Phase) -> Self {
         match phase.clone() {
             Phase::Held { until } => Columns { tag: "held".to_owned(), due: Some(until), ..Self::EMPTY },
             Phase::Scheduled { at } => Columns { tag: "scheduled".to_owned(), due: Some(at), ..Self::EMPTY },
-            Phase::Preparing { tries, maybe_sent, left } => {
-                Columns { tag: "preparing".to_owned(), tries, maybe_sent, left, ..Self::EMPTY }
+            Phase::Preparing { tries, earlier, left } => {
+                Columns { tag: "preparing".to_owned(), tries, left, ..Self::EMPTY }.after(earlier)
             }
             Phase::Sending { tries, maybe_sent, name } => {
                 let left = name.map_or(Left::Nothing, Left::Ready);
@@ -289,9 +312,9 @@ impl Columns {
                 let (due, error, left) = (Some(due), Some(error), name.map_or(Left::Nothing, Left::Ready));
                 Columns { tag, due, tries, error, maybe_sent, left, looks, asked, ..Self::EMPTY }
             }
-            Phase::Retrying { at, tries, error, maybe_sent, left } => {
+            Phase::Retrying { at, tries, error, earlier, left } => {
                 let (due, error) = (Some(at), Some(error));
-                Columns { tag: "retrying".to_owned(), due, tries, error, maybe_sent, left, ..Self::EMPTY }
+                Columns { tag: "retrying".to_owned(), due, tries, error, left, ..Self::EMPTY }.after(earlier)
             }
             Phase::Unsent { tries, error, maybe_sent, left } => {
                 Columns { tag: "unsent".to_owned(), tries, error: Some(error), maybe_sent, left, ..Self::EMPTY }
@@ -311,7 +334,8 @@ impl Columns {
     /// Where these columns say the message stands; a tag no Ore writes, or a place missing what it
     /// carries, is corrupt.
     fn standing(self) -> Result<Standing, Error> {
-        let Columns { tag, due, tries, error, maybe_sent, filed_as, left, looks, asked } = self;
+        let earlier = self.earlier();
+        let Columns { tag, due, tries, error, maybe_sent, filed_as, left, looks, asked, untold_since: _ } = self;
         let filed_as = filed_as.map(|message| id(message).map(MessageId)).transpose()?;
         let (stage, found) = settling_tag(&tag)?;
         let looks = found.map(|found| Looks { found, times: looks });
@@ -319,7 +343,7 @@ impl Columns {
         let phase = match (stage, due, error, left) {
             ("held", Some(until), None, Left::Nothing) => Phase::Held { until },
             ("scheduled", Some(at), None, Left::Nothing) => Phase::Scheduled { at },
-            ("preparing", None, None, left) => Phase::Preparing { tries, maybe_sent, left },
+            ("preparing", None, None, left) => Phase::Preparing { tries, earlier, left },
             ("sending", None, None, left @ (Left::Nothing | Left::Ready(_))) => {
                 Phase::Sending { tries, maybe_sent, name: left.into_name() }
             }
@@ -329,7 +353,7 @@ impl Columns {
             (SETTLING_ASKED, Some(since), Some(error), left @ (Left::Nothing | Left::Ready(_))) => {
                 settling(left.into_name(), error, Stage::Asked { since, tries: asked })
             }
-            ("retrying", Some(at), Some(error), left) => Phase::Retrying { at, tries, error, maybe_sent, left },
+            ("retrying", Some(at), Some(error), left) => Phase::Retrying { at, tries, error, earlier, left },
             ("unsent", None, Some(error), left) => Phase::Unsent { tries, error, maybe_sent, left },
             ("copy-due", Some(at), None, Left::Nothing) if !maybe_sent => {
                 return Ok(Standing::Copy { stage: Stage::Due { at, tries }, filed_as });

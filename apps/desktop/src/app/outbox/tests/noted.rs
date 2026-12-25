@@ -3,6 +3,8 @@
 
 use std::path::Path;
 
+use ore_core::Earlier;
+
 use super::super::TIME_TO_SEND;
 use super::*;
 use crate::app::outside::Outside;
@@ -42,7 +44,9 @@ fn closing_puts_back_what_the_disk_doesnt_have_on_its_way() {
     });
     assert!(server.taken().is_empty(), "it goes when Ore opens again, once");
     let (_, phase) = only_queued(&rt.state);
-    let Phase::Retrying { tries: 1, maybe_sent: false, error, .. } = phase else { panic!("not gone: {phase:?}") };
+    let Phase::Retrying { tries: 1, earlier: Earlier::Unsent, error, .. } = phase else {
+        panic!("not gone: {phase:?}")
+    };
     assert_eq!(error, "Ore closed before it could go.", "not taken for one that may have");
 }
 
@@ -244,5 +248,5 @@ fn a_message_the_disk_never_answers_for_isnt_sent() {
     settle(&mut rt, &woken);
     assert!(server.taken().is_empty());
     assert!(!rt.state.disk.is_noting());
-    assert!(matches!(only_queued(&rt.state).1, Phase::Retrying { maybe_sent: false, .. }));
+    assert!(matches!(only_queued(&rt.state).1, Phase::Retrying { earlier: Earlier::Unsent, .. }));
 }

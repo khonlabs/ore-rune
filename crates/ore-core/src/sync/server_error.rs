@@ -47,6 +47,12 @@ impl ServerError {
         }
     }
 
+    /// Whether it is the server's own answer to what was asked, and to nothing else: it was reached, and
+    /// won't, or can't. What makes no sense came from something on the way, more likely than not.
+    pub fn is_an_answer(&self) -> bool {
+        !self.stops_all() && !matches!(self, Self::Garbled(_))
+    }
+
     /// Whether the same thing asked again later may be done, with nothing of it changed.
     pub fn may_pass(&self) -> bool {
         self.stops_all() || matches!(self, Self::RecipientsPutOff(_))

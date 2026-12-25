@@ -3,8 +3,9 @@
 use std::sync::Arc;
 
 use ore_core::Directory;
-use ore_net::FetchError;
+use ore_net::{FetchError, Method};
 
+use super::chance::{Chancy, Dice, PLAYS, by_chance};
 use super::wire::{Wire, breaks_at_each_request};
 use super::*;
 use crate::graph::testing::{Copy, Failure, Graph, Pace, UPLOADS, account, account_over};
@@ -16,11 +17,13 @@ struct Outlook {
     wire: Arc<Wire>,
     /// When it sends what it took on and put off.
     delivers: Timestamp,
+    /// Whether it sends at once what it takes on, and under the Message-ID it was made ready with.
+    tells: bool,
 }
 
 impl Outlook {
     fn new(graph: Arc<Graph>) -> Self {
-        Self { wire: Wire::to(graph.clone()), graph, delivers: at(0) }
+        Self { wire: Wire::to(graph.clone()), graph, delivers: at(0), tells: true }
     }
 }
 
@@ -98,7 +101,8 @@ fn sending_as((pace, copy, by): (Pace, Copy, i64)) -> Ore<Outlook> {
     graph.send_at(pace);
     graph.file_copies(copy);
     graph.answer_sparingly();
-    Ore::new(Outlook { delivers: at(by), ..Outlook::new(graph) })
+    let tells = matches!((pace, copy), (Pace::AtOnce, Copy::Alike | Copy::Anew));
+    Ore::new(Outlook { delivers: at(by), tells, ..Outlook::new(graph) })
 }
 
 #[test]
@@ -235,7 +239,7 @@ fn a_message_whose_draft_is_deleted_elsewhere_before_it_was_to_be_sent_goes_as_a
     ore.world.graph.purge(draft.as_str());
 
     ore.ask(id);
-    assert!(matches!(ore.phase(), Some(Phase::Retrying { maybe_sent: false, .. })), "{:?}", ore.phase());
+    assert!(matches!(ore.phase(), Some(Phase::Retrying { earlier: Earlier::Unsent, .. })), "{:?}", ore.phase());
     ore.go_on();
     assert!(ore.now < at(60), "within a minute: {}", ore.now);
     ore.went_once("deleted elsewhere");
@@ -368,4 +372,76 @@ fn only_what_a_sync_would_find_something_of_is_news() {
     assert_eq!(ready.keep(&mut ore.store, ore.now), Upshot::Goes);
     let sending = Errand::of(&ore.store, id).unwrap().unwrap();
     assert!(sending.run(&mut account(&ore.world.graph).transport()).is_news(), "its copy is in Sent");
+}
+
+/// Whatever keeps Outlook from saying what became of an earlier try: for good, it is for the person to say.
+#[test]
+fn a_message_goes_or_is_left_to_the_person_though_outlook_wont_look_for_it() {
+    let offline = || Failure::cut_off(FetchError::Unreachable("offline".to_owned()));
+    for failure in [Failure::refusing(400, "ErrorInvalidRestriction"), Failure::refusing(403, "ErrorAccessDenied")] {
+        for list in ["/me/mailFolders/sentitems/messages", "/me/mailFolders/drafts/messages"] {
+            let mut ore = on(Graph::new());
+            // Whether it left a draft isn't known.
+            let making = offline().at("/me/mailFolders/drafts/messages").by(Method::Post).times(1);
+            ore.world.graph.fail(making);
+            ore.world.graph.fail(failure.clone().at(list).by(Method::Get));
+            let id = ore.send(Vec::new());
+            ore.go_on();
+            assert!(matches!(ore.phase(), Some(Phase::Unsent { maybe_sent: true, .. })), "{list}: {:?}", ore.phase());
+            assert!(ore.now < at(3_600), "within the hour: {}", ore.now);
+
+            assert!(ore.store.send_now(id, ore.now));
+            ore.go_on();
+            assert_eq!((ore.phase(), ore.world.graph.sent().len()), (None, 1), "{list}");
+        }
+    }
+}
+
+/// Whatever keeps Outlook from saying, and for however long.
+#[test]
+fn a_message_that_may_have_gone_goes_again_as_the_person_says_though_outlook_wont_list_sent() {
+    for (status, code) in [(400, "ErrorInvalidRestriction"), (403, "ErrorAccessDenied"), (500, "InternalServerError")] {
+        let (mut ore, id) = found_nowhere();
+        ore.world.graph.fail(Failure::refusing(status, code).at("/me/mailFolders/sentitems/messages").by(Method::Get));
+        assert!(ore.store.send_now(id, ore.now));
+        ore.work();
+        assert!(matches!(ore.phase(), Some(Phase::Sending { .. }) | None), "{status}: {:?}", ore.phase());
+        assert_eq!(ore.world.graph.asked_for().iter().filter(|url| url.contains("/send")).count(), 2, "{status}");
+    }
+}
+
+impl Chancy for Outlook {
+    fn leave_to_chance(&mut self, mut dice: Dice) {
+        self.wire.leave_to_chance(dice.another(), dice.one_of([15, 30, 50, 80]), dice.below(120));
+    }
+
+    fn mishap(&mut self, _: &mut Dice) {}
+
+    fn calm(&mut self) {
+        self.wire.heal();
+        self.graph.heal();
+    }
+
+    fn tells(&self) -> bool {
+        self.tells
+    }
+
+    fn times_sent(&self) -> usize {
+        self.graph.sent().len()
+    }
+}
+
+#[test]
+fn a_message_goes_whatever_happens_and_no_more_often_than_the_person_risked() {
+    for (pace, copy, _) in ways() {
+        by_chance(PLAYS / 8, |dice| {
+            // Drafts it isn't seen to be sending go within a minute, as it is looked for no longer.
+            let by = match pace {
+                Pace::AtOnce => 0,
+                Pace::Later { marked: false } => dice.one_of([1, 10, 30, 60]),
+                Pace::Later { marked: true } | Pace::OutOfSight => dice.one_of([20, 500, 5_000, 2 * DAY]),
+            };
+            sending_as((pace, copy, by))
+        });
+    }
 }

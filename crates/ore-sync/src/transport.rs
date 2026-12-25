@@ -100,6 +100,12 @@ pub struct Sought {
 }
 
 impl Sought {
+    /// What comes of its server's not saying whether it went, for `why`: none, for it to go, where it goes in
+    /// doubt.
+    pub(crate) fn untold(&self, why: impl ToString) -> Option<Prepared> {
+        (!self.goes_in_doubt).then(|| Prepared::Untold(why.to_string()))
+    }
+
     /// What it went as, where the server lists its `copy` of it.
     pub(crate) fn receipt(&self, copy: Header) -> Receipt {
         let message_id = copy.message_id.unwrap_or_else(|| self.message_id.clone());

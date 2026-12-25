@@ -108,12 +108,21 @@ fn take_away(api: &Api, left: &Left, message_id: &str) -> Result<Cleared, Server
 }
 
 /// Takes away what `left` says there is of the message `sought`, for another to be made: what keeps it from
-/// that, having gone after all, or being sent yet, unless it goes in doubt.
+/// that, having gone after all, being sent yet, or Outlook's not saying, unless it goes in doubt. Fails while
+/// Outlook can't be asked; of Sent, unless it goes in doubt.
 fn is_kept(api: &Api, left: &Left, sought: &Sought) -> Result<Option<Prepared>, ServerError> {
-    match take_away(api, left, &sought.message_id)? {
-        Cleared::Went(receipt) => Ok(Some(Prepared::Went(receipt))),
-        Cleared::Going if !sought.goes_in_doubt => Ok(Some(Prepared::Untold(STILL_SENDING.to_owned()))),
-        Cleared::Going | Cleared::Away => Ok(found_in_sent(api, &sought.message_id)?.map(Prepared::Went)),
+    let untold = match take_away(api, left, &sought.message_id) {
+        Ok(Cleared::Went(receipt)) => return Ok(Some(Prepared::Went(receipt))),
+        Ok(Cleared::Away) => None,
+        Ok(Cleared::Going) => sought.untold(STILL_SENDING),
+        Err(why) if why.is_an_answer() => sought.untold(why),
+        Err(why) => return Err(why),
+    };
+    match found_in_sent(api, &sought.message_id) {
+        Ok(Some(receipt)) => Ok(Some(Prepared::Went(receipt))),
+        Ok(None) => Ok(untold),
+        Err(why) if sought.goes_in_doubt || why.is_an_answer() => Ok(untold.or_else(|| sought.untold(why))),
+        Err(why) => Err(why),
     }
 }
 

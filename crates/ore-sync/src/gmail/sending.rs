@@ -204,19 +204,20 @@ pub(super) fn find_sent(api: &Api, sought: &Sought) -> Result<Option<Receipt>, S
 }
 
 /// What keeps the message `sought` from being made ready, an earlier try having left `left`: that it went
-/// then, or that Gmail can't say whether it did, unless it goes in doubt. None where it didn't go.
+/// then, or that Gmail can't say whether it did, unless it goes in doubt. None where it didn't go. Fails
+/// while Gmail can't be asked, unless it goes in doubt: opening a place for it fails then too, where Gmail
+/// can't be reached at all.
 fn is_kept(api: &Api, left: &Left, sought: &Sought) -> Result<Option<Prepared>, ServerError> {
     let at_its_place = left.name().map_or(Ok(Settled::Nothing), |name| at_its_place(api, name, sought));
     if let Ok(Settled::Went(receipt)) = at_its_place {
         return Ok(Some(Prepared::Went(receipt)));
     }
-    let untold = |why: String| (!sought.goes_in_doubt).then_some(Prepared::Untold(why));
     match (at_its_place, look_in_sent(api, sought)) {
         (_, Ok(InSent::Copy(receipt))) => Ok(Some(Prepared::Went(receipt))),
         (Ok(Settled::Unsent), _) => Ok(None),
-        (_, Err(why)) => Err(why),
-        (Ok(Settled::Going), _) => Ok(untold("Gmail is still sending it.".to_owned())),
-        (Err(why), _) | (_, Ok(InSent::Undescribed(why))) => Ok(untold(why.to_string())),
+        (_, Err(why)) if !sought.goes_in_doubt && !why.is_an_answer() => Err(why),
+        (Ok(Settled::Going), _) => Ok(sought.untold("Gmail is still sending it.")),
+        (Err(why), _) | (_, Err(why) | Ok(InSent::Undescribed(why))) => Ok(sought.untold(why)),
         (Ok(_), Ok(InSent::Nothing)) => Ok(None),
     }
 }

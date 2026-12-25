@@ -1,7 +1,7 @@
 //! Mail of an Outlook account, whose server sends the drafts it keeps: a step at a time, each once the
 //! disk has the message as the step is for, and asked after when no answer comes.
 
-use ore_core::{Directory, Left};
+use ore_core::{Directory, Earlier, Left};
 use ore_sync::{Prepared, ReadyMessage, Settled, Unfinished};
 use rune::{QuitReason, QuitResponse};
 
@@ -124,7 +124,7 @@ fn a_message_is_put_together_then_sent_once_the_disk_has_its_name() {
     let (mut rt, woken) = window_on(&outlook, Duration::ZERO);
     send(&mut rt, "Lunch");
     wait_until(&mut rt, &woken, |app| !app.disk.is_noting());
-    assert_eq!(only_queued(&rt.state).1, Phase::Preparing { tries: 1, maybe_sent: false, left: Left::Nothing });
+    assert_eq!(only_queued(&rt.state).1, Phase::Preparing { tries: 1, earlier: Earlier::Unsent, left: Left::Nothing });
 
     let mut busy = None;
     rt.update(|app, _| busy = Some(app.disk.hold_up()));

@@ -69,9 +69,10 @@ const LOOKS_AT_ONE_GOING: u32 = 29;
 /// person: a day's worth. Nothing of it can be changed or saved until then.
 const LOOKS_UNANSWERED: u32 = 32;
 
-/// How many tries, over half an hour, a message waits through for a server that can't say whether an
-/// earlier one went.
-const TRIES_UNTOLD: u32 = 8;
+/// How many times in a row, and for how long at least, a server asked whether an earlier try went can't say
+/// before that is left to the person. Other mail going has it asked sooner, and doesn't use up the time.
+const TIMES_UNTOLD: u32 = 8;
+const UNTOLD_FOR: SignedDuration = SignedDuration::from_mins(30);
 
 /// How long Ore leaves a server that took a message before it files the copy in Sent: some file one
 /// themselves a moment later, as Zoho's and Exchange's do, which is found there by then.
@@ -205,10 +206,57 @@ pub struct Leftover {
     pub stage: Stage,
 }
 
+/// Whether the tries before may have sent a message, as it is made ready to go again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Earlier {
+    /// None did, as far as anyone told.
+    Unsent,
+    /// One may have: its server, asked, can't say yet.
+    Untold(Untold),
+    /// One may have, and the person had it go all the same.
+    Risked,
+}
+
+/// The answers of a server that can't say whether a try went: how many so far, none having told, and when
+/// the first came.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Untold {
+    pub times: u32,
+    pub since: Timestamp,
+}
+
+impl Untold {
+    /// Whether to ask no more, at `now`.
+    fn is_enough(self, now: Timestamp) -> bool {
+        self.times >= TIMES_UNTOLD && now.duration_since(self.since) >= UNTOLD_FOR
+    }
+}
+
+impl Earlier {
+    /// Whether one may have, where the person had it go again only `if maybe_sent` knowing so.
+    fn risked(maybe_sent: bool) -> Self {
+        if maybe_sent { Self::Risked } else { Self::Unsent }
+    }
+
+    /// Whether one may have.
+    pub fn maybe_sent(self) -> bool {
+        self != Self::Unsent
+    }
+
+    /// This, its server having said at `now` that it can't tell.
+    fn untold(self, now: Timestamp) -> Self {
+        match self {
+            Self::Unsent => Self::Untold(Untold { times: 1, since: now }),
+            // The clock may have been set back since.
+            Self::Untold(Untold { times, since }) => Self::Untold(Untold { times: times + 1, since: since.min(now) }),
+            Self::Risked => Self::Risked,
+        }
+    }
+}
+
 /// Where a message in the outbox stands. In each, `tries` counts the tries so far, the one under way
-/// among them, and `maybe_sent` says that the server's answer to an earlier one never came and
-/// nothing told since what became of it: the message may have arrived then, whatever is said to the
-/// tries after it.
+/// among them. `earlier` says whether those may have sent it, as it is made ready to go again; once it is on
+/// its way, `maybe_sent` says that one may have, and that the person had it go all the same.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Phase {
     /// Held until `until`, for the person to take it back.
@@ -217,7 +265,7 @@ pub enum Phase {
     Scheduled { at: Timestamp },
     /// Being made ready on its server, once what an earlier try left there, `left`, is dealt with. It
     /// hasn't gone, however this ends.
-    Preparing { tries: u32, maybe_sent: bool, left: Left },
+    Preparing { tries: u32, earlier: Earlier, left: Left },
     /// On its way: its server was asked to send what it calls `name`, or, where it is handed messages
     /// whole, was handed this one.
     Sending { tries: u32, maybe_sent: bool, name: Option<RemoteRef> },
@@ -233,7 +281,7 @@ pub enum Phase {
     },
     /// Waiting to be tried again at `at`, the last try having failed for a reason that passes,
     /// `error`.
-    Retrying { at: Timestamp, tries: u32, error: String, maybe_sent: bool, left: Left },
+    Retrying { at: Timestamp, tries: u32, error: String, earlier: Earlier, left: Left },
     /// Not sent, and not tried again until the person asks, the last try having failed for `error`.
     /// When `maybe_sent`, it may have arrived; otherwise it certainly didn't.
     Unsent { tries: u32, error: String, maybe_sent: bool, left: Left },
@@ -272,10 +320,17 @@ impl Phase {
         match self {
             Self::Held { .. } | Self::Scheduled { .. } => false,
             Self::Settling { .. } => true,
-            Self::Preparing { maybe_sent, .. }
-            | Self::Sending { maybe_sent, .. }
-            | Self::Retrying { maybe_sent, .. }
-            | Self::Unsent { maybe_sent, .. } => *maybe_sent,
+            Self::Preparing { earlier, .. } | Self::Retrying { earlier, .. } => earlier.maybe_sent(),
+            Self::Sending { maybe_sent, .. } | Self::Unsent { maybe_sent, .. } => *maybe_sent,
+        }
+    }
+
+    /// Whether Ore is finding out from its server if a try sent it, and has it go again only if none did.
+    pub fn is_unsettled(&self) -> bool {
+        match self {
+            Self::Settling { .. } => true,
+            Self::Preparing { earlier, .. } | Self::Retrying { earlier, .. } => matches!(earlier, Earlier::Untold(_)),
+            Self::Held { .. } | Self::Scheduled { .. } | Self::Sending { .. } | Self::Unsent { .. } => false,
         }
     }
 
@@ -325,9 +380,9 @@ impl Phase {
     /// as one whose answer never came ([`lost`]), looked for at once where it can be.
     pub fn reopened(self, delivery: Delivery) -> Self {
         match self {
-            Self::Preparing { tries, maybe_sent, left } => {
+            Self::Preparing { tries, earlier, left } => {
                 let (error, left) = (CLOSED_WHILE_PREPARING.to_owned(), left.unheard());
-                Self::Retrying { at: AT_ONCE, tries, error, maybe_sent, left }
+                Self::Retrying { at: AT_ONCE, tries, error, earlier, left }
             }
             Self::Sending { tries, maybe_sent, name } => {
                 lost(tries, maybe_sent, name, CLOSED_WHILE_SENDING.to_owned(), AT_ONCE, delivery)
@@ -357,7 +412,7 @@ pub enum Failure {
     /// being made ready.
     Uncertain(String),
     /// Not made ready, as the server was asked whether an earlier try went and can't say. Asked again, later
-    /// each time, and left to the person when it can't for long ([`TRIES_UNTOLD`]): only they have a message
+    /// each time, and left to the person when it can't for long ([`UNTOLD_FOR`]): only they have a message
     /// go in doubt.
     Untold(String),
 }
@@ -458,7 +513,8 @@ pub enum Event {
     /// The person took it back while it was held or scheduled: Undo.
     TakeBack,
     /// The person asked at this time for it to go now: Send Again, Try Now, or Send Now for one
-    /// scheduled. It is due, and goes once its account's mail before it has.
+    /// scheduled. It is due, and goes once its account's mail before it has. One that may have gone they were
+    /// told of, and have it go all the same.
     SendNow(Timestamp),
     /// The way to the server is open again at this time: a message waiting out the time after a
     /// failed try, or a look that couldn't be made, is tried or looked for at once, rather than up to
@@ -496,19 +552,17 @@ pub enum Effect {
 pub fn step(phase: &mut Phase, event: Event, delivery: Delivery) -> Effect {
     let next = match (&*phase, event) {
         (Phase::Held { until: at } | Phase::Scheduled { at }, Event::Tick(now)) if *at <= now => {
-            next_try(0, false, Left::Nothing, delivery)
+            next_try(0, Earlier::Unsent, Left::Nothing, delivery)
         }
         (Phase::Held { until }, Event::Tick(now)) if *until > now + LONGEST_HOLD => {
             Phase::Held { until: now + LONGEST_HOLD }
         }
         (Phase::Held { until }, Event::Closing(now)) if *until > now => Phase::Held { until: now },
         (Phase::Scheduled { at }, Event::SendNow(now)) if *at > now => Phase::Scheduled { at: now },
-        (Phase::Preparing { tries, maybe_sent, .. }, Event::Prepared(name)) => {
-            Phase::Sending { tries: *tries, maybe_sent: *maybe_sent, name: Some(name) }
-        }
-        (Phase::Preparing { tries, maybe_sent, left }, Event::Failed(failed, now)) => {
+        (Phase::Preparing { tries, earlier, .. }, Event::Prepared(name)) => sending(*tries, *earlier, Some(name)),
+        (Phase::Preparing { tries, earlier, left }, Event::Failed(failed, now)) => {
             let left = failed.left.unwrap_or_else(|| left.clone());
-            unprepared(*tries, *maybe_sent, left, failed.why, now)
+            unprepared(*tries, *earlier, left, failed.why, now)
         }
         (Phase::Sending { tries, maybe_sent, name }, Event::Failed(failed, now)) => {
             undelivered(*tries, *maybe_sent, name.clone(), failed, now, delivery)
@@ -516,24 +570,27 @@ pub fn step(phase: &mut Phase, event: Event, delivery: Delivery) -> Effect {
         (Phase::Settling { .. }, event @ (Event::Tick(_) | Event::Hurry(_) | Event::Looked(..))) => {
             return settle(phase, event);
         }
-        (Phase::Retrying { at, tries, maybe_sent, left, .. }, Event::Tick(now)) if *at <= now => {
-            next_try(*tries, *maybe_sent, left.clone(), delivery)
+        (Phase::Retrying { at, tries, earlier, left, .. }, Event::Tick(now)) if *at <= now => {
+            next_try(*tries, *earlier, left.clone(), delivery)
         }
-        (Phase::Retrying { at, tries, error, maybe_sent, left }, event)
-            if let Some(at) = sooner(*at, *tries, &event) =>
-        {
-            Phase::Retrying { at, tries: *tries, error: error.clone(), maybe_sent: *maybe_sent, left: left.clone() }
+        (Phase::Retrying { at, tries, error, earlier: Earlier::Untold(_), left }, Event::SendNow(now)) => {
+            let (at, error, left) = (now.min(*at), error.clone(), left.clone());
+            Phase::Retrying { at, tries: *tries, error, earlier: Earlier::Risked, left }
+        }
+        (Phase::Retrying { at, tries, error, earlier, left }, event) if let Some(at) = sooner(*at, *tries, &event) => {
+            Phase::Retrying { at, tries: *tries, error: error.clone(), earlier: *earlier, left: left.clone() }
         }
         (Phase::Held { until: at } | Phase::Scheduled { at }, Event::Barred(error, now)) if *at <= now => {
-            Phase::Retrying { at: now + LONGEST_WAIT, tries: 0, error, maybe_sent: false, left: Left::Nothing }
+            let (at, earlier) = (now + LONGEST_WAIT, Earlier::Unsent);
+            Phase::Retrying { at, tries: 0, error, earlier, left: Left::Nothing }
         }
-        (Phase::Retrying { tries, maybe_sent, left, .. }, Event::Barred(error, now)) => {
+        (Phase::Retrying { tries, earlier, left, .. }, Event::Barred(error, now)) => {
             let at = now + LONGEST_WAIT;
-            Phase::Retrying { at, tries: *tries, error, maybe_sent: *maybe_sent, left: left.clone() }
+            Phase::Retrying { at, tries: *tries, error, earlier: *earlier, left: left.clone() }
         }
         (Phase::Unsent { tries, error, maybe_sent, left }, Event::SendNow(now)) => {
-            let (error, left) = (error.clone(), left.clone());
-            Phase::Retrying { at: now, tries: *tries, error, maybe_sent: *maybe_sent, left }
+            let (error, earlier, left) = (error.clone(), Earlier::risked(*maybe_sent), left.clone());
+            Phase::Retrying { at: now, tries: *tries, error, earlier, left }
         }
         (Phase::Preparing { .. } | Phase::Sending { .. } | Phase::Settling { .. }, Event::Sent)
         | (
@@ -544,9 +601,11 @@ pub fn step(phase: &mut Phase, event: Event, delivery: Delivery) -> Effect {
             | Phase::Unsent { .. },
             Event::Found(_),
         )
-        | (Phase::Retrying { maybe_sent: true, .. } | Phase::Unsent { maybe_sent: true, .. }, Event::Arrived) => {
-            return Effect::Delivered;
-        }
+        | (
+            Phase::Retrying { earlier: Earlier::Untold(_) | Earlier::Risked, .. }
+            | Phase::Unsent { maybe_sent: true, .. },
+            Event::Arrived,
+        ) => return Effect::Delivered,
         (Phase::Held { .. } | Phase::Scheduled { .. }, Event::TakeBack)
         | (Phase::Scheduled { .. } | Phase::Retrying { .. } | Phase::Unsent { .. }, Event::Withdraw) => {
             return Effect::Removed;
@@ -560,13 +619,19 @@ pub fn step(phase: &mut Phase, event: Event, delivery: Delivery) -> Effect {
 
 /// The try after `tries`, of a message of which `left` is on its server: sent from there when it is
 /// ready to be, made ready first where it isn't, or handed over whole.
-fn next_try(tries: u32, maybe_sent: bool, left: Left, delivery: Delivery) -> Phase {
+fn next_try(tries: u32, earlier: Earlier, left: Left, delivery: Delivery) -> Phase {
     let tries = tries + 1;
     match (delivery, left) {
-        (Delivery::Kept | Delivery::Untold, _) => Phase::Sending { tries, maybe_sent, name: None },
-        (Delivery::Named, Left::Ready(name)) => Phase::Sending { tries, maybe_sent, name: Some(name) },
-        (Delivery::Named, left) => Phase::Preparing { tries, maybe_sent, left },
+        (Delivery::Kept | Delivery::Untold, _) => sending(tries, earlier, None),
+        (Delivery::Named, Left::Ready(name)) => sending(tries, earlier, Some(name)),
+        (Delivery::Named, left) => Phase::Preparing { tries, earlier, left },
     }
+}
+
+/// The `tries`th try, on its way by `name`. A server that couldn't say of the `earlier` ones has told by now
+/// that none went.
+fn sending(tries: u32, earlier: Earlier, name: Option<RemoteRef>) -> Phase {
+    Phase::Sending { tries, maybe_sent: earlier == Earlier::Risked, name }
 }
 
 /// When a message to be tried again at `at`, after `tries` tries, is by `event`, where that is sooner:
@@ -583,15 +648,21 @@ fn sooner(at: Timestamp, tries: u32, event: &Event) -> Option<Timestamp> {
 
 /// Where a message stands whose `tries`th try to have it ready on its server failed at `now`, for
 /// `why`, leaving `left` there. It hasn't gone: one no answer came to is made again too.
-fn unprepared(tries: u32, maybe_sent: bool, left: Left, why: Failure, now: Timestamp) -> Phase {
+fn unprepared(tries: u32, earlier: Earlier, left: Left, why: Failure, now: Timestamp) -> Phase {
     let at = now + why.wait(tries);
     match why {
         Failure::Later(error) | Failure::SignIn(error) | Failure::Uncertain(error) => {
-            Phase::Retrying { at, tries, error, maybe_sent, left }
+            Phase::Retrying { at, tries, error, earlier, left }
         }
-        Failure::Refused(error) => Phase::Unsent { tries, error, maybe_sent, left },
-        Failure::Untold(error) if tries < TRIES_UNTOLD => Phase::Retrying { at, tries, error, maybe_sent, left },
-        Failure::Untold(error) => Phase::Unsent { tries, error, maybe_sent: true, left },
+        Failure::Refused(error) => Phase::Unsent { tries, error, maybe_sent: earlier.maybe_sent(), left },
+        Failure::Untold(error) => match earlier.untold(now) {
+            Earlier::Untold(untold) if untold.is_enough(now) => Phase::Unsent { tries, error, maybe_sent: true, left },
+            // As often as it couldn't say, not as was tried: it was reached.
+            earlier @ Earlier::Untold(untold) => {
+                Phase::Retrying { at: now + wait_after(untold.times), tries, error, earlier, left }
+            }
+            earlier @ (Earlier::Unsent | Earlier::Risked) => Phase::Retrying { at, tries, error, earlier, left },
+        },
     }
 }
 
@@ -611,7 +682,8 @@ fn undelivered(
     let at = now + failed.why.wait(tries);
     match failed.why {
         Failure::Later(error) | Failure::SignIn(error) | Failure::Untold(error) => {
-            Phase::Retrying { at, tries, error, maybe_sent, left: left(Left::Ready, name) }
+            let earlier = Earlier::risked(maybe_sent);
+            Phase::Retrying { at, tries, error, earlier, left: left(Left::Ready, name) }
         }
         Failure::Refused(error) => Phase::Unsent { tries, error, maybe_sent, left: left(Left::Spoiled, name) },
         Failure::Uncertain(error) => lost(tries, maybe_sent, name, error, now + look_after(0), delivery),
@@ -668,8 +740,8 @@ fn settle(phase: &mut Phase, event: Event) -> Effect {
             let (tries, error, name) = (*tries, std::mem::take(error), name.take());
             *phase = match (look, name) {
                 (Look::Unsent | Look::Unclear(Unclear::Draft), Some(name)) => {
-                    let (at, maybe_sent, left) = (now + wait_after(tries), *maybe_sent, Left::Ready(name));
-                    Phase::Retrying { at, tries, error, maybe_sent, left }
+                    let (at, earlier) = (now + wait_after(tries), Earlier::risked(*maybe_sent));
+                    Phase::Retrying { at, tries, error, earlier, left: Left::Ready(name) }
                 }
                 (_, name) => {
                     let left = name.map_or(Left::Nothing, Left::Spoiled);

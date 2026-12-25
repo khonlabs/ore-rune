@@ -48,7 +48,12 @@ impl MailStore {
         let draft = self.named_anew(draft);
         let account = self.account(draft.account).ok_or(StoreError::UnknownAccount(draft.account))?;
         draft.outgoing(account).map_err(StoreError::Unsendable)?;
-        let kept = self.draft_message(&draft.id).map(|filed| self.kept_of(filed, account));
+        let kept = self.draft_message(&draft.id).map(|filed| {
+            let mut kept = self.kept_of(filed, account);
+            // The rest of its conversation stays muted without it, until the person ends that.
+            kept.muted &= self.is_alone(filed);
+            kept
+        });
         self.sent_kept.extend(kept.map(|kept| (draft.id.clone(), kept)));
         self.discard_draft(&draft.id, None, stamp.date);
         self.next_queued += 1;

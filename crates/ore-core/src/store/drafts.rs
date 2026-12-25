@@ -209,7 +209,7 @@ pub(super) struct Kept {
     /// Where else than in Drafts it is filed, where mail wears labels.
     labels: Vec<MailboxId>,
     snooze: Option<Timestamp>,
-    muted: bool,
+    pub(super) muted: bool,
 }
 
 /// The part a draft's file at `index` is filed under: its place, counting from one.

@@ -1,7 +1,7 @@
 //! The Outbox's list: what it says about what is in it, then a row for each message or draft
 //! saying why it hasn't gone and offering what can be done with it.
 
-use ore_core::{Draft, MailStore, MailboxRole, Phase, Queued, RefusedDraft, display_subject};
+use ore_core::{Draft, Earlier, MailStore, MailboxRole, Phase, Queued, RefusedDraft, display_subject};
 use ore_ui::{format, icons, space};
 use rune::{Color, El, Icon, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, popover};
@@ -77,7 +77,11 @@ fn message<H: OutboxHost>(store: &MailStore, queued: &Queued, k: &Kit) -> El {
         Phase::Unsent { maybe_sent: true, .. } => (&icons::QUESTION, k.c.warning.icon, "May have been sent"),
         Phase::Unsent { .. } => (&icons::WARNING, k.c.warning.icon, "Not sent"),
         Phase::Scheduled { .. } => (&icons::CLOCK, k.c.icon_muted, "Scheduled"),
-        Phase::Settling { .. } => (&icons::CLOCK, k.c.icon_muted, "Checking whether it was sent"),
+        Phase::Settling { .. }
+        | Phase::Preparing { earlier: Earlier::Untold(_), .. }
+        | Phase::Retrying { earlier: Earlier::Untold(_), .. } => {
+            (&icons::CLOCK, k.c.icon_muted, "Checking whether it was sent")
+        }
         Phase::Preparing { .. } | Phase::Sending { .. } => (&icons::CLOCK, k.c.icon_muted, "Sending"),
         Phase::Held { .. } | Phase::Retrying { .. } => (&icons::CLOCK, k.c.icon_muted, "Waiting to send"),
     };
@@ -175,12 +179,16 @@ fn why(store: &MailStore, queued: &Queued, k: &Kit) -> Vec<El> {
         phase if store.is_going(queued.id, format::now()) && !phase.is_under_way() => {
             vec![quiet("Goes after the message before it.".to_owned(), k)]
         }
-        Phase::Retrying { at, error, .. } => {
-            vec![quiet(error.clone(), k), quiet(format!("Trying again at {}.", format::time_of_day(*at)), k)]
+        Phase::Retrying { at, error, earlier, .. } => {
+            let does = if matches!(earlier, Earlier::Untold(_)) { "Checking" } else { "Trying" };
+            vec![quiet(error.clone(), k), quiet(format!("{does} again at {}.", format::time_of_day(*at)), k)]
         }
         Phase::Scheduled { at } => vec![quiet(format!("Sends {}.", format::coming(*at, format::now())), k)],
         Phase::Settling { error, .. } => {
             vec![quiet(error.clone(), k), quiet("Checking whether it was sent…".to_owned(), k)]
+        }
+        Phase::Preparing { earlier: Earlier::Untold(_), .. } => {
+            vec![quiet("Checking whether it was sent…".to_owned(), k)]
         }
         Phase::Held { .. } | Phase::Preparing { .. } | Phase::Sending { .. } => {
             vec![quiet("Sending…".to_owned(), k)]
@@ -210,7 +218,10 @@ fn message_buttons<H: OutboxHost>(store: &MailStore, queued: &Queued, key: &str,
     let maybe_sent = queued.phase.maybe_sent();
     let goes_next = store.is_going(id, format::now());
     let (again, asks) = match queued.phase {
-        Phase::Unsent { .. } => (if maybe_sent { "Send Again…" } else { "Send Again" }, maybe_sent),
+        Phase::Unsent { maybe_sent: true, .. } | Phase::Retrying { earlier: Earlier::Untold(_), .. } => {
+            ("Send Again…", true)
+        }
+        Phase::Unsent { .. } => ("Send Again", false),
         Phase::Retrying { .. } => ("Try Now", false),
         Phase::Scheduled { .. } => ("Send Now", false),
         Phase::Held { .. } | Phase::Preparing { .. } | Phase::Sending { .. } | Phase::Settling { .. } => return None,

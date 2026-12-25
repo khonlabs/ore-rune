@@ -6,7 +6,7 @@
 
 use ore_core::outbox::{Failure, Look, Unclear};
 use ore_core::{
-    AccountId, Left, Leftover, MailStore, MailboxRole, OutboxId, OutgoingMessage, Phase, Queued, Receipt,
+    AccountId, Earlier, Left, Leftover, MailStore, MailboxRole, OutboxId, OutgoingMessage, Phase, Queued, Receipt,
     RemoteMailboxId, RemoteRef, SentCopy, ServerError, Stage, Stamp, StoreError, Timestamp, display_subject,
 };
 use ore_mime::builder::{self, Built, Purpose};
@@ -142,9 +142,9 @@ impl Errand {
         // said to come to, and whatever is kept of it: a look more keeps the message from going twice.
         let is_first_try = |tries: u32| tries == 1 && !store.is_reopened(queued.id);
         let ask = match &queued.phase {
-            Phase::Preparing { tries, maybe_sent, left } => {
+            Phase::Preparing { tries, earlier, left } => {
                 let left = if is_first_try(*tries) { left.clone() } else { left.clone().unheard() };
-                let sought = Sought { goes_in_doubt: *maybe_sent, ..sought() };
+                let sought = Sought { goes_in_doubt: *earlier == Earlier::Risked, ..sought() };
                 written().map(|written| Ask::Prepare { written, left, sought })
             }
             Phase::Sending { name: Some(name), tries, .. } => {
@@ -155,7 +155,8 @@ impl Errand {
             }
             Phase::Sending { name: None, maybe_sent, .. } => {
                 // One that was in the outbox as Ore opened may have gone since the disk last had it.
-                let before = (*maybe_sent || store.is_reopened(queued.id)).then(sought);
+                let before = (*maybe_sent || store.is_reopened(queued.id))
+                    .then(|| Sought { goes_in_doubt: *maybe_sent, ..sought() });
                 written().map(|written| Ask::Send { written, before })
             }
             Phase::Settling { name: Some(name), .. } => Ok(Ask::Settle { name: name.clone(), sought: sought() }),
@@ -265,13 +266,16 @@ impl Errand {
 }
 
 /// Has the server take the message `written` whole, unless its Sent has it from a try `before`: what it
-/// went as. It isn't handed over while Sent can't be looked in, as it may be there.
+/// went as. It isn't handed over while Sent can't be looked in, as it may be there, unless it goes in doubt.
 fn hand_over(transport: &mut dyn Transport, written: &Written, before: Option<&Sought>) -> Result<Receipt, SendError> {
-    match before.map(|sought| transport.find_sent(sought)) {
-        Some(Ok(Some(receipt))) => return Ok(receipt),
-        // A server that won't have Sent looked in never tells, and the person asked for the message to go.
-        None | Some(Ok(None) | Err(ServerError::Refused(_))) => {}
-        Some(Err(why)) => return Err(SendError::TurnedBack(why)),
+    if let Some(sought) = before {
+        match transport.find_sent(sought) {
+            Ok(Some(receipt)) => return Ok(receipt),
+            Ok(None) => {}
+            // One that won't have Sent looked in never tells, and the person asked for the message to go.
+            Err(why) if sought.goes_in_doubt || why.is_an_answer() => {}
+            Err(why) => return Err(SendError::TurnedBack(why)),
+        }
     }
     let built = written.built();
     let kept_as = transport.send(&built)?;
@@ -282,11 +286,9 @@ fn hand_over(transport: &mut dyn Transport, written: &Written, before: Option<&S
 fn unmade(error: ServerError) -> Look {
     match error {
         error if error.wants_sign_in() => Look::Barred,
-        error if error.stops_all() => Look::Unanswered,
-        // Something on the way answered in the server's place, more likely than not.
-        ServerError::Garbled(_) => Look::Unanswered,
         // It can be asked, and doesn't tell.
-        _ => Look::Unclear(Unclear::Nothing),
+        error if error.is_an_answer() => Look::Unclear(Unclear::Nothing),
+        _ => Look::Unanswered,
     }
 }
 

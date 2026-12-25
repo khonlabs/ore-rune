@@ -28,7 +28,7 @@ fn a_server_that_lets_ore_in_no_more_is_asked_once_for_all_that_waits_for_it() {
     for id in [tried, asked, in_line] {
         let waits = phase(&store, id);
         assert_eq!(waits.due(), Some(at(9 + 3600)), "each would be turned back in its turn");
-        assert!(matches!(waits, Phase::Retrying { error, maybe_sent: false, .. } if error == "Wrong password."));
+        assert!(matches!(waits, Phase::Retrying { error, earlier: Earlier::Unsent, .. } if error == "Wrong password."));
     }
     assert_eq!(store.queued(in_line).unwrap().stamp.date, at(9), "dated as its time came");
     assert_eq!(phase(&store, next_week), Phase::Scheduled { at: at(7 * 24 * 3600) }, "its time is yet to come");

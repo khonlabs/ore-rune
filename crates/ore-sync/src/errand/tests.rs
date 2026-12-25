@@ -2,6 +2,7 @@
 //! other ([`World`]), and between them the errands, run in turn as the account's worker would. Whatever
 //! fails on the way, and wherever Ore ends, a message goes once.
 
+mod chance;
 mod gmail;
 mod outlook;
 mod smtp;

@@ -1,7 +1,7 @@
 use super::*;
 use crate::store::sync::tests::{HOME, at, header, inbox, mailbox, name, named, reference, store, upserts};
 use crate::store::tests::{delete_forever, open_from, saved};
-use crate::{Address, ChangeSet, Header, Scope, SyncScope};
+use crate::{Address, ChangeSet, Draft, DraftId, Header, OutboxId, Prefill, Scope, SyncScope, fixture};
 
 /// A message its server calls `remote` in HOME's Inbox, answering `answers` when it does, written
 /// to the person and someone else.
@@ -201,4 +201,51 @@ fn mutes_are_saved_and_go_with_their_message() {
 
     delete_forever(&mut restored, &[one], at(70));
     assert!(restored.mutes.is_empty(), "gone with it");
+}
+
+/// A message filed in Drafts, that answers the message `answers` where it does, muted with all its conversation
+/// and scheduled to go.
+fn scheduled(store: &mut MailStore, answers: Option<MessageId>) -> OutboxId {
+    let mut draft = Draft::start(DraftId::new("D-1"), &Prefill::default(), store.account(HOME).unwrap());
+    draft.to = "ploy@example.com".to_owned();
+    if let Some(message) = answers.and_then(|id| store.message(id)) {
+        draft.subject = format!("Re: {}", message.subject);
+        draft.in_reply_to = message.message_id.as_deref().map(str::to_owned);
+        draft.references.extend(draft.in_reply_to.clone());
+    }
+    let filed = store.save_draft(draft.clone(), None, fixture::stamp(at(20))).unwrap();
+    let conversation: Vec<MessageId> = answers.into_iter().chain([filed]).collect();
+    assert_eq!(store.threads.members(store.message(filed).unwrap().thread).len(), conversation.len());
+    mute(store, &conversation, true);
+    store.schedule(draft, fixture::stamp(at(60)), at(9_000)).unwrap()
+}
+
+/// What message `id`, taken back, is filed in Drafts as again.
+fn taken_back(store: &mut MailStore, id: OutboxId) -> MessageId {
+    let draft = store.take_back(id).unwrap();
+    store.save_draft(draft, None, fixture::stamp(at(80))).unwrap()
+}
+
+#[test]
+fn an_answer_taken_back_leaves_its_conversation_muted_only_while_the_person_does() {
+    for is_unmuted in [false, true] {
+        let mut store = store();
+        arrive(&mut store, vec![written("1", None, 10)]);
+        let one = named(&store, HOME, "1");
+        let id = scheduled(&mut store, Some(one));
+        assert!(store.is_muted(one), "without the answer too");
+        if is_unmuted {
+            mute(&mut store, &[one], false);
+        }
+        let answer = taken_back(&mut store, id);
+        assert_eq!((store.is_muted(one), store.is_muted(answer)), (!is_unmuted, !is_unmuted));
+    }
+}
+
+#[test]
+fn a_conversation_that_is_all_in_the_outbox_is_muted_again_as_it_is_taken_back() {
+    let mut store = store();
+    let id = scheduled(&mut store, None);
+    let draft = taken_back(&mut store, id);
+    assert!(store.is_muted(draft));
 }

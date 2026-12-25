@@ -16,7 +16,7 @@ mod list;
 mod question;
 mod state;
 
-use ore_core::{AccountId, MailStore, MessageId, OutboxId, Phase, Queued, RefusedDraft};
+use ore_core::{AccountId, Earlier, MailStore, MessageId, OutboxId, Phase, Queued, RefusedDraft};
 use ore_ui::{Scheme, icons};
 use rune::{Color, El, Icon, icon, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Placement, Popover};
@@ -80,7 +80,9 @@ impl Entry<'_> {
                 Phase::Unsent { maybe_sent: false, .. } => Kind::Unsent,
                 Phase::Unsent { maybe_sent: true, .. } => Kind::Doubtful,
                 Phase::Scheduled { .. } => Kind::Scheduled,
-                Phase::Settling { .. } => Kind::Checking,
+                Phase::Settling { .. }
+                | Phase::Preparing { earlier: Earlier::Untold(_), .. }
+                | Phase::Retrying { earlier: Earlier::Untold(_), .. } => Kind::Checking,
                 Phase::Held { .. } | Phase::Preparing { .. } | Phase::Sending { .. } | Phase::Retrying { .. } => {
                     Kind::Trying
                 }

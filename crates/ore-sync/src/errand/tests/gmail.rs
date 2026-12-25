@@ -4,7 +4,9 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use jiff::SignedDuration;
+use ore_net::FetchError;
 
+use super::chance::{Chancy, Dice, PLAYS, by_chance};
 use super::wire::{Wire, breaks_at_each_request};
 use super::*;
 use crate::gmail::testing::{Break, Gmail, account, account_over};
@@ -214,22 +216,118 @@ fn a_message_gmail_never_tells_of_nor_lists_waits_for_the_person_and_is_looked_f
     ore.went_once("found as it was to go again");
 }
 
-/// Gmail can't describe one of the messages in Sent, so it can't say whether that is this one, which Ore, closed
-/// since it was sent, is to make sure of.
-#[test]
-fn a_message_gmail_cant_say_went_waits_for_the_person_and_goes_once_they_have_it_go_again() {
-    let mut ore = opens(false);
+/// Gmail has a message in Sent that it can't describe, so it can't say whether that is another one.
+fn cant_describe_one(ore: &Ore<Google>) {
     let other = crate::gmail::testing::message("Me <me@gmail.com>", "Other", "other@x");
     let other = ore.world.gmail.put(&other, &["SENT"], at(-60));
     ore.world.gmail.fail_on(&other);
+}
+
+/// Ore, closed since the message was sent, is to make sure that it hasn't gone.
+#[test]
+fn a_message_gmail_cant_say_went_waits_for_the_person_and_goes_once_they_have_it_go_again() {
+    let mut ore = opens(false);
+    cant_describe_one(&ore);
     let id = ore.send(Vec::new());
     ore.reopen();
     ore.go_on();
     let Some(Phase::Unsent { error, maybe_sent: true, .. }) = ore.phase() else { panic!("{:?}", ore.phase()) };
     assert_eq!((error.as_str(), ore.world.sent().len()), ("Backend Error", 1), "it hasn't gone in doubt");
-    assert!(ore.now > at(1_200) && ore.now < at(3_600), "nor kept the person waiting for long: {}", ore.now);
+    assert!(ore.now > at(1_800) && ore.now < at(3_600), "nor kept the person waiting for long: {}", ore.now);
 
     assert!(ore.store.send_now(id, ore.now));
     ore.work();
     assert_eq!((ore.phase(), ore.world.sent().len()), (None, 2));
+}
+
+#[test]
+fn a_message_gmail_cant_say_went_for_a_while_goes_on_its_own_however_long_it_was_offline() {
+    let mut ore = opens(false);
+    ore.world.gmail.cut_off(FetchError::Unreachable("offline".to_owned()));
+    ore.send(Vec::new());
+    ore.work();
+    while ore.now < at(DAY) && ore.wait() {
+        ore.work();
+    }
+    ore.world.gmail.heal();
+    cant_describe_one(&ore);
+    ore.wait();
+    ore.work();
+    let phase = ore.phase().unwrap();
+    assert!(phase.is_unsettled() && matches!(phase, Phase::Retrying { .. }), "{phase:?}");
+
+    ore.world.gmail.heal();
+    ore.go_on();
+    assert_eq!((ore.phase(), ore.world.sent().len()), (None, 2));
+}
+
+/// The message went, and the disk doesn't know: it is said to be one that may have gone, for the person to be
+/// asked before it goes again, changed or not.
+#[test]
+fn a_message_that_went_is_never_said_not_to_have_while_gmail_cant_say() {
+    let mut ore = opens(false);
+    let id = ore.send(Vec::new());
+    let saved = ore.saved.len();
+    ore.go_on();
+    ore.work();
+    let [sent] = &ore.world.sent()[..] else { panic!("it went") };
+    ore.reopen_as_of(saved, at(3 * DAY));
+    ore.world.gmail.fail_on(sent);
+    ore.work();
+    assert!(ore.phase().unwrap().maybe_sent(), "{:?}", ore.phase());
+    assert!(!ore.store.withdraw(id).unwrap().maybe_sent_as.is_empty());
+}
+
+/// Whatever keeps Gmail from saying, and for however long.
+#[test]
+fn a_message_that_may_have_gone_goes_again_as_the_person_says_though_gmail_wont_list_sent() {
+    for status in [400, 403, 404, 500, 503] {
+        let mut ore = opens(false);
+        ore.world.gmail.break_uploads([Break::Spared, Break::After(usize::MAX), Break::Forgotten]);
+        let id = ore.send(Vec::new());
+        ore.work();
+        let [sent] = &ore.world.sent()[..] else { panic!("it went") };
+        ore.world.gmail.pass_over(sent);
+        ore.go_on();
+        assert!(matches!(ore.phase(), Some(Phase::Unsent { maybe_sent: true, .. })), "{:?}", ore.phase());
+
+        ore.world.wire.turn_back("labelIds=SENT", status);
+        assert!(ore.store.send_now(id, ore.now));
+        ore.work();
+        assert_eq!((ore.phase(), ore.world.sent().len()), (None, 2), "{status}");
+    }
+}
+
+impl Chancy for Google {
+    fn leave_to_chance(&mut self, mut dice: Dice) {
+        self.wire.leave_to_chance(dice.another(), dice.one_of([15, 30, 50, 80]), dice.below(120));
+    }
+
+    fn mishap(&mut self, dice: &mut Dice) {
+        match dice.below(3) {
+            0 => self.gmail.forget_uploads(),
+            1 => self.sent().iter().for_each(|sent| self.gmail.fail_on(sent)),
+            _ => self.gmail.heal(),
+        }
+    }
+
+    fn calm(&mut self) {
+        self.wire.heal();
+        self.gmail.heal();
+    }
+
+    fn tells(&self) -> bool {
+        true
+    }
+
+    fn times_sent(&self) -> usize {
+        self.sent().len()
+    }
+}
+
+#[test]
+fn a_message_goes_whatever_happens_and_no_more_often_than_the_person_risked() {
+    for forgets in [false, true] {
+        by_chance(PLAYS, |_| opens(forgets));
+    }
 }

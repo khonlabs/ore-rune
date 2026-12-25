@@ -181,8 +181,10 @@ fn failing(queued: &Queued, now: Timestamp) -> Option<Stands> {
             };
             return Some(Stands { how: Failing::Unsent, maybe_sent, said });
         }
-        Phase::Settling { error, .. } => (error, "Ore finds out while it’s open."),
-        Phase::Retrying { error, .. } => (error, "Ore keeps trying while it’s open."),
+        phase @ (Phase::Settling { error, .. } | Phase::Retrying { error, .. }) => {
+            let finds_out = phase.is_unsettled();
+            (error, if finds_out { "Ore finds out while it’s open." } else { "Ore keeps trying while it’s open." })
+        }
     };
     let is_overdue = now.duration_since(queued.stamp.date) >= OVERDUE;
     let how = if is_overdue { Failing::Overdue } else { Failing::Late };
@@ -198,8 +200,9 @@ fn hasnt_been_sent(maybe_sent: bool) -> &'static str {
 /// wait for that.
 fn barred(queued: &Queued) -> Option<Stands> {
     let (error, goes_on) = match &queued.phase {
-        Phase::Retrying { error, .. } => (error, "it goes"),
-        Phase::Settling { error, .. } => (error, "Ore finds out"),
+        phase @ (Phase::Settling { error, .. } | Phase::Retrying { error, .. }) => {
+            (error, if phase.is_unsettled() { "Ore finds out" } else { "it goes" })
+        }
         Phase::Held { .. }
         | Phase::Scheduled { .. }
         | Phase::Preparing { .. }

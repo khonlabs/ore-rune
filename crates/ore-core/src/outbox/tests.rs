@@ -10,7 +10,13 @@ fn held() -> Phase {
 
 /// A message that went out at 0 and failed its first try for now.
 fn retrying() -> Phase {
-    Phase::Retrying { at: at(15), tries: 1, error: "No connection.".to_owned(), maybe_sent: false, left: Left::Nothing }
+    Phase::Retrying {
+        at: at(15),
+        tries: 1,
+        error: "No connection.".to_owned(),
+        earlier: Earlier::Unsent,
+        left: Left::Nothing,
+    }
 }
 
 fn unsent(maybe_sent: bool) -> Phase {
@@ -24,7 +30,7 @@ fn whole(tries: u32, maybe_sent: bool) -> Phase {
 
 /// Being made ready on its server, `left` of an earlier try being there.
 fn preparing(tries: u32, maybe_sent: bool, left: Left) -> Phase {
-    Phase::Preparing { tries, maybe_sent, left }
+    Phase::Preparing { tries, earlier: Earlier::risked(maybe_sent), left }
 }
 
 /// What its server calls the message.
@@ -161,7 +167,7 @@ fn only_a_message_waiting_to_be_tried_again_goes_sooner_once_the_way_is_open() {
         at: at(7),
         tries: 1,
         error: "No connection.".to_owned(),
-        maybe_sent: false,
+        earlier: Earlier::Unsent,
         left: Left::Nothing,
     };
     assert_eq!(stepped(retrying(), Event::Hurry(at(7))), (due, Effect::Changed), "its tries still count");
@@ -288,7 +294,7 @@ fn a_message_that_couldnt_be_made_ready_hasnt_gone_whatever_came_of_the_try() {
     let lost = Failed { why: Failure::Uncertain("No answer.".to_owned()), left: Some(Left::Unnamed) };
     let (phase, _) = stepped(preparing(1, false, Left::Nothing), Event::Failed(lost, at(0)));
     let error = "No answer.".to_owned();
-    assert_eq!(phase, Phase::Retrying { at: at(15), tries: 1, error, maybe_sent: false, left: Left::Unnamed });
+    assert_eq!(phase, Phase::Retrying { at: at(15), tries: 1, error, earlier: Earlier::Unsent, left: Left::Unnamed });
     assert_eq!(stepped(phase, Event::Tick(at(15))).0, preparing(2, false, Left::Unnamed), "what it left goes first");
 
     let cut = Failed { why: Failure::Later("No connection.".to_owned()), left: half_made() };
@@ -305,25 +311,80 @@ fn a_message_that_couldnt_be_made_ready_hasnt_gone_whatever_came_of_the_try() {
     assert!(matches!(refused, Phase::Unsent { maybe_sent: false, left: Left::Nothing, .. }), "{refused:?}");
 }
 
+/// The server being asked for the `tries`th time to make a message ready can't say whether an earlier try went,
+/// at `now`, after `earlier`.
+fn untold(tries: u32, earlier: Earlier, now: i64) -> Phase {
+    let phase = Phase::Preparing { tries, earlier, left: Left::Spoiled(name()) };
+    stepped(phase, Event::Failed(Failure::Untold("Backend Error".to_owned()).into(), at(now))).0
+}
+
+/// What `phase`, waiting for another try, knows of the earlier ones.
+fn earlier(phase: &Phase) -> Earlier {
+    let Phase::Retrying { earlier, .. } = phase else { panic!("waits for another try: {phase:?}") };
+    *earlier
+}
+
 #[test]
 fn a_message_its_server_cant_say_went_before_waits_half_an_hour_then_for_the_person() {
-    let untold = || Failure::Untold("Backend Error".to_owned()).into();
-    let mut phase = preparing(1, false, Left::Spoiled(name()));
-    let (mut now, mut asked) = (0, 1);
-    while let (Phase::Retrying { at: again, maybe_sent: false, .. }, _) =
-        stepped(phase.clone(), Event::Failed(untold(), at(now)))
-    {
-        now = again.duration_since(at(0)).as_secs();
-        asked += 1;
-        phase = preparing(asked, false, Left::Spoiled(name()));
-    }
-    assert!((30 * 60..60 * 60).contains(&now), "asked {asked} times over {now} s");
+    // However often it was tried before, its server out of reach.
+    for tried in [0, 20] {
+        let (mut now, mut asked) = (0, 1);
+        let mut phase = untold(tried + 1, Earlier::Unsent, now);
+        while let Phase::Retrying { at: again, earlier, .. } = phase {
+            assert!(phase.maybe_sent() && phase.is_unsettled() && phase.takes_requests());
+            now = again.duration_since(at(0)).as_secs();
+            asked += 1;
+            phase = untold(tried + asked, earlier, now);
+        }
+        assert!((30 * 60..60 * 60).contains(&now), "asked {asked} times over {now} s");
 
-    let (given_up, _) = stepped(phase, Event::Failed(untold(), at(now)));
-    let error = "Backend Error".to_owned();
-    assert_eq!(given_up, Phase::Unsent { tries: asked, error, maybe_sent: true, left: Left::Spoiled(name()) });
-    let (again, _) = stepped(given_up, Event::SendNow(at(now)));
-    assert_eq!(stepped(again, Event::Tick(at(now))).0, preparing(asked + 1, true, Left::Spoiled(name())));
+        let (tries, error) = (tried + asked, "Backend Error".to_owned());
+        assert_eq!(phase, Phase::Unsent { tries, error, maybe_sent: true, left: Left::Spoiled(name()) });
+        let (again, _) = stepped(phase, Event::SendNow(at(now)));
+        assert_eq!(stepped(again, Event::Tick(at(now))).0, preparing(tries + 1, true, Left::Spoiled(name())));
+    }
+}
+
+#[test]
+fn other_mail_going_has_a_server_asked_sooner_and_leaves_it_as_long_to_say() {
+    let mut phase = untold(1, Earlier::Unsent, 0);
+    for second in 1..100 {
+        let (hurried, _) = stepped(phase, Event::Hurry(at(second)));
+        assert_eq!(hurried.due(), Some(at(second)));
+        phase = untold(1, earlier(&hurried), second);
+    }
+    // A clock set back in between doesn't have it asked for longer either.
+    let set_back = untold(1, earlier(&phase), -3_600);
+    assert_eq!(earlier(&set_back), Earlier::Untold(Untold { times: 101, since: at(-3_600) }));
+    assert!(matches!(untold(1, earlier(&phase), 30 * 60), Phase::Unsent { maybe_sent: true, .. }));
+}
+
+#[test]
+fn a_message_whose_server_cant_say_goes_at_once_as_the_person_has_it_go_all_the_same() {
+    let waiting = untold(2, Earlier::Unsent, 0);
+    assert_eq!(stepped(waiting.clone(), Event::Arrived).1, Effect::Delivered, "or it arrived, they say");
+    let (again, effect) = stepped(waiting.clone(), Event::SendNow(at(1)));
+    assert_eq!((effect, again.due(), earlier(&again)), (Effect::Changed, Some(at(1)), Earlier::Risked));
+    assert_eq!(stepped(again, Event::Tick(at(1))).0, preparing(3, true, Left::Spoiled(name())));
+
+    // Even as it is due.
+    let (due, _) = stepped(waiting.clone(), Event::SendNow(at(1_000)));
+    assert_eq!((due.due(), earlier(&due)), (waiting.due(), Earlier::Risked));
+    // Kept from going since, it goes on being what they had go.
+    let later = stepped(preparing(3, true, Left::Nothing), Event::Failed(later("Server busy."), at(2))).0;
+    assert_eq!(earlier(&later), Earlier::Risked);
+}
+
+#[test]
+fn a_message_its_server_cant_say_went_may_have_until_it_says() {
+    let waiting = untold(1, Earlier::Unsent, 0);
+    let (asked, _) = stepped(waiting.clone(), Event::Tick(at(15)));
+    assert!(asked.is_under_way() && asked.is_unsettled());
+    let (offline, _) = stepped(asked.clone(), Event::Failed(later("No connection."), at(16)));
+    assert_eq!(earlier(&offline), earlier(&waiting), "not asked, it hasn't said");
+    let (turned_away, _) = stepped(asked.clone(), Event::Failed(refused_for("Too large."), at(16)));
+    assert!(matches!(turned_away, Phase::Unsent { maybe_sent: true, .. }), "{turned_away:?}");
+    assert_eq!(stepped(asked, Event::Prepared(name())).0, sending(2, false), "none went");
 }
 
 #[test]

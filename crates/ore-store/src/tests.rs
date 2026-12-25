@@ -75,7 +75,8 @@ const UNDO: &[&str] = &[
     "ALTER TABLE mailbox DROP COLUMN within;",
     "CREATE INDEX address_email ON address (email);",
     "DROP TABLE sought;",
-    "ALTER TABLE outbox DROP COLUMN maybe_sent_as; ALTER TABLE outbox DROP COLUMN left_out; \
+    "ALTER TABLE outbox DROP COLUMN untold_since; \
+     ALTER TABLE outbox DROP COLUMN maybe_sent_as; ALTER TABLE outbox DROP COLUMN left_out; \
      ALTER TABLE draft DROP COLUMN maybe_sent_as; ALTER TABLE draft DROP COLUMN left_out;",
 ];
 

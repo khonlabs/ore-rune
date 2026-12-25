@@ -1,8 +1,8 @@
 use jiff::Timestamp;
-use ore_core::outbox::{Failed, Failure, Look, Looks, Unclear};
+use ore_core::outbox::{Failed, Failure, Look, Looks, Unclear, Untold};
 use ore_core::{
-    Account, ChangeSet, Directory, Draft, DraftId, Header, Left, MailStore, MailboxRole, Phase, Prefill, Provider,
-    Receipt, RemoteMailbox, RemoteRef, ServerError, Stage, Stamp, SyncScope, fixture,
+    Account, ChangeSet, Directory, Draft, DraftId, Earlier, Header, Left, MailStore, MailboxRole, Phase, Prefill,
+    Provider, Receipt, RemoteMailbox, RemoteRef, ServerError, Stage, Stamp, SyncScope, fixture,
 };
 use rusqlite::Connection;
 
@@ -71,7 +71,7 @@ fn each_phase_reads_back_as_it_stands() {
         at: at(21),
         tries: 1,
         error: "No connection.".to_owned(),
-        maybe_sent: false,
+        earlier: Earlier::Unsent,
         left: Left::Nothing,
     };
     assert_eq!(saved_phase(&mut store, &mut db), retrying);
@@ -91,7 +91,7 @@ fn each_phase_reads_back_as_it_stands() {
         at: at(84),
         tries: 3,
         error: "Server busy.".to_owned(),
-        maybe_sent: true,
+        earlier: Earlier::Risked,
         left: Left::Nothing,
     };
     assert_eq!(saved_phase(&mut store, &mut db), retrying);
@@ -100,6 +100,26 @@ fn each_phase_reads_back_as_it_stands() {
     store.not_delivered(id, Failure::Refused("Mailbox full.".to_owned()), at(85));
     let refused = Phase::Unsent { tries: 4, error: "Mailbox full.".to_owned(), maybe_sent: true, left: Left::Nothing };
     assert_eq!(saved_phase(&mut store, &mut db), refused);
+}
+
+#[test]
+fn a_message_whose_server_cant_say_reads_back_with_how_often_and_since_when() {
+    let (mut store, id, mut db) = preparing(Database::in_memory().unwrap());
+    let untold = || Failure::Untold("Outlook is still sending it.".to_owned());
+    store.not_delivered(id, untold(), at(6));
+    let known = |phase: Phase| match phase {
+        Phase::Retrying { earlier, .. } | Phase::Preparing { earlier, .. } => earlier,
+        phase => panic!("to be made ready again: {phase:?}"),
+    };
+    let once = Earlier::Untold(Untold { times: 1, since: at(6) });
+    assert_eq!(known(saved_phase(&mut store, &mut db)), once);
+
+    store.ask_due(at(21));
+    assert_eq!(known(saved_phase(&mut store, &mut db)), once);
+    store.not_delivered(id, untold(), at(22));
+    assert_eq!(known(saved_phase(&mut store, &mut db)), Earlier::Untold(Untold { times: 2, since: at(6) }));
+    store.send_now(id, at(23));
+    assert_eq!(known(saved_phase(&mut store, &mut db)), Earlier::Risked);
 }
 
 #[test]

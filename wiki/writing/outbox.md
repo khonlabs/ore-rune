@@ -23,6 +23,7 @@ notice และ notification ที่บอกว่าเมลไม่ไ�
 | …ที่อาจไปแล้ว (`Doubtful`) | ว่าอาจไปแล้ว และเหตุผลล่าสุด | เพิ่ม Show Sent เมื่อ server เก็บสำเนาเอง, Mark as Sent เมื่อไม่เก็บ (iCloud, IMAP อื่น: `keeps_sent`) |
 | draft ที่ไม่ได้ save | เหตุผลของ server | Open · Discard… |
 | เมลที่ Ore กำลังถามว่าไปหรือยัง (`Settling`) | "Checking whether it was sent…" | ไม่มี |
+| …ก่อนส่งอีกครั้ง แต่ server ยังบอกไม่ได้ (`Earlier::Untold`) | ว่าอาจไปแล้ว เหตุผล และ "Checking again at …" | Send Again… · Edit · Discard… และ Show Sent |
 | เมลที่ Ore ยังลองอยู่ (`Retrying`) | เหตุผล และเวลาที่จะลองใหม่ (`format::time_of_day`) | Try Now · Edit · Discard… |
 | เมลที่ตั้งเวลาไว้ (`Scheduled`) เวลาใกล้สุดก่อน | "Sends …" | Send Now · Edit · Discard… |
 | …สองแบบบนนี้ที่ถึงเวลาแล้วแต่ต่อคิวอยู่ | "Goes after the message before it." | Edit · Discard… |
@@ -31,7 +32,8 @@ notice และ notification ที่บอกว่าเมลไม่ไ�
 - **ต่อคิวอยู่ไม่มีปุ่มส่ง** — Try Now และ Send Now แค่ทำให้ถึงเวลา: server ของ account ทำ[ทีละอย่าง](sending.md) ปุ่มที่กดซ้ำได้โดยไม่มีอะไรเกิดขึ้นแย่กว่าไม่มี. ยังแก้และทิ้งได้เพราะมันยังไม่ได้เริ่ม
 - **คำเตือนว่าอาจไปแล้วหายขณะที่กำลังส่งอีกครั้ง** — ผู้ใช้ตัดสินใจไปแล้วตอนตอบคำถามของ Send Again
 - **Mark as Sent** มีเฉพาะที่ Sent ของ server ไม่มีวันบอกอะไร: ผู้รับเท่านั้นที่รู้
-- **`maybe_sent` บอกอยู่แม้ตอนที่ Ore ลองอีกครั้งเอง** — ฉบับที่อาจถึงไปแล้วครั้งหนึ่งไม่กลับเป็น "ยังไม่ไป" เพราะ try ถัดไปล้ม
+- **ฉบับที่ server ยังบอกไม่ได้มีปุ่มทั้งที่ Ore ยังหาอยู่** — ต่างจาก `Settling` ตรงที่มันไม่ได้กำลังไป และ server อาจไม่มีวันบอก. Send Again ถามก่อนเสมอ ตอบแล้วคือยอมเสี่ยง ([`Risked`](outbox-phases.md)): ไปเลยโดยไม่รอคำตอบ
+- **ว่าอาจไปแล้วบอกอยู่แม้ตอนที่ Ore ลองอีกครั้งเอง** — ฉบับที่อาจถึงไปแล้วครั้งหนึ่งไม่กลับเป็น "ยังไม่ไป" เพราะ try ถัดไปล้ม
 - draft ที่รอเพราะต่อ server ไม่ได้ชั่วคราวไม่อยู่ในรายการ: สถานะของ account ใน sidebar บอกอยู่แล้ว และมันไปเองเมื่อ server กลับมา
 - ไอคอนของปุ่มเตือนเมื่อสิ่งแรกรอผู้ใช้ ไม่งั้นนาฬิกา, label คือจำนวนที่สำคัญสุด, accessible name คือทั้งหมด
   ("1 Unsent Message, 1 Message to Check, 1 Draft Not Saved, 2 Messages Waiting to Send, 1 Scheduled Message")
