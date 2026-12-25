@@ -192,6 +192,31 @@ fn a_secret_whose_successor_is_kept_only_in_part_stays() {
 }
 
 #[test]
+fn a_store_that_fails_partway_leaves_a_whole_secret_and_once_it_is_forgotten_nothing() {
+    let secret = |character: &str, length| Secret::new(character.repeat(length));
+    for (old, new) in [(3000, 3000), (3000, 5), (5, 3000), (1300, 6000)] {
+        let (old, new) = (secret("a", old), secret("b", new));
+        for (keeping, forgetting) in (0..24).flat_map(|keeping| (0..24).map(move |forgetting| (keeping, forgetting))) {
+            let store = Arc::new(Narrow::default());
+            let keychain = {
+                let store = store.clone();
+                SystemKeychain::with(SERVICE, Box::new(move || Ok(store.clone())))
+            };
+            keychain.write(HOME, &old).unwrap();
+            store.breaks_in(keeping);
+            let kept = if keychain.write(HOME, &new).is_ok() { &new } else { &old };
+            assert_eq!(keychain.read(HOME).unwrap().as_ref(), Some(kept), "{keeping} changes before it broke");
+
+            store.breaks_in(forgetting);
+            if keychain.delete(HOME).is_err() {
+                keychain.delete(HOME).unwrap();
+            }
+            assert_eq!(store.count(), 0, "{keeping} changes before it broke, and {forgetting}");
+        }
+    }
+}
+
+#[test]
 fn the_store_is_named_in_what_went_wrong() {
     let error = Error::Locked("it is locked".to_owned());
     assert_eq!(error.to_string(), format!("Ore wasn’t let into {STORE}: it is locked"));
@@ -249,7 +274,7 @@ impl CredentialApi for Forgetful {
 #[derive(Clone, Debug, Default)]
 struct Narrow {
     kept: Arc<Mutex<HashMap<String, Vec<u8>>>>,
-    /// How many more secrets it takes before it fails to take one, where it is to.
+    /// How many more secrets it takes or lets go of before it fails to, once, where it is to.
     breaks_in: Arc<Mutex<Option<usize>>>,
 }
 
@@ -265,8 +290,16 @@ impl Narrow {
         self.kept.lock().unwrap().len()
     }
 
-    fn breaks_in(&self, secrets: usize) {
-        *self.breaks_in.lock().unwrap() = Some(secrets);
+    fn breaks_in(&self, changes: usize) {
+        *self.breaks_in.lock().unwrap() = Some(changes);
+    }
+
+    /// Counts a change down, and fails it when it is the one to.
+    fn change(&self) -> keyring_core::Result<()> {
+        let mut breaks_in = self.breaks_in.lock().unwrap();
+        let fails = *breaks_in == Some(0);
+        *breaks_in = breaks_in.and_then(|left| left.checked_sub(1));
+        if fails { Err(keyring_core::Error::PlatformFailure("the disk is full".into())) } else { Ok(()) }
     }
 }
 
@@ -293,14 +326,7 @@ impl CredentialApi for Slot {
         if str::from_utf8(secret).unwrap().encode_utf16().count() > 1280 {
             return Err(keyring_core::Error::TooLong("secret".to_owned(), 2560));
         }
-        match &mut *self.store.breaks_in.lock().unwrap() {
-            breaks @ Some(0) => {
-                *breaks = None;
-                return Err(keyring_core::Error::PlatformFailure("the disk is full".into()));
-            }
-            Some(left) => *left -= 1,
-            None => {}
-        }
+        self.store.change()?;
         self.store.kept.lock().unwrap().insert(self.name.clone(), secret.to_vec());
         Ok(())
     }
@@ -310,6 +336,8 @@ impl CredentialApi for Slot {
     }
 
     fn delete_credential(&self) -> keyring_core::Result<()> {
+        self.get_secret()?;
+        self.store.change()?;
         self.store.kept.lock().unwrap().remove(&self.name).map(|_| ()).ok_or(keyring_core::Error::NoEntry)
     }
 

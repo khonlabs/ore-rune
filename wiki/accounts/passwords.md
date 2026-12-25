@@ -27,7 +27,8 @@ KWallet) ผ่าน keyring-core กับ store ของแต่ละ plat
   ส่วน refresh token ของ Microsoft [ไม่มีความยาวสูงสุดที่บอกไว้](https://learn.microsoft.com/en-us/answers/questions/1657854/oauth-2-0-refresh-token-and-access-token-max-lengt)
   และของที่ทำงานยาวกว่านั้นได้. store ที่บอกว่ายาวไป → `Pieces`: secret อยู่ใน entry ย่อย `<ชื่อ>.a0`, `.a1` … ชิ้นละ 600 ตัวอักษร และ
   entry ของมันเองบอกว่ามีกี่ชิ้นอยู่ฝั่งไหน; ตัวที่มาแทนเขียนลงอีกฝั่ง (`b`) แล้วจึงเปลี่ยน entry หลักเป็นขั้นสุดท้าย — ปิดเครื่องหรือเขียนไม่สำเร็จ
-  กลางทางจึงยังมีตัวเดิมครบ; ลืม secret ลบทั้งสองฝั่ง
+  กลางทางจึงยังมีตัวเดิมครบ; ลืม secret ลบทั้งสองฝั่ง จากชิ้นสุดท้ายมาหาชิ้นแรก:
+  ที่ลบไม่สำเร็จกลางทางจึงยังนับเจอจากชิ้นแรก และการลืมครั้งต่อไปลบต่อจนหมด
 - **`MemoryKeychain`** — demo, scene และ test ไม่เคยแตะ keychain ของผู้ใช้ (`Outside::memory`)
 - **`Secret`** (`ore-core`) — ข้อความที่ถูกเขียนทับเมื่อ drop (`zeroize`), debug print เป็น `Secret(…)`; อยู่ใน `ore-core`
   เพื่อให้รหัสที่พิมพ์ใน secure field เดินทางจาก form (feature) ถึง keychain เป็น `Secret` ตลอดทาง
