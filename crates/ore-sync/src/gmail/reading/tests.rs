@@ -94,6 +94,24 @@ fn references(changes: &ChangeSet) -> Vec<&str> {
 }
 
 #[test]
+fn an_account_nothing_happens_in_is_read_each_time() {
+    let (gmail, ids) = filled(3);
+    let api = api(&gmail);
+    let mut held = Held::default();
+    held.sync(&api);
+    let read_to = held.cursor();
+
+    let quiet = sync(&api, &mut labels(&api), &held.state).expect("a history with nothing in it is no failure");
+    held.take(&quiet);
+    assert_eq!((references(&quiet), held.cursor()), (vec![], read_to));
+
+    // After news too: what came is read, and the history has nothing past it.
+    gmail.relabel(&ids[0], &["STARRED"], &[]);
+    assert_eq!(held.sync(&api)[0].changed.len(), 1);
+    assert_eq!(held.sync(&api)[0].changed, []);
+}
+
+#[test]
 fn a_first_read_lists_the_newest_mail_a_batch_at_a_time() {
     let (gmail, ids) = filled(120);
     let mut held = Held::default();
