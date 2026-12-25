@@ -142,23 +142,30 @@ impl<S: Read + Write> Client<S> {
     /// moves (MOVE). Each time the server says where some of them went, in order: none when it doesn't
     /// say.
     pub fn uid_move(&mut self, uids: &UidSet, mailbox: &[u8]) -> Result<Vec<Moved>, Error> {
-        self.file_in("UID MOVE", uids, mailbox)
-    }
-
-    /// Copies each message `uids` names to `mailbox`, named as the server lists it: where the copies
-    /// are, as [`uid_move`](Self::uid_move) says where messages went.
-    pub fn uid_copy(&mut self, uids: &UidSet, mailbox: &[u8]) -> Result<Vec<Moved>, Error> {
-        self.file_in("UID COPY", uids, mailbox)
-    }
-
-    fn file_in(&mut self, verb: &'static str, uids: &UidSet, mailbox: &[u8]) -> Result<Vec<Moved>, Error> {
         let mut went = Vec::new();
+        self.file_in("UID MOVE", uids, mailbox, &mut went)?;
+        Ok(went)
+    }
+
+    /// Copies each message `uids` names to `mailbox`, named as the server lists it. Where the copies are is
+    /// put in `copies`, as [`uid_move`](Self::uid_move) says where messages went: those of some of them too,
+    /// when the rest is refused.
+    pub fn uid_copy(&mut self, uids: &UidSet, mailbox: &[u8], copies: &mut Vec<Moved>) -> Result<(), Error> {
+        self.file_in("UID COPY", uids, mailbox, copies)
+    }
+
+    fn file_in(
+        &mut self,
+        verb: &'static str,
+        uids: &UidSet,
+        mailbox: &[u8],
+        went: &mut Vec<Moved>,
+    ) -> Result<(), Error> {
         let command = |set: &UidSet| Command::new(verb).arg(&set.to_string()).string(mailbox);
         self.run_on(uids, command, |_, answer| {
             went.extend(answer.codes().filter_map(moved));
             Ok(())
-        })?;
-        Ok(went)
+        })
     }
 
     /// Deletes each message `uids` names for good, and no other.

@@ -94,7 +94,8 @@ fn move_says_where_each_message_went() {
 #[test]
 fn copy_says_where_each_copy_is() {
     let mut client = client("UIDPLUS", "a1 OK [COPYUID 432 7 300] Copied\r\n");
-    let copied = client.uid_copy(&UidSet::of([7]), b"Trash").unwrap();
+    let mut copied = Vec::new();
+    client.uid_copy(&UidSet::of([7]), b"Trash", &mut copied).unwrap();
     assert_eq!(sent(&client), "a1 UID COPY 7 \"Trash\"\r\n");
     assert_eq!(copied, [Moved { validity: 432, uids: vec![(7, 300)] }]);
 }
@@ -220,18 +221,16 @@ fn what_a_server_left_that_takes_so_many_messages_at_a_time_is_asked_again() {
 }
 
 #[test]
-fn a_copy_a_server_made_of_some_deletes_no_others() {
+fn copies_a_server_made_of_some_are_told_of_though_it_refuses_the_rest() {
     let mut client = client(
         "UIDPLUS",
-        "* NO [MESSAGELIMIT 2 5] Too many messages to copy\r\na1 OK [COPYUID 7 5,9 1:2] Copied 2\r\na2 OK\r\na3 OK\r\n\
-         a4 NO [OVERQUOTA] No room\r\n",
+        "* NO [MESSAGELIMIT 2 5] Too many messages to copy\r\na1 OK [COPYUID 7 5,9 1:2] Copied 2\r\n\
+         a2 NO [OVERQUOTA] No room\r\n",
     );
-    assert!(matches!(client.uid_move(&UidSet::of([4, 5, 9]), b"Trash"), Err(Error::Refused(_))));
-    assert_eq!(
-        sent(&client),
-        "a1 UID COPY 4:5,9 \"Trash\"\r\na2 UID STORE 5,9 +FLAGS.SILENT (\\Deleted)\r\na3 UID EXPUNGE 5,9\r\n\
-         a4 UID COPY 4 \"Trash\"\r\n"
-    );
+    let mut copies = Vec::new();
+    assert!(matches!(client.uid_copy(&UidSet::of([4, 5, 9]), b"Trash", &mut copies), Err(Error::Refused(_))));
+    assert_eq!(copies, [Moved { validity: 7, uids: vec![(5, 1), (9, 2)] }]);
+    assert_eq!(sent(&client), "a1 UID COPY 4:5,9 \"Trash\"\r\na2 UID COPY 4 \"Trash\"\r\n");
 }
 
 #[test]

@@ -189,7 +189,7 @@ impl<R: Reach> Elsewhere for ImapElsewhere<R> {
                     if self.device.offers("MOVE") {
                         self.device.uid_move(&set, to.as_bytes()).expect("a move");
                     } else {
-                        self.device.uid_copy(&set, to.as_bytes()).expect("a copy");
+                        self.device.uid_copy(&set, to.as_bytes(), &mut Vec::new()).expect("a copy");
                         self.device.uid_expunge(&set).expect("an expunge");
                     }
                 }

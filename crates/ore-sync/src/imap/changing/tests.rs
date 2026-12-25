@@ -104,6 +104,16 @@ fn without_move_what_the_server_wont_delete_is_left_where_it_was_alone() {
 }
 
 #[test]
+fn without_move_what_the_server_has_no_room_for_leaves_no_copy_of_the_rest() {
+    let server = notes(2).without("MOVE").taking_at_a_time(1);
+    server.turn_down("UID COPY 1 ", &["NO [OVERQUOTA] No room"]);
+    let both = [named("INBOX", 101, 1), named("INBOX", 101, 2)];
+    let done = server.session().perform(&call(read_and_archive(), &both, 1)).renamed();
+    assert!(matches!(done, Err(ServerError::Refused(_))), "{done:?}");
+    assert_eq!((server.uids("INBOX"), server.uids("Archive")), (vec![1, 2], vec![]));
+}
+
+#[test]
 fn without_move_what_is_marked_deleted_and_not_expunged_yet_was_moved() {
     let server = notes(1).without("MOVE");
     server.turn_down("UID EXPUNGE", &["NO [NOPERM] You may not expunge here"]);

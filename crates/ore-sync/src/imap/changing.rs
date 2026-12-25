@@ -172,7 +172,7 @@ pub(super) fn move_to<D: Dial>(
     copies: &mut Copies,
 ) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
     let went = if link.offers("MOVE")? {
-        file_in(link, from, to, |client, to| client.uid_move(&set, to))?
+        named(to, file_in(link, from, to, |client, to| client.uid_move(&set, to))?)
     } else {
         copy_over(link, from, validity, &set, to, copies)?
     };
@@ -182,8 +182,8 @@ pub(super) fn move_to<D: Dial>(
 
 /// Moves the messages of `set` as [`move_to`] does on a server without MOVE: each is copied, those a try
 /// before left copies of aside, then deleted. Each ends in one mailbox alone, as a server that moves
-/// leaves it (RFC 6851 §3.3): where the server won't delete them, their copies are taken back, and the move is
-/// refused.
+/// leaves it (RFC 6851 §3.3): where the server won't copy them all, or delete them, their copies are taken
+/// back, and the move is refused.
 fn copy_over<D: Dial>(
     link: &mut Link<D>,
     from: &RemoteMailboxId,
@@ -194,40 +194,62 @@ fn copy_over<D: Dial>(
 ) -> Result<BTreeMap<u32, Name>, ServerError> {
     let before = if copies.retried { copied(link, from, set, to, &copies.taken)? } else { BTreeMap::new() };
     let rest = UidSet::of(set.uids().filter(|uid| !before.contains_key(uid)));
-    let mut made = file_in(link, from, to, |client, to| client.uid_copy(&rest, to))?;
+    let mut made = Vec::new();
+    let done = file_in(link, from, to, |client, to| client.uid_copy(&rest, to, &mut made));
+    let mut made = named(to, made);
+    if let Err(ServerError::Refused(_)) = done {
+        take_back(link, to, made.into_values())?;
+        return done.map(|()| BTreeMap::new());
+    }
+    done?;
     made.extend(before);
     copies.taken.extend(made.values().map(|copy| copy.uid));
 
     let Err((why, kept)) = delete(link, from, validity, set)? else { return Ok(made) };
     let unsaid = UidSet::of(kept.uids().filter(|uid| !made.contains_key(uid)));
-    let mut theirs = copied(link, from, &unsaid, to, &copies.taken)?;
-    theirs.extend(made.into_iter().filter(|(uid, _)| kept.contains(*uid)));
-    if let Some(target) = link.open(to, Choose::AsItWas)? {
-        let copies: Vec<Name> = theirs.into_values().collect();
-        match link.run(|client| client.uid_expunge(&UidSet::of(Name::uids(&copies, target.uid_validity)))) {
-            // It keeps both, and both are shown.
-            Ok(()) | Err(ServerError::Refused(_)) => {}
-            Err(error) => return Err(error),
-        }
-    }
+    let theirs = copied(link, from, &unsaid, to, &copies.taken)?;
+    let made = made.into_iter().filter_map(|(uid, copy)| kept.contains(uid).then_some(copy));
+    take_back(link, to, made.chain(theirs.into_values()))?;
     Err(ServerError::Refused(why))
 }
 
-/// Does `file`, which files messages of `from` in `to`: where each went, by the UID it had, when the
-/// server says.
-fn file_in<D: Dial>(
+/// Deletes `copies` from `mailbox`, whose originals stay where they are. A server that won't keeps both, and
+/// both are shown.
+fn take_back<D: Dial>(
+    link: &mut Link<D>,
+    mailbox: &RemoteMailboxId,
+    copies: impl Iterator<Item = Name>,
+) -> Result<(), ServerError> {
+    let copies: Vec<Name> = copies.collect();
+    if copies.is_empty() {
+        return Ok(());
+    }
+    let Some(chosen) = link.open(mailbox, Choose::AsItWas)? else { return Ok(()) };
+    match link.run(|client| client.uid_expunge(&UidSet::of(Name::uids(&copies, chosen.uid_validity)))) {
+        Ok(()) | Err(ServerError::Refused(_)) => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Does `file`, which files messages of `from` in `to`.
+fn file_in<D: Dial, T>(
     link: &mut Link<D>,
     from: &RemoteMailboxId,
     to: &RemoteMailboxId,
-    mut file: impl FnMut(&mut Client<D::Connection>, &[u8]) -> Result<Vec<Moved>, Error>,
-) -> Result<BTreeMap<u32, Name>, ServerError> {
-    let went = link.filing_in(to, |link| {
+    mut file: impl FnMut(&mut Client<D::Connection>, &[u8]) -> Result<T, Error>,
+) -> Result<T, ServerError> {
+    link.filing_in(to, |link| {
         link.select(from, Choose::AsItWas)?;
         link.run(|client| file(client, to.as_str().as_bytes()))
-    })?;
-    let named =
-        |Moved { validity, uids }: Moved| uids.into_iter().map(move |(old, new)| (old, Name::new(to, validity, new)));
-    Ok(went.into_iter().flat_map(named).collect())
+    })
+}
+
+/// Where each message that `went` to `mailbox` is, by the UID it had.
+fn named(mailbox: &RemoteMailboxId, went: Vec<Moved>) -> BTreeMap<u32, Name> {
+    let named = |Moved { validity, uids }: Moved| {
+        uids.into_iter().map(move |(old, new)| (old, Name::new(mailbox, validity, new)))
+    };
+    went.into_iter().flat_map(named).collect()
 }
 
 /// Deletes the messages of `set` from `mailbox`, chosen under `validity`, or gives why the server
