@@ -67,11 +67,13 @@ fn a_reply_starting_late_leaves_the_keyboard_where_the_person_took_it() {
 fn who_a_forward_goes_to_can_be_typed_ahead() {
     let (mut rt, _) = waiting(Answer::Forward);
     assert!(rt.find("composer-1-to").is_some());
-    type_text(&mut rt, "nok@ore.example, plo");
+    type_text(&mut rt, "kai@ore.example, nok@ore.example");
+    enter(&mut rt);
+    type_text(&mut rt, "plo");
     come(&mut rt);
     let writing = only(&rt);
-    assert_eq!(writing.draft.to, "nok@ore.example, plo");
-    assert_eq!(writing.edit(Field::To).pills().count(), 1, "the one finished is a chip");
+    assert_eq!(writing.draft.to, "kai@ore.example, nok@ore.example, plo");
+    assert_eq!(writing.edit(Field::To).pills().count(), 2, "those finished are chips");
     assert_eq!(focused(writing), Some(Field::To));
 }
 

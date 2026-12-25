@@ -1,7 +1,11 @@
 use ore_core::{AccountEdit, AccountId, Answer, Prefill, SenderAlias, fixture};
-use rune::Runtime;
+use rune::{Key, KeyEvent, Mods, Runtime};
 
-use crate::tests::{Host, click, message, only, read_original, says, settle, window};
+use crate::tests::{
+    Host, click, command, focused, holding_keys, message, only, read_original, says, settle, type_text, window,
+    writing_new,
+};
+use crate::writing::Field;
 use crate::{Request, open};
 
 const UNAVAILABLE: &str = "Not one of this account’s addresses. Choose another to send from.";
@@ -60,4 +64,75 @@ fn an_answer_under_its_conversation_shows_from_once_nothing_can_go_from_it() {
     sending_from(&mut rt, fixture::PERSONAL, &[]);
     assert!(says(&rt, UNAVAILABLE));
     assert!(rt.find("composer-1-from-trigger").is_some() && rt.find("composer-1-names").is_none());
+}
+
+/// Presses Tab, or ⇧Tab, and says which field it came to.
+fn tab(rt: &mut Runtime<Host>, shift: bool) -> Option<Field> {
+    rt.key(KeyEvent { key: Key::Tab, mods: Mods { shift, ..Mods::default() } });
+    settle(rt);
+    focused(only(rt))
+}
+
+#[test]
+fn tab_goes_from_each_field_to_the_next_down_to_the_message_and_back() {
+    let mut rt = writing_new();
+    // As on a Mac with Keyboard navigation on, and on Windows and Linux: Tab visits buttons too.
+    rt.set_full_keyboard_access(true);
+    assert_eq!(focused(only(&rt)), Some(Field::To));
+    for field in [Field::Cc, Field::Subject, Field::Body] {
+        assert_eq!(tab(&mut rt, false), Some(field));
+    }
+    for field in [Field::Subject, Field::Cc, Field::To] {
+        assert_eq!(tab(&mut rt, true), Some(field));
+    }
+
+    click(&mut rt, "composer-1-bcc-toggle");
+    assert_eq!(focused(only(&rt)), Some(Field::Bcc), "the pointer still presses it");
+    assert_eq!(tab(&mut rt, true), Some(Field::Cc));
+    assert_eq!(tab(&mut rt, false), Some(Field::Bcc));
+    assert_eq!(tab(&mut rt, false), Some(Field::Subject));
+}
+
+#[test]
+fn tab_and_escape_never_take_the_keyboard_out_of_the_composer() {
+    let mut rt = writing_new();
+    // As a Mac comes: Tab visits fields alone.
+    rt.set_full_keyboard_access(false);
+    for _ in 0..3 {
+        tab(&mut rt, false);
+    }
+    type_text(&mut rt, "Hello");
+    assert_eq!(tab(&mut rt, false), Some(Field::Body), "the last field");
+    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+    settle(&mut rt);
+    type_text(&mut rt, " there");
+    assert_eq!(only(&rt).draft.text, "Hello there");
+    for _ in 0..3 {
+        tab(&mut rt, true);
+    }
+    assert_eq!(tab(&mut rt, true), Some(Field::To), "the first");
+
+    // Where Tab visits buttons, it stops at the last of them.
+    rt.set_full_keyboard_access(true);
+    for _ in 0..40 {
+        tab(&mut rt, false);
+    }
+    assert_eq!(holding_keys(&mut rt).as_deref(), Some("composer-1-discard"));
+}
+
+#[test]
+fn in_a_list_tab_moves_the_item_in_and_back_out() {
+    let mut rt = writing_new();
+    for _ in 0..3 {
+        tab(&mut rt, false);
+    }
+    type_text(&mut rt, "Bring a coat");
+    command(&mut rt, Key::Text("8".to_owned()), true, false);
+    let nested = |rt: &Runtime<Host>| only(rt).edit(Field::Body).can_outdent_list();
+    assert!(only(&rt).edit(Field::Body).selection_in_list() && !nested(&rt));
+    assert_eq!(tab(&mut rt, false), Some(Field::Body));
+    assert!(nested(&rt));
+    assert_eq!(tab(&mut rt, true), Some(Field::Body));
+    assert!(!nested(&rt));
+    assert_eq!(tab(&mut rt, true), Some(Field::Subject), "at the outermost level it moves on");
 }

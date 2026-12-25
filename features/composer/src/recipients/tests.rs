@@ -140,14 +140,41 @@ fn entries_pasted_a_line_each_take_the_place_of_what_is_selected() {
     assert_eq!(field(&edit), "kai@z.com, ploy@x.com, nok, a@x.com, b@x.com", "apart from what was being typed");
 }
 
+#[test]
+fn return_ends_the_entry_the_caret_is_on() {
+    let mut edit = edit("ploy@x.com");
+    assert!(!end_entry(&mut edit), "nothing is typed after the chip");
+    type_in(&mut edit, "nok@x.com");
+    edit.set_caret(edit.text.len() - 3);
+    assert!(end_entry(&mut edit) && chip(&mut edit, false), "from inside it too");
+    assert_eq!(field(&edit), "ploy@x.com, nok@x.com");
+    type_in(&mut edit, "Kai");
+    assert!(end_entry(&mut edit));
+    assert!(!end_entry(&mut edit), "once");
+    type_in(&mut edit, "a@x.com");
+    assert_eq!(field(&edit), "ploy@x.com, nok@x.com, Kai, a@x.com", "what names no address stays, apart");
+}
+
 mod in_a_composer {
     use rune::{ClipboardContent, Key, Runtime};
 
-    use crate::tests::{Host, click, command, only, settle, type_text, writing_new};
+    use crate::tests::{Host, click, command, enter, only, settle, type_text, writing_new};
     use crate::writing::Field;
 
     fn chips(rt: &Runtime<Host>) -> usize {
         only(rt).edit(Field::To).pills().count()
+    }
+
+    #[test]
+    fn return_after_each_address_makes_it_a_chip_and_the_next_one_its_own() {
+        let mut rt = writing_new();
+        for address in ["ploy@new.example", "nok@new.example"] {
+            type_text(&mut rt, address);
+            enter(&mut rt);
+        }
+        enter(&mut rt);
+        assert_eq!(only(&rt).draft.to, "ploy@new.example, nok@new.example");
+        assert_eq!(chips(&rt), 2);
     }
 
     #[test]

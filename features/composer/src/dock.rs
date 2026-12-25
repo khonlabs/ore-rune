@@ -305,6 +305,12 @@ impl Dock {
         self.composers.iter().all(settled)
     }
 
+    /// Whether a composer is in front, being written in or getting ready to be: the keyboard is its own,
+    /// where it goes back to the window once none is.
+    pub fn is_in_front(&self) -> bool {
+        self.front().is_some()
+    }
+
     /// Whether the composer in front asks the person something over the window: what nothing
     /// behind it moves for.
     pub fn is_asking(&self) -> bool {

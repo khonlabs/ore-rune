@@ -204,7 +204,9 @@ fn panel<H: ComposerHost>(host: &H, composer: &Composer, expanded: bool, scheme:
         // does; one on a button inside leaves the keyboard where it was.
         panel = panel
             .on_press(move |host: &mut H| host.dock_mut().bring_forward(id))
-            .on_key_preview(move |host: &mut H, ev: &KeyEvent, tx: &mut Tx| keys::on_key(host, id, ev, tx))
+            .on_key_preview(move |host: &mut H, ev: &KeyEvent, tx: &mut Tx| {
+                keys::on_key(host, id, ev, tx) || keys::stay(host, id, "panel", ev, tx)
+            })
             .child(el().w_full().h(1.0).fill(c.border_muted));
         panel = match &composer.stage {
             Stage::Writing(writing) => {

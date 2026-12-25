@@ -20,7 +20,8 @@
 //! Its keys work while the keyboard is in it, before its fields see them: ⌘Return or ⇧⌘D sends,
 //! ⇧⌘A attaches files, ⇧⌘⌫ discards, ⌘J opens or closes the writing assistant, and ⌥⌘1 to ⌥⌘4 go
 //! to To, Cc, Bcc and Subject. The menu bar offers the same commands on the composer in front ([`offers`],
-//! [`run`]).
+//! [`run`]). What is typed while it is on one of its buttons is no key of the window's either
+//! ([`holds_keyboard`]).
 
 #![forbid(unsafe_code)]
 
@@ -71,7 +72,7 @@ pub use assist::assisted;
 pub use dock::{ComposerId, Dock, Seat};
 pub use files::{FileBatch, Unattached};
 pub use formatting::Format;
-pub use keys::{ASSIST, Command, offers, run};
+pub use keys::{ASSIST, Command, holds_keyboard, offers, run};
 pub use quitting::Quit;
 pub use start::{Enclosing, Original, Reads, Request, Says};
 pub use writing::Field;

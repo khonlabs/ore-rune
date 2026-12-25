@@ -77,6 +77,16 @@ fn a_message_is_listed_from_what_gmail_says_of_it() {
 }
 
 #[test]
+fn a_header_field_with_nothing_in_it_keeps_no_message_from_being_listed() {
+    // Google leaves out of its answers what is empty.
+    let subject = r#"{ "name": "Subject", "value": "Plan" }"#;
+    assert!(PLAN.contains(subject));
+    let message: Message = read(PLAN.replace(subject, r#"{ "name": "Subject" }"#).as_bytes()).unwrap();
+    let header = header(&message, &places()).unwrap();
+    assert_eq!((header.subject.as_str(), header.from.email.as_str()), ("", "ploy@example.com"));
+}
+
+#[test]
 fn gmails_category_for_a_message_stands_in_place_of_ores_guess() {
     let mut message: Message = read(PLAN.as_bytes()).unwrap();
     assert_eq!(header(&message, &places()).unwrap().category, Category::Primary, "CATEGORY_PERSONAL");

@@ -314,7 +314,7 @@ fn a_message_outlook_wont_send_says_why_leaves_no_draft_and_goes_once_it_may() {
     ore.world.graph.fail(Failure::refusing(400, "ErrorInvalidRecipients").at("/send").times(1));
     let id = ore.send(Vec::new());
     ore.go_on();
-    let refused = Phase::Unsent { tries: 1, error: "detail".to_owned(), maybe_sent: false, left: Left::Nothing };
+    let refused = Phase::Unsent { tries: 1, error: "detail.".to_owned(), maybe_sent: false, left: Left::Nothing };
     assert_eq!(ore.phase(), Some(refused));
     assert_eq!(ore.world.graph.ids_in("f-drafts"), [""; 0]);
 
