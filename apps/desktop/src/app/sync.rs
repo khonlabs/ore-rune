@@ -477,9 +477,10 @@ impl App {
     }
 
     /// The person signed in to `account` again: its mail and its calendars are asked for now, with
-    /// what it signs in with from now on.
+    /// what it signs in with from now on, and what waits to be sent from it is due.
     pub(crate) fn account_signed_in(&mut self, account: AccountId) {
         self.syncs.signed_in(&mut self.store, &mut self.calendars, account, format::now());
+        self.store.hurry_outbox(account, format::now());
     }
 
     /// Where keeping `account` in step with its server stands; None when it is kept here alone.

@@ -167,6 +167,7 @@ impl SendError {
     /// server won't take it or may have taken it already.
     pub fn failure(self) -> Failure {
         match self {
+            Self::TurnedBack(error) if error.wants_sign_in() => Failure::SignIn(error.to_string()),
             Self::TurnedBack(error) if error.may_pass() || matches!(error, ServerError::Garbled(_)) => {
                 Failure::Later(error.to_string())
             }

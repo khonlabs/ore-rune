@@ -201,6 +201,7 @@ impl App {
             Upshot::Settled => {}
             Upshot::Goes => self.start_on_their_way(vec![id]),
             Upshot::Waits => self.tell_failed(id),
+            Upshot::Barred => self.tell_barred(id),
             Upshot::Uncopied(subject) => {
                 self.tell_no_more(id);
                 self.tell(format!("“{subject}” was sent. Its account has no Sent mailbox, so no copy of it was kept."))

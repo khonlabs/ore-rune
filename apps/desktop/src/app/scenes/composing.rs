@@ -120,7 +120,8 @@ fn draft_from(s: &mut App, account: AccountId, subject: &str, to: &str) -> Optio
 /// A reply just sent.
 pub(super) fn sending(s: &mut App) {
     scene_reading(s, fixture::WORK_INBOX);
-    if let Some(draft) = scene_draft(s, "Re: ร่างดีไซน์หน้า Reader รอบสอง", "Ploy Srisuk <ploy@ore.example>") {
+    if let Some(draft) = scene_draft(s, "Re: ร่างดีไซน์หน้า Reader รอบสอง", "Ploy Srisuk <ploy@ore.example>")
+    {
         s.send(draft);
     }
 }

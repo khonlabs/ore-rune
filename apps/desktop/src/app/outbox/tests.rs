@@ -872,6 +872,10 @@ fn a_message_turned_away_for_its_accounts_password_waits_for_the_person_to_sign_
     assert!(matches!(phase, Phase::Retrying { tries: 1, .. }), "{phase:?}");
     let status = rt.state.account_status(demo::ACCOUNT);
     assert!(matches!(&status, Some(Status::Paused { why, .. }) if *why == refused), "its account checked: {status:?}");
+    let why = "“Turned away” hasn’t been sent yet. The server turned down the password. Reconnect its account in Settings, and it goes.";
+    assert_eq!(said(&rt), [why]);
+    rt.frame(60.0);
+    assert_eq!(said(&rt), [why], "until they do");
 
     let calls = server.calls();
     rt.update(|app, _| app.send_now(id));
@@ -880,6 +884,12 @@ fn a_message_turned_away_for_its_accounts_password_waits_for_the_person_to_sign_
     let (_, phase) = only_queued(&rt.state);
     let Phase::Retrying { tries: 2, error, .. } = phase else { panic!("tried again later: {phase:?}") };
     assert_eq!(error, "The server turned down the password.");
+
+    server.fail_with(None);
+    rt.update(|app, _| app.account_signed_in(demo::ACCOUNT));
+    settle(&mut rt, &woken);
+    assert_eq!(rt.state.store.outbox().count(), 0, "it goes with no more asked");
+    assert_eq!(said(&rt), ["“Turned away” was sent"]);
 }
 
 #[test]

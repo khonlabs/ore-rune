@@ -30,7 +30,7 @@
 use jiff::{SignedDuration, Timestamp};
 
 use crate::request;
-use crate::retry::wait_after;
+use crate::retry::{LONGEST_WAIT, wait_after};
 use crate::{Account, AccountId, Delivery, Draft, MessageId, OutboxId, RemoteRef, Stage, Stamp};
 
 /// What an interrupted try is said to have run into, when Ore opens again.
@@ -335,12 +335,23 @@ pub enum Failure {
     /// Turned back before the server took it, for a reason that passes: no connection, a server
     /// busy or down. Tried again, later each time.
     Later(String),
+    /// Turned back as the server didn't let Ore in. Tried again once the person signs in again
+    /// ([`Event::Hurry`]), and seldom until then, as the server may have it wrong: one asked over and over
+    /// with what it turned down may lock the account.
+    SignIn(String),
     /// Refused for good: a recipient the server won't take, a message too large. Sent again only
     /// when the person asks.
     Refused(String),
     /// Lost on its way, the server's answer never coming: it may have arrived, unless it was only
     /// being made ready.
     Uncertain(String),
+}
+
+impl Failure {
+    /// How long to wait after `tries` tries, the last having failed so, before the next.
+    fn wait(&self, tries: u32) -> SignedDuration {
+        if matches!(self, Self::SignIn(_)) { LONGEST_WAIT } else { wait_after(tries) }
+    }
 }
 
 /// A try that failed.
@@ -506,12 +517,12 @@ fn next_try(tries: u32, maybe_sent: bool, left: Left, delivery: Delivery) -> Pha
 }
 
 /// When a message to be tried again at `at`, after `tries` tries, is by `event`, where that is sooner:
-/// as the person asks, once the way to its server is open, or no later than it was to wait, for one
-/// that would wait on by a clock set back since.
+/// as the person asks, once the way to its server is open, or, for one that would wait longer than any
+/// does by a clock set back since, as long from now as after that many tries.
 fn sooner(at: Timestamp, tries: u32, event: &Event) -> Option<Timestamp> {
     let due = match event {
         Event::SendNow(now) | Event::Hurry(now) => *now,
-        Event::Tick(now) => *now + wait_after(tries),
+        Event::Tick(now) if at > *now + LONGEST_WAIT => *now + wait_after(tries),
         _ => return None,
     };
     (due < at).then_some(due)
@@ -520,9 +531,10 @@ fn sooner(at: Timestamp, tries: u32, event: &Event) -> Option<Timestamp> {
 /// Where a message stands whose `tries`th try to have it ready on its server failed at `now`, for
 /// `why`, leaving `left` there. It hasn't gone: one no answer came to is made again too.
 fn unprepared(tries: u32, maybe_sent: bool, left: Left, why: Failure, now: Timestamp) -> Phase {
+    let at = now + why.wait(tries);
     match why {
-        Failure::Later(error) | Failure::Uncertain(error) => {
-            Phase::Retrying { at: now + wait_after(tries), tries, error, maybe_sent, left }
+        Failure::Later(error) | Failure::SignIn(error) | Failure::Uncertain(error) => {
+            Phase::Retrying { at, tries, error, maybe_sent, left }
         }
         Failure::Refused(error) => Phase::Unsent { tries, error, maybe_sent, left },
     }
@@ -541,9 +553,9 @@ fn undelivered(
     let left = |kept: fn(RemoteRef) -> Left, name: Option<RemoteRef>| {
         failed.left.or_else(|| name.map(kept)).unwrap_or(Left::Nothing)
     };
+    let at = now + failed.why.wait(tries);
     match failed.why {
-        Failure::Later(error) => {
-            let at = now + wait_after(tries);
+        Failure::Later(error) | Failure::SignIn(error) => {
             Phase::Retrying { at, tries, error, maybe_sent, left: left(Left::Ready, name) }
         }
         Failure::Refused(error) => Phase::Unsent { tries, error, maybe_sent, left: left(Left::Spoiled, name) },

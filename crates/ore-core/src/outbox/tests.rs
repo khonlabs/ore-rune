@@ -103,6 +103,18 @@ fn a_clock_set_back_keeps_nothing_waiting_longer_than_it_was_to() {
 }
 
 #[test]
+fn a_message_its_server_wouldnt_let_ore_send_is_tried_seldom_until_the_person_signs_in() {
+    for delivery in [Delivery::Named, Delivery::Untold] {
+        let going = stepped_by(delivery, held(), Event::Tick(at(5))).0;
+        let refused = Failed::from(Failure::SignIn("Wrong password.".to_owned()));
+        let barred = stepped_by(delivery, going, Event::Failed(refused, at(6))).0;
+        assert_eq!(barred.due(), Some(at(6) + LONGEST_WAIT), "over and over, it could lock the account");
+        assert_eq!(stepped_by(delivery, barred.clone(), Event::Tick(at(7))), (barred.clone(), Effect::None));
+        assert_eq!(stepped_by(delivery, barred, Event::Hurry(at(60))).0.due(), Some(at(60)));
+    }
+}
+
+#[test]
 fn a_message_is_taken_back_only_while_it_is_held() {
     assert_eq!(stepped(held(), Event::TakeBack).1, Effect::Removed);
     assert_eq!(stepped(whole(1, false), Event::TakeBack), (whole(1, false), Effect::None), "too late");

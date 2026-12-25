@@ -34,7 +34,7 @@ enum Told {
 enum Failing {
     /// A try came to nothing; Ore keeps trying.
     Late,
-    /// The same, long after it was sent.
+    /// The same, long after it was sent, or until the person signs in to its account again.
     Overdue,
     /// Ore tries no more until the person has it do so.
     Unsent,
@@ -150,6 +150,15 @@ impl App {
         // Quitting waited for it, and would go on as if it had gone: no one finds out while Ore is closed.
         let how = if self.quitting.is_waiting() { how.max(Failing::Overdue) } else { how };
         self.tell_of(id, Event::Failed { how, said }, None);
+    }
+
+    /// Tells the person that message `id` waits for them to sign in to its account again.
+    pub(super) fn tell_barred(&mut self, id: OutboxId) {
+        let Some(queued) = self.store.queued(id) else { return };
+        let Phase::Retrying { error, .. } = &queued.phase else { return };
+        let subject = display_subject(&queued.draft.subject);
+        let said = format!("“{subject}” hasn’t been sent yet. {error} Reconnect its account in Settings, and it goes.");
+        self.tell_of(id, Event::Failed { how: Failing::Overdue, said }, None);
     }
 
     /// The mail opened: tells the person of what went wrong as Ore closed, or before, and still waits

@@ -101,6 +101,9 @@ pub enum Upshot {
     /// The message hasn't gone, or isn't known to have: its phase says what is next, or that it waits
     /// for the person.
     Waits,
+    /// The message hasn't gone, as its account's server didn't let Ore in: it goes once the person signs in
+    /// again.
+    Barred,
     /// The message by this subject went, and no copy of it was kept: its account has no Sent.
     Uncopied(String),
     /// The copy of the message by this subject, which went, is given up: its server won't keep it, for
@@ -296,7 +299,11 @@ impl Report {
                 let filed = store.delivered(id, &receipt, at);
                 subject.filter(|_| filed.is_none()).map_or(Upshot::Settled, Upshot::Uncopied)
             }
-            Came::Failed(unfinished) => waits(store.not_delivered(id, unfinished, at)),
+            Came::Failed(unfinished) => {
+                let is_barred = unfinished.why.wants_sign_in();
+                let upshot = waits(store.not_delivered(id, unfinished, at));
+                if is_barred && upshot == Upshot::Waits { Upshot::Barred } else { upshot }
+            }
             Came::Sought(sought) => {
                 let look = sought.unwrap_or_else(|error| {
                     // One that can be asked, and says nothing of this message, leaves it untold.
