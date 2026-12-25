@@ -188,7 +188,8 @@ impl MailStore {
             && self.servers.progress(account, &changes.scope).is_some_and(Progress::has_caught_up);
         let beside = changes.cursor.is_none() && changes.reading != Reading::Back;
         let came: Option<HashSet<&RemoteRef>> = changes.came.as_ref().map(|came| came.iter().collect());
-        let adrift = self.adrift(account, &changes.vanished);
+        let times = upserts.iter().map(|(_, header)| header.received);
+        let adrift = self.adrift(account, &changes.vanished, times);
         let mut applied = Applied::default();
         for (mailboxes, header) in upserts {
             if self.is_outgoing(account, &header, &mailboxes) {

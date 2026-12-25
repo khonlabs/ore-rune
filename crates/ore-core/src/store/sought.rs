@@ -46,8 +46,8 @@ pub struct SoughtDeletion {
 pub(super) struct Adrift<'c> {
     /// The names the set says are gone.
     pub vanished: HashSet<&'c RemoteRef>,
-    /// Those that came to the person, by when each was received: a new name of one is told by what it says,
-    /// held to these few alone, however many a mailbox numbered anew has.
+    /// Those that came to the person when any of what the set brings did, by when: a new name of one is told
+    /// by what it says, held to these few alone, however many a mailbox numbered anew has.
     came: HashMap<Timestamp, Vec<MessageId>>,
     /// The drafts written here among them, whose copies are told by the drafts' ids.
     drafts: Vec<MessageId>,
@@ -100,17 +100,24 @@ impl MailStore {
         nameless.copied().chain(deleted.map(|((_, mailbox), _)| *mailbox))
     }
 
-    /// The messages of `account` that a change set which says `vanished` are gone may bring by other names.
-    pub(super) fn adrift<'c>(&self, account: AccountId, vanished: &'c [RemoteRef]) -> Adrift<'c> {
+    /// The messages of `account` that a change set which says `vanished` are gone may bring by other names,
+    /// it bringing mail received at `times`.
+    pub(super) fn adrift<'c>(
+        &self,
+        account: AccountId,
+        vanished: &'c [RemoteRef],
+        times: impl Iterator<Item = Timestamp>,
+    ) -> Adrift<'c> {
         let is_draft = |id: &MessageId| self.drafts.contains_key(id);
         let gone = vanished.iter().filter_map(|name| self.servers.named(account, name)).filter(|id| !is_draft(id));
         let moving = self.requests_of(account).map(|(id, _)| id);
         let moving = moving.filter(|id| self.may_have_gone_to(account, *id).is_some());
-        let mut adrift = Adrift { vanished: vanished.iter().collect(), came: HashMap::new(), drafts: Vec::new() };
+        let came = times.map(|time| (time, Vec::new())).collect();
+        let mut adrift = Adrift { vanished: vanished.iter().collect(), came, drafts: Vec::new() };
         for id in gone.chain(self.servers.nameless(account)).chain(moving) {
             match self.messages.get(&id) {
                 _ if is_draft(&id) => adrift.drafts.push(id),
-                Some(message) => adrift.came.entry(message.received).or_default().push(id),
+                Some(message) => adrift.came.get_mut(&message.received).into_iter().for_each(|came| came.push(id)),
                 None => {}
             }
         }
@@ -128,11 +135,12 @@ impl MailStore {
         adrift: &Adrift<'_>,
     ) -> Option<Found> {
         let is_known = self.servers.named(account, &header.reference).is_some();
-        if is_known || adrift.came.is_empty() && adrift.drafts.is_empty() && self.servers.sought.is_empty() {
+        let came = adrift.came.get(&header.received).map_or(&[][..], Vec::as_slice);
+        if is_known || came.is_empty() && adrift.drafts.is_empty() && self.servers.sought.is_empty() {
             return None;
         }
         let likeness = Likeness::of_header(header);
-        let came = adrift.came.get(&header.received).into_iter().flatten().copied();
+        let came = came.iter().copied();
         let came = came.filter(|id| self.messages.get(id).is_some_and(|message| Likeness::of(message) == likeness));
         let is_its_copy = |id: &MessageId| header.draft_id.as_ref() == self.drafts.get(id).map(|draft| &draft.id);
         let drafts = adrift.drafts.iter().copied().filter(is_its_copy);
