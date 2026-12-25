@@ -36,7 +36,7 @@ pub(crate) struct NotAsked(String);
 
 impl NotAsked {
     fn mark(error: &Error) -> Error {
-        Self::because(error.to_string())
+        Self::because(crate::why(error))
     }
 
     fn because(why: String) -> Error {

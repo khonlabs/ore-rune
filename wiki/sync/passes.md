@@ -72,7 +72,8 @@ server ที่ตอบรายชื่อแล้วหลุดทุก�
 
 ## สิ่งที่ผู้ใช้เห็น
 
-`State::status` → `Checking` (ระหว่าง full pass เท่านั้น), `Updated(at)`, `Failed(why)` (รอบล้ม หรือมี scope ที่อ่านไม่ได้), `Paused { why, until }`, `SignedOut`.
+`State::status` → `Checking` (ระหว่าง full pass เท่านั้น), `Updated(at)`, `Failed(why)` (รอบล้ม หรือมี scope ที่อ่านไม่ได้), `Paused { why, until }`, `SignedOut`. เหตุผลอ่านเป็นประโยคที่จบเสมอ
+(`Display` ของ `ServerError` ใส่จุดให้คำของ server ที่ไม่มี) เพราะ sidebar, Outbox และ notice ต่อประโยคของตัวเองท้ายมัน
 `State::synced_at` คือเวลาที่ full pass ล่าสุดไปถึง server ขณะ account ยังอยู่ตรงที่มันทิ้งไว้ — `None` ระหว่าง full pass, หยุดพัก และเมื่อรอบล่าสุดล้ม:
 watch ใช้รู้ว่าเริ่มใหม่ได้เมื่อไร.
 

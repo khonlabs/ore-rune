@@ -261,7 +261,7 @@ fn a_message_gmail_cant_say_went_goes_again_only_where_the_person_has_it_go_in_d
     assert!(matches!(transport.prepare(&message, &left, &sought(&message)), Ok(Prepared::Ready(_))));
     gmail.forget_uploads();
     for left in [left, Left::Unnamed] {
-        let untold = Ok(Prepared::Untold("Backend Error".to_owned()));
+        let untold = Ok(Prepared::Untold("Backend Error.".to_owned()));
         assert_eq!(transport.prepare(&message, &left, &sought(&message)), untold);
         assert!(matches!(transport.prepare(&message, &left, &in_doubt), Ok(Prepared::Ready(_))));
     }

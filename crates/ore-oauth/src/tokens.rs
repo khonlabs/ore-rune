@@ -89,7 +89,7 @@ pub fn revoke(http: &dyn Http, client: &Client, token: &Secret) -> Result<(), Se
     // In the body, never the address, so the token stays out of every log along the way.
     let body = form::encode(&[("token", token.expose())]);
     let request = Request::post(endpoint).body("application/x-www-form-urlencoded", body);
-    let response = http.send(&request).map_err(unreachable)?;
+    let response = http.send(&request).map_err(|error| unreachable(client.service, &error))?;
     match response.status {
         // 400: already ended, or never was.
         200..=299 | 400 => Ok(()),
@@ -107,7 +107,8 @@ fn ask(http: &dyn Http, client: &Client, pairs: &[(&str, &str)]) -> Result<Token
     let request = Request::post(&client.token)
         .header("Accept", "application/json")
         .body("application/x-www-form-urlencoded", form::encode(&pairs));
-    read(client.service, &http.send(&request).map_err(unreachable)?)
+    let answer = http.send(&request).map_err(|error| unreachable(client.service, &error))?;
+    read(client.service, &answer)
 }
 
 #[derive(Deserialize)]
@@ -212,9 +213,9 @@ impl Claims {
     }
 }
 
-/// No answer from a token server is no answer from the service.
-fn unreachable(error: FetchError) -> ServerError {
-    ServerError::Unavailable(error.to_string())
+/// No answer from `service`'s token server is no answer from the service.
+fn unreachable(service: &str, error: &FetchError) -> ServerError {
+    ServerError::Unavailable(error.told(service))
 }
 
 #[cfg(test)]

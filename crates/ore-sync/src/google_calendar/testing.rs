@@ -31,7 +31,7 @@ use ore_net::{FetchError, Http, Method, Request, Response};
 use serde_json::{Map, Value, json};
 
 use super::{GoogleCalendarAccount, GoogleCalendarSession};
-use crate::google::testing::{answer, refusing, token_server, tokens};
+use crate::google::testing::{answer, nothing, refusing, token_server, tokens};
 use crate::quota::testing::Stopwatch;
 use crate::web::testing::{Query, decode};
 use events::{bounds, merge};
@@ -360,7 +360,7 @@ impl State {
         };
         kept.resource["deleted"] = true.into();
         kept.changed = changed;
-        done()
+        nothing(204)
     }
 
     fn patch_calendar(&mut self, id: &str, body: Value) -> Response {
@@ -388,9 +388,4 @@ fn listed(resource: &Value) -> Value {
 
 fn not_found() -> Response {
     refusing(404, "notFound", "Not Found")
-}
-
-/// The answer to a request done that has nothing to say.
-fn done() -> Response {
-    Response { status: 204, content_type: None, retry_after: None, body: Vec::new() }
 }
