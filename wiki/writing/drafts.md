@@ -17,7 +17,8 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
 - **รูปแบบข้อความ (`ore_core::formatting`, `composer/formatting.rs`, `composer/link.rs`, `ore_mime::formatted`)** — แบบ Gmail:
   แถบ Formatting Options ใต้ข้อความ (`composer-{n}-format-bar`, ปุ่ม Aa `composer-{n}-formatting` ซ่อน/แสดง) มี Bold, Italic,
   Underline, Strikethrough, สีตัวอักษร (เมนูสีของ Gmail), Numbered / Bulleted List, Indent Less / More, Quote, Remove
-  Formatting และ Insert Link (dialog ที่เติม `https://` หรือ `mailto:` เอง). กล่องพิมพ์เป็น rich `TextEdit` ของ Rune ที่รับแค่
+  Formatting และ Insert Link (dialog ที่เติม `https://` หรือ `mailto:` เอง; ลิงก์จบที่ท้ายคำของมัน ที่พิมพ์หรือวางต่อท้ายไม่เป็นส่วนของมัน
+  (`link::end_with_it`) เพราะ Rune ให้คำที่พิมพ์ต่อท้าย mark อยู่ใน mark นั้น). กล่องพิมพ์เป็น rich `TextEdit` ของ Rune ที่รับแค่
   mark และ block เหล่านี้ (ไม่มีขนาดตัวอักษร: Rune ไม่มี mark ของขนาด)
   - `Draft::formatting` = `Formatting { marks, lines }` — mark (`Bold` … `Link(href)`, `Color(hex)`, [`Picture`](pictures.md)) เป็นช่วง byte ของ `text`,
     line ทีละบรรทัด (`Paragraph` | `Bullet(level)` | `Numbered(level)` | `Quote`); `Formatting::replace` ขยับมันตามที่ text

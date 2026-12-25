@@ -92,6 +92,13 @@ sources:
   - Return ในข้อความขึ้นบรรทัดใหม่เสมอ รวมกล่องที่พิมพ์ได้ก่อนเมลต้นทางมาถึง (`widgets::writing_area`, [Design system](../design/design-system.md));
     ส่งต้องมี ⌘ จึงไม่มีทางส่งเพราะขึ้นบรรทัด. ⇧Return ต่างกันแค่ในรายการ: บรรทัดใหม่ในข้อเดิม ([เขียนเมล](drafts.md)). ขณะที่ input method
     ประกอบคำอยู่ Return เป็นของมัน
+  - **keyboard ไม่หลุดจาก composer เอง (`keys::stay`, `holds_keyboard`)** — ข้างหลังคือเมลที่ตัวอักษรเป็นคำสั่ง (e Archive, # Trash): หลุดไปขณะยัง
+    พิมพ์อยู่คือคำที่พิมพ์ไปสั่งเมลนั้น. Tab / ⇧Tab เดินใน composer และหยุดที่ตัวสุดท้าย / ตัวแรก (ปุ่ม Bcc ไม่อยู่ในลำดับ: จาก To ไป
+    Subject; ⌥⌘3 เปิด Bcc), ในรายการมันเลื่อนข้อ, ขณะมีคำแนะนำมันเลือกคน. Escape ปล่อย field ไว้อย่างเดิม
+    เว้นแต่คำตอบใต้ conversation ที่ยังไม่มีอะไรของผู้ใช้ ซึ่ง Escape ปิด. ทั้งหมดอยู่ใน `on_key_preview` เพราะ Rune ข้าม `on_key` ของกรอบ
+    ขณะ keyboard อยู่ใน text field. keyboard อยู่บนปุ่มของ composer ก็นับว่ากำลังพิมพ์ ([คีย์ลัด](../app/shortcuts.md)); สลับวิธีตอบแล้วมันไปที่ข้อความ
+    (หรือ To ถ้ายังไม่มีผู้รับ). เมื่อไม่มี composer อยู่หน้าแล้ว (ส่ง ปิด ย่อ) มันกลับไปเป็นของหน้าต่าง (`Dock::is_in_front`,
+    [คลิกไม่เอาโฟกัส](../mail/triage.md))
   - field ที่ได้ keyboard (⌥⌘1–4, alert, Tab) เลื่อนกลับมาให้เห็นแม้ข้อความยาวเลื่อนมันออกไป; คำที่ยาวกว่าบรรทัดใน body
     (เช่นลิงก์) ตัดขึ้นบรรทัดใหม่ (`wrap_anywhere`) ไม่ล้นขอบ composer
   - วางข้อความหลายบรรทัดลง field บรรทัดเดียว (`on_input_paste` ของ To/Cc/Bcc/Subject): field ของ Rune ตัด line break ทิ้ง
@@ -108,6 +115,6 @@ sources:
     (`Ploy Srisuk <ploy@example.com>`) และแสดงชื่อ (ไม่มีชื่อก็ address; ชื่อที่อ่านเป็น address อื่นก็ทั้งคู่ ไม่ให้ส่งผิดคน) — caret ข้ามทั้งชิป, Backspace ลบทั้งคน, copy ได้
     address (`pill_copy_text`). draft ยังเก็บ field เป็นข้อความ (`recipients::field`: id ของชิปกับคำที่พิมพ์ คั่นด้วย comma).
     entry กลายเป็นชิปเมื่อจบแล้ว (`ore_core::finished_entries`: หลัง `,` `;` `>` หรือ address ครบแล้วตามด้วยช่องว่าง — ที่ยัง
-    พิมพ์อยู่อย่าง `ploy@x.co` ไม่นับ), เมื่อเลือกจากคำแนะนำ, เมื่อวาง/ลากมา, และทุก entry ที่เป็น address เมื่อออกจาก field;
+    พิมพ์อยู่อย่าง `ploy@x.co` ไม่นับ), เมื่อกด Return (`recipients::end_entry` ใส่ comma ให้หลัง entry ที่ caret อยู่), เมื่อเลือกจากคำแนะนำ, เมื่อวาง/ลากมา, และทุก entry ที่เป็น address เมื่อออกจาก field;
     ที่ไม่ใช่ address คงเป็นคำให้ผู้ใช้แก้. ชิปเกิดตรงที่ entry ยืนอยู่ (`ore_core::typed_entries` บอกช่วงของแต่ละ entry,
     `replace_with_pill` ใน `undo_group` เดียว) ลำดับจึงเป็นตามที่พิมพ์ caret ไม่กระโดด เป็น undo หนึ่งครั้งและประวัติก่อนหน้ายังอยู่

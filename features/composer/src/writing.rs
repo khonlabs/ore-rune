@@ -512,7 +512,8 @@ impl Writing {
     /// to those in the conversation and whom they had added to it. The address it goes from and the
     /// subject stay as they are where the person chose the one or changed the other. Its fields show
     /// who it goes to and its subject anew, a forward shows what it carries at once, and the keyboard
-    /// goes to To while it goes to no one.
+    /// goes on in the message, or to To while it goes to no one: it is written anew where it shows, and
+    /// the field the keyboard was in with it.
     pub(crate) fn answer_as(&mut self, answer: &Prefill, carried: &Carrying, now: f64) {
         let was = Heading::of(&self.draft);
         let added = if self.forwards() {
@@ -541,9 +542,8 @@ impl Writing {
             None => self.subject = TextEdit::new(self.draft.subject.clone()),
         }
         self.shows_enclosure = self.forwards();
-        if self.draft.to.trim().is_empty() {
-            self.focus(Field::To);
-        }
+        let nobody = self.draft.to.trim().is_empty();
+        self.focus(if nobody { Field::To } else { Field::Body });
         self.edited(now);
     }
 

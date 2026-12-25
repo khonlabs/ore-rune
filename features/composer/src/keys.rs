@@ -9,11 +9,11 @@
 //! on the composer in front wherever the keyboard is ([`offers`], [`run`]).
 
 use ore_ui::keys::{Binding, Keymap, Keys, Offer, Press, Reads, Shortcut};
-use rune::{Chord, ChordKey, ChordMod, KeyEvent, Tx};
+use rune::{Chord, ChordKey, ChordMod, Key, KeyEvent, Mods, TextEdit, Tx};
 
-use crate::dock::ComposerId;
+use crate::dock::{ComposerId, Dock, Seat};
 use crate::formatting::{self, Format};
-use crate::leaving::{ask_to_discard, send};
+use crate::leaving::{ask_to_discard, discard, send};
 use crate::writing::Field;
 use crate::{ComposerHost, files};
 use crate::{assist, link};
@@ -111,6 +111,49 @@ impl Command {
 /// The composer's keys as `keymap` has them, as Settings lists them.
 pub(crate) fn shortcuts(keymap: &Keymap) -> Vec<Shortcut> {
     KEYS.iter().map(|binding| keymap.shortcut(binding, binding.command.title(), Reads::Writing)).collect()
+}
+
+/// Whether the keyboard is in a composer that is open: in one of its fields, or on a button of it, where
+/// Tab takes it. What the person types there is meant for their message, so it acts on none of
+/// the mail behind it.
+pub fn holds_keyboard(dock: &Dock, tx: &Tx) -> bool {
+    dock.composers().iter().any(|composer| match composer.seat {
+        Seat::Corner => dock.expanded() == Some(composer.id) && tx.focus_within(&composer.id.key("panel")),
+        Seat::Inline => tx.focus_within(&composer.id.key("inline")),
+    })
+}
+
+/// Keeps the keyboard in composer `id`, whose frame is keyed `frame`, where a key would take it out:
+/// Tab and ⇧Tab go from one of its fields and buttons to the next and stop at the last and the first,
+/// and Escape leaves the field as it is. Past them is the mail behind it, where the words the
+/// person types on with would be the window's keys: archiving it, throwing it away. An answer under its
+/// conversation goes by Escape instead while it holds nothing of the person's, which leaves the
+/// keyboard to the conversation. The people a field suggests take these keys first, and in a list of
+/// the message Tab moves the item in. True for a key that goes no further.
+pub(crate) fn stay<H: ComposerHost>(host: &mut H, id: ComposerId, frame: &str, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let shift = ev.mods.shift;
+    if ev.mods != (Mods { shift, ..Mods::default() }) {
+        return false;
+    }
+    let Some(composer) = host.dock().composer(id) else { return false };
+    let writing = composer.writing();
+    let suggests = writing.is_some_and(|writing| writing.suggesting.is_some());
+    let indents = writing.is_some_and(|writing| indents(writing.edit(Field::Body), shift));
+    match ev.key {
+        Key::Tab if indents || (suggests && !shift) => return false,
+        Key::Tab if shift => tx.focus_previous_in(id.key(frame), true),
+        Key::Tab => tx.focus_next_in(id.key(frame), true),
+        Key::Escape if shift || suggests => return false,
+        Key::Escape if composer.seat == Seat::Inline && !composer.holds_theirs() => discard(host, id),
+        Key::Escape => {}
+        _ => return false,
+    }
+    true
+}
+
+/// Whether Tab moves the item of a list the keyboard is in, in `body`, a level in, or ⇧Tab one out.
+fn indents(body: &TextEdit, out: bool) -> bool {
+    body.focused && if out { body.can_outdent_list() } else { body.selection_in_list() }
 }
 
 /// The commands the menu bar offers, with whether each would do anything now: Send, Attach Files…,

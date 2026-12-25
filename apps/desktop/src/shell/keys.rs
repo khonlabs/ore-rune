@@ -352,8 +352,9 @@ pub(crate) fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if asking(s) {
         return false;
     }
-    let typing = tx.text_focused();
-    let single = single_key(s, ev, tx);
+    // On a composer's button, where Tab takes the keyboard, what is typed is meant for the message.
+    let typing = tx.text_focused() || composer::holds_keyboard(&s.dock, tx);
+    let single = (s.choices.single_keys && !typing).then(|| typed_single(ev, tx)).flatten();
     // Gmail's g and * wait for the key after them, while the mail shows; the calendar has g for
     // its own.
     let led = match s.half() {
@@ -372,6 +373,7 @@ pub(crate) fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     // While typing only chords match, and none of the calendar's means anything to a field.
     if s.half() == Half::Calendar
+        && !(typing && is_bare(ev))
         && let Some(command) = calendar::keys::command_for(&s.keymap, press, tx)
     {
         return calendar::keys::run(s, command, tx);
@@ -598,12 +600,6 @@ fn show(s: &mut App, half: Half) -> bool {
     let other = s.half() != half;
     s.show_half(half);
     other
-}
-
-/// The single key `ev` types while single keys act: the person keeps them on, and nothing takes
-/// typing.
-fn single_key(s: &App, ev: &KeyEvent, tx: &Tx) -> Option<char> {
-    (s.choices.single_keys && !tx.text_focused()).then(|| typed_single(ev, tx)).flatten()
 }
 
 /// `key` with ⌘ on a Mac, Ctrl elsewhere.

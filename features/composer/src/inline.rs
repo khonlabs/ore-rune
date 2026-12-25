@@ -107,7 +107,9 @@ fn card<H: ComposerHost>(host: &H, composer: &Composer, scheme: &Scheme, layer: 
         .label(composer.title().to_owned())
         .preserve_focus_on_press(true)
         .on_press(move |host: &mut H| host.dock_mut().bring_forward(id))
-        .on_key_preview(move |host: &mut H, ev: &KeyEvent, tx: &mut Tx| keys::on_key(host, id, ev, tx));
+        .on_key_preview(move |host: &mut H, ev: &KeyEvent, tx: &mut Tx| {
+            keys::on_key(host, id, ev, tx) || keys::stay(host, id, "inline", ev, tx)
+        });
     frame = match &composer.stage {
         Stage::Writing(writing) => {
             let head = head::<H>(host, composer, writing, scheme, layer);

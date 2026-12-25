@@ -121,7 +121,18 @@ fn apply<H: ComposerHost>(host: &mut H, id: ComposerId, now: f64) {
             });
             body.set_caret(start + words.len());
         }
+        end_with_it(body);
     });
+}
+
+/// Has what is typed next in `body` not be part of the link the caret stands right after: it is the
+/// words that follow, as in every editor, where the field has them go on as those before the caret do.
+pub(crate) fn end_with_it(body: &mut TextEdit) {
+    let (at, end) = body.range();
+    let ends = |marked: &rune::MarkRange| marked.end == at && matches!(marked.mark, rune::Mark::Link(_));
+    if at == end && body.active_link().is_some() && body.marks().iter().any(ends) {
+        body.set_link(None);
+    }
 }
 
 /// Takes the link off what the caret is on, or what is selected.
