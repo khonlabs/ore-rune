@@ -83,6 +83,11 @@ fn a_series_on_one_day_of_the_month_goes_to_the_day_its_event_was_dropped_on() {
     let (days, rule) = dropped(&["RRULE:FREQ=MONTHLY"], date(2026, 11, 30), date(2027, 1, 30), date(2027, 2, 1));
     assert_eq!((days, rule.as_str()), (vec![date(2026, 12, 1), date(2027, 1, 1)], "RRULE:FREQ=MONTHLY"));
 
+    // A yearly day that names no month goes on in the month it is dropped in.
+    let (days, rule) =
+        dropped(&["RRULE:FREQ=YEARLY;BYMONTHDAY=30"], date(2026, 11, 30), date(2026, 11, 30), date(2026, 12, 2));
+    assert_eq!((days, rule.as_str()), (december(&[2]), "RRULE:FREQ=YEARLY;BYMONTHDAY=2"));
+
     // The last day to the one before it.
     let (days, rule) =
         dropped(&["RRULE:FREQ=MONTHLY;BYMONTHDAY=-1"], date(2026, 11, 30), date(2027, 2, 28), date(2027, 2, 27));

@@ -178,7 +178,8 @@ fn in_year(rule: &Rule, start: Date, first: Date) -> Vec<Date> {
     } else if !rule.year_days.is_empty() {
         rule.year_days.iter().filter_map(|&day| year_day(first, day)).collect()
     } else if !rule.month_days.is_empty() {
-        every_month().flat_map(|month| rule.month_days.iter().filter_map(move |&day| month_day(month, day))).collect()
+        let months = every_month().filter(|month| !rule.leaves_out_its_month() || month.month() == start.month());
+        months.flat_map(|month| rule.month_days.iter().filter_map(move |&day| month_day(month, day))).collect()
     } else if !rule.weekdays.is_empty() && rule.months.is_empty() {
         rule.weekdays.iter().flat_map(|&day| weekdays_within(first, first.last_of_year(), day)).collect()
     } else if !rule.weekdays.is_empty() {

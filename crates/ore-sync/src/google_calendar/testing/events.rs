@@ -71,6 +71,12 @@ impl State {
         }
     }
 
+    /// Whether `calendar` is shared with the account for its free and busy times alone.
+    fn is_free_busy(&self, calendar: &str) -> bool {
+        let entry = self.calendars.iter().find(|kept| kept.resource["id"] == calendar);
+        entry.is_some_and(|entry| entry.resource["accessRole"] == "freeBusyReader")
+    }
+
     /// Why the account may not change `calendar`'s events; none when it may.
     fn read_only(&self, calendar: &str) -> Option<Response> {
         if !self.events.contains_key(calendar) {
@@ -91,6 +97,13 @@ impl State {
         };
         let moment = |name: &str| query.get(name).and_then(|at| at.parse::<Timestamp>().ok());
         let (from, until) = (moment("timeMin"), moment("timeMax"));
+        let shared: Vec<Kept>;
+        let events = if self.is_free_busy(calendar) {
+            shared = busy_times(events, until);
+            &shared
+        } else {
+            events
+        };
         if from.zip(until).is_some_and(|(from, until)| from >= until) {
             return refusing(400, "timeRangeEmpty", "The specified time range is empty.");
         }
@@ -303,6 +316,29 @@ impl State {
     }
 }
 
+/// What a calendar shared for its free and busy times shows of `events`: when, and no more. Each time a
+/// series takes is an event of its own, up to `until`, or for years when that isn't said.
+fn busy_times(events: &[Kept], until: Option<Timestamp>) -> Vec<Kept> {
+    let until = until.unwrap_or_else(|| Timestamp::from_second(2_100_000_000).unwrap());
+    let ever = Window::new(Timestamp::from_second(0).unwrap(), until);
+    let taken = |kept: &Kept| -> Vec<Value> {
+        let event = &kept.resource;
+        match (recurrence_of(event), start_of(&event["start"])) {
+            (Some(recurrence), Some(first)) if event["status"] != "cancelled" => {
+                let starts = recurrence.starts(first, &zone_of(event), SignedDuration::ZERO, ever).into_iter();
+                starts.filter_map(|start| instance_of(event, start)).collect()
+            }
+            _ => vec![event.clone()],
+        }
+    };
+    let shows = |event: Value, changed| {
+        let names = ["id", "status", "etag", "updated", "start", "end"].into_iter();
+        let kept = names.filter_map(|name| Some((name.to_owned(), event.get(name)?.clone())));
+        Kept { resource: Value::Object(kept.collect()), changed }
+    };
+    events.iter().flat_map(|kept| taken(kept).into_iter().map(|event| shows(event, kept.changed))).collect()
+}
+
 /// Notes that `kept` changed in `changed`: its version, and when.
 fn stamp(kept: &mut Kept, changed: u64) {
     kept.changed = changed;
@@ -418,13 +454,22 @@ fn ends(master: &Value, start: InstanceStart, length: SignedDuration) -> Value {
 
 /// Whether the series `master` has an instance at `start`.
 fn makes(master: &Value, start: InstanceStart) -> bool {
-    let lines = master["recurrence"].as_array().into_iter().flatten().filter_map(Value::as_str);
-    let recurrence = Recurrence { lines: lines.map(str::to_owned).collect() };
-    let Some(first) = start_of(&master["start"]) else { return false };
-    let zone = master["start"]["timeZone"].as_str().and_then(|zone| TimeZone::get(zone).ok()).unwrap_or(TimeZone::UTC);
+    let (Some(recurrence), Some(first)) = (recurrence_of(master), start_of(&master["start"])) else { return false };
+    let zone = zone_of(master);
     let at = start.first_moment(&zone);
     let around = Window::new(at, at + SignedDuration::from_secs(1));
-    !recurrence.lines.is_empty() && recurrence.starts(first, &zone, SignedDuration::ZERO, around).contains(&start)
+    recurrence.starts(first, &zone, SignedDuration::ZERO, around).contains(&start)
+}
+
+/// How `event` repeats, when it does.
+fn recurrence_of(event: &Value) -> Option<Recurrence> {
+    let lines = event["recurrence"].as_array()?.iter().filter_map(Value::as_str);
+    Some(Recurrence { lines: lines.map(str::to_owned).collect() }).filter(|recurrence| !recurrence.lines.is_empty())
+}
+
+/// The zone `event` counts in.
+fn zone_of(event: &Value) -> TimeZone {
+    event["start"]["timeZone"].as_str().and_then(|zone| TimeZone::get(zone).ok()).unwrap_or(TimeZone::UTC)
 }
 
 /// Whether `event` holds each of `words`, lower case, in its title, place, details or people.

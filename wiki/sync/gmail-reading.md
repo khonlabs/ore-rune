@@ -19,6 +19,8 @@ Gmail อ่านเป็น scope เดียว (`SyncScope::Account`) ร�
 
 - **record รับประกันแค่ id ของเมลกับ `labelIds` ที่เปลี่ยน** ไม่รับประกัน label ทั้งหมดของเมล จึงขอเฉพาะที่รับประกัน (`HISTORY_FIELDS`). record ที่เอ่ยแค่ชื่อเมล (`messages`) ไม่บอกว่าเกิดอะไร (`Record::untold`)
   → ดึงทั้งฉบับตามที่เป็นตอนนี้
+- **ขอ `historyId` ของคำตอบด้วย ทั้งที่ไม่อ่าน** — เมื่อไม่มีอะไรเปลี่ยน คำตอบไม่มีทั้ง `history` และ `nextPageToken`. ขอแค่สองอย่างนั้นจึงไม่เหลือ field ไหนในคำตอบเลย ซึ่ง Ore อ่านไม่ออก: v0.37.1–v0.38.1
+  ขึ้น ⚠ ที่ account ที่ไม่มีเมลใหม่ และกด Reconnect แล้วก็กลับมาอีก. request ที่ใช้ `fields` ต้องขอ field ที่มีทุกคำตอบไว้อย่างน้อยหนึ่งอย่างเสมอ; Gmail ใน memory ตอบว่างเปล่าเมื่อไม่ได้ขอ เทสต์จึงเจอ
 - **เลขของ history วิ่งนำ record ที่มันแสดงได้** — `historyId` ของ profile และของคำตอบ `history.list` นับเมลที่ยังไม่มี record ไหนบอก อยู่ไม่กี่วินาที. Google ไม่ได้เขียนไว้ แต่ client อื่นเจอ:
   [gogcli](https://github.com/openclaw/gogcli/issues/379) ได้ history ว่าง 1–3 วินาทีหลังถูกบอกเลขใหม่ จึง[รอ 3 วินาทีก่อนอ่าน](https://gogcli.sh/watch.html),
   [lieer](https://github.com/gauteh/lieer/blob/master/lieer/gmailieer.py) เจอเลขที่ขยับแต่ history ว่าง. cursor จึงเป็น**เลขของ record สุดท้ายที่เห็น** ไม่ใช่เลขที่คำตอบบอก:

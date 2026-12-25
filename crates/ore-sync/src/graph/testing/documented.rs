@@ -84,6 +84,9 @@ const FOLDER: &[&str] =
 /// `resources/attachment`.
 const ATTACHMENT: &[&str] = &["contentType", "id", "isInline", "lastModifiedDateTime", "name", "size"];
 
+/// The paths whose answers name no message or folder, or say of what kind the names in them are.
+const SAY_THEIR_NAMES: [&str; 2] = ["/me", "/me/translateExchangeIds"];
+
 /// Every request Ore makes of Graph.
 const REQUESTS: &[Documented] = &[
     Documented {
@@ -94,6 +97,15 @@ const REQUESTS: &[Documented] = &[
         options: &["$select"],
         of: &["displayName", "id", "mail", "userPrincipalName"],
         says: Says::Nothing,
+    },
+    Documented {
+        page: "user-translateexchangeids",
+        method: Method::Post,
+        path: "/me/translateExchangeIds",
+        allowed_by: &["User.ReadBasic", "User.Read", "User.ReadWrite"],
+        options: &[],
+        of: &[],
+        says: Says::Fields(&["inputIds", "sourceIdType", "targetIdType"]),
     },
     Documented {
         page: "user-list-mailfolders",
@@ -327,9 +339,14 @@ impl Asked<'_> {
         let known = REQUESTS.iter().find(is_it).unwrap_or_else(|| panic!("no page describes {what}"));
         let page = known.page;
         assert!(known.allowed_by.iter().any(|by| SCOPES.contains(by)), "{page}: nothing Ore asks for allows {what}");
-        // The names of messages and folders are those that outlive a move, asked for each time.
-        let prefers = (self.headers)("Prefer").unwrap_or_default();
-        assert!(path == "/me" || prefers.contains(r#"IdType="ImmutableId""#), "{page}: {what} names what may change");
+        // The names of messages and folders are those that outlive a move, asked for each time: but of a
+        // search, which has none, and may be refused for it.
+        let prefers = (self.headers)("Prefer").unwrap_or_default().contains(r#"IdType="ImmutableId""#);
+        if query.get("$search").is_some() {
+            assert!(!prefers, "{page}: a search has no names that last, asked for by {what}");
+        } else {
+            assert!(prefers || SAY_THEIR_NAMES.contains(&path), "{page}: {what} names what may change");
+        }
         for (option, value) in query.pairs() {
             assert!(known.options.contains(&option), "{page} takes no {option}: {what}");
             assert_eq!(stranger(option, value, known.of), None, "{page} knows no such thing: {what}");

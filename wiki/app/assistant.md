@@ -33,8 +33,9 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
   เดียวกัน
 - **request (`wire`)** — `ask(ready, key, prompt) -> Call` / `answer(provider, status, body)`; dialect ต่อ provider: Chat
   Completions (`Authorization: Bearer`), Gemini `generateContent` (`x-goog-api-key`), Claude Messages (`x-api-key` +
-  `anthropic-version`); `list_models` / `models` (เฉพาะ model ที่เขียน, ใหม่สุดก่อนเมื่อ provider บอก). app แปลง `Call` เป็น
-  `ore_net::Request` ผ่าน `Http` เดียวกับ API อื่น (5 นาที, คำตอบไม่เกิน 96 MiB); `FetchError` / status → `Failure`
+  `anthropic-version`); `list_models` / `models` (เฉพาะ model ที่เขียน และที่ API ที่ Ore ใช้รับ:
+  OpenAI แสดง[รุ่น pro](https://developers.openai.com/api/docs/models/gpt-5.5-pro.md) และรุ่นที่คุยสดด้วย ทั้งที่ Chat Completions ไม่รับ;
+  ใหม่สุดก่อนเมื่อ provider บอก). app แปลง `Call` เป็น `ore_net::Request` ผ่าน `Http` เดียวกับ API อื่น (5 นาที, คำตอบไม่เกิน 96 MiB); `FetchError` / status → `Failure`
   (`NotSetUp`, `NoKey`, `Keychain`, `KeyRefused`, `NoModel`, `Limited`, `TooLong`, `Busy`, `Declined`, `Empty`, `CutShort`,
   `Refused`, `Unreachable`, `Unanswered`, `Garbled`) เป็นประโยคที่บอกผู้ใช้ได้เลย; `needs_setup()` → ปุ่ม Open Settings.
   `CutShort(text)` = model หยุดเพราะชนเพดานความยาว (`finish_reason: length`, `max_tokens`, `MAX_TOKENS`): สรุป แปล แชต และ style

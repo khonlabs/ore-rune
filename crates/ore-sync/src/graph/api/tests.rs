@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -75,6 +76,51 @@ fn every_request_asks_for_ids_that_outlive_moves() {
     }
     let batch: Value = serde_json::from_slice(&graph.asked()[1].body).unwrap();
     assert_eq!(batch["requests"][0]["headers"]["Prefer"], "IdType=\"ImmutableId\"");
+}
+
+/// What a search finds has no such ids, and Graph has refused a search that asked for them.
+#[test]
+fn a_search_alone_asks_for_no_ids_that_outlive_moves() {
+    let graph = Graph::new();
+    let ids = mail(&graph, 1);
+    let (api, _) = way_to(&graph);
+
+    let Got::Found(page) = api.find::<Page<Value>>("/me/messages?$search=%22Hi%22").unwrap() else { panic!() };
+
+    let name = page.value[0]["id"].as_str().unwrap();
+    assert_ne!(name, ids[0]);
+    assert_eq!(api.lasting(&[name]).unwrap()[name], ids[0]);
+    assert!(graph.asked().iter().all(|request| request.headers.iter().all(|(name, _)| *name != "Prefer")));
+    assert_eq!(api.lasting(&[]), Ok(HashMap::new()), "nothing is asked of nothing");
+}
+
+/// Graph starts to answer before it has all it was asked for: what it fails at then cuts its answer off,
+/// which says that all is well.
+#[test]
+fn a_list_that_breaks_off_partway_is_asked_for_again() {
+    let graph = Graph::new();
+    let ids = mail(&graph, 2);
+    let (api, waits) = way_to(&graph);
+    graph.fail(Failure::midway().at("/me/messages").times(1));
+    let listed: Option<Page<Value>> = api.get("/me/messages").unwrap();
+    assert_eq!(listed.unwrap().value.len(), ids.len());
+    assert_eq!(waits.waits(), [secs(1)]);
+
+    graph.fail(Failure::midway().at("/me/messages"));
+    let listed = api.get::<Page<Value>>("/me/messages");
+    assert!(matches!(listed, Err(ServerError::Garbled(_))), "{listed:?}");
+}
+
+/// Exchange cuts a preview after so many units of UTF-16, an emoji there in half.
+#[test]
+fn half_an_emoji_keeps_no_message_from_being_read() {
+    let said = |text: &str| read::<Value>(format!(r#"{{"bodyPreview":"{text}"}}"#).as_bytes()).unwrap();
+    let preview = |text: &str| said(text)["bodyPreview"].as_str().unwrap().to_owned();
+    assert_eq!(preview(r"Sale \ud83c\udf89 now \ud83c"), "Sale 🎉 now \u{fffd}");
+    assert_eq!(preview(r"\udf89 \ud83c\ud83c\udf89"), "\u{fffd} \u{fffd}🎉");
+    assert_eq!(preview(r"C:\\ud83c \ud83c"), "C:\\ud83c \u{fffd}", "a backslash escaped starts nothing");
+    let broken = read::<Value>(br#"{"value":[{"subject":"\ud83c"}{"error":{}}"#);
+    assert!(matches!(broken, Err(ServerError::Garbled(_))));
 }
 
 #[test]
