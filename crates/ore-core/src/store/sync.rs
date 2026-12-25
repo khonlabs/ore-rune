@@ -40,6 +40,7 @@ use crate::{
     Scope, ServerCopy, StoreError, SyncCursor, SyncScope, SyncState, Wording,
 };
 
+use super::succession::leaves_out_bcc;
 use super::{filing, message_id, same_message_id};
 
 impl MailStore {
@@ -713,12 +714,13 @@ struct Vanishing<'c> {
 
 /// Whether `message` is the message `new` describes, one [`arriving`]: all it says is the same. Its filing, flags,
 /// preview and size (said by one server, not another) may differ, as they change on a server while
-/// the message stays itself, and so may its files, which are what Ore made of what it was told.
+/// the message stays itself, and so may its files, which are what Ore made of what it was told. Whom it went
+/// to unseen, a server may not say ([`leaves_out_bcc`]).
 fn says_the_same(message: &Message, new: &NewMessage) -> bool {
     message.from == new.from
         && message.to == new.to
         && message.cc == new.cc
-        && message.bcc == new.bcc
+        && (message.bcc == new.bcc || leaves_out_bcc(&new.bcc, new.flags))
         && message.reply_to == new.reply_to
         && message.subject == new.subject
         && message.received == new.received

@@ -15,7 +15,7 @@ fn at(seconds: i64) -> Timestamp {
     Timestamp::from_second(fixture::DAY0.as_second() + seconds).unwrap()
 }
 
-fn stamp() -> Stamp {
+pub(in crate::store) fn stamp() -> Stamp {
     Stamp { date: at(0), unique: 7 }
 }
 
