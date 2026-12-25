@@ -2,10 +2,10 @@
 //! what it sends, and Gmail's, which does. Where no one can tell whether a message went, it waits for the
 //! person.
 
-use ore_core::{Security, Server, Servers};
+use ore_core::{RemoteMailbox, Security, Server, Servers};
 
 use super::*;
-use crate::imap::testing::{PASSWORD, TestServer, USERNAME, keeping};
+use crate::imap::testing::{PASSWORD, TestServer, USERNAME, keeping, mailbox};
 use crate::imap::{GmailImapTransport, ImapTransport};
 use crate::in_step::{Fuse, flaky_dial};
 use crate::smtp::testing::{Taken, TestSmtp};
@@ -193,6 +193,21 @@ fn a_message_goes_once_wherever_the_connection_breaks() {
 }
 
 #[test]
+fn a_message_goes_once_though_the_person_renames_themselves_between_its_tries() {
+    for (host, unheard) in [(Host::Own, false), (Host::Gmail, false), (Host::Gmail, true)] {
+        let opens = || {
+            let ore = Ore::new(Servings::of(host));
+            (0..2).for_each(|_| ore.world.smtp.answer("DATA", "451 4.3.0 Try again later"));
+            if unheard {
+                ore.world.smtp.hang_up_after_message();
+            }
+            ore
+        };
+        renames_before_each_errand(opens, |mut ore, how| ore.went_once(&format!("{how}, {host:?}, {unheard}")));
+    }
+}
+
+#[test]
 fn a_message_goes_once_wherever_ore_ends() {
     for host in [Host::Own, Host::Gmail] {
         ends_at_each_errand(|| Ore::new(Servings::of(host)), |mut ore, how| ore.went_once_or_asks(how));
@@ -211,6 +226,88 @@ fn a_message_gmail_took_unheard_is_found_in_its_sent_however_late_it_lists_it() 
             ore.went_once(&format!("listed after {files_after} s, closed: {closes:?}"));
         }
     }
+}
+
+#[test]
+fn a_message_that_may_have_gone_waits_for_the_person_to_sign_in_and_is_found_once_they_do() {
+    let mut ore = Ore::new(Servings::of(Host::Gmail));
+    ore.world.smtp.hang_up_after_message();
+    ore.world.imap.change_password("another");
+    ore.send(Vec::new());
+    ore.work();
+    let mut asked = 0;
+    while asked < 50 {
+        assert!(ore.wait(), "it is asked after for as long as it takes: {:?}", ore.phase());
+        for id in ore.store.ask_due(ore.now) {
+            assert_eq!(ore.ask(id), Upshot::Barred, "for the person to be told");
+            asked += 1;
+        }
+    }
+    assert!(matches!(ore.phase(), Some(Phase::Settling { .. })), "{:?}", ore.phase());
+
+    ore.world.imap.change_password(PASSWORD);
+    ore.store.hurry_outbox(ACCOUNT, ore.now);
+    ore.work();
+    ore.went_once("found once the person signed in");
+}
+
+/// Not shown over IMAP, Gmail's Sent has a copy of what it sent all the same.
+#[test]
+fn a_message_through_gmail_goes_once_though_ore_isnt_shown_its_sent() {
+    for lost in [false, true] {
+        let world = Servings::of(Host::Gmail);
+        world.imap.hide("[Gmail]/Sent Mail");
+        let mut ore = Ore::new(world);
+        assert_eq!(ore.store.mailbox_with_role(ACCOUNT, MailboxRole::Sent), None);
+        if lost {
+            ore.world.smtp.hang_up_after_message();
+        }
+        ore.send(Vec::new());
+        let mut upshots = Vec::new();
+        while ore.wait() {
+            let due = ore.store.ask_due(ore.now);
+            upshots.extend(due.into_iter().map(|id| ore.ask(id)));
+        }
+        assert_eq!((ore.phase(), upshots.last()), (None, Some(&Upshot::Settled)), "its answer lost: {lost}");
+        ore.world.sent_once(&format!("its answer lost: {lost}"));
+    }
+}
+
+#[test]
+fn only_a_message_no_one_kept_a_copy_of_is_said_to_have_none() {
+    let mut ore = Ore::new(Servings::of(Host::Own));
+    let inbox = RemoteMailbox::new(mailbox("INBOX"), MailboxRole::Inbox, "INBOX");
+    ore.store.replace_mailboxes(ACCOUNT, vec![inbox]).unwrap();
+    let id = ore.send(Vec::new());
+    assert_eq!(ore.store.ask_due(ore.now), [id]);
+    assert_eq!(ore.ask(id), Upshot::Uncopied("Re: Noon?".to_owned()));
+}
+
+#[test]
+fn a_message_that_may_have_gone_unkept_waits_until_sent_can_be_looked_in() {
+    let mut ore = Ore::new(Servings::of(Host::Gmail));
+    let id = ore.send(Vec::new());
+    let saved = ore.saved.len();
+    ore.work();
+    assert_eq!(ore.store.queued(id), None, "it went");
+    ore.world.imap.change_password("another");
+    ore.reopen_as_of(saved, at(60));
+    ore.work();
+    assert!(matches!(ore.phase(), Some(Phase::Retrying { maybe_sent: false, .. })), "{:?}", ore.phase());
+
+    ore.world.imap.change_password(PASSWORD);
+    ore.go_on();
+    ore.went_once("found once Sent could be looked in");
+}
+
+#[test]
+fn a_message_goes_though_its_server_never_lets_sent_be_looked_in() {
+    let mut ore = Ore::new(Servings::of(Host::Own));
+    ore.schedule(at(3_600));
+    ore.reopen();
+    ore.world.imap.break_mailbox("Sent");
+    ore.go_on();
+    assert_eq!((ore.phase(), ore.world.smtp.taken().len()), (None, 1));
 }
 
 /// Zoho files what it sends in Sent itself, and so does Exchange, a moment after it took it.

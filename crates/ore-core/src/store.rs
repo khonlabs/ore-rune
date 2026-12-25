@@ -188,6 +188,9 @@ pub struct MailStore {
     sent_kept: HashMap<DraftId, Kept>,
     /// Those of them that were there as Ore opened.
     reopened: HashSet<OutboxId>,
+    /// The message each account's server was asked about, and has yet to answer for, though it may have
+    /// left the outbox meanwhile.
+    awaited: BTreeMap<AccountId, OutboxId>,
     /// The messages that went since the window last took them, in the order they did.
     went: Vec<Went>,
     /// The messages gone whose copy for Sent Ore is yet to file on their server, oldest first.

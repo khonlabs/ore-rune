@@ -4,10 +4,10 @@
 //! ([`Errand::run`]), and what came of it ([`Report`]), which the store keeps, saying what is left to do
 //! ([`Report::keep`]).
 
-use ore_core::outbox::Look;
+use ore_core::outbox::{Look, Unclear};
 use ore_core::{
-    AccountId, Left, MailStore, MailboxRole, OutboxId, OutgoingMessage, Phase, Queued, Receipt, RemoteMailboxId,
-    RemoteRef, SentCopy, ServerError, Stamp, StoreError, Timestamp, display_subject,
+    AccountId, Left, Leftover, MailStore, MailboxRole, OutboxId, OutgoingMessage, Phase, Queued, Receipt,
+    RemoteMailboxId, RemoteRef, SentCopy, ServerError, Stage, Stamp, StoreError, Timestamp, display_subject,
 };
 use ore_mime::builder::{self, Built, Purpose};
 
@@ -23,13 +23,14 @@ pub struct Errand {
 
 #[derive(Clone, Debug)]
 enum Ask {
-    /// To have it ready to be sent by a name, once what an earlier try left of it is dealt with.
-    Prepare { written: Written, left: Left },
-    /// To send what it has ready by this name.
-    SendReady { name: RemoteRef, message_id: String, written: Written },
-    /// To take it, whole, and deliver it: unless it is in Sent already, where `before` says that an earlier
-    /// try may have gone.
-    Send { written: Written, before: Option<Before> },
+    /// To have it ready to be sent by a name, once what an earlier try left of it is dealt with: unless it
+    /// went then.
+    Prepare { written: Written, left: Left, sought: Sought },
+    /// To send what it has ready by this name, which it may have been `asked_before`.
+    SendReady { name: RemoteRef, message_id: String, asked_before: bool, written: Written },
+    /// To take it, whole, and deliver it: unless it is in Sent already, looked for there as `before` says
+    /// where an earlier try may have gone.
+    Send { written: Written, before: Option<Sought> },
     /// What became of it, which it was asked to send by this name.
     Settle { name: RemoteRef, sought: Sought },
     /// Whether it is in Sent, which it was handed to be sent.
@@ -40,17 +41,10 @@ enum Ask {
     Clear { left: Left, message_id: String },
 }
 
-/// An earlier try to send a message, which may have gone without Ore keeping so.
-#[derive(Clone, Debug)]
-struct Before {
-    sought: Sought,
-    /// Whether it is known to have been handed over, and nothing told since what became of it; else Ore
-    /// was closed since the message was last kept, as not having gone.
-    maybe_sent: bool,
-}
-
-/// A message as the person wrote it, and what it goes with: built from them, it is the same bytes
-/// each time, so the copy filed is the message that went.
+/// A message as the person wrote it, from the name and with the Reply-To its address has in Settings now,
+/// and what it goes with. Built from them, it is the same bytes each time, until the person changes one of
+/// those: it is the same message then all the same, by its Message-ID, and a server that has some of what
+/// it was is handed all of what it is ([`ReadyMessage::build`]).
 #[derive(Clone, Debug)]
 struct Written {
     message: Box<OutgoingMessage>,
@@ -89,6 +83,8 @@ enum Came {
     Filed(Result<(), ServerError>),
     /// The server has nothing left of it, or why it may.
     Cleared(Result<(), ServerError>),
+    /// There was nothing to ask by the time the server was to be.
+    Unasked,
 }
 
 /// What is left to do once the store has kept a [`Report`].
@@ -101,10 +97,11 @@ pub enum Upshot {
     /// The message hasn't gone, or isn't known to have: its phase says what is next, or that it waits
     /// for the person.
     Waits,
-    /// The message hasn't gone, as its account's server didn't let Ore in: it goes once the person signs in
-    /// again.
+    /// The message hasn't gone, or isn't known to have, as its account's server didn't let Ore in: it goes,
+    /// or what became of it is found out, once the person signs in again.
     Barred,
-    /// The message by this subject went, and no copy of it was kept: its account has no Sent.
+    /// The message by this subject went, and no copy of it was kept: its account has no Sent, and its server
+    /// keeps none of what it sends.
     Uncopied(String),
     /// The copy of the message by this subject, which went, is given up: its server won't keep it, for
     /// this reason.
@@ -112,18 +109,19 @@ pub enum Upshot {
 }
 
 impl Errand {
-    /// What message `id`'s server is to be asked, by where it stands in `store`: none when that is
-    /// nothing. When it can't be asked, as the message can't go as it now reads, what comes of that.
+    /// What message `id`'s server is to be asked, by where it stands in `store`, whose answer that awaits:
+    /// none when it awaits none. When it can't be asked, as the message can't go as it now reads, or was
+    /// found to have gone since, what comes of that.
     pub fn of(store: &MailStore, id: OutboxId) -> Option<Result<Self, Report>> {
-        if let Some(queued) = store.queued(id) {
-            return Self::of_queued(store, queued);
-        }
-        if let Some(copy) = store.sent_copy(id) {
-            return Self::of_copy(store, copy);
-        }
-        let leftover = store.leftover(id)?;
-        let ask = Ask::Clear { left: leftover.left.clone(), message_id: leftover.message_id.clone() };
-        Some(Ok(Self { id, account: leftover.account, ask }))
+        let account = store.awaited_from(id)?;
+        let errand = if let Some(queued) = store.queued(id) {
+            Self::of_queued(store, queued)
+        } else if let Some(copy) = store.sent_copy(id) {
+            Self::of_copy(store, copy)
+        } else {
+            store.leftover(id).and_then(Self::of_leftover).map(Ok)
+        };
+        Some(errand.unwrap_or(Err(Report { id, account, came: Came::Unasked })))
     }
 
     fn of_queued(store: &MailStore, queued: &Queued) -> Option<Result<Self, Report>> {
@@ -131,7 +129,7 @@ impl Errand {
         let account = store.account(queued.account())?;
         let sought = || {
             let sent = store.mailbox_with_role(account.id, MailboxRole::Sent).and_then(|sent| sent.remote.clone());
-            Sought { message_id: queued.message_id(account), since: queued.stamp.date, sent }
+            Sought { message_id: queued.message_id(account), since: queued.given, sent }
         };
         // The store took it only as it can go: a Settings change since could still leave it short.
         let written = || {
@@ -144,16 +142,17 @@ impl Errand {
         let ask = match &queued.phase {
             Phase::Preparing { tries, left, .. } => {
                 let left = if is_first_try(*tries) { left.clone() } else { left.clone().unheard() };
-                written().map(|written| Ask::Prepare { written, left })
+                written().map(|written| Ask::Prepare { written, left, sought: sought() })
             }
-            Phase::Sending { name: Some(name), .. } => {
+            Phase::Sending { name: Some(name), tries, .. } => {
                 let (name, message_id) = (name.clone(), queued.message_id(account));
-                written().map(|written| Ask::SendReady { name, message_id, written })
+                // The first try got the name just now, and was yet to ask by it.
+                let asked_before = *tries > 1;
+                written().map(|written| Ask::SendReady { name, message_id, asked_before, written })
             }
             Phase::Sending { name: None, maybe_sent, .. } => {
-                let maybe_sent = *maybe_sent;
-                let before =
-                    (maybe_sent || store.is_reopened(queued.id)).then(|| Before { sought: sought(), maybe_sent });
+                // One that was in the outbox as Ore opened may have gone since the disk last had it.
+                let before = (*maybe_sent || store.is_reopened(queued.id)).then(sought);
                 written().map(|written| Ask::Send { written, before })
             }
             Phase::Settling { name: Some(name), .. } => Ok(Ask::Settle { name: name.clone(), sought: sought() }),
@@ -173,7 +172,7 @@ impl Errand {
         // Never missing: an account removed takes its copies with it.
         let account = store.account(copy.account())?;
         let sent = store.mailbox_with_role(account.id, MailboxRole::Sent).and_then(|sent| sent.remote.clone());
-        // It went: whatever changed in Settings since, this is the message that did.
+        // It went: its copy is filed though Settings would no longer let it go.
         let written = Written::new(copy.draft.filed(account), copy.stamp);
         let (id, account) = (copy.id, account.id);
         Some(match sent {
@@ -185,16 +184,23 @@ impl Errand {
         })
     }
 
+    fn of_leftover(leftover: &Leftover) -> Option<Self> {
+        let Leftover { id, account, message_id, left, stage } = leftover.clone();
+        // One to be asked for next, the message having left the outbox as its server was asked of that.
+        matches!(stage, Stage::Asked { .. }).then_some(Self { id, account, ask: Ask::Clear { left, message_id } })
+    }
+
     /// Asks the server through `transport`, its account's.
     pub fn run(&self, transport: &mut dyn Transport) -> Report {
         self.report(match &self.ask {
-            Ask::Prepare { written, left } => match transport.prepare(&written.built(), left) {
+            Ask::Prepare { written, left, sought } => match transport.prepare(&written.built(), left, sought) {
                 Ok(Prepared::Ready(name)) => Came::Ready(name),
                 Ok(Prepared::Went(receipt)) => Came::Went(receipt),
                 Err(unfinished) => Came::Failed(unfinished),
             },
-            Ask::SendReady { name, message_id, written } => {
-                match transport.send_ready(&ReadyMessage { name, message_id, build: &|| written.built() }) {
+            Ask::SendReady { name, message_id, asked_before, written } => {
+                let (asked_before, build) = (*asked_before, &|| written.built());
+                match transport.send_ready(&ReadyMessage { name, message_id, asked_before, build }) {
                     Ok(receipt) => Came::Went(receipt),
                     Err(unfinished) => Came::Failed(unfinished),
                 }
@@ -206,14 +212,14 @@ impl Errand {
             Ask::Settle { name, sought } => match transport.settle(name, sought) {
                 Ok(Settled::Went(receipt)) => Came::Went(receipt),
                 Ok(Settled::Unsent) => Came::Sought(Ok(Look::Unsent)),
-                Ok(Settled::Draft) => Came::Sought(Ok(Look::Draft)),
-                Ok(Settled::Going) => Came::Sought(Ok(Look::Going)),
-                Ok(Settled::Nothing) => Came::Sought(Ok(Look::Nothing)),
+                Ok(Settled::Draft) => Came::Sought(Ok(Look::Unclear(Unclear::Draft))),
+                Ok(Settled::Going) => Came::Sought(Ok(Look::Unclear(Unclear::Going))),
+                Ok(Settled::Nothing) => Came::Sought(Ok(Look::Unclear(Unclear::Nothing))),
                 Err(error) => Came::Sought(Err(error)),
             },
             Ask::Find(sought) => match transport.find_sent(sought) {
                 Ok(Some(receipt)) => Came::Went(receipt),
-                Ok(None) => Came::Sought(Ok(Look::Nothing)),
+                Ok(None) => Came::Sought(Ok(Look::Unclear(Unclear::Nothing))),
                 Err(error) => Came::Sought(Err(error)),
             },
             Ask::File { written, sent } => Came::Filed(transport.file_sent(&written.built(), sent)),
@@ -255,37 +261,53 @@ impl Errand {
 }
 
 /// Has the server take the message `written` whole, unless its Sent has it from a try `before`: what it
-/// went as.
-fn hand_over(transport: &mut dyn Transport, written: &Written, before: Option<&Before>) -> Result<Receipt, SendError> {
-    if let Some(Before { sought, maybe_sent }) = before {
-        match transport.find_sent(sought) {
-            Ok(Some(receipt)) => return Ok(receipt),
-            // Out of reach, it can tell later. Where it never will, the person asked for the message to go.
-            Err(why) if *maybe_sent && why.stops_all() => return Err(SendError::TurnedBack(why)),
-            Ok(None) | Err(_) => {}
-        }
+/// went as. It isn't handed over while Sent can't be looked in, as it may be there.
+fn hand_over(transport: &mut dyn Transport, written: &Written, before: Option<&Sought>) -> Result<Receipt, SendError> {
+    match before.map(|sought| transport.find_sent(sought)) {
+        Some(Ok(Some(receipt))) => return Ok(receipt),
+        // A server that won't have Sent looked in never tells, and the person asked for the message to go.
+        None | Some(Ok(None) | Err(ServerError::Refused(_))) => {}
+        Some(Err(why)) => return Err(SendError::TurnedBack(why)),
     }
     let built = written.built();
     let kept_as = transport.send(&built)?;
     Ok(Receipt { message_id: built.message_id, kept_as })
 }
 
+/// What a look for a message comes to that couldn't be made, for `error`.
+fn unmade(error: ServerError) -> Look {
+    match error {
+        error if error.wants_sign_in() => Look::Barred,
+        error if error.stops_all() => Look::Unanswered,
+        // Something on the way answered in the server's place, more likely than not.
+        ServerError::Garbled(_) => Look::Unanswered,
+        // It can be asked, and doesn't tell.
+        _ => Look::Unclear(Unclear::Nothing),
+    }
+}
+
 impl Report {
     /// Whether its account's server is to be asked what changed: it took the message or its copy, or
     /// wants the person to sign in again.
     pub fn is_news(&self) -> bool {
+        matches!(self.came, Came::Went(_) | Came::Filed(Ok(()))) || self.wants_sign_in()
+    }
+
+    /// Whether its account's server didn't let Ore in.
+    fn wants_sign_in(&self) -> bool {
         match &self.came {
-            Came::Went(_) | Came::Filed(Ok(())) => true,
             Came::Failed(unfinished) => unfinished.why.wants_sign_in(),
             Came::Sought(Err(error)) | Came::Filed(Err(error)) | Came::Cleared(Err(error)) => error.wants_sign_in(),
-            Came::Ready(_) | Came::Sought(Ok(_)) | Came::Cleared(Ok(())) => false,
+            Came::Ready(_) | Came::Went(_) | Came::Sought(Ok(_)) => false,
+            Came::Filed(Ok(())) | Came::Cleared(Ok(())) | Came::Unasked => false,
         }
     }
 
     /// Keeps it in `store`, as it came at `at`: what is left to do.
     pub fn keep(self, store: &mut MailStore, at: Timestamp) -> Upshot {
         let id = self.id;
-        let waits = |changed: bool| if changed { Upshot::Waits } else { Upshot::Settled };
+        let still_waits = if self.wants_sign_in() { Upshot::Barred } else { Upshot::Waits };
+        let waits = |changed: bool| if changed { still_waits } else { Upshot::Settled };
         match self.came {
             Came::Ready(draft) => {
                 if store.prepared(id, draft, at) {
@@ -297,20 +319,13 @@ impl Report {
             Came::Went(receipt) => {
                 let subject = store.queued(id).map(|queued| display_subject(&queued.draft.subject).to_owned());
                 let filed = store.delivered(id, &receipt, at);
-                subject.filter(|_| filed.is_none()).map_or(Upshot::Settled, Upshot::Uncopied)
+                // Its server may keep one Ore isn't shown, as Gmail's does with its Sent hidden from IMAP.
+                let keeps_its_own = store.account(self.account).is_none_or(|account| account.provider.keeps_sent());
+                let is_kept = filed.is_some() || keeps_its_own;
+                subject.filter(|_| !is_kept).map_or(Upshot::Settled, Upshot::Uncopied)
             }
-            Came::Failed(unfinished) => {
-                let is_barred = unfinished.why.wants_sign_in();
-                let upshot = waits(store.not_delivered(id, unfinished, at));
-                if is_barred && upshot == Upshot::Waits { Upshot::Barred } else { upshot }
-            }
-            Came::Sought(sought) => {
-                let look = sought.unwrap_or_else(|error| {
-                    // One that can be asked, and says nothing of this message, leaves it untold.
-                    if error.stops_all() { Look::Unanswered } else { Look::Nothing }
-                });
-                waits(store.not_settled(id, look, at))
-            }
+            Came::Failed(unfinished) => waits(store.not_delivered(id, unfinished, at)),
+            Came::Sought(sought) => waits(store.not_settled(id, sought.unwrap_or_else(unmade), at)),
             Came::Filed(Ok(())) => {
                 store.copy_filed(id);
                 Upshot::Settled
@@ -325,6 +340,10 @@ impl Report {
             }
             Came::Cleared(Err(error)) => {
                 store.not_cleared(id, &error, at);
+                Upshot::Settled
+            }
+            Came::Unasked => {
+                store.answered(id);
                 Upshot::Settled
             }
         }

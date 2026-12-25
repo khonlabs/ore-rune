@@ -65,8 +65,8 @@ const LOOKS_FOR_NOTHING: u32 = 5;
 /// person to deal with: a day's worth.
 const LOOKS_AT_ONE_GOING: u32 = 29;
 
-/// How many looks in a row a server gives no answer to, unreachable or its account signed out, before the
-/// message is given back to the person: a day's worth. Nothing of it can be changed or saved until then.
+/// How many looks in a row a server out of reach gives no answer to before the message is given back to the
+/// person: a day's worth. Nothing of it can be changed or saved until then.
 const LOOKS_UNANSWERED: u32 = 32;
 
 /// How long Ore leaves a server that took a message before it files the copy in Sent: some file one
@@ -84,8 +84,10 @@ pub struct Queued {
     pub id: OutboxId,
     /// The message as the person wrote it: from its account, to the addresses its fields read as.
     pub draft: Draft,
-    /// When it was sent, and what its Message-ID is made from: every try sends the same bytes.
+    /// When it was sent, and what its Message-ID is made from, the same for every try.
     pub stamp: Stamp,
+    /// When the person gave it to Ore to send, whatever it is dated: no try of it was made before.
+    pub given: Timestamp,
     pub phase: Phase,
 }
 
@@ -117,8 +119,7 @@ pub struct Went {
 pub struct SentCopy {
     /// The id it had in the outbox.
     pub id: OutboxId,
-    /// The message as the person wrote it, and what it went with: the copy is built from them
-    /// again, the same bytes each try sent.
+    /// The message as the person wrote it, and what it went with: the copy is built from them again.
     pub draft: Draft,
     pub stamp: Stamp,
     /// The message filed here in Sent for it, until the server's copy takes that one's place: none
@@ -217,8 +218,15 @@ pub enum Phase {
     /// whole, was handed this one.
     Sending { tries: u32, maybe_sent: bool, name: Option<RemoteRef> },
     /// The answer to a try never came, but `error`: its server is asked what became of the message, by
-    /// the `name` it had there or in Sent, as `stage` says, `looks` answers so far not having told.
-    Settling { tries: u32, maybe_sent: bool, name: Option<RemoteRef>, error: String, looks: u32, stage: Stage },
+    /// the `name` it had there or in Sent, as `stage` says, its last `looks`, if any, not having told.
+    Settling {
+        tries: u32,
+        maybe_sent: bool,
+        name: Option<RemoteRef>,
+        error: String,
+        looks: Option<Looks>,
+        stage: Stage,
+    },
     /// Waiting to be tried again at `at`, the last try having failed for a reason that passes,
     /// `error`.
     Retrying { at: Timestamp, tries: u32, error: String, maybe_sent: bool, left: Left },
@@ -284,11 +292,6 @@ impl Phase {
         matches!(self, Self::Preparing { .. } | Self::Sending { .. })
     }
 
-    /// Whether its server's answer is awaited: it is on its way, or being looked for.
-    pub fn is_asked(&self) -> bool {
-        self.is_under_way() || matches!(self, Self::Settling { stage: Stage::Asked { .. }, .. })
-    }
-
     /// What its server calls what it has of it, where it names messages first and Ore knows it.
     pub fn name(&self) -> Option<&RemoteRef> {
         match self {
@@ -298,14 +301,18 @@ impl Phase {
         }
     }
 
-    /// What it leaves on its server as it leaves the outbox from this phase other than by being sent:
-    /// withdrawn, or found to have gone another way.
-    pub fn leaves(self) -> Left {
+    /// What it leaves on its server as it leaves the outbox from this phase other than by its server
+    /// answering that it sent it: withdrawn, or found to have gone, its copy being `gone_as`.
+    pub fn leaves(self, gone_as: Option<&RemoteRef>) -> Left {
+        let beside_it = |left: Left| if gone_as.is_some() && left.name() == gone_as { Left::Nothing } else { left };
         match self {
-            Self::Held { .. } | Self::Scheduled { .. } | Self::Sending { .. } | Self::Settling { .. } => Left::Nothing,
+            Self::Held { .. } | Self::Scheduled { .. } => Left::Nothing,
             // One may be made of it yet.
-            Self::Preparing { left, .. } => left.unheard(),
-            Self::Retrying { left, .. } | Self::Unsent { left, .. } => left,
+            Self::Preparing { left, .. } => beside_it(left).unheard(),
+            Self::Sending { name, .. } | Self::Settling { name, .. } => {
+                beside_it(name.map_or(Left::Nothing, Left::Spoiled))
+            }
+            Self::Retrying { left, .. } | Self::Unsent { left, .. } => beside_it(left),
         }
     }
 
@@ -373,25 +380,52 @@ impl From<Failure> for Failed {
 pub enum Look {
     /// The message by its name, which certainly hasn't gone.
     Unsent,
+    /// What doesn't tell yet whether it went.
+    Unclear(Unclear),
+    /// The server couldn't be asked.
+    Unanswered,
+    /// The server didn't let Ore in: only the person's signing in again lets it be asked.
+    Barred,
+}
+
+/// What a look finds of a message that may yet go, or have gone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unclear {
     /// A draft by its name, which nothing seems to be sending: its server may be about to.
     Draft,
     /// Its server is sending it.
     Going,
     /// Nothing, by its name or by its Message-ID in Sent.
     Nothing,
-    /// The server couldn't be asked.
-    Unanswered,
 }
 
-impl Look {
-    /// How many of these in a row, or of others that don't tell either, are enough to go by.
+impl Unclear {
+    /// How many looks in a row that find it are enough to go by.
     fn enough(self) -> u32 {
         match self {
-            Self::Unsent => 1,
             Self::Draft => LOOKS_AT_A_DRAFT,
             Self::Going => LOOKS_AT_ONE_GOING,
-            Self::Nothing | Self::Unanswered => LOOKS_FOR_NOTHING,
+            Self::Nothing => LOOKS_FOR_NOTHING,
         }
+    }
+}
+
+/// The last looks for a message: how many in a row found the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Looks {
+    pub found: Unclear,
+    pub times: u32,
+}
+
+impl Looks {
+    /// These, and one more that `found` this.
+    fn and(looks: Option<Self>, found: Unclear) -> Self {
+        let before = looks.filter(|looks| looks.found == found).map_or(0, |looks| looks.times);
+        Self { found, times: before + 1 }
+    }
+
+    fn are_enough(self) -> bool {
+        self.times >= self.found.enough()
     }
 }
 
@@ -404,9 +438,9 @@ pub enum Event {
     Prepared(RemoteRef),
     /// The server took it, as it says itself, or as is found there.
     Sent,
-    /// Its server lists the copy it keeps of it in Sent: it went, whatever was said to its tries, or
+    /// Its server lists the copy it keeps of it, by this name: it went, whatever was said to its tries, or
     /// never was.
-    Found,
+    Found(RemoteRef),
     /// The person says it arrived after all, in a try whose answer never came.
     Arrived,
     /// The try failed at this time.
@@ -489,7 +523,7 @@ pub fn step(phase: &mut Phase, event: Event, delivery: Delivery) -> Effect {
             | Phase::Settling { .. }
             | Phase::Retrying { .. }
             | Phase::Unsent { .. },
-            Event::Found,
+            Event::Found(_),
         )
         | (Phase::Retrying { maybe_sent: true, .. } | Phase::Unsent { maybe_sent: true, .. }, Event::Arrived) => {
             return Effect::Delivered;
@@ -576,7 +610,7 @@ fn lost(
 ) -> Phase {
     match delivery {
         Delivery::Named | Delivery::Kept => {
-            Phase::Settling { tries, maybe_sent, name, error, looks: 0, stage: Stage::first(at) }
+            Phase::Settling { tries, maybe_sent, name, error, looks: None, stage: Stage::first(at) }
         }
         Delivery::Untold => Phase::Unsent { tries, error, maybe_sent: true, left: Left::Nothing },
     }
@@ -597,15 +631,22 @@ fn settle(phase: &mut Phase, event: Event) -> Effect {
         (Event::Looked(Look::Unanswered, now), Stage::Asked { tries, .. }) if tries < LOOKS_UNANSWERED => {
             request::Event::Later(now)
         }
+        (Event::Looked(Look::Barred, now), Stage::Asked { tries, .. }) => {
+            // Not counted, as the person can have it asked: but for one, which has it hurried once they do.
+            *stage = Stage::Due { at: now + LONGEST_WAIT, tries: tries.saturating_sub(1).max(1) };
+            return Effect::Changed;
+        }
         (Event::Looked(look, now), Stage::Asked { .. }) => {
-            *looks += 1;
-            if look != Look::Unanswered && *looks < look.enough() {
-                *stage = Stage::first(now + look_after(*looks));
-                return Effect::Changed;
+            if let Look::Unclear(found) = look {
+                let so_far = Looks::and(*looks, found);
+                if !so_far.are_enough() {
+                    (*looks, *stage) = (Some(so_far), Stage::first(now + look_after(so_far.times)));
+                    return Effect::Changed;
+                }
             }
             let (tries, error, name) = (*tries, std::mem::take(error), name.take());
             *phase = match (look, name) {
-                (Look::Unsent | Look::Draft, Some(name)) => {
+                (Look::Unsent | Look::Unclear(Unclear::Draft), Some(name)) => {
                     let (at, maybe_sent, left) = (now + wait_after(tries), *maybe_sent, Left::Ready(name));
                     Phase::Retrying { at, tries, error, maybe_sent, left }
                 }

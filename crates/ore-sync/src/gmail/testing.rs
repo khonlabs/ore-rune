@@ -55,12 +55,17 @@ const SYSTEM: [&str; 14] = [
     "CATEGORY_FORUMS",
 ];
 
+/// When it is on Gmail, until a test says: the day its [`note`]s are written.
+const DAY: Timestamp = Timestamp::constant(1_796_428_800, 0);
+
 /// Gmail in memory. Clones of the handle are the same Gmail.
 pub(crate) struct Gmail {
     state: Mutex<State>,
 }
 
 struct State {
+    /// What its clock says: when it takes in what comes to it by an upload.
+    now: Timestamp,
     /// Each label's id, name and kind (`system`, `user`).
     labels: Vec<(String, String, &'static str)>,
     messages: BTreeMap<String, Kept>,
@@ -95,6 +100,8 @@ struct State {
     passed_over: BTreeSet<String>,
     /// The messages Gmail lists before all others, however old, by their ids.
     listed_first: BTreeSet<String>,
+    /// Whether Gmail turns down searches by Message-ID.
+    refuses_message_ids: bool,
     /// The message deleted as the next upload comes.
     deleted_before_upload: Option<String>,
     /// The uploads opened, by the names their places have.
@@ -139,6 +146,7 @@ impl Gmail {
     pub fn new() -> Arc<Self> {
         let labels = SYSTEM.iter().map(|id| ((*id).to_owned(), (*id).to_owned(), "system")).collect();
         let state = State {
+            now: DAY,
             labels,
             messages: BTreeMap::new(),
             threads: BTreeMap::new(),
@@ -157,12 +165,18 @@ impl Gmail {
             undescribed: BTreeSet::new(),
             passed_over: BTreeSet::new(),
             listed_first: BTreeSet::new(),
+            refuses_message_ids: false,
             deleted_before_upload: None,
             uploads: BTreeMap::new(),
             breaks: VecDeque::new(),
             trades: 0,
         };
         Arc::new(Self { state: Mutex::new(state) })
+    }
+
+    /// Its clock says `now`.
+    pub fn is_at(&self, now: Timestamp) {
+        self.lock().now = now;
     }
 
     /// A label of the person's, `name` nested by `/`.
@@ -344,6 +358,11 @@ impl Gmail {
         self.lock().passed_over.insert(id.to_owned());
     }
 
+    /// Turns down every search by Message-ID from now on, until [`heal`](Self::heal).
+    pub fn refuse_searches_by_message_id(&self) {
+        self.lock().refuses_message_ids = true;
+    }
+
     /// Lists message `id` before all others from now on, however old it is, as Gmail's lists, newest
     /// first, now and then have an old one among the new.
     pub fn list_first(&self, id: &str) {
@@ -357,6 +376,7 @@ impl Gmail {
         state.undescribed.clear();
         state.passed_over.clear();
         state.listed_first.clear();
+        state.refuses_message_ids = false;
         state.shown_to = None;
         state.breaks.clear();
     }
@@ -567,8 +587,7 @@ pub(crate) fn note(from: &str) -> Built {
         text: "Noon at the usual place?".to_owned(),
         ..OutgoingMessage::default()
     };
-    let date = Timestamp::from_second(1_796_428_800).unwrap();
-    builder::build(&message, Purpose::Transmission, Stamp { date, unique: 1 })
+    builder::build(&message, Purpose::Transmission, Stamp { date: DAY, unique: 1 })
 }
 
 /// A message from `from` to the account, with `subject` and the Message-ID `message_id`, as RFC 5322

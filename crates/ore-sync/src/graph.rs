@@ -184,12 +184,12 @@ impl Transport for GraphTransport {
         sending::found_in_sent(&self.api, &sought.message_id)
     }
 
-    fn prepare(&mut self, message: &Built, left: &Left) -> Result<Prepared, Unfinished> {
+    fn prepare(&mut self, message: &Built, left: &Left, _: &Sought) -> Result<Prepared, Unfinished> {
         sending::prepare(&self.api, message, left)
     }
 
     fn send_ready(&mut self, message: &ReadyMessage<'_>) -> Result<Receipt, Unfinished> {
-        sending::send(&self.api, message.name)?;
+        sending::send(&self.api, message.name, message.asked_before)?;
         // Its copy in Sent goes on by the draft's name.
         Ok(Receipt { message_id: message.message_id.to_owned(), kept_as: Some(message.name.clone()) })
     }

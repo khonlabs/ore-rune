@@ -20,8 +20,8 @@ use ore_mime::builder::Built;
 /// it connects with its first message. Each call blocks until the server answers or gives up, so a
 /// transport is used only on the worker sending mail, one message at a time.
 pub trait Transport: Send {
-    /// What the server's Sent has of the message `sought`, which it may have been handed; none where
-    /// nothing there is it, or Sent can't be looked in.
+    /// What the server's Sent has of the message `sought`, which it may have been handed: none where
+    /// nothing there is it. A server that won't have Sent looked in refuses, saying nothing of the message.
     fn find_sent(&mut self, sought: &Sought) -> Result<Option<Receipt>, ServerError>;
 
     /// Hands `message`, built to be sent, to the server to deliver to its envelope's recipients.
@@ -42,9 +42,9 @@ pub trait Transport: Send {
     }
 
     /// Has the server get `message`, built to be sent, ready to go by a name it gives it, once what an
-    /// earlier try left of it there, `left`, is dealt with. It sends nothing: failed, or never answered,
-    /// the message hasn't gone.
-    fn prepare(&mut self, _message: &Built, _left: &Left) -> Result<Prepared, Unfinished> {
+    /// earlier try left of it there, `left`, is dealt with, and looked for as `sought` where that try may
+    /// have gone. It sends nothing: failed, or never answered, the message hasn't gone.
+    fn prepare(&mut self, _message: &Built, _left: &Left, _sought: &Sought) -> Result<Prepared, Unfinished> {
         Err(SendError::TurnedBack(not_its_way()).into())
     }
 
@@ -77,7 +77,11 @@ pub struct ReadyMessage<'a> {
     pub name: &'a RemoteRef,
     /// The Message-ID it was made ready with.
     pub message_id: &'a str,
-    /// Builds it again, the same bytes, for a server that is yet to have them.
+    /// Whether the server may have been asked to send it by that name before: it may have done so then,
+    /// whatever it said.
+    pub asked_before: bool,
+    /// Builds it, for a server that is yet to have its bytes: other than those it was made ready with, where
+    /// what its sender is called in Settings has changed since.
     pub build: &'a dyn Fn() -> Built,
 }
 
@@ -86,7 +90,7 @@ pub struct ReadyMessage<'a> {
 pub struct Sought {
     /// The Message-ID it was handed over with.
     pub message_id: String,
-    /// When the person sent it: it went no earlier.
+    /// When the person gave it to Ore to send, by this computer's clock as it was then: it went no earlier.
     pub since: Timestamp,
     /// The account's Sent there, where Ore knows of one.
     pub sent: Option<RemoteMailboxId>,

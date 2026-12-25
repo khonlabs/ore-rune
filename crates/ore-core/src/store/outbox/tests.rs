@@ -701,7 +701,8 @@ fn a_copy_to_file_is_saved_and_one_on_its_way_is_tried_again_when_ore_opens() {
     assert_eq!(open_from(twice).err(), Some(StoreError::DuplicateQueued(id)));
     let mut queued_too = saved.clone();
     let draft = saved.sent_copies[0].draft.clone();
-    queued_too.outbox.push(Queued { id, draft, stamp: stamp(), phase: Phase::Held { until: at(0) } });
+    let phase = Phase::Held { until: at(0) };
+    queued_too.outbox.push(Queued { id, draft, stamp: stamp(), given: stamp().date, phase });
     assert_eq!(open_from(queued_too).err(), Some(StoreError::DuplicateQueued(id)));
     let mut orphan = saved;
     orphan.sent_copies[0].draft.account = AccountId(99);

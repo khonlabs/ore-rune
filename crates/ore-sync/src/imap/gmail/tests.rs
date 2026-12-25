@@ -93,6 +93,16 @@ fn what_gmail_sent_is_found_in_its_sent_by_the_message_id_it_came_with() {
     let renamed = "Message-ID: <CA1@mail.gmail.com>\r\nX-Google-Original-Message-ID: ";
     let uid = server.deliver_labelled(ALL_MAIL, &source.replacen("Message-ID: ", renamed, 1), &[], &["\\Sent"]);
     let went = Receipt { message_id: "CA1@mail.gmail.com".to_owned(), kept_as: Some(in_all_mail(uid)) };
-    assert_eq!(transport.find_sent(&sought), Ok(Some(went)));
-    assert_eq!(transport.find_sent(&Sought { sent: None, ..sought }), Ok(None), "Sent hidden from IMAP");
+    assert_eq!(transport.find_sent(&sought), Ok(Some(went.clone())));
+    let unshown = Sought { sent: None, ..sought };
+
+    // Hidden from IMAP, Sent has it all the same; without All Mail, nothing tells.
+    server.hide("[Gmail]/Sent Mail");
+    let reaching = || {
+        let submission = smtp.submission(keeping(Some(PASSWORD)));
+        GmailImapTransport::new(submission, server.dial(keeping(Some(PASSWORD)))).find_sent(&unshown)
+    };
+    assert_eq!(reaching(), Ok(Some(went)));
+    server.hide(ALL_MAIL);
+    assert!(matches!(reaching(), Err(ServerError::Refused(why)) if why.contains("Show in IMAP")));
 }

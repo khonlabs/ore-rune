@@ -158,6 +158,20 @@ fn a_message_goes_once_wherever_ore_ends_and_opens_again() {
 }
 
 #[test]
+fn a_message_goes_once_though_the_person_renames_themselves_between_its_tries() {
+    for way in ways() {
+        for (what, failure) in failures() {
+            let opens = || {
+                let ore = sending_as(way);
+                ore.world.graph.fail(failure.clone().at("/send").times(2));
+                ore
+            };
+            renames_before_each_errand(opens, |mut ore, how| ore.went_once(&format!("{how}, {what}, {way:?}")));
+        }
+    }
+}
+
+#[test]
 fn a_message_goes_once_whichever_request_fails_and_closes_ore() {
     for way in ways() {
         let opens = || sending_as(way);
@@ -211,7 +225,25 @@ fn a_message_outlook_lost_goes_again_as_the_same_draft() {
 }
 
 #[test]
-fn a_message_found_nowhere_waits_for_the_person_and_sending_it_again_looks_first() {
+fn a_message_whose_draft_is_deleted_elsewhere_before_it_was_to_be_sent_goes_as_another() {
+    let mut ore = on(Graph::new());
+    let id = ore.send(Vec::new());
+    ore.now = ore.store.outbox_due().unwrap();
+    assert_eq!(ore.store.ask_due(ore.now), [id]);
+    assert_eq!(ore.ask(id), Upshot::Goes);
+    let draft = ore.phase().unwrap().name().unwrap().clone();
+    ore.world.graph.purge(draft.as_str());
+
+    ore.ask(id);
+    assert!(matches!(ore.phase(), Some(Phase::Retrying { maybe_sent: false, .. })), "{:?}", ore.phase());
+    ore.go_on();
+    assert!(ore.now < at(60), "within a minute: {}", ore.now);
+    ore.went_once("deleted elsewhere");
+}
+
+/// A message Outlook took on out of sight, its answer lost, which is found nowhere for as long as it is
+/// looked for: it waits for the person.
+fn found_nowhere() -> (Ore<Outlook>, OutboxId) {
     let graph = Graph::new();
     graph.send_at(Pace::OutOfSight);
     graph.fail(Failure::cut_off(FetchError::Unanswered("reset".to_owned())).at("/send").times(1).though_done());
@@ -219,12 +251,57 @@ fn a_message_found_nowhere_waits_for_the_person_and_sending_it_again_looks_first
     let id = ore.send(Vec::new());
     ore.go_on();
     assert!(matches!(ore.phase(), Some(Phase::Unsent { maybe_sent: true, .. })), "{:?}", ore.phase());
+    (ore, id)
+}
 
+#[test]
+fn a_message_found_nowhere_waits_for_the_person_and_sending_it_again_looks_first() {
+    let (mut ore, id) = found_nowhere();
     ore.world.graph.deliver();
     assert!(ore.store.send_now(id, ore.now));
     assert_eq!(ore.store.ask_due(ore.now), [id]);
     assert_eq!(ore.ask(id), Upshot::Settled, "it had gone");
     ore.went_once("sent again by the person");
+}
+
+/// What is being asked for a message sent again as a sync lists the copy that went at first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Asking {
+    /// Nothing yet: its server is to be, once the disk has the message so.
+    ToHaveItReady,
+    /// To have it ready, as another draft.
+    ForAnotherDraft,
+    /// To send that draft, which never gets there.
+    ToSendThatDraft,
+}
+
+#[test]
+fn a_message_found_to_have_gone_as_it_is_tried_again_leaves_no_draft() {
+    for asking in [Asking::ToHaveItReady, Asking::ForAnotherDraft, Asking::ToSendThatDraft] {
+        let (mut ore, id) = found_nowhere();
+        assert!(ore.store.send_now(id, ore.now));
+        assert_eq!(ore.store.ask_due(ore.now), [id]);
+        if asking == Asking::ToSendThatDraft {
+            assert_eq!(ore.ask(id), Upshot::Goes);
+            let offline = Failure::cut_off(FetchError::Unreachable("offline".to_owned()));
+            ore.world.graph.fail(offline.at("/send").times(1));
+        }
+        let asks = |ore: &Ore<Outlook>| {
+            let errand = Errand::of(&ore.store, id).expect("its server’s answer is awaited");
+            errand.unwrap_or_else(|report| panic!("{report:?}")).run(&mut *ore.world.transport())
+        };
+        let came = (asking != Asking::ToHaveItReady).then(|| asks(&ore));
+
+        ore.world.graph.deliver();
+        ore.sync();
+        assert_eq!(ore.phase(), None, "it had gone: {asking:?}");
+        assert_eq!(ore.store.ask_due(ore.now), [], "one thing at a time: {asking:?}");
+        let came = came.unwrap_or_else(|| Errand::of(&ore.store, id).unwrap().expect_err("nothing to ask any more"));
+        assert_eq!(came.keep(&mut ore.store, ore.now), Upshot::Settled);
+        ore.save();
+        ore.work();
+        ore.went_once(&format!("{asking:?}"));
+    }
 }
 
 #[test]

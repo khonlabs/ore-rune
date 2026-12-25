@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use ore_core::{Address, OutgoingMessage, Stamp};
+use ore_core::{Address, OutgoingMessage, Stamp, Timestamp};
 use ore_mime::builder::{self, Purpose};
 use ore_net::FetchError;
 
@@ -12,6 +12,9 @@ use crate::transport::testing::{prepared, send_in_steps, send_ready};
 
 /// The Message-ID of the message in the Inbox, which [`reply`] answers.
 const ANSWERED: &str = "noon@example.com";
+
+/// A day, in seconds.
+const DAY: i64 = 86_400;
 
 fn date(second: i64) -> Timestamp {
     Timestamp::from_second(1_796_428_800 + second).unwrap()
@@ -88,7 +91,9 @@ fn a_reply_joins_the_conversation_it_answers_or_starts_one_where_that_is_gone() 
     let Unfinished { why: SendError::TurnedBack(ServerError::Unavailable(_)), left: Some(left) } = turned_down else {
         panic!("it is made ready anew: {turned_down:?}")
     };
-    let Ok(Prepared::Ready(name)) = transport.prepare(&reply, &left) else { panic!("without the conversation") };
+    let Ok(Prepared::Ready(name)) = transport.prepare(&reply, &left, &sought(&reply)) else {
+        panic!("without the conversation")
+    };
     send_ready(&mut transport, &name, &reply).unwrap();
     assert_eq!(sent(&gmail).len(), 1);
 }
@@ -100,7 +105,9 @@ fn a_message_gmail_wont_have_whatever_conversation_it_joins_says_why() {
     let reply = reply("Yes.");
     let mut left = Left::Nothing;
     for may_be_its_conversation in [true, false] {
-        let Ok(Prepared::Ready(name)) = transport.prepare(&reply, &left) else { panic!("ready to go") };
+        let Ok(Prepared::Ready(name)) = transport.prepare(&reply, &left, &sought(&reply)) else {
+            panic!("ready to go")
+        };
         gmail.break_uploads([Break::Spared, Break::With(400)]);
         let unfinished = send_ready(&mut transport, &name, &reply).unwrap_err();
         gmail.heal();
@@ -124,7 +131,7 @@ fn a_message_that_never_got_to_gmail_didnt_go() {
     ];
     for fails in failures {
         fails(&gmail);
-        assert!(put_off(&transport.prepare(&message, &Left::Nothing).unwrap_err()));
+        assert!(put_off(&transport.prepare(&message, &Left::Nothing, &sought(&message)).unwrap_err()));
         assert!(put_off(&send_ready(&mut transport, &name, &message).unwrap_err()));
         gmail.heal();
     }
@@ -188,7 +195,9 @@ fn a_message_that_reads_otherwise_than_gmail_was_to_take_it_never_joins_what_it_
     let spoiled = send_ready(&mut transport, &name, &after).unwrap_err();
     assert_eq!(spoiled.left, Some(Left::Spoiled(name)));
     assert_eq!(gmail.asked().len(), asked, "nothing of it went there");
-    let Ok(Prepared::Ready(name)) = transport.prepare(&after, &spoiled.left.unwrap()) else { panic!("made anew") };
+    let Ok(Prepared::Ready(name)) = transport.prepare(&after, &spoiled.left.unwrap(), &sought(&after)) else {
+        panic!("made anew")
+    };
     send_ready(&mut transport, &name, &after).unwrap();
     let [sent] = &sent(&gmail)[..] else { panic!("one message") };
     assert!(String::from_utf8(gmail.source_of(sent).unwrap()).unwrap().contains("Yes!"));
@@ -205,7 +214,7 @@ fn a_place_gmail_let_go_of_or_ore_cant_read_is_replaced() {
         let spoiled = send_ready(&mut transport, &name, &message).unwrap_err();
         assert!(matches!(spoiled.why, SendError::TurnedBack(ServerError::Unavailable(_))), "{spoiled:?}");
         assert_eq!(spoiled.left, Some(Left::Spoiled(name.clone())));
-        assert!(matches!(transport.prepare(&message, &Left::Spoiled(name)), Ok(Prepared::Ready(_))));
+        assert!(matches!(transport.prepare(&message, &Left::Spoiled(name), &sought(&message)), Ok(Prepared::Ready(_))));
     }
     assert_eq!(sent(&gmail), [""; 0]);
 }
@@ -223,7 +232,9 @@ fn a_message_that_went_isnt_made_ready_again_whatever_is_left_of_it() {
             gmail.forget_uploads();
         }
         for left in [Left::Spoiled(name.clone()), Left::Ready(name.clone()), Left::Unnamed] {
-            let Ok(Prepared::Went(receipt)) = transport.prepare(&message, &left) else { panic!("it went: {left:?}") };
+            let Ok(Prepared::Went(receipt)) = transport.prepare(&message, &left, &sought(&message)) else {
+                panic!("it went: {left:?}")
+            };
             assert_eq!(receipt.kept_as, Some(kept.clone()));
         }
         let Ok(Settled::Went(receipt)) = transport.settle(&name, &sought(&message)) else { panic!("it went") };
@@ -232,9 +243,9 @@ fn a_message_that_went_isnt_made_ready_again_whatever_is_left_of_it() {
 
     // Unless Gmail can't say.
     gmail.fail_on(kept.as_str());
-    assert!(put_off(&transport.prepare(&message, &Left::Unnamed).unwrap_err()));
+    assert!(put_off(&transport.prepare(&message, &Left::Unnamed, &sought(&message)).unwrap_err()));
     gmail.cut_off(FetchError::Unreachable("offline".to_owned()));
-    assert!(put_off(&transport.prepare(&message, &Left::Unnamed).unwrap_err()));
+    assert!(put_off(&transport.prepare(&message, &Left::Unnamed, &sought(&message)).unwrap_err()));
 }
 
 #[test]
@@ -266,7 +277,7 @@ fn a_message_is_found_among_all_that_went_since_it_was_sent() {
     let put = |n: usize, second: i64| {
         gmail.put(&testing::message("Me <me@gmail.com>", "Other", &format!("{n}@x")), &["SENT"], date(second))
     };
-    put(0, -7_200);
+    put(0, -4 * DAY);
     let copy = gmail.put(&message.bytes(), &["SENT"], date(-60));
     (1..120).for_each(|n| drop(put(n, i64::try_from(n).unwrap())));
     let asked = gmail.asked().len();
@@ -277,6 +288,6 @@ fn a_message_is_found_among_all_that_went_since_it_was_sent() {
     assert_eq!(batches, AT_ONCE.div_ceil(batch::MOST), "it went soon after it was sent: those are read first");
 
     assert_eq!(transport.find_sent(&Sought { message_id: "none@x".to_owned(), ..sought(&message) }), Ok(None));
-    let later = Sought { since: date(7_200), ..sought(&message) };
+    let later = Sought { since: date(3 * DAY), ..sought(&message) };
     assert_eq!(transport.find_sent(&later), Ok(None), "one that went long before is another");
 }

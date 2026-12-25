@@ -94,7 +94,7 @@ fn a_clock_set_back_keeps_nothing_waiting_longer_than_it_was_to() {
         maybe_sent: false,
         name: Some(name()),
         error: "No answer.".to_owned(),
-        looks: 1,
+        looks: found_nothing(1),
         stage: Stage::first(at(15)),
     };
     assert_eq!(stepped(looked_for, Event::Tick(day_before)).0.due(), Some(day_before + LONGEST_LOOK));
@@ -131,10 +131,10 @@ fn the_server_taking_a_message_on_its_way_delivers_it() {
 fn a_message_tried_whose_copy_its_server_has_went_whatever_was_said_to_its_tries() {
     let again = whole(2, true);
     for phase in [again, retrying(), unsent(true), unsent(false)] {
-        assert_eq!(stepped(phase.clone(), Event::Found).1, Effect::Delivered, "{phase:?}");
+        assert_eq!(stepped(phase.clone(), Event::Found(name())).1, Effect::Delivered, "{phase:?}");
     }
     for phase in [held(), scheduled()] {
-        assert_eq!(stepped(phase.clone(), Event::Found), (phase, Effect::None), "it was never handed over");
+        assert_eq!(stepped(phase.clone(), Event::Found(name())), (phase, Effect::None), "it was never handed over");
     }
 }
 
@@ -243,7 +243,7 @@ fn a_try_cut_short_when_ore_closed_may_have_arrived() {
     let Phase::Unsent { tries: 2, maybe_sent: true, error, .. } = reopened else { panic!("waits for the person") };
     assert_eq!(error, "Ore closed before the server answered.");
     let reopened = whole(2, false).reopened(Delivery::Kept);
-    assert!(matches!(reopened, Phase::Settling { name: None, looks: 0, .. }), "looked for in Sent: {reopened:?}");
+    assert!(matches!(reopened, Phase::Settling { name: None, looks: None, .. }), "looked for in Sent: {reopened:?}");
     for phase in [held(), retrying(), unsent(false)] {
         assert_eq!(phase.clone().reopened(Delivery::Named), phase, "the rest wait as they were");
     }
@@ -314,15 +314,20 @@ fn a_draft_turned_back_for_now_is_sent_again_by_its_name_and_one_refused_is_made
     let due = stepped(refused.clone(), Event::SendNow(at(1))).0;
     let again = stepped(due, Event::Tick(at(1)));
     assert_eq!(again, (preparing(2, false, Left::Spoiled(name())), Effect::HandOver));
-    assert_eq!(refused.leaves(), Left::Spoiled(name()), "withdrawn, it leaves its draft");
+    assert_eq!(refused.leaves(None), Left::Spoiled(name()), "withdrawn, it leaves its draft");
 
     let cleared = Failed { left: Some(Left::Nothing), ..refused_for("Mailbox full.") };
-    assert_eq!(stepped(sending(1, false), Event::Failed(cleared, at(0))).0.leaves(), Left::Nothing);
+    assert_eq!(stepped(sending(1, false), Event::Failed(cleared, at(0))).0.leaves(None), Left::Nothing);
 }
 
-/// A message whose sending went unanswered at 0, looked for `looks` times since, and being so again.
-fn settling(looks: u32) -> Phase {
-    let stage = Stage::Asked { since: at(100), tries: 1 };
+/// The last `times` looks, which found nothing.
+fn found_nothing(times: u32) -> Option<Looks> {
+    (times > 0).then_some(Looks { found: Unclear::Nothing, times })
+}
+
+/// A message whose sending went unanswered at 0, found nowhere `times` times since, and being looked for again.
+fn settling(times: u32) -> Phase {
+    let (stage, looks) = (Stage::Asked { since: at(100), tries: 1 }, found_nothing(times));
     Phase::Settling { tries: 1, maybe_sent: false, name: Some(name()), error: "No answer.".to_owned(), looks, stage }
 }
 
@@ -337,7 +342,7 @@ fn a_draft_whose_sending_went_unanswered_is_looked_for_until_a_look_tells() {
     assert_eq!((effect, asked.due()), (Effect::HandOver, None), "its server is asked");
 
     assert_eq!(stepped(asked.clone(), Event::Sent).1, Effect::Delivered, "it says that it went");
-    assert_eq!(stepped(asked, Event::Found).1, Effect::Delivered, "or a sync brings it");
+    assert_eq!(stepped(asked, Event::Found(name())).1, Effect::Delivered, "or a sync brings it");
 }
 
 /// When `look`, found each time, settles a message lost at 0, and what it then is.
@@ -356,7 +361,7 @@ fn settled_by(look: Look) -> (i64, Phase) {
 
 #[test]
 fn a_draft_still_there_a_minute_on_is_sent_again_by_the_same_name() {
-    let (seconds, phase) = settled_by(Look::Draft);
+    let (seconds, phase) = settled_by(Look::Unclear(Unclear::Draft));
     assert_eq!(seconds, 65);
     assert!(!phase.maybe_sent(), "it didn’t go");
     let due = phase.due().unwrap();
@@ -381,7 +386,7 @@ fn a_message_with_no_name_is_looked_for_in_sent_then_waits_for_the_person() {
         let now = phase.due().unwrap();
         assert_eq!(step(&mut phase, Event::Tick(now), Delivery::Kept), Effect::HandOver);
         assert_eq!(stepped(phase.clone(), Event::Sent).1, Effect::Delivered, "found there");
-        step(&mut phase, Event::Looked(Look::Nothing, now), Delivery::Kept);
+        step(&mut phase, Event::Looked(Look::Unclear(Unclear::Nothing), now), Delivery::Kept);
         looks += 1;
     }
     let error = "No answer.".to_owned();
@@ -390,7 +395,7 @@ fn a_message_with_no_name_is_looked_for_in_sent_then_waits_for_the_person() {
 
 #[test]
 fn a_message_found_nowhere_for_ten_minutes_waits_for_the_person() {
-    let (seconds, phase) = settled_by(Look::Nothing);
+    let (seconds, phase) = settled_by(Look::Unclear(Unclear::Nothing));
     assert_eq!(seconds, 605);
     let error = "No answer.".to_owned();
     let left = Left::Spoiled(name());
@@ -402,12 +407,12 @@ fn a_message_found_nowhere_for_ten_minutes_waits_for_the_person() {
 
 #[test]
 fn a_message_its_server_is_at_is_given_a_day() {
-    let (seconds, phase) = settled_by(Look::Going);
+    let (seconds, phase) = settled_by(Look::Unclear(Unclear::Going));
     assert!((23 * 3600..25 * 3600).contains(&seconds), "{seconds}");
     assert!(matches!(phase, Phase::Unsent { maybe_sent: true, .. }), "never sent again beside it: {phase:?}");
 }
 
-/// Its account is signed out, say, and stays so: the text is the person's, to change or to keep.
+/// Its server is gone for good, say: the text is the person's, to change or to keep.
 #[test]
 fn a_message_no_one_can_ask_after_for_a_day_is_given_back_to_the_person() {
     let (mut phase, _) = stepped(sending(1, false), Event::Failed(lost("No answer."), at(0)));
@@ -425,17 +430,54 @@ fn a_message_no_one_can_ask_after_for_a_day_is_given_back_to_the_person() {
     assert!(phase.takes_requests());
 }
 
+/// Outlook sends in its own time: a message that it was at is for a while found nowhere, then in Sent.
+#[test]
+fn what_a_look_finds_has_its_own_time_whatever_the_looks_before_it_found() {
+    for (first, times) in [(Unclear::Going, 20), (Unclear::Draft, 2)] {
+        let (mut phase, _) = stepped(sending(1, false), Event::Failed(lost("No answer."), at(0)));
+        let mut look = |found| {
+            let now = phase.due().expect("it is looked for");
+            step(&mut phase, Event::Tick(now), Delivery::Named);
+            step(&mut phase, Event::Looked(Look::Unclear(found), now), Delivery::Named);
+            matches!(phase, Phase::Settling { .. }).then_some(now)
+        };
+        let was_there = (0..times).map(|_| look(first)).last().flatten().unwrap();
+        let mut last = was_there;
+        let looks = std::iter::from_fn(|| look(Unclear::Nothing)).inspect(|now| last = *now).count();
+        assert_eq!(looks + 1, 5, "after {first:?}");
+        assert!(last.duration_since(was_there) > SignedDuration::from_mins(3), "after {first:?}");
+        assert!(phase.takes_requests());
+    }
+}
+
+#[test]
+fn a_message_no_one_can_ask_after_until_the_person_signs_in_waits_for_that() {
+    let (mut phase, _) = stepped(sending(1, false), Event::Failed(lost("No answer."), at(0)));
+    let mut now = at(0);
+    for hour in 0..100 {
+        now = phase.due().unwrap();
+        assert_eq!(step(&mut phase, Event::Tick(now), Delivery::Named), Effect::HandOver);
+        assert_eq!(step(&mut phase, Event::Looked(Look::Barred, now), Delivery::Named), Effect::Changed);
+        assert_eq!(phase.due(), Some(now + LONGEST_WAIT), "seldom, as its server may lock the account: {hour}");
+    }
+    let (signed_in, _) = stepped(phase, Event::Hurry(now));
+    assert_eq!(signed_in.due(), Some(now), "at once");
+    let (asked, _) = stepped(signed_in, Event::Tick(now));
+    let (unanswered, _) = stepped(asked, Event::Looked(Look::Unanswered, now));
+    assert_eq!(unanswered.due(), Some(now + wait_after(2)), "none of those counts");
+}
+
 #[test]
 fn a_look_that_couldnt_be_made_tells_nothing_and_is_made_again_once_the_way_is_open() {
     let (offline, _) = stepped(settling(4), Event::Looked(Look::Unanswered, at(100)));
-    assert!(matches!(offline, Phase::Settling { looks: 4, .. }), "{offline:?}");
+    assert!(matches!(offline, Phase::Settling { looks: Some(Looks { times: 4, .. }), .. }), "{offline:?}");
     assert_eq!(offline.due(), Some(at(115)));
     let (hurried, _) = stepped(offline, Event::Hurry(at(101)));
     assert_eq!(hurried.due(), Some(at(101)));
 
-    let (told, _) = stepped(settling(0), Event::Looked(Look::Nothing, at(100)));
+    let (told, _) = stepped(settling(0), Event::Looked(Look::Unclear(Unclear::Nothing), at(100)));
     assert_eq!(stepped(told.clone(), Event::Hurry(at(101))), (told, Effect::None), "it waits for its server");
-    assert_eq!(stepped(held(), Event::Looked(Look::Draft, at(100))).1, Effect::None);
+    assert_eq!(stepped(held(), Event::Looked(Look::Unclear(Unclear::Draft), at(100))).1, Effect::None);
 }
 
 #[test]
@@ -453,19 +495,28 @@ fn what_was_being_made_ready_as_ore_closed_goes_on_and_what_was_being_sent_is_lo
     assert_eq!(left.name(), Some(&name()), "what it was to take away first, it still is");
 
     let sent = reopened(sending(1, false));
-    let Phase::Settling { name: Some(ref by), looks: 0, ref error, .. } = sent else { panic!("lost: {sent:?}") };
+    let Phase::Settling { name: Some(ref by), looks: None, ref error, .. } = sent else { panic!("lost: {sent:?}") };
     assert_eq!((by, error.as_str()), (&name(), "Ore closed before the server answered."));
     assert_eq!(stepped(sent, Event::Tick(at(0))).1, Effect::HandOver, "at once");
 
     let looked_for = reopened(settling(2));
-    assert!(matches!(looked_for, Phase::Settling { looks: 2, .. }) && looked_for.due() == Some(at(100)));
+    assert!(
+        matches!(looked_for, Phase::Settling { looks: Some(Looks { times: 2, .. }), .. })
+            && looked_for.due() == Some(at(100))
+    );
 }
 
 #[test]
-fn a_message_leaves_what_its_server_may_have_of_it_unless_that_went() {
-    assert_eq!(held().leaves(), Left::Nothing);
-    assert_eq!(retrying().leaves(), Left::Nothing);
-    assert_eq!(preparing(1, false, Left::Nothing).leaves(), Left::Unnamed, "one may be made of it yet");
-    assert_eq!(sending(1, false).leaves(), Left::Nothing);
-    assert_eq!(settling(0).leaves(), Left::Nothing);
+fn a_message_leaves_what_its_server_may_have_of_it_beside_the_copy_that_went() {
+    let another = RemoteRef::new("AAk2");
+    for nothing_there in [held(), retrying(), whole(1, true)] {
+        assert_eq!(nothing_there.leaves(Some(&another)), Left::Nothing);
+    }
+    for by_name in [sending(1, false), settling(0)] {
+        assert_eq!(by_name.clone().leaves(Some(&name())), Left::Nothing, "it went by that name");
+        assert_eq!(by_name.leaves(Some(&another)), Left::Spoiled(name()), "an earlier try went, and this is a draft");
+    }
+    assert_eq!(preparing(1, false, Left::Nothing).leaves(None), Left::Unnamed, "one may be made of it yet");
+    assert_eq!(preparing(2, true, Left::Spoiled(name())).leaves(Some(&name())), Left::Unnamed, "another may");
+    assert_eq!(preparing(2, true, Left::Spoiled(name())).leaves(Some(&another)), Left::Spoiled(name()));
 }

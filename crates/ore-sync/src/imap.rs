@@ -44,6 +44,8 @@ use ore_core::{
 use ore_mime::builder::Built;
 
 pub use dial::ImapServer;
+#[cfg(test)]
+pub(crate) use dial::sign_in;
 pub use gmail::{GmailImapSession, GmailImapTransport, GmailImapWatch};
 use link::Link;
 pub use link::{Dial, Way};
@@ -144,7 +146,8 @@ impl<S: Submission, D: Dial> ImapTransport<S, D> {
 impl<S: Submission, D: Dial> Transport for ImapTransport<S, D> {
     fn find_sent(&mut self, sought: &Sought) -> Result<Option<Receipt>, ServerError> {
         // Only a server that files what it sends after all, or a copy Ore filed, is there to find.
-        let Some(sent) = &sought.sent else { return Ok(None) };
+        let unlisted = || ServerError::Refused("The server lists no Sent mailbox.".to_owned());
+        let sent = sought.sent.as_ref().ok_or_else(unlisted)?;
         let filed = self.link.call(|link, _| changing::filed(link, sent, &sought.message_id))?;
         let message_id = sought.message_id.clone();
         Ok(filed.map(|filed| Receipt { message_id, kept_as: Some(filed.reference()) }))

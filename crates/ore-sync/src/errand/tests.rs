@@ -8,7 +8,8 @@ mod smtp;
 mod wire;
 
 use ore_core::{
-    Account, Changes, Draft, DraftId, Flags, MailboxRole, OutgoingAttachment, Prefill, Provider, Scope, fixture,
+    Account, AccountEdit, Changes, Draft, DraftId, Flags, MailboxRole, OutgoingAttachment, Prefill, Provider, Scope,
+    fixture,
 };
 use ore_store::Database;
 
@@ -19,8 +20,15 @@ const ACCOUNT: AccountId = AccountId(1);
 /// The Message-ID of the message in the Inbox, which what is sent answers.
 const ANSWERED: &str = "noon@example.com";
 
-/// Two days on: whatever moves by the clock has long done so.
-const LATER: Timestamp = Timestamp::constant(1_796_600_000 + 172_800, 0);
+/// What the person calls themselves once they no longer are "Me": no letter of it the same, and as long, so
+/// that a message is no larger.
+const RENAMED: &str = "Yo";
+
+/// A week on: whatever moves by the clock has long done so.
+const LATER: Timestamp = Timestamp::constant(1_796_600_000 + 7 * DAY, 0);
+
+/// A day, in seconds.
+const DAY: i64 = 86_400;
 
 fn at(second: i64) -> Timestamp {
     Timestamp::from_second(1_796_600_000 + second).unwrap()
@@ -77,17 +85,21 @@ struct Ore<W> {
     errands: usize,
     /// The errand Ore ends at, by its number, and where.
     ends: Option<(usize, End)>,
+    /// The errand the person calls themselves [`RENAMED`] in Settings before, by its number.
+    renamed_at: Option<usize>,
 }
 
 impl<W: World> Ore<W> {
     /// Ore opened at 0, in step with `world`, which has a message in its Inbox.
     fn new(mut world: W) -> Self {
+        world.pass(at(0));
         world.arrives(&crate::gmail::testing::message("Ploy <ploy@example.com>", "Noon?", ANSWERED), at(-100));
         let mut store = MailStore::new();
         let (provider, email) = world.provider();
         store.add_account(Account::new(ACCOUNT, provider, email, "Me"), Vec::new()).unwrap();
         let transport = world.transport();
-        let mut ore = Self { world, store, transport, saved: Vec::new(), now: at(0), errands: 0, ends: None };
+        let saved = Vec::new();
+        let mut ore = Self { world, store, transport, saved, now: at(0), errands: 0, ends: None, renamed_at: None };
         ore.sync();
         ore
     }
@@ -115,8 +127,31 @@ impl<W: World> Ore<W> {
         self.transport = self.world.transport();
     }
 
+    /// Ore ends, what it kept past its first `saved` changes never having reached the disk, and opens again
+    /// at `now`.
+    fn reopen_as_of(&mut self, saved: usize, now: Timestamp) {
+        self.saved.truncate(saved);
+        self.now = now;
+        self.world.pass(now);
+        self.reopen();
+    }
+
     /// Answers the message in the Inbox, with `files`, not held to be taken back.
     fn send(&mut self, files: Vec<OutgoingAttachment>) -> OutboxId {
+        let id = self.store.queue(self.answer(files), fixture::stamp(self.now), self.now).unwrap();
+        self.save();
+        id
+    }
+
+    /// Answers the message in the Inbox, to go at `at`.
+    fn schedule(&mut self, at: Timestamp) -> OutboxId {
+        let id = self.store.schedule(self.answer(Vec::new()), fixture::stamp(self.now), at).unwrap();
+        self.save();
+        id
+    }
+
+    /// An answer to the message in the Inbox, with `files`.
+    fn answer(&self, files: Vec<OutgoingAttachment>) -> Draft {
         let mut draft = Draft::start(DraftId::new("D-1"), &Prefill::default(), self.store.account(ACCOUNT).unwrap());
         draft.to = "ploy@example.com".to_owned();
         draft.bcc = "nok@example.com".to_owned();
@@ -125,9 +160,7 @@ impl<W: World> Ore<W> {
         draft.in_reply_to = Some(ANSWERED.to_owned());
         draft.references = vec![ANSWERED.to_owned()];
         draft.files = files;
-        let id = self.store.queue(draft, fixture::stamp(self.now), self.now).unwrap();
-        self.save();
-        id
+        draft
     }
 
     /// Runs what is due now, and what follows from it at once.
@@ -146,6 +179,9 @@ impl<W: World> Ore<W> {
     /// Runs the errand of message `id`, once the disk has the message as it stands, and keeps what came of
     /// it: unless Ore ended there, and opened again.
     fn ask(&mut self, id: OutboxId) -> Upshot {
+        if self.renamed_at == Some(self.errands + 1) {
+            self.store.edit_account(ACCOUNT, AccountEdit::DisplayName(RENAMED.to_owned())).unwrap();
+        }
         self.save();
         let Some(errand) = Errand::of(&self.store, id) else { return Upshot::Settled };
         self.errands += 1;
@@ -166,7 +202,7 @@ impl<W: World> Ore<W> {
         upshot
     }
 
-    /// Lets time pass until something is due by the clock: whether anything is within two days.
+    /// Lets time pass until something is due by the clock: whether anything is within the week.
     fn wait(&mut self) -> bool {
         let due = self.store.outbox_due().into_iter().chain(self.world.moves()).min();
         let Some(due) = due.filter(|due| *due < LATER) else { return false };
@@ -230,6 +266,23 @@ fn ends_at_each_errand<W: World>(opens: impl Fn() -> Ore<W>, mut went: impl FnMu
                 assert!(errand > 1, "it was ended at some");
                 return;
             }
+        }
+    }
+}
+
+/// Sends a message through what `opens`, the person changing what they are called before each errand in
+/// turn, for as long as there are any: what `went` makes of each.
+fn renames_before_each_errand<W: World>(opens: impl Fn() -> Ore<W>, mut went: impl FnMut(Ore<W>, &str)) {
+    for errand in 1.. {
+        let mut ore = opens();
+        ore.renamed_at = Some(errand);
+        ore.send(Vec::new());
+        ore.go_on();
+        let renamed = ore.errands >= errand;
+        went(ore, &format!("renamed before errand {errand}"));
+        if !renamed {
+            assert!(errand > 2, "it was tried more than once");
+            return;
         }
     }
 }

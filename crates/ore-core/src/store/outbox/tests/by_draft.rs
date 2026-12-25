@@ -2,7 +2,7 @@
 //! its name, and settled by it, with every sync that lists the draft or its copy on the way.
 
 use super::{at, lost, message_id, phase, sending_from};
-use crate::outbox::{Failed, Failure, Left, Look};
+use crate::outbox::{Failed, Failure, Left, Look, Unclear};
 use crate::store::sync::tests::{HOME, header, home_listing, mailbox, name, named, reference, upserts};
 use crate::{
     Account, AccountId, ChangeSet, Directory, DraftId, Flags, Header, MailStore, MailboxRole, MessageId, OutboxId,
@@ -180,14 +180,17 @@ fn a_message_found_to_have_gone_as_another_is_put_together_isnt_sent_twice() {
     lost(&mut store, id);
     for now in [11, 26, 71, 206, 611] {
         assert_eq!(store.ask_due(at(now)), [id]);
-        assert!(store.not_settled(id, Look::Nothing, at(now)));
+        assert!(store.not_settled(id, Look::Unclear(Unclear::Nothing), at(now)));
     }
     assert!(matches!(phase(&store, id), Phase::Unsent { maybe_sent: true, .. }), "{:?}", phase(&store, id));
     let copy = listed_as(&store, id, "D1", "Sent");
     assert!(store.send_now(id, at(700)), "the person sends it again");
+    assert_eq!(store.ask_due(at(700)), [id]);
 
     lists(&mut store, "Sent", vec![copy]);
     assert_eq!(store.outbox().count(), 0, "it had gone");
+    assert_eq!((store.awaited_from(id), store.outbox_due()), (Some(HOME), None), "its server has yet to answer");
+    assert_eq!(store.ask_due(at(701)), []);
     assert!(!store.prepared(id, reference("D2"), at(701)), "the other doesn’t go");
     assert_eq!(store.leftover(id).unwrap().left, Left::Spoiled(reference("D2")), "and is taken away");
     assert_eq!(store.ask_due(at(701)), [id]);

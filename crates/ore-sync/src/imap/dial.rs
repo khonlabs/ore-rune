@@ -54,7 +54,7 @@ impl Dial for ImapServer {
 
 /// `client`, signed in as `username` with `password`, told what the server offers them, and having
 /// told it which program it is: some won't open a mailbox before (NetEase's 163.com and 126.com).
-pub(super) fn sign_in<S: Private>(
+pub(crate) fn sign_in<S: Private>(
     mut client: Client<S>,
     username: &str,
     password: &Secret,
