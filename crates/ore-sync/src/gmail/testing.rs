@@ -327,6 +327,11 @@ impl Gmail {
         self.lock().breaks.extend(breaks);
     }
 
+    /// Lets go of every upload it has, as it does of each a week after it opened.
+    pub fn forget_uploads(&self) {
+        self.lock().uploads.clear();
+    }
+
     /// Fails each request for message `id` alone from now on, until [`heal`](Self::heal), as Gmail
     /// does over a message it has trouble with.
     pub fn fail_on(&self, id: &str) {
@@ -544,7 +549,12 @@ const JSON: &str = "application/json; charset=UTF-8";
 
 /// The account on `gmail`, signed in with a refresh token kept in memory.
 pub(crate) fn account(gmail: &Arc<Gmail>) -> GmailAccount {
-    GmailAccount::new(gmail.clone(), tokens(gmail.clone()), Stopwatch::new(), "me@gmail.com".to_owned())
+    account_over(gmail.clone())
+}
+
+/// The account on the Gmail `http` leads to, signed in as [`account`] is.
+pub(crate) fn account_over(http: Arc<dyn Http>) -> GmailAccount {
+    GmailAccount::new(http.clone(), tokens(http), Stopwatch::new(), "me@gmail.com".to_owned())
 }
 
 /// A message the account sends from `from` to Ploy, blind copied to Anan, as built to go.

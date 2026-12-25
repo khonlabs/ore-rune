@@ -25,6 +25,7 @@ pub(crate) mod query;
 mod reading;
 mod searching;
 mod senders;
+mod sending;
 mod surveying;
 #[cfg(test)]
 pub(crate) mod testing;
@@ -35,14 +36,14 @@ mod watching;
 use std::sync::Arc;
 
 use ore_core::{
-    Call, ChangeSet, DraftSave, RemoteMailbox, RemoteMailboxId, RemoteRef, SavedCopy, SearchHits, SearchPage,
-    SenderAlias, ServerError, ServerSearch, Survey, SyncScope, SyncState, ThreadSearch, same_email,
+    Call, ChangeSet, DraftSave, Left, Receipt, RemoteMailbox, RemoteRef, SavedCopy, SearchHits, SearchPage,
+    SenderAlias, ServerError, ServerSearch, Survey, SyncScope, SyncState, ThreadSearch,
 };
 use ore_mime::builder::Built;
 use ore_net::Http;
 use ore_oauth::AccessTokens;
 
-use crate::{Answered, SendError, Session, Timer, Transport};
+use crate::{Answered, Prepared, ReadyMessage, Session, Settled, Sought, Timer, Transport, Unfinished};
 use api::Api;
 use cursor::Cursor;
 use labels::Labels;
@@ -165,18 +166,20 @@ pub struct GmailTransport {
 }
 
 impl Transport for GmailTransport {
-    fn send(&mut self, message: &Built) -> Result<Option<RemoteRef>, SendError> {
-        // Asked before anything goes, so that a failure turns the message back whole.
-        let from = &message.envelope.from;
-        if !same_email(from, &self.address) {
-            senders::confirm(&self.api, from).map_err(SendError::TurnedBack)?;
-        }
-        changing::send(&self.api, message)
+    fn find_sent(&mut self, sought: &Sought) -> Result<Option<Receipt>, ServerError> {
+        sending::find_sent(&self.api, sought)
     }
 
-    fn file_sent(&mut self, _: &Built, _: &RemoteMailboxId) -> Result<(), ServerError> {
-        // Gmail filed the copy in Sent as it sent the message: there is nothing left to file.
-        Ok(())
+    fn prepare(&mut self, message: &Built, left: &Left) -> Result<Prepared, Unfinished> {
+        sending::prepare(&self.api, &self.address, message, left)
+    }
+
+    fn send_ready(&mut self, message: &ReadyMessage<'_>) -> Result<Receipt, Unfinished> {
+        sending::send(&self.api, message)
+    }
+
+    fn settle(&mut self, name: &RemoteRef, sought: &Sought) -> Result<Settled, ServerError> {
+        sending::settle(&self.api, name, sought)
     }
 }
 

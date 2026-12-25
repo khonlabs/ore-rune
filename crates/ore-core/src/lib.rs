@@ -54,7 +54,9 @@ mod unsubscribe;
 mod upload;
 mod weight;
 
-pub use account::{Account, AccountEdit, Directory, Organization, Provider, Revocation, SenderAlias, SortedSender};
+pub use account::{
+    Account, AccountEdit, Delivery, Directory, Organization, Provider, Revocation, SenderAlias, SortedSender,
+};
 pub use address::{
     Address, Typed, addr_spec, ascii_domain, breaks_line, choosing_entry, ends_line, finished_entries,
     is_complete_address, is_envelope_path, joined_lines, parse_typed, pasted_entries, phrase, same_email, single_line,

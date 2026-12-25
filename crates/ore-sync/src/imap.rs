@@ -38,7 +38,7 @@ mod threads;
 mod watch;
 
 use ore_core::{
-    Call, ChangeSet, DraftSave, RemoteMailbox, RemoteMailboxId, RemoteRef, SavedCopy, SearchHits, SearchPage,
+    Call, ChangeSet, DraftSave, Receipt, RemoteMailbox, RemoteMailboxId, RemoteRef, SavedCopy, SearchHits, SearchPage,
     ServerError, ServerSearch, Survey, SyncScope, SyncState, ThreadSearch,
 };
 use ore_mime::builder::Built;
@@ -52,7 +52,7 @@ pub use watch::ImapWatch;
 
 use crate::session::mailbox_scopes;
 use crate::smtp::{self, Submission};
-use crate::{Answered, SendError, Session, Transport};
+use crate::{Answered, SendError, Session, Sought, Transport};
 
 /// A session with an IMAP server, reached through `D`.
 pub struct ImapSession<D: Dial> {
@@ -142,6 +142,14 @@ impl<S: Submission, D: Dial> ImapTransport<S, D> {
 }
 
 impl<S: Submission, D: Dial> Transport for ImapTransport<S, D> {
+    fn find_sent(&mut self, sought: &Sought) -> Result<Option<Receipt>, ServerError> {
+        // Only a server that files what it sends after all, or a copy Ore filed, is there to find.
+        let Some(sent) = &sought.sent else { return Ok(None) };
+        let filed = self.link.call(|link, _| changing::filed(link, sent, &sought.message_id))?;
+        let message_id = sought.message_id.clone();
+        Ok(filed.map(|filed| Receipt { message_id, kept_as: Some(filed.reference()) }))
+    }
+
     fn send(&mut self, message: &Built) -> Result<Option<RemoteRef>, SendError> {
         smtp::submit(&mut self.submission, message).map(|()| None)
     }

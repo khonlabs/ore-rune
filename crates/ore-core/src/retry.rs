@@ -9,7 +9,7 @@ const FIRST_WAIT: SignedDuration = SignedDuration::from_secs(15);
 
 /// The longest wait between tries: however long a server stays out of reach, it is tried again
 /// every hour.
-const LONGEST_WAIT: SignedDuration = SignedDuration::from_hours(1);
+pub const LONGEST_WAIT: SignedDuration = SignedDuration::from_hours(1);
 
 /// How long to wait after `tries` tries that failed for a reason that passes: 15 seconds after the
 /// first, doubling with each, up to an hour.

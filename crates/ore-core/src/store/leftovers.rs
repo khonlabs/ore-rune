@@ -1,5 +1,5 @@
 //! What messages that left the outbox may have left among the drafts on their servers, where a
-//! server sends the drafts it keeps ([`Leftover`]): each is to be taken away, or the person would
+//! server sends the drafts it keeps ([`Leftover`], [`Provider::sends_drafts`](crate::Provider::sends_drafts)): each is to be taken away, or the person would
 //! find it in Drafts on every device, looking ready to send. The server is asked as for any request
 //! ([`Stage`]), however long it is out of reach, and through Ore closing. It takes one away only
 //! while that is still a draft: sent from another device meanwhile, it is mail.
@@ -14,10 +14,11 @@ use crate::{AccountId, Left, MailStore, OutboxId, Queued, ServerError, StoreErro
 const CLEARING_TRIES: u32 = 5;
 
 impl MailStore {
-    /// `queued` has left the outbox other than by being sent: what it left on its server is to be
+    /// `queued` has left the outbox other than by being sent: the draft it left on its server is to be
     /// taken away, at once.
     pub(super) fn leave(&mut self, queued: &Queued) {
-        let Some(account) = self.account(queued.account()) else { return };
+        let account = self.account(queued.account()).filter(|account| account.provider.sends_drafts());
+        let Some(account) = account else { return };
         let (id, account, message_id) = (queued.id, account.id, queued.message_id(account));
         let left = queued.phase.clone().leaves();
         if left != Left::Nothing {
@@ -36,17 +37,15 @@ impl MailStore {
         }
     }
 
-    /// Starts taking away each leftover due at `now`, oldest first, and gives them, for each account's
-    /// server to be asked.
-    pub fn clear_due(&mut self, now: Timestamp) -> Vec<OutboxId> {
-        let mut due = Vec::new();
-        for leftover in self.leftovers.values_mut() {
-            if request::step(&mut leftover.stage, request::Event::Tick(now)) == request::Effect::Ask {
-                due.push(leftover.id);
-            }
-        }
-        self.journal.outbox.extend(due.iter().copied());
-        due
+    /// Starts taking away the oldest of `account`'s leftovers due at `now`, where one is.
+    pub(super) fn clear_next(&mut self, account: AccountId, now: Timestamp) -> Option<OutboxId> {
+        let mut leftovers = self.leftovers.values_mut().filter(|leftover| leftover.account == account);
+        let next = leftovers.find_map(|leftover| {
+            let asked = request::step(&mut leftover.stage, request::Event::Tick(now));
+            (asked == request::Effect::Ask).then_some(leftover.id)
+        });
+        self.journal.outbox.extend(next);
+        next
     }
 
     /// What messages gone from the outbox may have left on their servers, oldest first.

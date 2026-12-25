@@ -11,7 +11,8 @@ use std::collections::HashSet;
 use ore_core::server_search::SearchArea;
 use ore_core::thread_search::related;
 use ore_core::{
-    ChangeSet, RemoteMailboxId, SearchHits, SearchPage, ServerError, ServerSearch, SyncCursor, SyncScope, ThreadSearch,
+    ChangeSet, Header, RemoteMailboxId, SearchHits, SearchPage, ServerError, ServerSearch, SyncCursor, SyncScope,
+    ThreadSearch,
 };
 use ore_imap::SearchKey;
 
@@ -19,7 +20,7 @@ use super::super::link::{Dial, Link};
 use super::super::searching::{Looked, Place, Synced, find, search_in};
 use super::super::threads::{key, newest_lacked};
 use super::cursor::AccountCursor;
-use super::places::{Folder, Places};
+use super::places::{Folder, Opening, Places};
 use super::reading::{list, thread_of};
 use crate::gmail::query::words;
 use crate::searching::read_token;
@@ -109,6 +110,25 @@ pub(super) fn search_thread<D: Dial>(
         upserts.retain(|header| kept.contains(&header.reference));
     }
     Ok(if upserts.is_empty() { Vec::new() } else { vec![ChangeSet { upserts, ..ChangeSet::new(SyncScope::Account) }] })
+}
+
+/// What Gmail has in Sent of the message with Message-ID `message_id`, which it may have sent under one of
+/// its own, saying then which it came with. Read from All Mail, under Sent's label.
+pub(super) fn find_sent<D: Dial>(
+    link: &mut Link<D>,
+    places: &mut Places,
+    sent: &RemoteMailboxId,
+    message_id: &str,
+) -> Result<Option<Header>, ServerError> {
+    let label = places.searched_label(sent);
+    let (Some(label), Some(all_mail)) = (label, places.of_folder(Folder::All).cloned()) else { return Ok(None) };
+    let Opening::Open(selected) = Folder::All.open(link, &all_mail)? else { return Ok(None) };
+    let has = |field| Box::new(SearchKey::Header(field, message_id.to_owned()));
+    let keys = [SearchKey::GmailLabel(label), SearchKey::Or(has("Message-ID"), has("X-Google-Original-Message-ID"))];
+    let found = link.run(|client| client.uid_search_keys(&keys))?.uids;
+    let found = list(link, places, Folder::All, &all_mail, selected.uid_validity, &found)?;
+    // A server finds a field by any text in it.
+    Ok(found.into_iter().find(|header| header.is_called(message_id)))
 }
 
 #[cfg(test)]

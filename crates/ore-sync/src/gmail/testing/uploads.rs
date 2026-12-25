@@ -25,6 +25,8 @@ pub(super) struct Upload {
 /// What goes wrong with a request at the place of an upload.
 #[derive(Clone, Debug)]
 pub(crate) enum Break {
+    /// Nothing.
+    Spared,
     /// The connection does, once this many bytes of what the request carries came, all there are if
     /// it carries fewer: Gmail does with them what it would, and no one hears of it.
     After(usize),
@@ -46,7 +48,7 @@ pub(super) fn answer(state: &mut State, request: &Request) -> Result<Progress, F
     };
     let Some(name) = query.get("upload_id") else { return Ok(open(state, path, request)) };
     match state.breaks.pop_front() {
-        None => Ok(take(state, name, request, usize::MAX)),
+        None | Some(Break::Spared) => Ok(take(state, name, request, usize::MAX)),
         Some(Break::After(bytes)) => {
             take(state, name, request, bytes);
             Err(FetchError::Unanswered("connection reset".to_owned()))

@@ -34,7 +34,7 @@ fn offline() -> Failure {
 /// The draft `message` is put together as on `graph`, with nothing of it there before.
 fn prepared(graph: &Arc<Graph>, message: &Built) -> RemoteRef {
     match prepare(&account(graph).api, message, &Left::Nothing) {
-        Ok(Prepared::Draft(draft)) => draft,
+        Ok(Prepared::Ready(draft)) => draft,
         other => panic!("put together: {other:?}"),
     }
 }
@@ -178,7 +178,7 @@ fn what_an_earlier_try_left_is_taken_away_before_another_is_made() {
         let again = prepare(&account(&graph).api, &note, &left(before.clone())).unwrap();
 
         let [draft] = &graph.ids_in("f-drafts")[..] else { panic!("one draft: {:?}", graph.ids_in("f-drafts")) };
-        assert_eq!(again, Prepared::Draft(RemoteRef::new(draft.as_str())));
+        assert_eq!(again, Prepared::Ready(RemoteRef::new(draft.as_str())));
         assert_ne!(draft, before.as_str());
     }
 }

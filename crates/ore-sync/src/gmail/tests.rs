@@ -8,7 +8,8 @@ use ore_core::{
 use ore_mime::builder::{self, Purpose};
 
 use crate::gmail::testing::{self, Gmail, message};
-use crate::{Session, Transport};
+use crate::Session;
+use crate::transport::testing::{prepared, send_ready};
 
 mod in_step;
 
@@ -113,13 +114,15 @@ fn reply(gmail: &Arc<Gmail>, store: &mut MailStore, original: MessageId) -> (Out
     draft.subject = "Re: Hi".to_owned();
     draft.text.insert_str(0, "Sounds good.");
     let id = store.queue(draft, Stamp { date: at(10), unique: 7 }, at(10)).unwrap();
-    assert_eq!(store.send_due(at(10)), [id]);
+    assert_eq!(store.ask_due(at(10)), [id]);
 
     let queued = store.queued(id).unwrap();
     let outgoing = queued.draft.outgoing(store.account(ACCOUNT).unwrap()).unwrap();
     let built = builder::build(&outgoing, Purpose::Transmission, queued.stamp);
-    let kept_as = testing::account(gmail).transport().send(&built).unwrap();
-    (id, Receipt { message_id: built.message_id, kept_as })
+    let mut transport = testing::account(gmail).transport();
+    let name = prepared(&mut transport, &built).unwrap();
+    assert!(store.prepared(id, name.clone(), at(10)));
+    (id, send_ready(&mut transport, &name, &built).unwrap())
 }
 
 /// The reply in the conversation `original` starts, which must hold the two alone.

@@ -367,7 +367,7 @@ pub(super) fn save_draft<D: Dial>(
     message: &Built,
     again: bool,
 ) -> Result<RemoteRef, ServerError> {
-    let filed_before = if again || save.tries > 1 { filed(link, &save.mailbox, message)? } else { None };
+    let filed_before = if again || save.tries > 1 { filed(link, &save.mailbox, &message.message_id)? } else { None };
     let kept = match filed_before {
         Some(kept) => kept,
         None => file_draft(link, save, message)?,
@@ -413,7 +413,7 @@ fn give_way<D: Dial>(
 fn file_draft<D: Dial>(link: &mut Link<D>, save: &DraftSave, message: &Built) -> Result<Name, ServerError> {
     match append(link, &save.mailbox, save.flags.union(Flags::DRAFT), Some(save.stamp.date), message)? {
         Some(appended) => Ok(Name::new(&save.mailbox, appended.validity, appended.uid)),
-        None => filed(link, &save.mailbox, message)?
+        None => filed(link, &save.mailbox, &message.message_id)?
             .ok_or_else(|| ServerError::Garbled("The server kept the draft where Ore can’t find it.".to_owned())),
     }
 }
@@ -431,15 +431,15 @@ fn append<D: Dial>(
     link.filing_in(mailbox, |link| link.run(|client| client.append(mailbox.as_str().as_bytes(), &flags, date, &source)))
 }
 
-/// Where in `mailbox` the server keeps `message`: the newest message there with its Message-ID,
+/// Where in `mailbox` the server keeps the message with Message-ID `message_id`, the newest of them,
 /// which each save of a draft has its own of. None when it isn't there.
 pub(super) fn filed<D: Dial>(
     link: &mut Link<D>,
     mailbox: &RemoteMailboxId,
-    message: &Built,
+    message_id: &str,
 ) -> Result<Option<Name>, ServerError> {
     let Some(selected) = link.open(mailbox, Choose::Afresh)? else { return Ok(None) };
-    let newest = with_message_id(link, &message.message_id)?.pop();
+    let newest = with_message_id(link, message_id)?.pop();
     Ok(newest.map(|newest| Name::new(mailbox, selected.uid_validity, newest.uid)))
 }
 

@@ -31,7 +31,7 @@ pub(super) fn prepare(api: &Api, message: &Built, left: &Left) -> Result<Prepare
     {
         return Ok(Prepared::Went(receipt));
     }
-    making::make(api, &RemoteMailboxId::new(DRAFTS), &fitted).map(Prepared::Draft)
+    making::make(api, &RemoteMailboxId::new(DRAFTS), &fitted).map(Prepared::Ready)
 }
 
 /// Has Outlook send `draft` to the recipients it names. Refused, it is deleted: it would linger
@@ -90,7 +90,7 @@ fn gone_since(api: &Api, left: &Left, message_id: &str) -> Result<Option<Receipt
 }
 
 /// The copy in Sent of the message with Message-ID `message_id`, for one its name doesn't lead to.
-fn found_in_sent(api: &Api, message_id: &str) -> Result<Option<Receipt>, ServerError> {
+pub(super) fn found_in_sent(api: &Api, message_id: &str) -> Result<Option<Receipt>, ServerError> {
     let found = making::identified(api, SENT, message_id)?.into_iter().next();
     Ok(found.map(|copy| Receipt { message_id: message_id.to_owned(), kept_as: Some(copy) }))
 }

@@ -15,6 +15,8 @@ fn a_message_turned_back_for_a_reason_that_passes_is_tried_again_later() {
     assert_eq!(turned_back(ServerError::RateLimited(why.clone())), Failure::Later(why));
     let why = "Wrong password.".to_owned();
     assert_eq!(turned_back(ServerError::SignInRefused(why.clone())), Failure::Later(why));
+    let why = "The server said something odd.".to_owned();
+    assert_eq!(turned_back(ServerError::Garbled(why.clone())), Failure::Later(why));
     assert_eq!(turned_back(ServerError::NoCredentials), Failure::Later(ServerError::NoCredentials.to_string()));
 }
 
@@ -22,8 +24,6 @@ fn a_message_turned_back_for_a_reason_that_passes_is_tried_again_later() {
 fn a_message_the_server_wont_take_waits_for_the_person() {
     let why = "Recipient unknown.".to_owned();
     assert_eq!(turned_back(ServerError::Refused(why.clone())), Failure::Refused(why));
-    let why = "The server said something odd.".to_owned();
-    assert_eq!(turned_back(ServerError::Garbled(why.clone())), Failure::Refused(why));
 }
 
 #[test]

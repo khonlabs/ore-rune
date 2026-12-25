@@ -86,7 +86,7 @@ fn whom_a_message_went_to_unseen_is_known_still_once_its_servers_copy_names_no_o
     let mut draft = Draft::start(DraftId::new("D-9"), &Prefill::default(), store.account(HOME).unwrap());
     (draft.to, draft.bcc) = ("ploy@ore.example".to_owned(), "Boss <boss@ore.example>".to_owned());
     let sending = store.queue(draft, stamp(), at(0)).unwrap();
-    store.send_due(at(5));
+    store.ask_due(at(5));
     store.delivered(sending, &unnamed("abc@home.example"), at(6)).unwrap();
     let sent = || upserts(SyncScope::Mailbox(name("Sent")), vec![sent_copy()]);
     store.apply_changes(HOME, sent()).unwrap();

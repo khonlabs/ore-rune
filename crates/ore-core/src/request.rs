@@ -52,6 +52,15 @@ impl Stage {
         }
     }
 
+    /// This, to be asked by `latest` where it would be later: no wait is that long, but by a clock set back
+    /// since it began.
+    pub(crate) fn no_later_than(self, latest: Timestamp) -> Self {
+        match self {
+            Self::Due { at, tries } => Self::Due { at: at.min(latest), tries },
+            asked @ Self::Asked { .. } => asked,
+        }
+    }
+
     /// How many times it has been asked.
     pub fn tries(&self) -> u32 {
         match self {

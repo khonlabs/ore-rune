@@ -12,6 +12,7 @@ use serde::Deserialize;
 use super::api::{Api, Outcome, Page, query, read, segment};
 use super::batch::Item;
 use super::messages::{Message, Recipient, header, listed_with};
+use crate::digest::fnv_1a;
 
 /// What a message says, in the form it is kept in.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -83,12 +84,6 @@ fn text_of(body: Option<&ItemBody>) -> String {
         body.and_then(|body| body.content_type.as_deref()).is_some_and(|kind| kind.eq_ignore_ascii_case("html"));
     let text = if is_html { text::plain_text(content) } else { content.to_owned() };
     text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// The FNV-1a hash of `bytes`: it is kept from one Ore to the next, which the standard library's isn't
-/// made for.
-fn fnv_1a(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3))
 }
 
 /// The copy of a draft Outlook has just made as `reference`, as it keeps it. Whether it can be read back

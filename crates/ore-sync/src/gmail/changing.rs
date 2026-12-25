@@ -1,4 +1,4 @@
-//! Changing Gmail: a message's flags and labels, Trash, drafts, and mail sent.
+//! Changing Gmail: a message's flags and labels, Trash, and drafts.
 //!
 //! Each change is said with labels: Unread and Starred are flags, the rest file a message, Spam and
 //! Trash among them. A call puts the same labels on each message it names and takes the same ones
@@ -22,10 +22,8 @@
 //! before (`drafts.update`): Gmail would give it a new message id all the same, and write over what
 //! the person changed in it elsewhere. Gmail stars none it is given: a star is put on it after, as
 //! on any message ([`Provider::flags_kept`](ore_core::Provider::flags_kept)). A reply, drafted or
-//! sent, joins the conversation of the message it answers, which Gmail finds by its Message-ID, or
-//! else of an earlier one it names.
-//! Gmail files what it sends in Sent itself, Bcc recipients named, under a Message-ID of its own in
-//! place of the one the message came with: its copy is known by the name its answer gives.
+//! sent ([`sending`](super::sending)), joins the conversation of the message it answers, which Gmail finds
+//! by its Message-ID, or else of an earlier one it names ([`thread_of`]).
 
 use std::collections::HashMap;
 use std::slice;
@@ -264,17 +262,6 @@ fn drafts(api: &Api, messages: &[RemoteRef]) -> Result<HashMap<RemoteRef, String
     }
 }
 
-/// Has Gmail send `message` to its envelope's recipients, those its To and Cc don't name as Bcc,
-/// in the conversation of the message it answers: the name Gmail keeps its copy under.
-pub(super) fn send(api: &Api, message: &Built) -> Result<Option<RemoteRef>, SendError> {
-    let copy = message.senders_copy();
-    let send = |thread: Value| upload(api, "/messages/send", &thread, &copy, cost::SEND);
-    let answer = in_its_conversation(api, message, send)?;
-    // It went, whatever the answer reads as: one that can't be read only leaves the copy unnamed.
-    let kept: Option<Message> = read(&answer).ok();
-    Ok(kept.map(|kept| RemoteRef::new(kept.id)))
-}
-
 /// What `hand_over` comes to, told how Gmail names the conversation `message` joins. Turned down with
 /// one, it is asked again with none: the conversation may be gone since it was found, and Gmail
 /// says so as of anything else wrong. What Gmail turned down it didn't do.
@@ -295,7 +282,7 @@ fn in_its_conversation(
 /// The conversation of the message `message` answers, found by the Message-ID its In-Reply-To names,
 /// else the last its References do; or, where Gmail doesn't have that message, of the newest it has
 /// of the others its References name.
-fn thread_of(api: &Api, message: &Built) -> Result<Option<String>, ServerError> {
+pub(super) fn thread_of(api: &Api, message: &Built) -> Result<Option<String>, ServerError> {
     let summary = HeaderSummary::of_message(&message.header());
     let Some(answered) = summary.in_reply_to.or_else(|| summary.references.last().cloned()) else {
         return Ok(None);

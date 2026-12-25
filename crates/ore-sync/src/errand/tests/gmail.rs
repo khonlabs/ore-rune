@@ -1,0 +1,129 @@
+//! Mail sent through Gmail's API, Gmail in memory.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use super::wire::{Wire, breaks_at_each_request};
+use super::*;
+use crate::gmail::testing::{Break, Gmail, account, account_over};
+
+/// An account on Gmail.
+struct Google {
+    gmail: Arc<Gmail>,
+    wire: Arc<Wire>,
+    /// Whether it lets go of the uploads it has whenever time passes, as it does of each after a week.
+    forgets: bool,
+    now: Timestamp,
+}
+
+impl Google {
+    fn new(gmail: Arc<Gmail>) -> Self {
+        Self { wire: Wire::to(gmail.clone()), gmail, forgets: false, now: at(0) }
+    }
+
+    /// What it has in Sent.
+    fn sent(&self) -> Vec<String> {
+        let is_sent = |id: &String| self.gmail.labels_of(id).is_some_and(|labels| labels == ["SENT"]);
+        self.gmail.ids().into_iter().filter(is_sent).collect()
+    }
+}
+
+impl World for Google {
+    fn provider(&self) -> (Provider, &str) {
+        (Provider::Gmail, "me@gmail.com")
+    }
+
+    fn arrives(&mut self, source: &[u8], at: Timestamp) {
+        self.gmail.put(source, &["INBOX"], at);
+    }
+
+    fn session(&self) -> Box<dyn Session> {
+        Box::new(account(&self.gmail).session())
+    }
+
+    fn transport(&self) -> Box<dyn Transport> {
+        Box::new(account_over(self.wire.clone()).transport())
+    }
+
+    fn pass(&mut self, now: Timestamp) {
+        if self.forgets && now > self.now {
+            self.gmail.forget_uploads();
+        }
+        self.now = now;
+    }
+
+    fn closed_ore(&mut self) -> bool {
+        self.wire.closed_ore()
+    }
+
+    fn sent_once(&mut self, how: &str) {
+        let sent = self.sent();
+        assert_eq!(sent.len(), 1, "sent once: {how}");
+        assert_eq!(self.gmail.ids().len(), 2, "and nothing more: {how}");
+        let threads = self.gmail.ids().iter().map(|id| self.gmail.thread_of(id)).collect::<HashSet<_>>();
+        assert_eq!(threads.len(), 1, "in the conversation it answers: {how}");
+    }
+}
+
+fn opens(forgets: bool) -> Ore<Google> {
+    Ore::new(Google { forgets, ..Google::new(Gmail::new()) })
+}
+
+#[test]
+fn a_message_goes_once_whichever_request_fails_and_closes_ore() {
+    breaks_at_each_request(|| opens(false), |google| &google.wire, |mut ore, how| ore.went_once(how));
+    // Once the place it was handed over at is gone, only Sent says that it went, and nothing that it didn't.
+    breaks_at_each_request(
+        || opens(true),
+        |google| &google.wire,
+        |mut ore, how| match ore.phase() {
+            Some(Phase::Unsent { maybe_sent: true, .. }) if ore.world.sent().is_empty() => {}
+            _ => ore.went_once(&format!("{how}, uploads forgotten")),
+        },
+    );
+}
+
+#[test]
+fn a_message_goes_once_wherever_ore_ends_and_opens_again() {
+    for forgets in [false, true] {
+        ends_at_each_errand(
+            || opens(forgets),
+            |mut ore, how| ore.went_once(&format!("{how}, uploads forgotten: {forgets}")),
+        );
+    }
+}
+
+#[test]
+fn a_message_that_breaks_off_goes_on_from_where_gmail_has_it_once_ore_opens_again() {
+    for closes in [false, true] {
+        let mut ore = opens(false);
+        // Nothing gets there after its first 3 MB, for as long as Ore waits for it to.
+        ore.world.gmail.break_uploads([Break::Spared, Break::After(3_000_000)]);
+        ore.world.gmail.break_uploads(std::iter::repeat_n(Break::Unreachable, 5));
+        ore.ends = closes.then_some((2, End::After));
+        ore.send(vec![large()]);
+        ore.work();
+        let before = ore.world.gmail.asked().len();
+        ore.go_on();
+        let handed: usize = ore.world.gmail.asked()[before..].iter().map(|request| request.body.len()).sum();
+        assert!((1_000_000..2_000_000).contains(&handed), "the rest of it alone: {handed}");
+        ore.went_once(&format!("closed: {closes}"));
+    }
+}
+
+#[test]
+fn a_message_gmail_never_tells_of_nor_lists_waits_for_the_person_and_is_looked_for_as_it_goes_again() {
+    let mut ore = opens(false);
+    ore.world.gmail.break_uploads([Break::Spared, Break::After(usize::MAX), Break::Forgotten]);
+    let id = ore.send(Vec::new());
+    ore.work();
+    let [sent] = &ore.world.sent()[..] else { panic!("it went") };
+    ore.world.gmail.pass_over(sent);
+    ore.go_on();
+    assert!(matches!(ore.phase(), Some(Phase::Unsent { maybe_sent: true, .. })), "{:?}", ore.phase());
+
+    ore.world.gmail.heal();
+    assert!(ore.store.send_now(id, ore.now));
+    ore.work();
+    ore.went_once("found as it was to go again");
+}

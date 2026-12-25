@@ -115,7 +115,7 @@ fn an_upload_gmail_let_go_of_is_begun_again_later() {
     answered.unwrap();
     let mut state = State::Putting { from: 9, tries: 1 };
     let Effect::Finish(answered) = step(&mut state, Answer::Gone, 100) else { panic!("{state:?}") };
-    assert!(unavailable(&answered), "{answered:?}");
+    assert!(matches!(answered, Err(Stopped::Lost(_))), "{answered:?}");
 }
 
 #[test]
@@ -125,7 +125,7 @@ fn a_message_gmail_has_whole_and_does_nothing_with_yet_may_go() {
         assert_eq!(step(&mut state, Answer::UpTo(100), 100), Effect::Ask(wait));
     }
     let Effect::Finish(answered) = step(&mut state, Answer::UpTo(100), 100) else { panic!("{state:?}") };
-    assert!(uncertain(&answered), "{answered:?}");
+    assert!(matches!(answered, Err(Stopped::Failed(SendError::Uncertain(_)))), "{answered:?}");
 }
 
 #[test]

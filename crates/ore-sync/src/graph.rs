@@ -38,15 +38,15 @@ mod watching;
 use std::sync::Arc;
 
 use ore_core::{
-    Call, ChangeSet, DraftSave, Left, RemoteMailbox, RemoteMailboxId, RemoteRef, SavedCopy, SearchHits, SearchPage,
-    Secret, ServerError, ServerSearch, Survey, SyncScope, SyncState, ThreadSearch,
+    Call, ChangeSet, DraftSave, Left, Receipt, RemoteMailbox, RemoteMailboxId, RemoteRef, SavedCopy, SearchHits,
+    SearchPage, Secret, ServerError, ServerSearch, Survey, SyncScope, SyncState, ThreadSearch,
 };
 use ore_mime::builder::Built;
 use ore_net::Http;
 use ore_oauth::{AccessTokens, Client, Identity};
 
 use crate::session::mailbox_scopes;
-use crate::{Answered, Prepared, SendError, Session, Settled, Timer, Transport, Unfinished};
+use crate::{Answered, Prepared, ReadyMessage, Session, Settled, Sought, Timer, Transport, Unfinished};
 use api::Api;
 use folders::Cabinet;
 pub use watching::GraphWatch;
@@ -180,32 +180,22 @@ pub struct GraphTransport {
 }
 
 impl Transport for GraphTransport {
-    fn send(&mut self, message: &Built) -> Result<Option<RemoteRef>, SendError> {
-        let prepared = self.prepare(message, &Left::Unnamed).map_err(|unfinished| unfinished.why)?;
-        match prepared {
-            Prepared::Draft(draft) => {
-                self.send_draft(&draft).map_err(|unfinished| unfinished.why)?;
-                Ok(Some(draft))
-            }
-            Prepared::Went(receipt) => Ok(receipt.kept_as),
-        }
-    }
-
-    fn file_sent(&mut self, _: &Built, _: &RemoteMailboxId) -> Result<(), ServerError> {
-        // Outlook filed the copy in Sent as it sent the message: there is nothing left to file.
-        Ok(())
+    fn find_sent(&mut self, sought: &Sought) -> Result<Option<Receipt>, ServerError> {
+        sending::found_in_sent(&self.api, &sought.message_id)
     }
 
     fn prepare(&mut self, message: &Built, left: &Left) -> Result<Prepared, Unfinished> {
         sending::prepare(&self.api, message, left)
     }
 
-    fn send_draft(&mut self, draft: &RemoteRef) -> Result<(), Unfinished> {
-        sending::send(&self.api, draft)
+    fn send_ready(&mut self, message: &ReadyMessage<'_>) -> Result<Receipt, Unfinished> {
+        sending::send(&self.api, message.name)?;
+        // Its copy in Sent goes on by the draft's name.
+        Ok(Receipt { message_id: message.message_id.to_owned(), kept_as: Some(message.name.clone()) })
     }
 
-    fn settle(&mut self, draft: &RemoteRef, message_id: &str) -> Result<Settled, ServerError> {
-        sending::settle(&self.api, draft, message_id)
+    fn settle(&mut self, draft: &RemoteRef, sought: &Sought) -> Result<Settled, ServerError> {
+        sending::settle(&self.api, draft, &sought.message_id)
     }
 
     fn clear(&mut self, left: &Left, message_id: &str) -> Result<(), ServerError> {

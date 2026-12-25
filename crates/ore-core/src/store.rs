@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
-use foldhash::HashMap;
+use foldhash::{HashMap, HashSet};
 use jiff::Timestamp;
 
 use crate::{
@@ -182,6 +182,8 @@ pub struct MailStore {
     drafts: HashMap<MessageId, Draft>,
     /// The messages sent and not yet gone, oldest first.
     outbox: BTreeMap<OutboxId, Queued>,
+    /// Those of them that were there as Ore opened.
+    reopened: HashSet<OutboxId>,
     /// The messages gone whose copy for Sent Ore is yet to file on their server, oldest first.
     sent_copies: BTreeMap<OutboxId, SentCopy>,
     /// What messages gone from the outbox may have left among the drafts on their servers, oldest

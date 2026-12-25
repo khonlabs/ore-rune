@@ -29,6 +29,19 @@ pub enum Directory {
     Organization,
 }
 
+/// How the server that sends an account's mail takes a message, and so what can be learnt of one whose
+/// answer never came.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Delivery {
+    /// By a name it gives the message before it sends it: an upload at Gmail, a draft at Outlook. Asked
+    /// by that name, the server says what became of the message.
+    Named,
+    /// Whole, keeping a copy in Sent itself: one found there went.
+    Kept,
+    /// Whole, keeping nothing: no one can tell whether it went.
+    Untold,
+}
+
 /// How Ore's access to an account can end beyond this computer, once the person no longer wants
 /// it: removing the account ends only what Ore keeps here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,19 +105,24 @@ impl Provider {
         }
     }
 
+    /// How the server that sends the account's mail takes each message.
+    pub fn delivery(&self) -> Delivery {
+        match self {
+            Self::Gmail | Self::Microsoft(_) => Delivery::Named,
+            Self::Demo | Self::GmailImap(_) => Delivery::Kept,
+            Self::Icloud(_) | Self::Imap(_) => Delivery::Untold,
+        }
+    }
+
     /// Whether the server that sends the account's mail files a copy of each message in Sent
     /// itself, as Gmail's do, its SMTP server's too, and Microsoft's. Any other SMTP server keeps
     /// none: Ore files it there.
     pub fn keeps_sent(&self) -> bool {
-        match self {
-            Self::Demo | Self::Gmail | Self::GmailImap(_) | Self::Microsoft(_) => true,
-            Self::Icloud(_) | Self::Imap(_) => false,
-        }
+        self.delivery() != Delivery::Untold
     }
 
-    /// Whether the server that sends the account's mail sends the drafts it keeps, by name, as
-    /// Outlook's does: a message goes there as one first, whose name tells later what became of it.
-    /// Any other is handed the message whole.
+    /// Whether the server that sends the account's mail has it among the drafts it keeps until it goes,
+    /// as Outlook's does.
     pub fn sends_drafts(&self) -> bool {
         matches!(self, Self::Microsoft(_))
     }

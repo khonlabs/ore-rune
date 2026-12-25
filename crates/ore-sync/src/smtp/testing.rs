@@ -39,7 +39,7 @@ struct State {
     /// What a step answers in place of going on, once: by the command (`AUTH`, `MAIL`, `RCPT`,
     /// `DATA`, `.` for the line that ends the message, or nothing for the greeting), its reply line.
     instead: Vec<(&'static str, String)>,
-    /// The connection hangs up once a whole message came, unanswered.
+    /// The connection hangs up once it took a whole message, unanswered.
     hang_up_after_message: bool,
     taken: Vec<Taken>,
     /// Every command sent, a line each; the message itself left out.
@@ -87,7 +87,7 @@ impl TestSmtp {
         self.lock().instead.push((command, reply.to_owned()));
     }
 
-    /// Has the next connection hang up once the whole message came, before it answers.
+    /// Has the next connection hang up once it took a whole message, before it answers.
     pub(crate) fn hang_up_after_message(&self) {
         self.lock().hang_up_after_message = true;
     }
@@ -203,15 +203,15 @@ impl Connection {
         }
         let message = self.message.take().unwrap_or_default();
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if std::mem::take(&mut state.hang_up_after_message) {
-            self.closed = true;
-            return String::new();
-        }
         if let Some(reply) = take_instead(&mut state, ".") {
             return reply;
         }
         let from = self.from.take().unwrap_or_default();
         state.taken.push(Taken { from, recipients: std::mem::take(&mut self.recipients), message });
+        if std::mem::take(&mut state.hang_up_after_message) {
+            self.closed = true;
+            return String::new();
+        }
         "250 2.0.0 Queued\r\n".to_owned()
     }
 

@@ -27,7 +27,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use ore_core::{
-    Call, Change, ChangeSet, DraftSave, Flags, Header, MailboxRole, Placement, RemoteMailbox, RemoteMailboxId,
+    Call, Change, ChangeSet, DraftSave, Flags, Header, MailboxRole, Placement, Receipt, RemoteMailbox, RemoteMailboxId,
     RemoteRef, SavedCopy, SearchHits, SearchPage, ServerError, ServerSearch, Survey, SyncScope, SyncState,
     ThreadSearch, Timestamp, Work, same_email,
 };
@@ -35,7 +35,7 @@ use ore_mime::builder::Built;
 use ore_mime::message::{HeaderSummary, ParsedMessage};
 use ore_mime::{listing, part};
 
-use crate::{Answered, SendError, Session, Transport};
+use crate::{Answered, SendError, Session, Sought, Transport};
 
 mod calendar;
 mod reading;
@@ -318,14 +318,18 @@ impl Server {
         if !self.lists(sent) {
             return Err(ServerError::Refused(format!("The server has no mailbox “{sent}”.")));
         }
-        let message_id = Some(message.message_id.as_str());
-        let filed =
-            |kept: &Kept| kept.header.message_id.as_deref() == message_id && kept.header.mailboxes.contains(sent);
-        if !self.messages.values().any(filed) {
+        if self.sent(&message.message_id).is_none() {
             let received = sent_at(message)?;
             self.file(&message.senders_copy().bytes(), sent.clone(), Flags::SEEN, received);
         }
         Ok(())
+    }
+
+    /// The copy in Sent of the message with Message-ID `message_id`.
+    fn sent(&self, message_id: &str) -> Option<&Header> {
+        let sent = self.role(MailboxRole::Sent)?;
+        let mut headers = self.messages.values().map(|kept| &kept.header);
+        headers.find(|header| header.is_called(message_id) && header.mailboxes.contains(&sent))
     }
 
     /// Keeps `message` as a draft in `save.mailbox`: the name it keeps it under.
@@ -406,6 +410,10 @@ impl DemoSession {
 }
 
 impl Transport for DemoTransport {
+    fn find_sent(&mut self, sought: &Sought) -> Result<Option<Receipt>, ServerError> {
+        Ok(call(&self.server)?.sent(&sought.message_id).cloned().map(|copy| sought.receipt(copy)))
+    }
+
     fn send(&mut self, message: &Built) -> Result<Option<RemoteRef>, SendError> {
         // It answers at once, or turns the message back: it never leaves one in doubt. As most
         // servers, it doesn't say what it calls the copy it keeps.

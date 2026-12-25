@@ -78,8 +78,8 @@ fn leftovers(connection: &Connection) -> Result<Vec<Leftover>, Error> {
     })
 }
 
-/// What there may be of a message among the drafts on its server as its columns hold it: what it is,
-/// none for nothing, and its name where that is known.
+/// What there may be of a message on its server before it goes as its columns hold it: what it is, none
+/// for nothing, and its name where that is known.
 fn left_columns(left: &Left) -> (Option<&'static str>, Option<&RemoteRef>) {
     let tag = match left {
         Left::Nothing => None,
@@ -97,7 +97,7 @@ fn left(tag: Option<String>, name: Option<String>) -> Result<Left, Error> {
         (Some("unnamed"), None) => Left::Unnamed,
         (Some("spoiled"), Some(name)) => Left::Spoiled(name),
         (Some("ready"), Some(name)) => Left::Ready(name),
-        (tag, _) => return Err(Error::Corrupt(format!("a draft on a server left as “{}”", tag.unwrap_or_default()))),
+        (tag, _) => return Err(Error::Corrupt(format!("something on a server left as “{}”", tag.unwrap_or_default()))),
     })
 }
 
@@ -194,8 +194,8 @@ enum Standing {
 /// Where a message stands as its columns hold it: a tag, and what each place carries, the rest
 /// left empty. A copy for Sent is due from `due`, or was asked for at `due`, and stands here
 /// meanwhile as the message `filed_as`. What became of a message is asked of its server from `due`,
-/// or was at `due`, for the `asked`th time since it last answered one of `looks`. The draft a message
-/// is sent as, or that is looked for, is what is `left` on its server, ready to go.
+/// or was at `due`, for the `asked`th time since it last answered one of `looks`. What a message is sent
+/// or looked for by, where its server named it, is what is `left` there, ready to go.
 struct Columns<T> {
     tag: T,
     due: Option<Timestamp>,
@@ -228,16 +228,16 @@ impl Columns<&'static str> {
             Phase::Preparing { tries, maybe_sent, left } => {
                 Columns { tag: "preparing", tries, maybe_sent, left, ..Self::EMPTY }
             }
-            Phase::Sending { tries, maybe_sent, draft } => {
-                let left = draft.map_or(Left::Nothing, Left::Ready);
+            Phase::Sending { tries, maybe_sent, name } => {
+                let left = name.map_or(Left::Nothing, Left::Ready);
                 Columns { tag: "sending", tries, maybe_sent, left, ..Self::EMPTY }
             }
-            Phase::Settling { tries, maybe_sent, draft, error, looks, stage } => {
+            Phase::Settling { tries, maybe_sent, name, error, looks, stage } => {
                 let (tag, due, asked) = match stage {
                     Stage::Due { at, tries } => ("settling-due", at, tries),
                     Stage::Asked { since, tries } => ("settling-asked", since, tries),
                 };
-                let (due, error, left) = (Some(due), Some(error), Left::Ready(draft));
+                let (due, error, left) = (Some(due), Some(error), name.map_or(Left::Nothing, Left::Ready));
                 Columns { tag, due, tries, error, maybe_sent, left, looks, asked, ..Self::EMPTY }
             }
             Phase::Retrying { at, tries, error, maybe_sent, left } => {
@@ -266,18 +266,19 @@ impl Columns<String> {
     fn standing(self) -> Result<Standing, Error> {
         let Columns { tag, due, tries, error, maybe_sent, filed_as, left, looks, asked } = self;
         let filed_as = filed_as.map(|message| id(message).map(MessageId)).transpose()?;
-        let settling = |draft, error, stage| Phase::Settling { tries, maybe_sent, draft, error, looks, stage };
+        let settling = |name, error, stage| Phase::Settling { tries, maybe_sent, name, error, looks, stage };
         let phase = match (tag.as_str(), due, error, left) {
             ("held", Some(until), None, Left::Nothing) => Phase::Held { until },
             ("scheduled", Some(at), None, Left::Nothing) => Phase::Scheduled { at },
             ("preparing", None, None, left) => Phase::Preparing { tries, maybe_sent, left },
-            ("sending", None, None, Left::Nothing) => Phase::Sending { tries, maybe_sent, draft: None },
-            ("sending", None, None, Left::Ready(draft)) => Phase::Sending { tries, maybe_sent, draft: Some(draft) },
-            ("settling-due", Some(at), Some(error), Left::Ready(draft)) => {
-                settling(draft, error, Stage::Due { at, tries: asked })
+            ("sending", None, None, left @ (Left::Nothing | Left::Ready(_))) => {
+                Phase::Sending { tries, maybe_sent, name: left.into_name() }
             }
-            ("settling-asked", Some(since), Some(error), Left::Ready(draft)) => {
-                settling(draft, error, Stage::Asked { since, tries: asked })
+            ("settling-due", Some(at), Some(error), left @ (Left::Nothing | Left::Ready(_))) => {
+                settling(left.into_name(), error, Stage::Due { at, tries: asked })
+            }
+            ("settling-asked", Some(since), Some(error), left @ (Left::Nothing | Left::Ready(_))) => {
+                settling(left.into_name(), error, Stage::Asked { since, tries: asked })
             }
             ("retrying", Some(at), Some(error), left) => Phase::Retrying { at, tries, error, maybe_sent, left },
             ("unsent", None, Some(error), left) => Phase::Unsent { tries, error, maybe_sent, left },

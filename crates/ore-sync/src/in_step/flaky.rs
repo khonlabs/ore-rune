@@ -27,13 +27,11 @@ enum Fate {
 }
 
 impl Fuse {
-    /// One that burns once, after `words` more words: the last is lost on its way there, or else on its
-    /// way back.
-    pub fn set_to(words: usize, lost_first: bool) -> Self {
-        let fuse = Self::default();
-        fuse.set(Some(words));
-        fuse.broken.store(usize::from(lost_first), Ordering::Relaxed);
-        fuse
+    /// Has it burn once, after `words` more words: the last is lost on its way there, or else on its way
+    /// back.
+    pub fn burn_after(&self, words: usize, lost_first: bool) {
+        self.set(Some(words));
+        self.broken.store(usize::from(lost_first), Ordering::Relaxed);
     }
 
     /// Whether it broke what it was last set to break.
