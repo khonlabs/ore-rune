@@ -161,7 +161,7 @@ impl MailStore {
             return;
         }
         let unfiled = self.servers.of(account).filter(|(_, copy)| copy.mailboxes.is_empty());
-        let unfiled: Vec<RemoteRef> = unfiled.map(|(_, copy)| copy.reference.clone()).collect();
+        let unfiled: Vec<RemoteRef> = unfiled.filter_map(|(_, copy)| copy.reference.clone()).collect();
         for (reference, turn) in unfiled.into_iter().zip(turns(now)) {
             self.doubt(account, reference, Doubt::Due(Stage::first(turn)));
         }
@@ -195,12 +195,13 @@ impl MailStore {
         let unlike: Vec<RemoteRef> = self
             .servers
             .of(account)
-            .filter(|(id, copy)| {
-                let there = survey.standings.get(&copy.reference);
+            .filter_map(|(id, copy)| Some((id, copy, copy.reference.as_ref()?)))
+            .filter(|(id, copy, name)| {
+                let there = survey.standings.get(*name);
                 let alike = there.is_some_and(|there| self.stands_as(*id, copy, there, &names));
-                !alike && !survey.unsaid.contains(&copy.reference) && !self.is_uploading(*id)
+                !alike && !survey.unsaid.contains(*name) && !self.is_uploading(*id)
             })
-            .map(|(_, copy)| copy.reference.clone())
+            .map(|(_, _, name)| name.clone())
             .collect();
         let count = lacking.len() + unlike.len();
         let lacking = lacking.into_iter().map(|reference| (reference, Doubt::Lacking as fn(Stage) -> Doubt));

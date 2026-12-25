@@ -26,6 +26,7 @@ pub mod formatting;
 mod ids;
 mod intent;
 pub mod later;
+mod likeness;
 mod mailbox;
 mod message;
 pub mod new_mail;
@@ -70,6 +71,7 @@ pub use ids::{AccountId, MailboxId, MessageId, OutboxId, ThreadId};
 pub use intent::{Action, MailIntent};
 pub use jiff::Timestamp;
 pub use jiff::tz::TimeZone;
+pub use likeness::Likeness;
 pub use mailbox::{Discarded, Labeled, Mailbox, MailboxRole};
 pub use message::{Attachment, Attachments, Flags, Message, NewMessage, display_subject};
 pub use open_conversation::OpenConversation;
@@ -89,7 +91,7 @@ pub use server::{Protocol, Security, Server, Servers};
 pub use server_search::{Reached, SearchArea, SearchHits, SearchPage, ServerHits, ServerSearch};
 pub use store::{
     AccountRecord, Changes, Deed, DeedId, Gathered, Gathering, MailStore, PendingWork, Saved, SavedMessage, Seen,
-    StoreError, TabCounts, Undo, base_subject, normalize_message_id,
+    SoughtDeletion, StoreError, TabCounts, Undo, base_subject, normalize_message_id,
 };
 pub use sync::ServerError;
 pub use thread_search::ThreadSearch;

@@ -61,7 +61,7 @@ impl<S: Read + Write> Client<S> {
             true => written(search()),
             false => written(search().arg("UID").arg(&set.to_string())),
         };
-        self.run_on(uids, command, |_, set, answer| {
+        self.run_on(uids, command, |set, answer| {
             for item in answer.data {
                 if let Data::Search { numbers, modseq } = item {
                     searched.uids.extend(numbers.into_iter().filter(|&uid| set.contains(uid)));
@@ -88,7 +88,7 @@ impl<S: Read + Write> Client<S> {
                 None => command,
             }
         };
-        self.run_on(uids, command, |_, set, answer| {
+        self.run_on(uids, command, |set, answer| {
             for item in answer.data {
                 let Data::Fetch(fetch) = item else { continue };
                 match fetch.uid() {
@@ -120,7 +120,7 @@ impl<S: Read + Write> Client<S> {
         };
         let flags = format!("({})", flags.join(" "));
         let command = |set: &UidSet| Command::new("UID STORE").arg(&set.to_string()).arg(change).arg(&flags);
-        self.run_on(uids, command, |_, _, _| Ok(()))
+        self.run_on(uids, command, |_, _| Ok(()))
     }
 
     /// Adds Gmail's `labels` to each message `uids` names, or takes them away (X-GM-EXT-1): its
@@ -135,25 +135,26 @@ impl<S: Read + Write> Client<S> {
             Store::Remove => "-X-GM-LABELS.SILENT",
         };
         let command = |set: &UidSet| Command::new("UID STORE").arg(&set.to_string()).arg(change).labels(labels);
-        self.run_on(uids, command, |_, _, _| Ok(()))
+        self.run_on(uids, command, |_, _| Ok(()))
     }
 
-    /// Moves each message `uids` names to `mailbox`, named as the server lists it: in one step
-    /// where the server moves (MOVE), else by copying, then deleting. Each time the server says
-    /// where some of them went, in order: none when it doesn't say.
+    /// Moves each message `uids` names to `mailbox`, named as the server lists it, on a server that
+    /// moves (MOVE). Each time the server says where some of them went, in order: none when it doesn't
+    /// say.
     pub fn uid_move(&mut self, uids: &UidSet, mailbox: &[u8]) -> Result<Vec<Moved>, Error> {
-        if uids.is_empty() {
-            return Ok(Vec::new());
-        }
-        self.capabilities()?;
-        let moves = self.offers("MOVE");
-        let verb = if moves { "UID MOVE" } else { "UID COPY" };
+        self.file_in("UID MOVE", uids, mailbox)
+    }
+
+    /// Copies each message `uids` names to `mailbox`, named as the server lists it: where the copies
+    /// are, as [`uid_move`](Self::uid_move) says where messages went.
+    pub fn uid_copy(&mut self, uids: &UidSet, mailbox: &[u8]) -> Result<Vec<Moved>, Error> {
+        self.file_in("UID COPY", uids, mailbox)
+    }
+
+    fn file_in(&mut self, verb: &'static str, uids: &UidSet, mailbox: &[u8]) -> Result<Vec<Moved>, Error> {
         let mut went = Vec::new();
         let command = |set: &UidSet| Command::new(verb).arg(&set.to_string()).string(mailbox);
-        self.run_on(uids, command, |client, set, answer| {
-            if !moves {
-                client.uid_expunge(set)?;
-            }
+        self.run_on(uids, command, |_, answer| {
             went.extend(answer.codes().filter_map(moved));
             Ok(())
         })?;
@@ -170,7 +171,7 @@ impl<S: Read + Write> Client<S> {
             return self.expunge_only(uids);
         }
         self.uid_store(uids, Store::Add, &["\\Deleted"])?;
-        self.run_on(uids, |set| Command::new("UID EXPUNGE").arg(&set.to_string()), |_, _, _| Ok(()))
+        self.run_on(uids, |set| Command::new("UID EXPUNGE").arg(&set.to_string()), |_, _| Ok(()))
     }
 
     /// [`uid_expunge`](Self::uid_expunge) on a server that expunges only a mailbox whole: what
@@ -194,7 +195,7 @@ impl<S: Read + Write> Client<S> {
         &mut self,
         uids: &UidSet,
         command: impl Fn(&UidSet) -> Command<'a>,
-        mut take: impl FnMut(&mut Self, &UidSet, Answer) -> Result<(), Error>,
+        mut take: impl FnMut(&UidSet, Answer) -> Result<(), Error>,
     ) -> Result<(), Error> {
         for mut left in uids.per_command() {
             while !left.is_empty() {
@@ -214,7 +215,7 @@ impl<S: Read + Write> Client<S> {
                 if done.is_empty() {
                     return Err(Error::Refused(answer.done));
                 }
-                take(self, &done, answer)?;
+                take(&done, answer)?;
                 left = rest;
             }
         }
@@ -222,7 +223,7 @@ impl<S: Read + Write> Client<S> {
     }
 }
 
-/// What COPYUID says of a move.
+/// What COPYUID says of a move, or a copy.
 fn moved(code: &Code) -> Option<Moved> {
     let Code::CopyUid { validity, from, to } = code else { return None };
     Some(Moved { validity: *validity, uids: from.uids().zip(to.uids()).collect() })

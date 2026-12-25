@@ -12,13 +12,13 @@ sources:
 
 ## ทำ call (`changing`)
 
-ทีละ mailbox; ชื่อใต้ UIDVALIDITY เก่าหรือใน mailbox ที่หายไปข้าม (sync ครั้งหน้าบอกเอง); server ปฏิเสธ
+ทีละ mailbox; mailbox ที่หายไป → `Gone`; ชื่อใต้ UIDVALIDITY เก่า → `Elsewhere` ทำเมื่อ[รู้ชื่อใหม่](names.md) เว้นการลบ ซึ่งเลิก (RFC 4549 §4.1: เลขเดิมอาจเป็นเมลอื่น); server ปฏิเสธ
 ทั้ง command เพราะเมลบางฉบับถูกลบหรือย้ายจากที่อื่นไปแล้ว (Dovecot, iCloud: "no longer exist") → ดูว่าฉบับไหนยังอยู่แล้วทำเฉพาะนั้น
 (`on_those_there`; อยู่ครบ = ปฏิเสธจริง, ไม่เหลือ = เสร็จแล้ว): ไม่งั้นหนึ่งฉบับที่หายทำให้ทุกฉบับที่เลือกเด้งกลับ; keyword ที่ mailbox
 ไม่เก็บ (`PERMANENTFLAGS`: `$Forwarded` บน iCloud) ไม่ขอ; flag ของระบบที่มันไม่เก็บ (`allowed`; RFC 3501 §7.1 — `\*` พูดถึง keyword เท่านั้น)
 และการย้ายหรือลบออกจาก mailbox ที่ไม่เก็บ `\Deleted` ปฏิเสธที่นี่ก่อนขอ: mailbox ที่คนอื่นแชร์ให้อ่านอย่างเดียว (ACL) บน Dovecot ตอบ OK
-ให้ STORE และ UID EXPUNGE แล้วไม่ทำอะไร ดาวและเมลที่ลบจึงดูเหมือนสำเร็จที่นี่ทั้งที่ server ไม่มี (Cyrus ตอบ `NO Permission denied` ตรง ๆ); STORE +/− flag แล้วย้ายเมื่อ `Refile::To` มีที่เดียว (labels/หลายที่ = Refused); ชื่อใหม่จาก COPYUID (UIDPLUS), ไม่มี = sync เห็นเมล
-ออกจากที่หนึ่งเข้าอีกที่; ไม่มี MOVE = COPY แล้วลบ — ลองซ้ำ (`tries > 1` หรือ connection หลุดกลางทาง) หาสำเนาที่ครั้งก่อนทำไว้
+ให้ STORE และ UID EXPUNGE แล้วไม่ทำอะไร ดาวและเมลที่ลบจึงดูเหมือนสำเร็จที่นี่ทั้งที่ server ไม่มี (Cyrus ตอบ `NO Permission denied` ตรง ๆ); STORE +/− flag แล้วย้ายเมื่อ `Refile::To` มีที่เดียว (labels/หลายที่ = Refused); ชื่อใหม่จาก COPYUID (UIDPLUS), ไม่มี = [ค้น](names.md); ไม่มี MOVE = COPY แล้วลบ (`copy_over`): server ไม่ยอมลบต้นฉบับ → ลบสำเนาคืนแล้วปฏิเสธ
+(RFC 6851 §3.3: อยู่ที่เดียว ไม่ใช่สองที่); ติด `\Deleted` แล้วแต่ยังไม่ EXPUNGE = ย้ายแล้ว. ลองซ้ำ (`tries > 1` หรือ connection หลุดกลางทาง) หาสำเนาที่ครั้งก่อนทำไว้
 ด้วย Message-ID และขนาด (SEARCH HEADER หาแค่ text ข้างใน จึงตรวจ id ทั้งตัวของทุกอันที่เจอ; ขนาดแยกสำเนาจากเมลอื่นที่ id เดียวกัน
 เช่นเมลที่ส่งถึงตัวเองใน Inbox กับใน Sent; สำเนาหนึ่งคู่กับต้นฉบับเดียวตลอด call ไม่ว่าต้นฉบับอยู่ mailbox ไหน: `Copies`) จึงไม่ copy
 ซ้ำและไม่ลบต้นฉบับที่ไม่มีสำเนาจริง; DeleteForever = `\Deleted` + UID EXPUNGE เฉพาะที่ขอ

@@ -95,8 +95,10 @@ impl<D: Dial> Session for ImapSession<D> {
     }
 
     fn perform(&mut self, call: &Call) -> Answered {
-        let renamed = self.link.call(|link, again| changing::perform(link, call, again || call.tries > 1));
-        Answered::as_one(call, renamed)
+        match self.link.call(|link, again| changing::perform(link, call, again || call.tries > 1)) {
+            Ok(each) => Answered { each, rest: None },
+            Err(why) => Answered { each: Vec::new(), rest: Some(why) },
+        }
     }
 
     fn save_draft(&mut self, save: &DraftSave, message: &Built) -> Result<SavedCopy, ServerError> {

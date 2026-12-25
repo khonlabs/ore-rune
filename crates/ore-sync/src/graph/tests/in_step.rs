@@ -419,7 +419,7 @@ impl Run {
         // One after another, as an Inbox is cleared: the first makes the Archive the rest go to.
         let archives = self.besides == Besides::Archives && dice.below(2) == 0;
         let action = if archives { Action::Archive } else { action };
-        let name = self.store.server_copy(message).unwrap().reference.to_string();
+        let name = self.store.server_copy(message).unwrap().reference.as_ref().unwrap().to_string();
         self.log.push(format!("here: {action:?} {name}"));
         let before = self.shown(message);
         let is_deleted = action == Action::DeleteForever;
@@ -522,7 +522,7 @@ impl Run {
                 self.refused.extend(refused.map(|(call, why)| format!("{call:?} refused: {why}")));
                 // One gone since it came is told of by no one.
                 for copy in turn.news.arrived.iter().filter_map(|message| self.store.server_copy(*message)) {
-                    *self.came.entry(copy.reference.to_string()).or_insert(100) += 1;
+                    *self.came.entry(copy.reference.as_ref().unwrap().to_string()).or_insert(100) += 1;
                 }
                 turn.job.map_or(Worker::Idle, Worker::Asked)
             }

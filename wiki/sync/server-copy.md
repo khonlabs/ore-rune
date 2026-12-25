@@ -7,7 +7,7 @@ sources:
 
 # สิ่งที่ server มี (`ore-core` `remote`, `store/sync.rs`, `store/listing.rs`)
 
-เกี่ยวข้อง: [สำเนาของ draft บน server](draft-copies.md), [สิ่งที่ขอ server](requests.md), [เมลที่อาจไม่ตรงกับ server](in-doubt.md), [Sync ต่อ account](account-sync.md)
+เกี่ยวข้อง: [เมลที่ยังไม่รู้ชื่อ](names.md), [สำเนาของ draft บน server](draft-copies.md), [สิ่งที่ขอ server](requests.md), [เมลที่อาจไม่ตรงกับ server](in-doubt.md), [Sync ต่อ account](account-sync.md)
 
 ชื่อที่ server ให้เมลและ mailbox และ bookmark ว่าอ่านถึงไหนเป็นของ provider — core เก็บ เทียบ และส่งคืน ไม่อ่านข้างใน
 (`RemoteRef`, `RemoteMailboxId`, `SyncCursor` เป็น `Arc<str>` clone ถูก)
@@ -38,22 +38,19 @@ sources:
   - scope ของ mailbox ที่หายไปถูกลืม (`Changes::removed_progress`)
 - **`MailStore::apply_changes(account, ChangeSet)`** — ทั้งชุดหรือไม่เลย: หา mailbox ทุกชื่อก่อนเปลี่ยนอะไร ชื่อที่ server
   ยังไม่ list → `StoreError::UnknownRemoteMailbox` (coordinator list ใหม่แล้วขอใหม่). ทำตามลำดับ field: `reset` →
-  `upserts` → `placements` → `flags` → `changed` → `categories` → `vanished` → `left_out` → `came` → cursor
+  `upserts` → `placements` → `flags` → `changed` → `categories` → `vanished` → `is_through` → `left_out` → `came` → cursor
   - `left_out` — ฉบับที่นี่ซึ่งรายการของทั้ง scope ไม่มี (หายไป หรือแค่ถูกข้ามขณะเมลย้ายระหว่างหน้า) หรือที่ server เอ่ยถึงแต่ไม่ยอมบอกว่าเป็นอย่างไร → สงสัย (`Beside` ที่ไม่มี `as_of`) แล้วถามด้วยชื่อ ไม่ลบเอง
   - `came` — server ที่แยกเมลที่เพิ่งมาออกจากเมลเก่าที่ถูก file ใหม่ได้ (Gmail, Outlook) บอกชื่อที่มา: ในฉบับที่ใหม่ต่อ Ore มีแค่นั้นที่ "มาถึง";
     `None` = ไม่บอก ถือว่ามาทั้งหมด
   - `changed` — `Change` ของแต่ละเมล (flag และ label ที่เพิ่ม/ออก) สำหรับ server ที่บอกแค่ว่าอะไรเปลี่ยน ไม่บอกว่าเมลเป็นอย่างไร
     ตอนนี้ (history ของ Gmail); วางทับ copy ที่นี่ ส่วนที่ไม่ได้เอ่ยถึงคงเดิม
-  - `reset` — ชื่อใน scope หมดอายุ (IMAP UIDVALIDITY): ลืมเมลที่ scope ถือและ progress ของมัน (scope ทั้ง account ลืม
-    ทุก scope ของ account); provider ที่ชื่อไม่เคยหมดอายุไม่ตั้ง
-  - upsert ชื่อที่รู้จัก: ถ้าเนื้อหาเหมือนเดิม (`says_the_same`: ทุกอย่างยกเว้นที่ file, flag, preview; ไฟล์ที่ list ที่นี่แล้ว
-    ไม่ขัดกับ server ที่ list ไม่ได้ — `Attachments::agrees_with`) อยู่ที่เดิม `MessageId` เดิม; ถ้าพูดอย่างอื่นแล้ว (draft ที่แก้บน server) เป็นอีกฉบับ — ฉบับเก่าออก (body ไปด้วย) ฉบับใหม่เข้าแทน
-  - upsert ชื่อใหม่ที่พูดเหมือนฉบับหนึ่งใน `vanished` ของชุดเดียวกัน (`renamed`) = ฉบับนั้นได้ชื่อใหม่ `MessageId` เดิม: การย้ายที่คำตอบไม่เคยมาถึง
-    ทิ้งไว้แบบนี้ ถ้านับเป็นเมลใหม่จะเตือนว่ามีเมลเข้า และเสีย body, snooze, การปิดเสียงของมันไป. หาจากเวลาที่ server ได้รับ (`Vanishing::here`)
-    เพราะ mailbox ที่ UIDVALIDITY เปลี่ยนส่งทั้งกล่องมาในชุดเดียว; ชื่อเก่าหนึ่งเป็นของฉบับเดียว สำเนาที่มาด้วยกันเป็นเมลของตัวเอง
-  - `vanished` ของเมลที่ Ore เคยขอให้ย้ายแล้วไม่รู้คำตอบ (`may_have_moved`, เฉพาะ server ที่ตั้งชื่อตาม mailbox: IMAP) = ถือว่าย้ายแล้ว ไม่ลบ:
-    mailbox ต้นทางถูกอ่านก่อนปลายทางเสมอได้ จึงบอกได้แค่ว่ามันไปจากที่นั่น. เมลอยู่ปลายทางด้วยชื่อเดิมจนปลายทางถูกอ่าน ซึ่งให้ชื่อใหม่
-    (`renamed`) หรือบอกว่าไม่อยู่ที่นั่นเหมือนกัน (ถูกลบที่อื่นจริง) แล้วจึงหาย. ลบทันทีจะเสีย snooze และการปิดเสียงไปกับฉบับที่ยังอยู่
+  - `reset` — ชื่อใน scope หมดอายุ (IMAP UIDVALIDITY): ลืม progress ของมันและชื่อของเมลที่มันถือ เมลอยู่ที่นี่ต่อจนการอ่านใหม่[พบหรือไม่พบมัน](names.md).
+    scope ทั้ง account ลืมทุก scope และเมลของ account; provider ที่ชื่อไม่เคยหมดอายุไม่ตั้ง
+  - upsert ชื่อที่รู้จัก: ถ้าเนื้อหาเหมือนเดิม (`Likeness`: ทุกอย่างยกเว้นที่ file, flag, preview, ขนาด และไฟล์)
+    อยู่ที่เดิม `MessageId` เดิม; ถ้าพูดอย่างอื่นแล้ว (draft ที่แก้บน server) เป็นอีกฉบับ — ฉบับเก่าออก (body ไปด้วย) ฉบับใหม่เข้าแทน
+  - upsert ชื่อใหม่ที่พูดเหมือนฉบับหนึ่งใน `vanished` ของชุดเดียวกัน หรือฉบับที่[ยังไม่รู้ชื่อ](names.md)ใน mailbox นั้น (`found`) = ฉบับนั้นได้ชื่อใหม่ `MessageId` เดิม:
+    ถ้านับเป็นเมลใหม่จะเตือนว่ามีเมลเข้า และเสีย body, snooze, การปิดเสียงของมันไป. หาจากเวลาที่ server ได้รับก่อน (`Adrift`) เพราะ mailbox ที่ UIDVALIDITY เปลี่ยนมีทั้งกล่องให้เทียบ
+  - `is_through` — scope ถูกอ่านทั่วแล้วเมื่อรับชุดนี้: ฉบับที่ยังไม่รู้ชื่อซึ่งควรอยู่ที่นั่นและไม่มา ไม่มีแล้ว. เฉพาะ server ที่ตั้งชื่อตาม mailbox
   - upsert สำเนาของเมลที่ส่ง — ตัวแทนที่ file ไว้ที่นี่ตอนส่ง (stand-in, `store/standing_in.rs`, [ส่งเมล](../writing/sending.md)) ออก (body และไฟล์ไปด้วย)
     สำเนาของ server เข้าแทนด้วย `MessageId` ใหม่ เพราะ body ของ id หนึ่งไม่เคยเปลี่ยน (reader และ disk ถือตามนั้น). รู้จักกันด้วยชื่อบน
     server ที่ตัวแทนถืออยู่แล้ว (`SyncState::stand_ins` บอก provider ว่าฉบับไหนยังรอคำบอกของ server: Gmail ส่งด้วย Message-ID ของมันเอง)
@@ -90,10 +87,10 @@ sources:
   `reached_end`): Flagged ไม่มี (flag อยู่บนเมลที่อ่านมาแล้ว); All Inboxes/All Sent: mailbox ที่ role ตรง หรือ scope ทั้ง account;
   All Mail: ทุก scope ยกเว้น Trash/Junk; mailbox หนึ่ง: scope ของมัน หรือ scope ทั้ง account (mailbox role All Mail ไม่นับ
   Trash/Junk, role Flagged ไม่มี)
-- **`ServerCopy { reference, mailboxes, flags, wording, version }`** — สิ่งที่ server บอกล่าสุด เก็บข้างเมล (`Servers`, เหมือน draft) ไม่อยู่ใน
+- **`ServerCopy { reference, mailboxes, flags, wording, version }`** — สิ่งที่ server บอกล่าสุด (`reference` ว่าง = [ยังไม่รู้ชื่อ](names.md)) เก็บข้างเมล (`Servers`, เหมือน draft) ไม่อยู่ใน
   `Message` ที่ UI อ่าน; เมลแสดง = copy ⊕ สิ่งที่ยังขอ server อยู่ ([สิ่งที่ขอ server](requests.md)) — เปลี่ยนแค่ copy ไม่ขยับ `revision`
-- **`sync_state(account, scope)`** — `SyncState { progress, known, let_go, stand_ins, drafts, mailboxes }`: known = ชื่อเมลของทั้ง account หรือที่ server
+- **`sync_state(account, scope)`** — `SyncState { progress, known, let_go, stand_ins, drafts, sought, mailboxes }`: known = ชื่อเมลของทั้ง account หรือที่ server
   file ใน mailbox นั้น ให้ provider บอกได้ว่าอะไรหายจาก server. `Known` คือ map ชื่อ → เมลที่ store เก็บไว้อยู่แล้วต่อ account (และต่อ folder ของ account ที่อ่านทีละ
   folder) ส่งให้ job ทั้งก้อนโดยไม่ copy: pass ที่ไม่มีอะไรใหม่ไม่ต้องไล่ดูเมล และการค้นกับ conversation ที่ถาม server ใช้อันเดียวกัน; let_go = ที่ลบถาวรที่นี่แล้ว server ยังอาจมี: `lacks` = ไม่มีที่นี่และไม่ใช่ที่ลบ,
-  `wants` = ควร list เมื่อเจอ (`lacks` หรือเป็นตัวแทน); drafts = ที่ข้อความเปลี่ยนได้ในที่, mailboxes = แต่ละ mailbox อ่านถึงไหน (ให้ survey)
+  `wants` = ควร list เมื่อเจอ (`lacks` หรือเป็นตัวแทน); drafts = ที่ข้อความเปลี่ยนได้ในที่, sought = มีกี่ฉบับที่[ค้นอยู่](names.md)ใน scope นั้น, mailboxes = แต่ละ mailbox อ่านถึงไหน (ให้ survey)
 - เมลที่อยู่ที่นี่ที่เดียวไม่มีชื่อบน server จึงไม่มี change set ไหนแตะ ยกเว้นตัวแทนใน Sent ที่ให้ที่แก่สำเนาของ server (ข้างบน)

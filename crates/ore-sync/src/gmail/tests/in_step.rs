@@ -254,7 +254,7 @@ impl Run {
                 Action::MarkImportant(false),
             ])
             .clone();
-        let name = self.store.server_copy(message).unwrap().reference.to_string();
+        let name = self.store.server_copy(message).unwrap().reference.as_ref().unwrap().to_string();
         self.log.push(format!("here: {action:?} {name}"));
         let before = self.shown(message);
         let is_deleted = action == Action::DeleteForever;
@@ -327,7 +327,7 @@ impl Run {
                 self.refused.extend(turn.news.refused.iter().map(|(call, why)| format!("{call:?} refused: {why}")));
                 // One gone since it came is told of by no one.
                 for copy in turn.news.arrived.iter().filter_map(|message| self.store.server_copy(*message)) {
-                    *self.came.entry(copy.reference.to_string()).or_insert(100) += 1;
+                    *self.came.entry(copy.reference.as_ref().unwrap().to_string()).or_insert(100) += 1;
                 }
                 turn.job.map_or(Worker::Idle, Worker::Asked)
             }

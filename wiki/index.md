@@ -31,6 +31,7 @@
 ## Sync
 
 - [สิ่งที่ server มี](sync/server-copy.md) — ชื่อบน server, scope, cursor, `ChangeSet` และเมลที่ server บอกเข้ามาที่นี่อย่างไร
+- [เมลที่ยังไม่รู้ชื่อ](sync/names.md) — ย้ายแล้ว server ไม่บอกชื่อใหม่ หรือ mailbox เรียกทุกฉบับใหม่: รอ ค้น และรู้จักกันจากอะไร
 - [สำเนาของ draft บน server](sync/draft-copies.md) — สำเนาไหนเป็นของ draft ไหน, ใครแก้หรือส่งจากที่อื่น และที่ upload ทิ้งไว้
 - [เมลที่อาจไม่ตรงกับ server](sync/in-doubt.md) — สิ่งที่ sync อาจพลาด: survey ของทั้ง account, เมลที่การค้นนำมา และการอ่านใหม่ทีละชุด
 - [สิ่งที่ขอ server](sync/requests.md) — การเปลี่ยนแบบ local-first: แสดงทันที ขอทีหลัง ถูกปฏิเสธแล้วย้อน

@@ -107,7 +107,7 @@ impl InStep {
         let listed = self.store.messages_in(Scope::Mailbox(drafts));
         let mut drafts: Vec<(String, String)> = (listed.iter())
             .map(|&id| {
-                let name = self.store.server_copy(id).map(|copy| copy.reference.to_string());
+                let name = self.store.server_copy(id).and_then(|copy| copy.reference.as_ref()).map(ToString::to_string);
                 (name.unwrap_or_default(), self.store.message(id).unwrap().preview.clone())
             })
             .collect();

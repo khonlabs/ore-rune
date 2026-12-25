@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use jiff::tz::TimeZone;
 use ore_core::{
     AccountId, Call, Change, DraftSave, Flags, Refile, RemoteMailboxId, RemoteRef, ServerError, Stamp, Work,
@@ -5,8 +7,8 @@ use ore_core::{
 use ore_mime::builder::{self, Purpose};
 
 use super::super::testing::{TestServer, mailbox, named, note};
-use crate::Session;
 use crate::demo::tests::draft_save;
+use crate::{Answered, Fate, Session};
 
 /// A server whose INBOX holds notes 1 to `count`.
 fn notes(count: u32) -> TestServer {
@@ -87,6 +89,29 @@ fn without_move_a_move_tried_again_doesnt_copy_what_the_try_before_did() {
     assert_eq!((server.uids("INBOX"), server.uids("Archive")), (vec![3], vec![1, 2, 3]));
 }
 
+#[test]
+fn without_move_what_the_server_wont_delete_is_left_where_it_was_alone() {
+    let archive = || change(Flags::empty(), Flags::empty(), Some(Refile::To(vec![mailbox("Archive")])));
+    for without in [&["MOVE"][..], &["MOVE", "UIDPLUS"]] {
+        let server = without.iter().fold(notes(2), |server, capability| server.without(capability));
+        server.deliver("Archive", &note(3), &[]);
+        server.turn_down("UID STORE", &["NO [NOPERM] You may not delete here"]);
+        let both = [named("INBOX", 101, 1), named("INBOX", 101, 2)];
+        let done = server.session().perform(&call(archive(), &both, 1)).renamed();
+        assert!(matches!(done, Err(ServerError::Refused(_))), "{done:?}");
+        assert_eq!((server.uids("INBOX"), server.uids("Archive")), (vec![1, 2], vec![1]), "{without:?}");
+    }
+}
+
+#[test]
+fn without_move_what_is_marked_deleted_and_not_expunged_yet_was_moved() {
+    let server = notes(1).without("MOVE");
+    server.turn_down("UID EXPUNGE", &["NO [NOPERM] You may not expunge here"]);
+    let renamed = server.session().perform(&call(read_and_archive(), &[named("INBOX", 101, 1)], 1)).renamed();
+    assert_eq!(renamed, Ok(vec![(named("INBOX", 101, 1), named("Archive", 104, 1))]));
+    assert_eq!(flags(&server, "INBOX", 1), ["\\Deleted", "\\Seen"]);
+}
+
 /// A move to Trash of message 1 of the Inbox and message 1 of Sent.
 fn trash_both() -> (Work, [RemoteRef; 2]) {
     let work = change(Flags::empty(), Flags::empty(), Some(Refile::To(vec![mailbox("Trash")])));
@@ -132,11 +157,16 @@ fn deleting_for_good_takes_only_what_it_names() {
 }
 
 #[test]
-fn messages_numbered_afresh_or_in_a_mailbox_gone_are_passed_over() {
+fn messages_numbered_afresh_are_asked_nothing_and_those_in_a_mailbox_gone_are_gone() {
     let server = notes(2);
-    let stale = [named("INBOX", 99, 1), named("Gone", 7, 1), RemoteRef::new("not a name")];
-    assert_eq!(server.session().perform(&call(read_and_archive(), &stale, 1)).renamed(), Ok(Vec::new()));
-    assert_eq!(server.session().perform(&call(Work::DeleteForever, &stale, 1)).renamed(), Ok(Vec::new()));
+    let (stale, gone) = (named("INBOX", 99, 1), [named("Gone", 7, 1), RemoteRef::new("not a name")]);
+    for (work, of_the_stale) in [(read_and_archive(), Fate::Elsewhere), (Work::DeleteForever, Fate::Gone)] {
+        let asked = [&stale, &gone[0], &gone[1]].map(Clone::clone);
+        let Answered { each, rest } = server.session().perform(&call(work, &asked, 1));
+        let fates: BTreeMap<RemoteRef, Fate> = each.into_iter().collect();
+        assert_eq!((&fates[&stale], rest), (&of_the_stale, None));
+        assert!(gone.iter().all(|gone| fates[gone] == Fate::Gone));
+    }
     assert_eq!((server.uids("INBOX"), server.uids("Archive")), (vec![1, 2], Vec::new()));
 }
 

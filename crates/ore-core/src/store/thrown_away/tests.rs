@@ -29,7 +29,8 @@ fn placed(store: &mut MailStore, account: AccountId, remote: &str, mailboxes: &[
 fn asked(store: &mut MailStore, account: AccountId, seconds: i64) -> Vec<Call> {
     let calls = store.claim(account, at(seconds));
     for call in &calls {
-        store.answer(call, Outcome::Done { renamed: Vec::new() }, at(seconds));
+        let renamed = call.references.iter().map(|name| (name.clone(), name.clone())).collect();
+        store.answer(call, Outcome::Done { renamed }, at(seconds));
     }
     calls
 }

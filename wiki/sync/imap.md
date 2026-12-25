@@ -15,7 +15,7 @@ sources:
 
 `ImapSession<D: Dial>` คือ `Session` ของ account ที่เก็บเมลบน IMAP: อ่านทีละ mailbox (`SyncScope::Mailbox`; `Account` =
 Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (`names::Name`, อ่านจากขวาเพราะชื่อ mailbox มี `:` ได้) —
-เมลที่ย้ายจึงได้ชื่อใหม่. หน้านี้คือสิ่งที่ทุก call ใช้ร่วม: connection, ความหมายของ error และ mailbox ไหนเป็นอะไร
+เมลที่ย้ายจึงได้[ชื่อใหม่](names.md). หน้านี้คือสิ่งที่ทุก call ใช้ร่วม: connection, ความหมายของ error และ mailbox ไหนเป็นอะไร
 
 ## connection (`link`, `dial`)
 

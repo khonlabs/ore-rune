@@ -75,7 +75,8 @@ pub trait Session: Send {
     /// The messages the server calls by `references`, read again whatever Ore holds of them: a
     /// change set with each one the server has as an upsert, each one it hasn't as vanished, and each
     /// one it won't say of now left out. Refused when the server won't say of any: only one it says is
-    /// gone is vanished. Their scopes' cursors stay where they are.
+    /// gone is vanished. Their scopes' cursors stay where they are, but where a name of one went stale:
+    /// the scope is reset then, to be read anew.
     fn refetch(&mut self, references: &[RemoteRef]) -> Result<Vec<ChangeSet>, ServerError>;
 
     /// How every message the account holds stands on the server now, asked for whole, and which of
@@ -128,8 +129,9 @@ pub enum Fate {
     /// The server has it no more. One that can't tell says it is done: the next sync says it vanished.
     Gone,
     /// It was changed elsewhere since Ore last heard of it, so nothing more was done: one to be filed is
-    /// in another mailbox than Ore had it ([`Call::from`]), and the copy of a draft to be let go of was
-    /// sent or written on ([`Work::LetGo`](ore_core::Work::LetGo)). What it is now is to be heard first.
+    /// in another mailbox than Ore had it ([`Call::from`]), the copy of a draft to be let go of was sent
+    /// or written on ([`Work::LetGo`](ore_core::Work::LetGo)), and one in an IMAP mailbox numbered anew
+    /// has another name. What it is now is to be heard first.
     Elsewhere,
     /// The server won't do it of this one, or didn't answer for it so that Ore could read it. Part of
     /// what was asked may be done.

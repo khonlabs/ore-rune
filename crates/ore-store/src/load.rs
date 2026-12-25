@@ -38,6 +38,7 @@ pub(crate) fn saved(connection: &Connection) -> Result<Saved, Error> {
         requests: requests::requests(connection)?,
         waiting: requests::waiting(connection)?,
         doomed: requests::doomed(connection)?,
+        sought: requests::sought(connection)?,
         uploads: requests::uploads(connection)?,
         strays: requests::strays(connection)?,
         secrets_to_forget: secrets::load(connection)?,
@@ -244,7 +245,7 @@ fn mailbox(row: &Row<'_>) -> Result<MailboxId, Error> {
 /// A message's copy on its server, which files it in `mailboxes`.
 fn server_copy(row: &Row<'_>, mailboxes: Vec<MailboxId>) -> Result<ServerCopy, Error> {
     Ok(ServerCopy {
-        reference: RemoteRef::new(row.get::<_, String>(1)?),
+        reference: row.get::<_, Option<String>>(1)?.map(RemoteRef::new),
         mailboxes: mailboxes.into(),
         flags: flags(row.get(2)?)?,
         wording: row.get::<_, Option<String>>(3)?.map(Wording::new),

@@ -462,21 +462,79 @@ fn mailboxes_that_cant_be_listed_fail_the_pass_until_the_next() {
 #[test]
 fn a_failure_that_stops_everything_pauses_longer_each_time_in_a_row() {
     let mut state = reading_inbox();
+    let paused = |since, until, failures| {
+        let (order, failing) = (Order::HandOverFirst, vec![inbox()]);
+        State::Paused { since: at(since), until: at(until), error: offline(), failures, order, failing }
+    };
     assert_eq!(step(&mut state, Event::Failed(offline()), at(2)), Effect::Changed);
-    assert_eq!(state, paused_from(2, 32, offline(), 1));
+    assert_eq!(state, paused(2, 32, 1));
     assert_eq!(state.next_tick(), Some(at(32)));
 
     assert_eq!(step(&mut state, Event::Tick, at(31)), Effect::None, "not over yet");
     assert_eq!(step(&mut state, Event::Due, at(31)), Effect::None, "nothing is asked while paused");
     assert_eq!(step(&mut state, Event::Tick, at(32)), Effect::List { hurry: true });
     step(&mut state, Event::Failed(offline()), at(33));
-    assert_eq!(state, paused_from(33, 93, offline(), 2));
+    assert_eq!(state, paused(33, 93, 2));
 
     // The server answers: the next failure starts again from the first wait.
     step(&mut state, Event::Tick, at(93));
     step(&mut state, Event::Listed(vec![inbox()]), at(94));
+    step(&mut state, synced(Rest::New), at(95));
     step(&mut state, Event::Failed(offline()), at(95));
-    assert_eq!(state, paused_from(95, 125, offline(), 1));
+    assert_eq!(state, paused(95, 125, 1));
+}
+
+#[test]
+fn a_mailbox_the_server_drops_ore_at_each_time_keeps_no_other_from_being_read() {
+    let mut state = reading_inbox();
+    step(&mut state, Event::Failed(offline()), at(2));
+    assert_eq!(state.status(), Status::Paused { why: offline(), until: at(32) }, "the server may be gone");
+
+    // It lists the mailboxes, and is gone again at the same one: that one is passed over.
+    step(&mut state, Event::Tick, at(32));
+    assert_eq!(step(&mut state, Event::Listed(vec![inbox(), archive()]), at(33)), sync(inbox()));
+    assert_eq!(step(&mut state, Event::Failed(offline()), at(34)), sync(archive()));
+    assert_eq!(step(&mut state, synced(Rest::Nothing), at(35)), Effect::Changed);
+    let last = Last::Synced { at: at(35), skipped: vec![(inbox(), offline())] };
+    assert_eq!(state, State::Resting { next: at(35) + FULL_PASS_EVERY, last });
+
+    // Gone at another, it may be gone again.
+    step(&mut state, pushed(archive()), at(40));
+    step(&mut state, Event::Failed(offline()), at(41));
+    assert_eq!(state.status(), Status::Paused { why: offline(), until: at(71) });
+}
+
+#[test]
+fn a_server_that_lists_the_mailboxes_and_is_gone_at_each_is_out_of_reach() {
+    let mut state = reading_inbox();
+    step(&mut state, Event::Failed(offline()), at(2));
+    step(&mut state, Event::Tick, at(32));
+    step(&mut state, Event::Listed(vec![inbox(), archive()]), at(33));
+    assert_eq!(step(&mut state, Event::Failed(offline()), at(34)), sync(archive()));
+    step(&mut state, Event::Failed(offline()), at(35));
+    assert_eq!(state.status(), Status::Paused { why: offline(), until: at(65) });
+
+    // Known to fail at each, it is asked for each all the same: one may be read again.
+    step(&mut state, Event::Tick, at(65));
+    step(&mut state, Event::Listed(vec![inbox(), archive()]), at(66));
+    assert_eq!(step(&mut state, Event::Failed(offline()), at(67)), sync(archive()));
+    step(&mut state, Event::Failed(offline()), at(68));
+    assert_eq!(state.status(), Status::Paused { why: offline(), until: at(98) });
+    assert!(state.lost_server());
+}
+
+#[test]
+fn a_mailbox_read_a_part_at_a_time_over_a_way_that_breaks_is_read_on_soon_each_time() {
+    let mut state = reading_inbox();
+    let mut now = at(2);
+    for _ in 0..3 {
+        assert_eq!(step(&mut state, synced(Rest::New), now), sync(inbox()));
+        step(&mut state, Event::Failed(offline()), now);
+        assert_eq!(state.status(), Status::Paused { why: offline(), until: now + SignedDuration::from_secs(30) });
+        now += SignedDuration::from_secs(30);
+        step(&mut state, Event::Tick, now);
+        assert_eq!(step(&mut state, Event::Listed(vec![inbox(), archive()]), now), sync(inbox()));
+    }
 }
 
 #[test]
