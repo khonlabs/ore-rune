@@ -716,12 +716,13 @@ fn on_screen<H: MessageListHost>(host: &H) -> Vec<MessageId> {
 /// Asks for the excerpts of the rows on screen that haven't been asked for, while a search with
 /// words to mark is shown.
 fn ask_excerpts<H: MessageListHost>(host: &mut H) {
-    let Some(marks) = host.message_list().search.shown().map(|found| found.marks.clone()) else { return };
+    let Some(found) = host.message_list().search.shown() else { return };
+    let (marks, text) = (found.marks.clone(), found.found_at);
     if marks.body.is_empty() {
         return;
     }
     let on_screen = on_screen(host);
-    if let Some(request) = host.message_list_mut().excerpts.ask(&marks.body, on_screen) {
+    if let Some(request) = host.message_list_mut().excerpts.ask(&marks.body, text, on_screen) {
         host.cut_excerpts(request);
     }
 }

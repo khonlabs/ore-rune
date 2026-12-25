@@ -1,8 +1,10 @@
 //! Excerpts of bodies for search results: where in its body each result on screen has the words
 //! the search marks. Cut by the host, off the UI thread, from the text search reads; a row shows
-//! its preview until its excerpt comes, and keeps it when its body doesn't hold the words.
+//! its preview until its excerpt comes, and keeps it when its body doesn't hold the words: that body
+//! is looked through again once bodies are found in later text, which may be its own, come since.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 use ore_core::MessageId;
 use ore_core::search::Needle;
@@ -14,6 +16,8 @@ use ore_core::search::Needle;
 pub struct ExcerptRequest {
     words: Vec<Needle>,
     messages: Vec<MessageId>,
+    /// How far the store's text had come as the search's bodies were found.
+    text: Option<u64>,
 }
 
 impl ExcerptRequest {
@@ -50,16 +54,19 @@ pub(crate) struct Excerpts {
 enum Excerpt {
     /// Asked of the host.
     Asked,
-    /// Cut: `None` when the body doesn't hold the words.
-    Cut(Option<String>),
+    Cut(String),
+    /// The body doesn't hold the words, in the text looked through last, or being looked through.
+    Nothing(Option<u64>),
 }
 
 impl Excerpts {
-    /// Asks for the excerpts around `words` of those of `messages` not asked for yet; excerpts
-    /// around other words are let go. `None` when there is nothing new to ask.
+    /// Asks for the excerpts around `words` of those of `messages` not asked for yet, or whose body
+    /// held none of them in text before `text`; excerpts around other words are let go. `None` when
+    /// there is nothing new to ask.
     pub(crate) fn ask(
         &mut self,
         words: &[Needle],
+        text: Option<u64>,
         messages: impl IntoIterator<Item = MessageId>,
     ) -> Option<ExcerptRequest> {
         if self.words != words {
@@ -68,12 +75,16 @@ impl Excerpts {
         }
         let mut asked = Vec::new();
         for message in messages {
-            self.excerpts.entry(message).or_insert_with(|| {
-                asked.push(message);
-                Excerpt::Asked
-            });
+            match self.excerpts.entry(message) {
+                Entry::Vacant(entry) => drop(entry.insert(Excerpt::Asked)),
+                Entry::Occupied(mut entry) => match entry.get_mut() {
+                    Excerpt::Nothing(looked) if *looked != text => *looked = text,
+                    _ => continue,
+                },
+            }
+            asked.push(message);
         }
-        (!asked.is_empty()).then(|| ExcerptRequest { words: words.to_vec(), messages: asked })
+        (!asked.is_empty()).then(|| ExcerptRequest { words: words.to_vec(), messages: asked, text })
     }
 
     /// Takes in what was cut for `request`, an excerpt or `None` for each of its messages. False
@@ -82,7 +93,8 @@ impl Excerpts {
         if request.words != self.words {
             return false;
         }
-        self.excerpts.extend(request.messages.into_iter().zip(cut.into_iter().map(Excerpt::Cut)));
+        let cut = cut.into_iter().map(|cut| cut.map_or(Excerpt::Nothing(request.text), Excerpt::Cut));
+        self.excerpts.extend(request.messages.into_iter().zip(cut));
         true
     }
 
@@ -93,8 +105,8 @@ impl Excerpts {
         }
         match self.excerpts.get(&message).filter(|_| self.words == words) {
             None | Some(Excerpt::Asked) => Round::Coming,
-            Some(Excerpt::Cut(Some(excerpt))) => Round::Words(excerpt),
-            Some(Excerpt::Cut(None)) => Round::Nothing,
+            Some(Excerpt::Cut(excerpt)) => Round::Words(excerpt),
+            Some(Excerpt::Nothing(_)) => Round::Nothing,
         }
     }
 

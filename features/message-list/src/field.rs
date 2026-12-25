@@ -10,7 +10,7 @@ use ore_ui::{Scheme, icons, space};
 use rune::{El, Key, KeyEvent, Tx, col, row};
 use rune_kit::{Kit, SegmentedControl, TextInput};
 
-use crate::{MessageListHost, Within, end_search, rows, search_within, servers, typed};
+use crate::{MessageListHost, Within, chosen_rows, end_search, search_within, servers, typed};
 
 /// The field's height: a finger's width, on the 8 pt grid (with its half step).
 const HEIGHT: f32 = 4.5 * space::GRID;
@@ -90,7 +90,7 @@ fn submit<H: MessageListHost>(host: &mut H, tx: &mut Tx) {
     if list.search.shown().is_none() || list.search.is_finding() {
         return;
     }
-    let ids = rows(host);
+    let ids = chosen_rows(host);
     let chosen = host.selection().messages().any(|message| ids.contains(&message));
     if !chosen && let Some(&first) = ids.first() {
         host.choose(Event::Choose(first));
