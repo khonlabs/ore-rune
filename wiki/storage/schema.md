@@ -52,7 +52,7 @@ sources:
   (ชื่อไฟล์ตามที่ผู้ใช้ตั้ง เมื่อชื่อที่แสดงถูก sanitize ไปแล้ว: ที่ส่งออกคือชื่อของผู้ใช้)
 - ฉบับแก้ของ draft บน server ที่แก้ draft ในที่ (V35): `server_copy.version` (NULL = ไม่ใช่ draft แบบนั้น หรือเก็บก่อน V35: อ่านใหม่เมื่อ server พูดถึงมันอีก).
   version เปลี่ยน → `Changes::forgotten_bodies` ลบแถว `body` และ `file` ของเมลนั้น แล้ว index กลับไปใช้ preview
-- เมลที่[ยังไม่รู้ชื่อบน server](../sync/names.md) (V40): `server_copy.name` เป็น NULL ได้; ตาราง `sought` = ที่ลบถาวรไปก่อนรู้ชื่อ (`likeness` คือข้อความที่ใช้จำมัน, `was` ชื่อเดิม
+- เมลที่[ยังไม่รู้ชื่อบน server](../sync/names.md) (V40): `server_copy.name` เป็น NULL ได้; ตาราง `sought` = ที่ลบถาวรไปก่อนรู้ชื่อ แถวละ mailbox ที่มันอาจอยู่ (`likeness` คือข้อความที่ใช้จำมัน, `was` ชื่อเดิม
   เมื่อถูกลบขณะกำลังย้าย). ไฟล์เก่าจำชื่อเดิมไว้หลังย้าย: ชื่อของ account IMAP และ iCloud ที่ไม่ได้ขึ้นต้นด้วย mailbox ที่เมลอยู่จึงกลายเป็น NULL แล้วถูกค้น
 - สิ่งที่ขอ server (V7, `ore_store::requests`): `request` + `request_mailbox` (`in`/`out`), `waiting` (เวลาที่เปลี่ยนล่าสุด),
   `doomed` (account + ชื่อ); ทั้งหมดห้อยกับ `server_copy` หรือ account จึงหายตามกัน; `Changes::request(id)` /

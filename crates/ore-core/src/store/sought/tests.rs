@@ -181,6 +181,21 @@ fn a_message_deleted_for_good_while_it_may_be_moving_is_deleted_wherever_it_is()
 }
 
 #[test]
+fn a_message_deleted_for_good_whose_mailbox_was_numbered_anew_as_it_was_moved_is_deleted_wherever_it_is() {
+    for (there, listed) in [("INBOX", inbox()), ("Trash", folder("Trash"))] {
+        let (mut store, one) = moving(Action::Trash);
+        let two = named(&store, HOME, "2");
+        store.apply_changes(HOME, ChangeSet { reset: true, ..read(inbox(), Vec::new(), false) }).unwrap();
+        delete_forever(&mut store, &[one], at(7));
+        assert_eq!(store.unsent_changes(HOME), 1);
+
+        store.apply_changes(HOME, read(listed, vec![moved("9", there)], true)).unwrap();
+        assert!(shown(&store, there).iter().all(|id| *id == two), "{there}: it doesn't come back");
+        assert_eq!(asked(&mut store, 9)[0].references, [reference("9")], "{there}");
+    }
+}
+
+#[test]
 fn a_message_deleted_for_good_while_it_is_moved_is_sought_until_its_server_says_what_became_of_it() {
     let renamed = Outcome::Done { renamed: vec![(reference("1"), reference("T1"))] };
     for (answer, is_sought) in
@@ -236,5 +251,5 @@ fn what_is_sought_is_saved_and_restored() {
     assert_eq!((named(&restored, HOME, "T1"), shown(&restored, "Trash")), (one, vec![one]));
     assert_eq!(asked(&mut restored, 15)[0].references, [reference("T2")]);
     let changes = restored.take_changes();
-    assert_eq!(changes.no_longer_sought().collect::<Vec<_>>(), [two]);
+    assert_eq!(changes.no_longer_sought().collect::<Vec<_>>(), [(two, mailbox(&store, HOME, "Trash"))]);
 }

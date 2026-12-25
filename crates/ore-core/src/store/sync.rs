@@ -205,8 +205,8 @@ impl MailStore {
             let again = match self.found(account, &header, &mailboxes, &adrift) {
                 Some(Again::Is(id)) => Some(id),
                 Some(Again::MayBe) => continue,
-                Some(Again::Deleted(id)) => {
-                    self.doom_found(account, id, reference);
+                Some(Again::Deleted(key)) => {
+                    self.doom_found(account, key, reference);
                     continue;
                 }
                 None => None,
