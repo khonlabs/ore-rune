@@ -249,7 +249,8 @@ pub(super) fn save_draft<D: Dial>(
 
 /// Files `copy`, the copy its sender keeps of a message that went, in `mailbox`, read and dated
 /// when it went: unless a message with its Message-ID is there already, which a try before this
-/// one, or a server that keeps what it sends, filed.
+/// one, or a server that keeps what it sends, filed. A server's own that came while Ore's was on its
+/// way there is the one kept.
 pub(super) fn file_sent<D: Dial>(
     link: &mut Link<D>,
     mailbox: &RemoteMailboxId,
@@ -258,7 +259,26 @@ pub(super) fn file_sent<D: Dial>(
     if link.open(mailbox, Choose::Afresh)?.is_some() && !with_message_id(link, &copy.message_id)?.is_empty() {
         return Ok(());
     }
-    append(link, mailbox, Flags::SEEN, HeaderSummary::of_message(&copy.header()).date, copy).map(drop)
+    let filed = append(link, mailbox, Flags::SEEN, HeaderSummary::of_message(&copy.header()).date, copy)?;
+    filed.map_or(Ok(()), |filed| give_way(link, mailbox, &copy.message_id, filed))
+}
+
+/// Deletes the copy Ore `filed` in `mailbox` of the message `message_id` names, where there is another.
+fn give_way<D: Dial>(
+    link: &mut Link<D>,
+    mailbox: &RemoteMailboxId,
+    message_id: &str,
+    filed: Appended,
+) -> Result<(), ServerError> {
+    let is_as_named = |selected: Selected| selected.uid_validity == filed.validity;
+    if !link.open(mailbox, Choose::Afresh)?.is_some_and(is_as_named) {
+        return Ok(());
+    }
+    let copies = with_message_id(link, message_id)?;
+    if copies.len() < 2 || copies.iter().all(|copy| copy.uid != filed.uid) {
+        return Ok(());
+    }
+    link.run(|client| client.uid_expunge(&UidSet::of([filed.uid])))
 }
 
 /// Files `message`, the draft `save` uploads, in the server's Drafts: the name it is kept under.

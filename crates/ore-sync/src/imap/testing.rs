@@ -80,8 +80,9 @@ struct State {
     prefix: &'static str,
 }
 
-/// Mail that arrives in the Inbox as a command is answered.
+/// Mail that arrives as a command is answered.
 struct Arriving {
+    mailbox: &'static str,
     /// What the command starts with.
     command: &'static str,
     source: String,
@@ -372,7 +373,13 @@ impl TestServer {
     /// Has `source` arrive in the Inbox just as the server answers the second command from now that
     /// starts with `command`, told of with that answer.
     pub(crate) fn arriving_at(&self, command: &'static str, source: String) {
-        self.lock().arriving = Some(Arriving { command, source, after: 1 });
+        self.lock().arriving = Some(Arriving { mailbox: "INBOX", command, source, after: 1 });
+    }
+
+    /// Has the server file `source` in Sent itself, as one that keeps what it sends does, just as it takes
+    /// what is filed next.
+    pub(crate) fn filing_its_own(&self, source: String) {
+        self.lock().arriving = Some(Arriving { mailbox: "Sent", command: "APPEND", source, after: 0 });
     }
 
     /// What happens while connections wait: one of `events` each time one starts to, in turn.
@@ -494,7 +501,7 @@ impl State {
         mailbox.add(message)
     }
 
-    /// Whether mail arrives in the Inbox as `command` is answered: it is there from now on.
+    /// Whether mail arrives in the Inbox as `command` is answered. What arrives is there from now on.
     fn arrives_at(&mut self, command: &str) -> bool {
         let Some(arriving) = self.arriving.as_mut().filter(|arriving| command.starts_with(arriving.command)) else {
             return false;
@@ -503,9 +510,9 @@ impl State {
             arriving.after -= 1;
             return false;
         }
-        let source = self.arriving.take().map(|arriving| arriving.source).unwrap_or_default();
-        self.deliver("INBOX", &source, &[]);
-        true
+        let Some(Arriving { mailbox, source, .. }) = self.arriving.take() else { return false };
+        self.deliver(mailbox, &source, &[]);
+        mailbox == "INBOX"
     }
 
     fn set_flags(&mut self, mailbox: &str, uid: u32, flags: &[&str]) {
