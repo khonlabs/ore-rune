@@ -367,15 +367,16 @@ impl Syncing {
     }
 
     /// Takes `changes` into the store at `now`, the one way in for all the server says of its mail,
-    /// whatever it was asked: what comes to a muted conversation is kept out of the Inbox, the
-    /// person's filters run on what arrived, an answer brings its snoozed conversation back, and
+    /// whatever it was asked: the person's filters run on what arrived, what comes to a muted
+    /// conversation is kept out of the Inbox, an answer brings its snoozed conversation back, and
     /// what is new is kept to be told of.
     fn take(&mut self, store: &mut MailStore, changes: ChangeSet, now: Timestamp) -> Result<(), StoreError> {
         let reads_back = changes.reading == Reading::Back;
         let applied = store.apply_changes(self.account, changes)?;
-        let applied = store.keep_muted_out(applied, now);
         let arrived = applied.arrived.clone();
+        // The filters first: what is kept out of the Inbox is still to be read, labelled or junked.
         let applied = store.apply_filters(applied, now);
+        let applied = store.keep_muted_out(applied, now);
         // Read by a filter, it came all the same.
         store.wake_answered(&arrived, now);
         if !reads_back {

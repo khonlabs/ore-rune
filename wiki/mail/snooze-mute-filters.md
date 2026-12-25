@@ -25,7 +25,7 @@ sources:
   `Scope::Snoozed` (sidebar: Snoozed ใต้ Flagged). ถึงเวลา `App::poll_snoozes` เรียก
   `MailStore::wake_snoozed`: กลับ Inbox โดยฉบับใหม่สุดของ conversation ที่กลับมาฉบับเดียวเป็นยังไม่อ่าน (เปิดอยู่ใน Snoozed ก็ปิด
   ไม่เปิดฉบับถัดไปแทน); ปิด Ore ไว้ก็กลับทันทีที่เปิด. คนอื่นเขียนมาใน conversation ที่ snooze (มาถึงใน Inbox: `ore_sync` เรียก
-  `wake_answered` หลัง mute และ filter) → ที่เหลือกลับมาทันทีอย่างที่ผู้ใช้ทิ้งไว้ อ่านแล้วก็ยังอ่านแล้ว. กลับมาก่อนเวลาไม่ว่าทางไหน (คำตอบ, ย้ายกลับหรือทิ้ง
+  `wake_answered` หลัง filter และ mute) → ที่เหลือกลับมาทันทีอย่างที่ผู้ใช้ทิ้งไว้ อ่านแล้วก็ยังอ่านแล้ว. กลับมาก่อนเวลาไม่ว่าทางไหน (คำตอบ, ย้ายกลับหรือทิ้ง
   ที่อื่น) snooze ที่รอทำกับ[ฉบับที่เหลือจาก server](../sync/rest-of-conversation.md) ก็จบด้วย (`forget_snoozed`) ไม่งั้นฉบับเก่าที่เพิ่งมาถูกซ่อนไว้ฉบับเดียว. Trash/Junk ไม่มี Snooze
 - **Important (`Action::MarkImportant`, `store/importance`, `triage::Command::MarkImportant`)** — แบบ Gmail: เมล important
   เมื่อมี label ที่ role เป็น `MailboxRole::Important` ของ account (`MailStore::importance` → `None` เมื่อ account ไม่มี เช่น IMAP folder);
@@ -35,7 +35,7 @@ sources:
 - **Mute (`Action::Mute`, `store/muting`, `triage::Command::Mute`)** — แบบ Gmail: Mute = Archive บน server + mute ในเครื่อง
   ที่เมลแต่ละฉบับ (conversation mute อยู่ถ้ามีฉบับไหน mute: `MailStore::is_muted`); Unmute ล้างทั้ง conversation และไม่ย้ายเมล;
   Undo / ⌘Z คืนทั้งที่และ mute รวมฉบับที่ถูกกันออกจาก Inbox ระหว่างนั้น (`let_muted_in`: ไม่มีฉบับไหนค้าง mute). เมลใหม่ของ conversation ที่ mute ใน Inbox (`ore_sync` เรียก `MailStore::keep_muted_out` หลัง
-  `apply_changes`) ถูก mute และ archive ทันที ไม่นับเป็นเมลใหม่ (`Applied::arrived`) — ยกเว้นเมลที่ส่งถึงผู้ใช้คนเดียว (To เป็น
+  `apply_filters`: filter และการ block ทำกับมันก่อนอย่างเมลอื่น) ถูก mute และ archive ทันที ไม่นับเป็นเมลใหม่ (`Applied::arrived`) — ยกเว้นเมลที่ส่งถึงผู้ใช้คนเดียว (To เป็น
   address ของ account อย่างเดียว ไม่มี Cc) ซึ่งเข้า Inbox ตามปกติ. คีย์ `m`, เมนูของแถว และเมนูบาร์ (Mute / Unmute); หัวเรื่องใน
   reader มีรูประฆังขีดฆ่า (`reader-muted`). Trash/Junk ไม่มี Mute
 - **Filters และ Block (`ore_core::filter`, `store/filtering`, `reader/blocking`, `settings/filters`)** — แบบ Gmail ต่อ account:
@@ -45,7 +45,7 @@ sources:
   `Criteria::query` = คำค้นของ field ต่าง ๆ (From/To/Subject ใส่ field ให้ทุกคำ, Has the words เป็นคำค้นเต็ม, Doesn't have
   ไม่เอาทีละคำ, Has attachment) — ว่างหมด = None (filter ต้องถามอะไรสักอย่าง); `Actions::taken(organization)` เรียง:
   Mark read → Star → label (Labels: `Action::Labels`, Folders: `Action::Move` ซึ่งออกจาก Inbox อยู่แล้ว) → Trash หรือ Archive.
-  `ore_sync` เรียก `MailStore::apply_filters` หลัง `keep_muted_out`: เฉพาะเมลที่ *มาถึง* (`Applied::arrived`) ใน Inbox — การอ่าน
+  `ore_sync` เรียก `MailStore::apply_filters` เป็นอย่างแรกกับสิ่งที่ server บอก รวมเมลของ conversation ที่ mute: เฉพาะเมลที่ *มาถึง* (`Applied::arrived`) ใน Inbox — การอ่าน
   ครั้งแรกหรืออ่านย้อนหลังไม่โดน (Gmail ใช้ filter กับเมลใหม่เท่านั้น); ผู้ส่งที่ถูก block → `MarkJunk`, ไม่งั้นรวม action ของทุก
   filter ที่เจอ (ใช้ preview แทน body); action ที่ทำไม่ได้ (label ที่หายไป) ข้าม โดย Settings บอกที่ filter นั้นว่า label หายไปแล้ว; เมลที่ออกจาก Inbox หรือถูกอ่านแล้วไม่นับเป็นเมลใหม่.
   `filter_existing` = "Also apply" กับเมลของ account ที่มีอยู่ (ยกเว้น Trash/Junk) → `Notice::Done`. Reader: เมนู ⋮ ของเมลที่ไม่ใช่
