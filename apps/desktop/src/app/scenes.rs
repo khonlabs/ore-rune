@@ -397,6 +397,8 @@ const ALL: &[Scene] = &[
     ("sent", composing::told_of),
     // …and Ore quitting, which waits until it has gone.
     ("quit-waits", composing::quitting),
+    // …and Ore quitting with messages that can't go yet, asking whether to.
+    ("quit-asks", composing::quitting_unsent),
     // The Outbox open at the sidebar's foot: a message refused, one that may have arrived, a draft
     // the demo account's server refused to keep, a message Ore is finding out about, and one waiting
     // for its next try.

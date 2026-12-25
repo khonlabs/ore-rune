@@ -16,6 +16,7 @@
 mod departures;
 
 use std::panic::{self, AssertUnwindSafe};
+use std::time::Duration;
 
 use ore_core::selection::Cause;
 use ore_core::{AccountId, Draft, MailboxRole, MessageId, OutboxId, Scope, ServerError, Timestamp};
@@ -32,6 +33,10 @@ use super::workers::Workers;
 use super::{Notice, stamp};
 use crate::{App, shell};
 pub(crate) use departures::Departures;
+
+/// The least time worth starting on a message in as Ore closes: cut off before its server answers, it may
+/// have gone, and no one could say. One not started goes when Ore opens again.
+const TIME_TO_SEND: Duration = Duration::from_secs(4);
 
 /// What a server is to be asked, through `transport`, its account's.
 struct Job {
@@ -123,30 +128,41 @@ impl App {
         }
     }
 
-    /// Has what is held go now: Ore is quitting, and no one is left to take a message back.
-    pub(super) fn send_held(&mut self) {
-        self.store.end_holds(format::now());
-        self.ask_due();
+    /// Has all that can go do so now: Ore is quitting, and no one is left to take a message back, nor is
+    /// Ore there to try one again later.
+    pub(super) fn send_all(&mut self) {
+        let now = format::now();
+        for account in self.store.accounts().iter().map(|account| account.id).collect::<Vec<_>>() {
+            self.store.hurry_outbox(account, now);
+        }
+        self.store.end_holds(now);
     }
 
     /// Ore is closing: gives what is to go until `deadline`, one message after another, so what came of it
     /// is kept: a message the server took is in Sent when Ore opens again, not said to have maybe been
-    /// sent, and in Sent on its server, where Ore files the copy. What hasn't come back by then goes on
-    /// when Ore opens again, as for what Ore was cut off in the middle of: a message that may have gone is
-    /// asked after, or waits for the person where no one can tell.
+    /// sent, and in Sent on its server, where Ore files the copy. No message is started on that there is too
+    /// little time for ([`TIME_TO_SEND`]). What hasn't come back by then goes on when Ore opens again, as for
+    /// what Ore was cut off in the middle of: a message that may have gone is asked after, or waits for the
+    /// person where no one can tell.
     pub(super) fn finish_sending_by(&mut self, deadline: Instant, tx: &mut Tx) {
         loop {
             // What the last step made way for: the account's next message, or the copy of the one that went.
-            self.send_held();
+            self.store.end_holds(format::now());
+            if deadline.saturating_duration_since(rune::time::now()) >= TIME_TO_SEND {
+                self.ask_due();
+            }
             if self.disk.is_noting() {
-                let Some(done) = self.disk.finished_by(deadline) else { return };
+                let Some(done) = self.disk.finished_by(deadline) else { break };
                 self.take_done(done, tx);
             } else {
                 // Its server is asked what changed when Ore opens again.
-                let Some(report) = self.mailer.0.wait(deadline) else { return };
+                let Some(report) = self.mailer.0.wait(deadline) else { break };
                 self.take_in(report, format::now());
             }
         }
+        // None was handed over: they are not to be taken for ones that may have gone.
+        let unnoted = self.disk.take_noting();
+        self.hold_back(unnoted, "Ore closed before it could go.");
     }
 
     /// Takes in what came of the errands run. True when something did.
@@ -201,7 +217,7 @@ impl App {
             Upshot::Settled => {}
             Upshot::Goes => self.start_on_their_way(vec![id]),
             Upshot::Waits => self.tell_failed(id),
-            Upshot::Barred => self.tell_barred(id),
+            Upshot::Barred => self.tell_barred(account),
             Upshot::Uncopied(subject) => {
                 self.tell_no_more(id);
                 self.tell(format!("“{subject}” was sent. Its account has no Sent mailbox, so no copy of it was kept."))
@@ -274,17 +290,18 @@ impl App {
         }
     }
 
-    /// Has the servers of messages `ids` asked for the step each is at: once the disk has them so
-    /// ([`hand_over`](Self::hand_over)). Should Ore be cut off before they answer, it knows as it
-    /// opens again what may have become of each: one that hadn't gone goes on, one that may have is
-    /// asked after by its name, or waits for the person, and none goes twice as if it hadn't left.
+    /// Has the servers of messages `ids` asked for the step each is at: once the disk has them so, and not
+    /// before ([`hand_over`](Self::hand_over), [`hold_back`](Self::hold_back)). Should Ore be cut off before
+    /// they answer, it knows as it opens again what may have become of each: one that hadn't gone goes on,
+    /// one that may have is asked after by its name, or waits for the person, and none goes twice as if it
+    /// hadn't left.
     fn start_on_their_way(&mut self, ids: Vec<OutboxId>) {
         if ids.is_empty() {
             return;
         }
         self.save_changes();
         if !self.disk.note(ids.clone()) {
-            self.hand_over(ids);
+            self.hold_back(ids, "Ore can’t keep your mail on this computer.");
         }
     }
 
@@ -292,6 +309,15 @@ impl App {
     pub(super) fn hand_over(&mut self, ids: Vec<OutboxId>) {
         for id in ids {
             self.ask_for(id, format::now());
+        }
+    }
+
+    /// Asks no server for the step messages `ids` are at after all, for `why`: they are tried again later.
+    pub(super) fn hold_back(&mut self, ids: Vec<OutboxId>, why: &str) {
+        for id in ids {
+            let Some(errand) = Errand::of(&self.store, id) else { continue };
+            let report = errand.map(|errand| errand.failed(ServerError::Unavailable(why.to_owned())));
+            self.take_in(report.unwrap_or_else(|report| report), format::now());
         }
     }
 

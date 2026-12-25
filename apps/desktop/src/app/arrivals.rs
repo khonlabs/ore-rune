@@ -76,6 +76,8 @@ impl App {
                 true
             }
             Done::Failed(why) => {
+                let unnoted = self.disk.take_noting();
+                self.hold_back(unnoted, &why);
                 self.step_mail(MailEvent::Failed(why));
                 true
             }
@@ -85,6 +87,10 @@ impl App {
             }
             Done::Noted(going) => {
                 self.hand_over(going);
+                false
+            }
+            Done::Unnoted(going, why) => {
+                self.hold_back(going, &format!("Ore couldn’t save it on this computer first: {why}."));
                 false
             }
             Done::Body(message, Ok(Some(body))) => self.body_here(message, body),

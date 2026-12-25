@@ -56,7 +56,8 @@ sources:
     `bring_to_front`; summary → Inbox ของ account นั้น (All Inboxes ถ้าไม่มี); Mark as Read / Archive / Move to Trash ทำที่ Ore
     อยู่กับทั้ง conversation แบบเดียวกับแถวของมัน (`perform_on_rows_unseen`; undo ได้, ไม่ดึงหน้าต่างขึ้นมา, ไม่เปิดอะไรแทนในหน้าต่าง); Reply → เปิดเมล + composer + `bring_to_front`; เมลที่หายไปแล้ว → ไม่ทำอะไร
 - **เมลที่ไปไม่ได้** ("Mail Not Sent") — อันเดียวชื่อ `unsent` สำหรับทุกฉบับ [พูดตาม notice ที่ค้างอยู่](../writing/departures.md) เฉพาะเมื่อหน้าต่างไม่ได้ focus และไม่ขึ้นกับ Notify about new mail: ผู้ใช้ที่ปิดเสียงเมลเข้ายังต้องรู้ว่าเมลของตัวเองไม่ไป.
-  click → Outbox. เก็บคืนเมื่อไม่เหลือฉบับไหน; ที่ค้างจากการเปิดครั้งก่อนเก็บคืนเมื่อไม่มีฉบับที่รอผู้ใช้ (`Unsent`) แล้ว. ไม่เคยถูกขออนุญาต → ถามตอนนั้นเลย แต่อันที่ทำให้ถามไม่แสดงแม้เขาอนุญาต
+  click → Outbox. เก็บคืนเมื่อไม่เหลือฉบับไหน; ที่ค้างจากการเปิดครั้งก่อนเก็บคืนเมื่อไม่มีฉบับที่รอผู้ใช้ (`Unsent`) แล้ว. ไม่เคยถูกขออนุญาต → ถามตอนนั้นเลย
+  อันที่ทำให้ถามไม่ถูกระบบแสดง จึงบอกอีกครั้งเมื่อได้ยินคำตอบแรกว่าอนุญาต (`tell_trouble_elsewhere`)
 - **Settings › General › Notifications (`settings/notifications`)** — Notify about new mail เลือก Off / Primary / All
   (`Choice::NotifyNewMail(Notify)`, เก็บเป็น `notifications.new-mail` = `Notify::name`; bool ของ Ore รุ่นก่อนอ่านเป็น Primary
   หรือ Off); ขณะไม่ใช่ Off: ระบบปิดของ Ore (`NotificationAccess::Denied`) → แถวเตือน + Open System

@@ -1,7 +1,9 @@
 //! Quitting Ore: the one place that knows what still has to finish first. What a composer would lose
-//! is asked about by it; then the messages on their way and the files being saved are waited for,
-//! as long as they take. The window goes on as it was at first, for most are done in a moment, and
-//! then says what Ore waits for, with a way to quit at once and one not to quit.
+//! is asked about by it; then the messages on their way, those that wait for another try tried once
+//! more among them, and the files being saved are waited for, as long as they take. The window goes on as
+//! it was at first, for most are done in a moment, and then says what Ore waits for, with a way to quit
+//! at once and one not to quit. A message that still can't go is asked about: it would wait for Ore to be
+//! opened again, and the person may count on it having gone.
 //!
 //! Logging out and shutting down don't wait: the system goes on without Ore soon enough, and Ore
 //! gives what is under way the little time there is as it closes ([`App::finish_under_way`]). What
@@ -13,7 +15,7 @@
 
 use std::time::Duration;
 
-use ore_core::{Phase, Queued, Stage, display_subject};
+use ore_core::{Draft, Phase, Queued, Stage, display_subject};
 use ore_feature_composer::{self as composer, Quit};
 use ore_ui::format;
 use rune::{QuitReason, QuitResponse, Tx};
@@ -36,6 +38,8 @@ pub(crate) enum Quitting {
     Waiting { says_at: f64 },
     /// The window says what isn't finished.
     Saying,
+    /// Messages can't go yet, and none does while Ore is closed: the window asks whether to quit.
+    Asking,
     /// Something went wrong meanwhile, which a notice says: the system has yet to hear that Ore
     /// stays.
     Failed,
@@ -43,14 +47,23 @@ pub(crate) enum Quitting {
     Now,
 }
 
+/// What is left to do before Ore quits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Remains {
+    Nothing,
+    /// Something is under way, and done soon.
+    UnderWay,
+    /// Nothing is under way, but messages wait to be tried again later.
+    Waiting,
+}
+
 /// What moves quitting on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Event {
-    /// The person quits Ore, or it restarts into an update, at `now`; whether something is
-    /// `unfinished`.
-    Asked { unfinished: bool, now: f64 },
-    /// The window looked again at what is `unfinished`, at `now`.
-    Looked { unfinished: bool, now: f64 },
+    /// The person quits Ore, or it restarts into an update, at `now`, with this left to do.
+    Asked(Remains, f64),
+    /// The window looked again, at `now`, at what is left to do.
+    Looked(Remains, f64),
     /// The person was told of a problem.
     Told,
     /// The person quits without waiting.
@@ -72,33 +85,28 @@ pub(crate) enum Effect {
 impl Quitting {
     fn step(&mut self, event: Event) -> Effect {
         let (next, effect) = match (*self, event) {
-            // Asked twice, the person is told at once what keeps it.
-            (Self::Waiting { .. } | Self::Saying, Event::Asked { unfinished: true, .. }) => {
-                (Self::Saying, Effect::None)
-            }
-            (Self::No | Self::Failed, Event::Asked { unfinished: true, now }) => {
-                (Self::Waiting { says_at: now + QUIET_SECS }, Effect::None)
-            }
-            (Self::Now, Event::Asked { .. }) => (Self::Now, Effect::GoOn),
-            (_, Event::Asked { unfinished: false, .. })
-            | (Self::Waiting { .. } | Self::Saying, Event::Looked { unfinished: false, .. }) => {
+            (Self::Now, Event::Asked(..)) => (Self::Now, Effect::GoOn),
+            (_, Event::Asked(Remains::Nothing, _))
+            | (Self::Waiting { .. } | Self::Saying | Self::Asking, Event::Looked(Remains::Nothing, _)) => {
                 (Self::No, Effect::GoOn)
             }
-            (Self::Waiting { says_at }, Event::Looked { now, .. }) if now >= says_at => (Self::Saying, Effect::None),
-            (Self::Waiting { .. } | Self::Saying, Event::Told) => (Self::Failed, Effect::None),
-            (Self::Failed, Event::Looked { .. }) | (Self::Waiting { .. } | Self::Saying, Event::Stay) => {
+            (_, Event::Asked(Remains::Waiting, _))
+            | (Self::Waiting { .. } | Self::Saying, Event::Looked(Remains::Waiting, _)) => (Self::Asking, Effect::None),
+            (Self::No | Self::Failed, Event::Asked(Remains::UnderWay, now)) => {
+                (Self::Waiting { says_at: now + QUIET_SECS }, Effect::None)
+            }
+            // Asked twice, the person is told at once what keeps it.
+            (_, Event::Asked(Remains::UnderWay, _)) => (Self::Saying, Effect::None),
+            (Self::Waiting { says_at }, Event::Looked(_, now)) if now >= says_at => (Self::Saying, Effect::None),
+            (Self::Waiting { .. } | Self::Saying | Self::Asking, Event::Told) => (Self::Failed, Effect::None),
+            (Self::Failed, Event::Looked(..)) | (Self::Waiting { .. } | Self::Saying | Self::Asking, Event::Stay) => {
                 (Self::No, Effect::CallOff)
             }
-            (Self::Waiting { .. } | Self::Saying, Event::QuitNow) => (Self::Now, Effect::GoOn),
+            (Self::Waiting { .. } | Self::Saying | Self::Asking, Event::QuitNow) => (Self::Now, Effect::GoOn),
             (still, _) => (still, Effect::None),
         };
         *self = next;
         effect
-    }
-
-    /// Whether Ore waits to quit.
-    pub(super) fn is_waiting(self) -> bool {
-        matches!(self, Self::Waiting { .. } | Self::Saying)
     }
 
     /// When the window says what Ore waits for, by its clock, while it is quiet about it.
@@ -106,24 +114,32 @@ impl Quitting {
         if let Self::Waiting { says_at } = self { Some(says_at) } else { None }
     }
 
-    /// Whether the window says what Ore waits for.
-    pub(crate) fn is_saying(self) -> bool {
-        self == Self::Saying
+    /// Whether the window says what Ore waits for, or asks whether to quit: its dialog has the keys.
+    pub(crate) fn has_dialog(self) -> bool {
+        matches!(self, Self::Saying | Self::Asking)
     }
 }
 
-/// What quitting now would cut short.
+/// What quitting now would cut short, or leave until Ore is opened again.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Unfinished {
     /// The subjects of the messages on their way.
     pub(crate) sending: Vec<String>,
     /// The names of the files being saved.
     pub(crate) saving: Vec<String>,
+    /// The subjects of the messages that can't go yet, or may not have gone.
+    pub(crate) waiting: Vec<String>,
 }
 
 impl Unfinished {
-    fn is_empty(&self) -> bool {
-        self.sending.is_empty() && self.saving.is_empty()
+    fn remains(&self) -> Remains {
+        if !self.sending.is_empty() || !self.saving.is_empty() {
+            Remains::UnderWay
+        } else if !self.waiting.is_empty() {
+            Remains::Waiting
+        } else {
+            Remains::Nothing
+        }
     }
 }
 
@@ -140,9 +156,10 @@ impl App {
         if reason == QuitReason::SessionEnd {
             return QuitResponse::Quit;
         }
-        // No one is left to take back what is held.
-        self.send_held();
-        let event = Event::Asked { unfinished: !self.unfinished().is_empty(), now: tx.clock() };
+        if self.quitting != Quitting::Now {
+            self.send_all();
+        }
+        let event = Event::Asked(self.unfinished().remains(), tx.clock());
         if self.quitting.step(event) == Effect::GoOn {
             return QuitResponse::Quit;
         }
@@ -164,9 +181,9 @@ impl App {
         if self.quitting == Quitting::No {
             return false;
         }
-        let said = self.quitting.is_saying();
-        self.step_quitting(Event::Looked { unfinished: !self.unfinished().is_empty(), now }, tx);
-        self.quitting.is_saying() != said
+        let before = self.quitting;
+        self.step_quitting(Event::Looked(self.unfinished().remains(), now), tx);
+        self.quitting != before
     }
 
     /// Quits without waiting for what isn't finished.
@@ -192,30 +209,38 @@ impl App {
         self.quitting.step(Event::Told);
     }
 
-    /// What quitting now would cut short.
+    /// What quitting now would cut short, or leave until Ore is opened again.
     pub(crate) fn unfinished(&self) -> Unfinished {
-        // One that may have gone is asked after as well once Ore opens again.
         let now = format::now();
-        let is_going =
-            |queued: &&Queued| matches!(queued.phase, Phase::Held { .. }) || self.store.is_going(queued.id, now);
-        let going = self.store.outbox().filter(is_going);
+        let subject = |draft: &Draft| display_subject(&draft.subject).to_owned();
+        let is_going = |queued: &&Queued| match &queued.phase {
+            Phase::Held { .. } => true,
+            // Its server is being asked what became of it, or is next.
+            phase @ Phase::Settling { .. } => phase.due().is_none_or(|due| due <= now),
+            _ => self.store.is_going(queued.id, now),
+        };
+        let (going, still): (Vec<&Queued>, Vec<&Queued>) = self.store.outbox().partition(is_going);
+        // What waits for the person, or for a time they chose, they know of.
+        let waiting =
+            still.into_iter().filter(|queued| matches!(queued.phase, Phase::Retrying { .. } | Phase::Settling { .. }));
         // One that went is done once its copy is in Sent on its server.
         let filing = self.store.sent_copies().filter(|copy| matches!(copy.stage, Stage::Asked { .. }));
-        let sending = going.map(|queued| &queued.draft).chain(filing.map(|copy| &copy.draft));
+        let sending = going.into_iter().map(|queued| &queued.draft).chain(filing.map(|copy| &copy.draft));
         let saving = self.files.transfers().saving().chain(self.sources.saving());
         Unfinished {
-            sending: sending.map(|draft| display_subject(&draft.subject).to_owned()).collect(),
+            sending: sending.map(subject).collect(),
             saving: saving.map(str::to_owned).collect(),
+            waiting: waiting.map(|queued| subject(&queued.draft)).collect(),
         }
     }
 
-    /// Ore is closing: what is held for the person to take back goes now, rather than when Ore opens
-    /// again, maybe days later, and what is under way has [`CLOSE_WAIT`] to finish, unless they quit
-    /// without waiting.
+    /// Ore is closing: what can go does so now ([`send_all`](Self::send_all)), rather than when Ore opens
+    /// again, maybe days later, and what is under way has [`CLOSE_WAIT`] to finish, unless they quit without
+    /// waiting.
     pub(super) fn finish_under_way(&mut self, tx: &mut Tx) {
         let wait = if self.quitting == Quitting::Now { Duration::ZERO } else { CLOSE_WAIT };
         let deadline = rune::time::now() + wait;
-        self.send_held();
+        self.send_all();
         self.finish_saving_by(deadline, tx);
         self.finish_sending_by(deadline, tx);
     }

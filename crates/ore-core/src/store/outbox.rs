@@ -16,7 +16,7 @@
 
 use jiff::Timestamp;
 
-use crate::outbox::{self, COPY_WAIT, Effect, Event, Failed, Look, Phase, Queued, Receipt, SentCopy, Went};
+use crate::outbox::{self, COPY_WAIT, Effect, Event, Failed, Failure, Look, Phase, Queued, Receipt, SentCopy, Went};
 use crate::request::{self, Stage};
 use crate::retry::LONGEST_WAIT;
 use crate::{
@@ -164,6 +164,15 @@ impl MailStore {
     fn hurry_messages(&mut self, account: AccountId, now: Timestamp) {
         for id in self.queued_from(account).map(|queued| queued.id).collect::<Vec<_>>() {
             self.step_outbox(id, Event::Hurry(now));
+        }
+    }
+
+    /// `account`'s server turned a message back at `now` as it didn't let Ore in, for `error`: the others
+    /// that would go next wait for that with it. A server asked over and over with what it turned down may
+    /// lock the account.
+    fn bar_messages(&mut self, account: AccountId, error: &str, now: Timestamp) {
+        for id in self.queued_from(account).map(|queued| queued.id).collect::<Vec<_>>() {
+            self.step_dated(id, Event::Barred(error.to_owned(), now), now);
         }
     }
 
@@ -349,8 +358,12 @@ impl MailStore {
 
     /// A try of message `id` failed at `now`, as `failed` says. False when it wasn't on its way.
     pub fn not_delivered(&mut self, id: OutboxId, failed: impl Into<Failed>, now: Timestamp) -> bool {
+        let account = self.awaited_from(id);
         self.answered(id);
         let failed = failed.into();
+        if let (Some(account), Failure::SignIn(error)) = (account, &failed.why) {
+            self.bar_messages(account, error, now);
+        }
         let left = failed.left.clone();
         if self.step_outbox(id, Event::Failed(failed, now)).0 == Effect::Changed {
             return true;
@@ -463,16 +476,21 @@ impl MailStore {
         !keeps_sent && sent.is_some_and(|sent| sent.remote.is_some())
     }
 
-    /// Starts on message `id`, due at `now`: its server is to be asked for what its phase then says. One
-    /// that was scheduled is dated now, as it goes then.
+    /// Starts on message `id`, due at `now`: its server is to be asked for what its phase then says.
     fn start(&mut self, id: OutboxId, now: Timestamp) -> bool {
+        self.step_dated(id, Event::Tick(now), now) == Effect::HandOver
+    }
+
+    /// Moves message `id` on by `event`, at `now`, and dates it then where that is its scheduled time come:
+    /// it goes from there on.
+    fn step_dated(&mut self, id: OutboxId, event: Event, now: Timestamp) -> Effect {
         let is_scheduled = |queued: &Queued| matches!(queued.phase, Phase::Scheduled { .. });
         let was_scheduled = self.outbox.get(&id).is_some_and(is_scheduled);
-        let started = self.step_outbox(id, Event::Tick(now)).0 == Effect::HandOver;
-        if let (true, true, Some(queued)) = (started, was_scheduled, self.outbox.get_mut(&id)) {
+        let effect = self.step_outbox(id, event).0;
+        if let Some(queued) = self.outbox.get_mut(&id).filter(|queued| was_scheduled && !is_scheduled(queued)) {
             queued.stamp.date = now;
         }
-        started
+        effect
     }
 
     /// Moves message `id` on by `event`, keeping what the step leaves. Gives the step's effect, and

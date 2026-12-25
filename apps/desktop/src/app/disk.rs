@@ -96,14 +96,16 @@ pub(crate) enum Done {
     Unopened(Unopened),
     /// Another Ore has the mail file at this path open.
     InUse(PathBuf),
-    /// Mail can't be kept at all: why, as a sentence.
+    /// Mail can't be kept, or no longer, its thread having stopped: why, as a sentence.
     Failed(String),
     /// A save failed, why; it's tried again with the next one, and by the clock. Said once, when
     /// saving starts to fail, not again for every save that fails after it.
     SaveFailed(String),
-    /// These messages may go to their servers: all sent before is dealt with, that they are on their
-    /// way too.
+    /// These messages may go to their servers: that they are on their way is written.
     Noted(Vec<OutboxId>),
+    /// These messages may not go yet: that they are on their way couldn't be written, for this reason.
+    /// Were Ore cut off, it wouldn't know that they went, and would send them again.
+    Unnoted(Vec<OutboxId>, String),
     /// A message's body: `None` where none was saved.
     Body(MessageId, Result<Option<Body>, String>),
     /// Of the messages asked about, those with no body here, in the order asked.
@@ -132,11 +134,9 @@ pub(crate) enum Done {
 
 /// The window's side of the disk thread.
 pub(crate) struct Disk {
-    /// Where jobs go, until the disk is closed or its thread is found stopped.
+    /// Where jobs go, until the disk is closed.
     jobs: Option<Arc<Sender<Job>>>,
-    /// The thread's answers come in here; the disk also answers itself through `answers` when
-    /// the thread can't.
-    answers: Sender<Done>,
+    /// The thread's answers come in here.
     finished: Receiver<Done>,
     /// The messages that wait to go to their servers for the disk to have them on their way.
     noting: Vec<OutboxId>,
@@ -207,6 +207,9 @@ enum Job {
     /// Keep the chats with the assistant that changed, and forget those that are gone.
     Chats(Vec<ChatChange>),
     Close,
+    /// Run into a problem of Ore's.
+    #[cfg(test)]
+    Trip,
 }
 
 /// A message to read for a composer to start from.
@@ -248,14 +251,13 @@ impl Disk {
         let finds = Arc::new(AtomicU64::new(0));
         let again = SaveAgain::through(&jobs, again);
         let mut keeper = Keeper::new(again, answers.clone(), wake, finds.clone());
-        let mut disk = Self { jobs: Some(jobs), answers, finished, noting: Vec::new(), finds };
-        match rune::task::serve("ore-disk", inbox, move |job| keeper.run(job)) {
-            // Should the thread stop before it opens the mail, sending says so.
-            Ok(()) => {
-                disk.send(Job::Open(source));
-            }
-            Err(err) => disk.stopped(format!("Ore couldn’t start the thread that keeps your mail: {err}.")),
+        let disk = Self { jobs: Some(jobs), finished, noting: Vec::new(), finds };
+        if let Err(err) = rune::task::serve("ore-disk", inbox, move |job| keeper.run(job)) {
+            let why = format!("Ore couldn’t start the thread that keeps your mail: {err}.");
+            // The receiving end is this disk's own, so it is there to take it.
+            answers.send(Done::Failed(why)).ok();
         }
+        disk.send(Job::Open(source));
         disk
     }
 
@@ -279,10 +281,9 @@ impl Disk {
     }
 
     /// Says when `going`, messages whose servers are to have them, may go to them: once what was
-    /// saved before, that they are on their way, is written. It comes as [`Done::Noted`], and does
-    /// where that couldn't be written too: the person is told of it ([`Done::SaveFailed`]), and a
-    /// full disk keeps no one from sending mail. False when the disk can't take it: it is closed, or
-    /// its thread stopped.
+    /// saved before, that they are on their way, is written. It comes as [`Done::Noted`], or as
+    /// [`Done::Unnoted`] where that couldn't be written. False when the disk can't take it: it is
+    /// closed, or its thread stopped.
     pub(crate) fn note(&mut self, going: Vec<OutboxId>) -> bool {
         let sent = self.send(Job::Note(going.clone()));
         if sent {
@@ -294,6 +295,12 @@ impl Disk {
     /// Whether messages wait for the disk to have them on their way.
     pub(crate) fn is_noting(&self) -> bool {
         !self.noting.is_empty()
+    }
+
+    /// The messages that wait for the disk to have them on their way, which it won't answer for any
+    /// more: its thread stopped, or Ore closes sooner.
+    pub(crate) fn take_noting(&mut self) -> Vec<OutboxId> {
+        std::mem::take(&mut self.noting)
     }
 
     /// Reads `message`'s body; it comes as [`Done::Body`].
@@ -396,32 +403,16 @@ impl Disk {
         }
     }
 
-    /// Hands `job` to the thread. False when it can't be: the disk is closed, or its thread
-    /// stopped, which the window then hears as [`Done::Failed`].
-    fn send(&mut self, job: Job) -> bool {
-        let Some(jobs) = &self.jobs else { return false };
-        if jobs.send(job).is_ok() {
-            return true;
-        }
-        self.stopped("Ore's thread that keeps your mail stopped unexpectedly.".to_owned());
-        false
-    }
-
-    /// The thread is gone: nothing more can be sent, and the window hears `why`. No message waits
-    /// for it any more.
-    fn stopped(&mut self, why: String) {
-        self.jobs = None;
-        // The receiving end is this disk's own, so it is there to take them.
-        self.answers.send(Done::Failed(why)).ok();
-        if self.is_noting() {
-            self.answers.send(Done::Noted(self.noting.clone())).ok();
-        }
+    /// Hands `job` to the thread. False when it can't be: the disk is closed, or its thread stopped,
+    /// of which the window hears as [`Done::Failed`].
+    fn send(&self, job: Job) -> bool {
+        self.jobs.as_ref().is_some_and(|jobs| jobs.send(job).is_ok())
     }
 }
 
-/// The messages `done` says may go wait for the disk no more.
+/// The messages `done` answers for wait for the disk no more.
 fn let_go_of_noted(noting: &mut Vec<OutboxId>, done: &Done) {
-    if let Done::Noted(going) = done {
+    if let Done::Noted(going) | Done::Unnoted(going, _) = done {
         noting.retain(|id| !going.contains(id));
     }
 }

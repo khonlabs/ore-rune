@@ -6,6 +6,7 @@ use ore_sync::{Prepared, ReadyMessage, Settled, Unfinished};
 use rune::{QuitReason, QuitResponse};
 
 use super::*;
+use crate::app::Quitting;
 
 const OUTLOOK: AccountId = AccountId(90);
 
@@ -40,7 +41,7 @@ impl Transport for Outlook {
         Ok(None)
     }
 
-    fn prepare(&mut self, _: &Built, _: &Left) -> Result<Prepared, Unfinished> {
+    fn prepare(&mut self, _: &Built, _: &Left, _: &Sought) -> Result<Prepared, Unfinished> {
         self.said().asked.push("put it together".to_owned());
         let held = self.said().held.take();
         held.map(|held| held.recv());
@@ -161,11 +162,11 @@ fn a_message_whose_answer_never_came_is_asked_after() {
     settle(&mut rt, &woken);
     assert_eq!(outlook.asked(), ["put it together", "send D1", "what became of D1"]);
     assert_eq!(rt.state.store.outbox().count(), 0, "it went");
-    assert_eq!(said(&rt), ["“Lunch” was sent"]);
+    assert_eq!(said(&rt), ["Sent “Lunch”"]);
 }
 
 #[test]
-fn quitting_is_called_off_for_a_message_that_may_not_have_gone() {
+fn ore_asks_before_it_quits_over_a_message_that_may_not_have_gone() {
     let outlook = Outlook::default();
     outlook.said().unsent.push_back(SendError::Uncertain("The connection dropped.".to_owned()));
     let (let_go, held) = mpsc::channel();
@@ -180,7 +181,7 @@ fn quitting_is_called_off_for_a_message_that_may_not_have_gone() {
         said(&rt),
         ["“Lunch” may not have been sent yet. The connection dropped. Ore finds out while it’s open."]
     );
-    assert!(!rt.state.quitting.is_waiting(), "it stays open to find out");
+    assert_eq!(rt.state.quitting, Quitting::Asking);
 }
 
 #[test]

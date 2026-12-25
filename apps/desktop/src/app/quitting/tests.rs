@@ -18,42 +18,43 @@ use crate::app::{APP_ID, Folders};
 use crate::testing::{said, settle, shows, told, window};
 
 const SAYS: &str = "quit-waits-dialog";
+const ASKS: &str = "quit-asks-dialog";
 
 #[test]
 fn quitting_with_nothing_under_way_goes_on() {
     let mut quitting = Quitting::No;
-    assert_eq!(quitting.step(Event::Asked { unfinished: false, now: 5.0 }), Effect::GoOn);
+    assert_eq!(quitting.step(Event::Asked(Remains::Nothing, 5.0)), Effect::GoOn);
     assert_eq!(quitting, Quitting::No);
 }
 
 #[test]
 fn quitting_waits_quietly_at_first_then_says_what_for() {
     let mut quitting = Quitting::No;
-    assert_eq!(quitting.step(Event::Asked { unfinished: true, now: 5.0 }), Effect::None);
+    assert_eq!(quitting.step(Event::Asked(Remains::UnderWay, 5.0)), Effect::None);
     assert_eq!(quitting.says_at(), Some(6.0));
-    assert_eq!(quitting.step(Event::Looked { unfinished: true, now: 5.9 }), Effect::None);
-    assert!(quitting.is_waiting() && !quitting.is_saying());
-    assert_eq!(quitting.step(Event::Looked { unfinished: true, now: 6.0 }), Effect::None);
-    assert!(quitting.is_saying());
-    assert_eq!(quitting.step(Event::Looked { unfinished: false, now: 60.0 }), Effect::GoOn);
+    assert_eq!(quitting.step(Event::Looked(Remains::UnderWay, 5.9)), Effect::None);
+    assert!(!quitting.has_dialog());
+    assert_eq!(quitting.step(Event::Looked(Remains::UnderWay, 6.0)), Effect::None);
+    assert_eq!(quitting, Quitting::Saying);
+    assert_eq!(quitting.step(Event::Looked(Remains::Nothing, 60.0)), Effect::GoOn);
     assert_eq!(quitting, Quitting::No);
 }
 
 #[test]
 fn quitting_again_while_ore_waits_says_what_for_at_once() {
     let mut quitting = Quitting::Waiting { says_at: 6.0 };
-    assert_eq!(quitting.step(Event::Asked { unfinished: true, now: 5.1 }), Effect::None);
-    assert!(quitting.is_saying());
+    assert_eq!(quitting.step(Event::Asked(Remains::UnderWay, 5.1)), Effect::None);
+    assert_eq!(quitting, Quitting::Saying);
 }
 
 #[test]
 fn what_goes_wrong_meanwhile_calls_quitting_off_once() {
     let mut quitting = Quitting::Saying;
     assert_eq!(quitting.step(Event::Told), Effect::None);
-    assert!(!quitting.is_saying(), "a notice says it, uncovered");
+    assert!(!quitting.has_dialog(), "a notice says it, uncovered");
     // Nothing is left to wait for, for it failed: that isn't a reason to go.
-    assert_eq!(quitting.step(Event::Looked { unfinished: false, now: 7.0 }), Effect::CallOff);
-    assert_eq!(quitting.step(Event::Looked { unfinished: false, now: 8.0 }), Effect::None);
+    assert_eq!(quitting.step(Event::Looked(Remains::Nothing, 7.0)), Effect::CallOff);
+    assert_eq!(quitting.step(Event::Looked(Remains::Nothing, 8.0)), Effect::None);
     assert_eq!(quitting.step(Event::Told), Effect::None);
     assert_eq!(quitting, Quitting::No, "nothing keeps the next quit");
 }
@@ -62,10 +63,29 @@ fn what_goes_wrong_meanwhile_calls_quitting_off_once() {
 fn the_person_can_quit_without_waiting_or_stay() {
     let mut quitting = Quitting::Saying;
     assert_eq!(quitting.step(Event::QuitNow), Effect::GoOn);
-    assert_eq!(quitting.step(Event::Asked { unfinished: true, now: 9.0 }), Effect::GoOn, "it isn't asked again");
+    assert_eq!(quitting.step(Event::Asked(Remains::UnderWay, 9.0)), Effect::GoOn, "it isn't asked again");
     let mut quitting = Quitting::Saying;
     assert_eq!(quitting.step(Event::Stay), Effect::CallOff);
     assert_eq!(quitting, Quitting::No);
+}
+
+#[test]
+fn messages_that_cant_go_yet_are_asked_about() {
+    let mut quitting = Quitting::Waiting { says_at: 6.0 };
+    assert_eq!(quitting.step(Event::Looked(Remains::Waiting, 5.5)), Effect::None);
+    assert_eq!(quitting, Quitting::Asking, "tried once more, and not gone");
+    assert_eq!(quitting.step(Event::Looked(Remains::UnderWay, 21.0)), Effect::None);
+    assert_eq!(quitting, Quitting::Asking, "a try made meanwhile doesn't take the question away");
+    assert_eq!(quitting.step(Event::Looked(Remains::Nothing, 22.0)), Effect::GoOn, "but its going answers it");
+
+    let mut quitting = Quitting::No;
+    assert_eq!(quitting.step(Event::Asked(Remains::Waiting, 5.0)), Effect::None);
+    assert_eq!(quitting, Quitting::Asking);
+    assert_eq!(quitting.step(Event::Asked(Remains::UnderWay, 9.0)), Effect::None);
+    assert_eq!(quitting, Quitting::Saying, "quitting again tries them again");
+    assert_eq!(quitting.step(Event::Looked(Remains::Waiting, 9.5)), Effect::None);
+    assert_eq!(quitting.step(Event::QuitNow), Effect::GoOn);
+    assert_eq!(quitting.step(Event::Asked(Remains::Waiting, 9.6)), Effect::GoOn);
 }
 
 /// Ore with a message just sent, to be taken back for a while yet, from an account whose server
@@ -109,7 +129,7 @@ fn quitting_waits_for_a_message_on_its_way_and_then_quits() {
     rt.frame(1.0 / 60.0);
     assert!(rt.find(SAYS).is_none(), "most are done in a moment: nothing flashes by");
     let [(notice, said)] = &told(&rt)[..] else { panic!("one notice: {:?}", told(&rt)) };
-    assert_eq!(said, "Sending…");
+    assert_eq!(said, "Sending “Plans for Friday”…");
     assert!(rt.find(&format!("notice-{notice}-undo")).is_none(), "nothing offers to take it back any more");
 
     let_go.send(()).unwrap();
@@ -158,21 +178,53 @@ fn staying_lets_the_message_go_on_and_ore_with_it() {
     assert!(rt.find(SAYS).is_none());
 }
 
+fn no_connection() -> SendError {
+    SendError::TurnedBack(ServerError::Unavailable("No connection.".to_owned()))
+}
+
 #[test]
-fn a_message_that_cant_go_yet_keeps_ore_open_and_says_so() {
+fn ore_asks_before_it_quits_over_a_message_that_cant_go_yet() {
     let server = Server::default();
-    server.refuse_next(SendError::TurnedBack(ServerError::Unavailable("No connection.".to_owned())));
+    server.refuse_next(no_connection());
     let (mut rt, woken, let_go) = sending_to_a_quiet_server(&server);
     assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Defer);
     rt.frame(1.0 / 60.0);
     let_go.send(()).unwrap();
+    until(&mut rt, &woken, |rt| rt.state.quitting == Quitting::Asking);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find(ASKS).is_some() && shows(&rt, "Quit before your message is sent?"));
+    let late = "“Plans for Friday” hasn’t been sent yet. No connection. Ore keeps trying while it’s open.";
+    assert_eq!(said(&rt), [late], "and why");
+    rt.click("quit-stay");
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find(ASKS).is_none() && !quits(&mut rt));
+
+    server.refuse_next(no_connection());
+    let_go.send(()).unwrap();
+    assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Defer);
+    until(&mut rt, &woken, |rt| rt.state.quitting == Quitting::Asking);
+    rt.frame(1.0 / 60.0);
+    rt.click("quit-now");
+    rt.frame(1.0 / 60.0);
+    assert!(quits(&mut rt), "the person goes when they like");
+}
+
+#[test]
+fn quitting_tries_a_message_that_waits_for_another_try_once_more() {
+    let server = Server::default();
+    server.refuse_next(no_connection());
+    let (mut rt, woken, let_go) = sending_to_a_quiet_server(&server);
+    rt.update(|app, _| app.send_all());
+    rt.frame(1.0 / 60.0);
+    let_go.send(()).unwrap();
     settle(&mut rt, &woken);
-    assert_eq!(
-        said(&rt),
-        ["“Plans for Friday” hasn’t been sent yet. No connection. Ore keeps trying while it’s open."]
-    );
-    assert!(!quits(&mut rt), "read, not gone with the window");
-    assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Quit, "told, the person goes when they like");
+    assert!(server.taken().is_empty() && rt.state.store.outbox().count() == 1, "it waits for a while");
+
+    let_go.send(()).unwrap();
+    assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Defer, "it can go now for all Ore knows");
+    until(&mut rt, &woken, |rt| rt.state.quitting == Quitting::No);
+    assert_eq!(server.taken().len(), 1);
+    assert!(quits(&mut rt));
 }
 
 /// Ore as the person saves a file to `to`, which the disk doesn't come to yet.

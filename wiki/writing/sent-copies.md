@@ -42,7 +42,7 @@ composer ที่เปิดค้างถือ draft เดิม จึง
 
 ## Ore เก็บสำเนาบน server เอง (`SentCopy`)
 
-`Untold` ที่ Sent ของมันมีชื่อบน server: ฉบับที่ไปแล้วอยู่ต่อเป็น `SentCopy` จนสำเนาอยู่ใน Sent ของ server. สำหรับผู้ใช้เมลไปแล้ว มันจึงไม่แสดงใน Outbox และ notice ว่า "Message sent" ไม่รอมัน
+`Untold` ที่ Sent ของมันมีชื่อบน server: ฉบับที่ไปแล้วอยู่ต่อเป็น `SentCopy` จนสำเนาอยู่ใน Sent ของ server. สำหรับผู้ใช้เมลไปแล้ว มันจึงไม่แสดงใน Outbox และ notice ว่า "Sent “X”" ไม่รอมัน
 
 - **รอ 10 s ก่อน (`COPY_WAIT`)** — บาง server file สำเนาของ SMTP เองหลังรับเมลครู่หนึ่ง ([Zoho](https://www.zoho.com/mail/help/zoho-smtp.html), Exchange). ถ้า Ore file ทันที Sent จะมีสองฉบับ.
   sync ที่เห็นสำเนานั้นก่อนก็จบเลย. ปิด Ore ไม่รอ: อุปกรณ์อื่นต้องเห็นเมลที่ส่งไปแล้ว ไม่ใช่เมื่อเปิด Ore ครั้งหน้า

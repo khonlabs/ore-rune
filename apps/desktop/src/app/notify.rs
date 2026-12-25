@@ -307,6 +307,10 @@ impl App {
         let access = self.notifications.access();
         let clicks = self.notifications.take_clicks(&self.store);
         let changed = !clicks.is_empty() || self.notifications.access() != access;
+        // What the person was first asked for the sake of, or came up before the system said.
+        if access.is_none() && self.notifications.consent.allows() {
+            self.tell_trouble_elsewhere();
+        }
         for click in clicks {
             self.answer_click(&click, tx);
         }

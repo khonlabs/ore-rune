@@ -157,6 +157,7 @@ fn top_bar(s: &App, fit: &Fit, width: f32, scheme: &Scheme, layer: &mut Vec<El>)
         // As wide as it likes: it shrinks to what is left between the two ends.
         bar = bar.center(tabs.w(width));
     }
+    let bar = outbox_stand_in(s, width, scheme).into_iter().fold(bar, Toolbar::trailing);
     let bar = workspace::away(s, fit, scheme).into_iter().fold(bar, Toolbar::trailing);
     let bar = bar.trailing(workspace::button(s, additions(s), &scheme.kit, layer));
     if s.half() == Half::Calendar && !s.has_mail() {
@@ -164,6 +165,13 @@ fn top_bar(s: &App, fit: &Fit, width: f32, scheme: &Scheme, layer: &mut Vec<El>)
     }
     let asks = assistant::button(s, scheme, keyboard.hint(&keys::ASSISTANT));
     asks.into_iter().fold(bar, Toolbar::trailing).trailing(new_message(s, scheme))
+}
+
+/// The way to the Outbox while what waits in it would be missed: the mail's sidebar, whose foot has the
+/// Outbox, isn't there.
+fn outbox_stand_in(s: &App, width: f32, scheme: &Scheme) -> Option<El> {
+    let is_in_sidebar = s.half() == Half::Mail && room::is_beside(s, width);
+    if is_in_sidebar { None } else { outbox::stand_in(s, &scheme.kit, App::show_outbox) }
 }
 
 /// The panes the tab that shows can have beside those it has. The page isn't one to ask for: it

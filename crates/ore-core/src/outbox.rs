@@ -456,6 +456,10 @@ pub enum Event {
     /// failed try, or a look that couldn't be made, is tried or looked for at once, rather than up to
     /// an hour later.
     Hurry(Timestamp),
+    /// The server turned another of the account's messages back at this time as it didn't let Ore in, for
+    /// this reason: one that is due, or waits for a later try, waits for the person to sign in again too,
+    /// and isn't turned back in its turn.
+    Barred(String, Timestamp),
     /// Ore is closing at this time: no one is left to take back what is held, so it is due now rather
     /// than wait for Ore to open again. What is scheduled keeps its time.
     Closing(Timestamp),
@@ -511,6 +515,13 @@ pub fn step(phase: &mut Phase, event: Event, delivery: Delivery) -> Effect {
             if let Some(at) = sooner(*at, *tries, &event) =>
         {
             Phase::Retrying { at, tries: *tries, error: error.clone(), maybe_sent: *maybe_sent, left: left.clone() }
+        }
+        (Phase::Held { until: at } | Phase::Scheduled { at }, Event::Barred(error, now)) if *at <= now => {
+            Phase::Retrying { at: now + LONGEST_WAIT, tries: 0, error, maybe_sent: false, left: Left::Nothing }
+        }
+        (Phase::Retrying { tries, maybe_sent, left, .. }, Event::Barred(error, now)) => {
+            let at = now + LONGEST_WAIT;
+            Phase::Retrying { at, tries: *tries, error, maybe_sent: *maybe_sent, left: left.clone() }
         }
         (Phase::Unsent { tries, error, maybe_sent, left }, Event::SendNow(now)) => {
             let (error, left) = (error.clone(), left.clone());

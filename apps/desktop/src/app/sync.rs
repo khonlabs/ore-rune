@@ -481,6 +481,7 @@ impl App {
     pub(crate) fn account_signed_in(&mut self, account: AccountId) {
         self.syncs.signed_in(&mut self.store, &mut self.calendars, account, format::now());
         self.store.hurry_outbox(account, format::now());
+        self.tell_let_in(account);
     }
 
     /// Where keeping `account` in step with its server stands; None when it is kept here alone.

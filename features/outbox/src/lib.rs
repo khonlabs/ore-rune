@@ -18,8 +18,8 @@ mod state;
 
 use ore_core::{AccountId, MailStore, MessageId, OutboxId, Phase, Queued, RefusedDraft};
 use ore_ui::{Scheme, icons};
-use rune::{El, icon, text};
-use rune_kit::{Button, ButtonVariant, Placement, Popover};
+use rune::{Color, El, Icon, icon, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Placement, Popover};
 
 pub use state::{Effect, Event, Listed, Outbox, Question, step};
 
@@ -105,6 +105,18 @@ enum Kind {
 }
 
 impl Kind {
+    /// How the button shows it, as the most pressing there is.
+    fn look(self, k: &Kit) -> Look {
+        let (glyph, tint, help) = match self {
+            Self::Unsent => (&icons::WARNING, k.c.warning.icon, "Messages that couldn’t be sent"),
+            Self::Unsaved => (&icons::WARNING, k.c.warning.icon, "Drafts that couldn’t be saved on the server"),
+            Self::Checking => (&icons::CLOCK, k.c.icon_muted, "Messages that may have been sent, being checked"),
+            Self::Trying => (&icons::CLOCK, k.c.icon_muted, "Messages waiting to be sent"),
+            Self::Scheduled => (&icons::CLOCK, k.c.icon_muted, "Messages scheduled to be sent later"),
+        };
+        Look { glyph, tint, help }
+    }
+
     /// One of it, and the name of more than one, as the button counts them.
     fn names(self) -> (&'static str, &'static str) {
         match self {
@@ -115,6 +127,13 @@ impl Kind {
             Self::Scheduled => ("1 Scheduled Message", "Scheduled Messages"),
         }
     }
+}
+
+/// The button's glyph, in `tint`, and what it says it leads to.
+struct Look {
+    glyph: &'static Icon,
+    tint: Color,
+    help: &'static str,
 }
 
 /// What the Outbox lists, most pressing first: the messages waiting for the person, the drafts
@@ -164,13 +183,7 @@ pub fn view<H: OutboxHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> Op
     }
     let open = host.outbox().is_open();
     // The list goes most pressing first.
-    let (glyph, tint, help) = match waiting.first().map(Entry::kind) {
-        Some(Kind::Unsent) => (&icons::WARNING, k.c.warning.icon, "Messages that couldn’t be sent"),
-        Some(Kind::Unsaved) => (&icons::WARNING, k.c.warning.icon, "Drafts that couldn’t be saved on the server"),
-        Some(Kind::Checking) => (&icons::CLOCK, k.c.icon_muted, "Messages that may have been sent, being checked"),
-        Some(Kind::Trying) => (&icons::CLOCK, k.c.icon_muted, "Messages waiting to be sent"),
-        Some(Kind::Scheduled) | None => (&icons::CLOCK, k.c.icon_muted, "Messages scheduled to be sent later"),
-    };
+    let Look { glyph, tint, help } = waiting.first().map_or(Kind::Scheduled, Entry::kind).look(k);
     // The sidebar has room for the most pressing count; the button's name, and the list, say all.
     let shown = counts(&waiting).swap_remove(0);
     let button = Button::new(title(&waiting))
@@ -195,6 +208,22 @@ pub fn view<H: OutboxHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> Op
         .child(list::view(host, &waiting, k))
         .on_close(|host: &mut H| act(host, Event::Dismiss));
     Some(popover.build(k, layer).w_full())
+}
+
+/// What stands in for the button where the sidebar isn't there to have it, while a message is late or a
+/// message or a draft waits for the person: what is scheduled can wait to be looked up. `on_press` brings
+/// them to the list.
+pub fn stand_in<H: OutboxHost>(host: &H, k: &Kit, on_press: impl Fn(&mut H) + 'static) -> Option<El> {
+    let waiting = waiting(host.store());
+    let kind = waiting.first().map(Entry::kind).filter(|kind| *kind != Kind::Scheduled)?;
+    let Look { glyph, tint, .. } = kind.look(k);
+    let button = IconButton::from_el(icon(glyph, 16.0).color(tint))
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Regular)
+        .label(title(&waiting))
+        .help(title(&waiting))
+        .on_press(on_press);
+    Some(button.build(k).key("outbox-stand-in"))
 }
 
 /// Opens the list, where anything waits: the person is brought to it from elsewhere.

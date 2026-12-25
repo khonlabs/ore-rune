@@ -32,6 +32,8 @@ pub(super) struct Keeper {
     pub(super) database: Option<Database>,
     pub(super) unsaved: Changes,
     unsaved_calendars: CalendarChanges,
+    /// Why the last save failed, while anything is left to write.
+    failing: Option<String>,
     again: SaveAgain,
     answers: Sender<Done>,
     wake: Wake,
@@ -76,6 +78,7 @@ impl Keeper {
             database: None,
             unsaved: Changes::default(),
             unsaved_calendars: CalendarChanges::default(),
+            failing: None,
             again,
             answers,
             wake,
@@ -93,7 +96,10 @@ impl Keeper {
                 self.again.is_set = false;
                 self.save_unsaved();
             }
-            Job::Note(going) => self.answer(Done::Noted(going)),
+            Job::Note(going) => self.answer(match &self.failing {
+                Some(why) if !self.unsaved.is_empty() => Done::Unnoted(going, why.clone()),
+                _ => Done::Noted(going),
+            }),
             Job::Body(message) => {
                 let body = self.body(message);
                 self.answer(Done::Body(message, body));
@@ -148,6 +154,8 @@ impl Keeper {
                 self.answer(Done::Closed);
                 return ControlFlow::Break(());
             }
+            #[cfg(test)]
+            Job::Trip => panic!("as the test has it"),
         }
         ControlFlow::Continue(())
     }
@@ -190,7 +198,6 @@ impl Keeper {
     /// database (it couldn't be opened, which the window was told) there is nowhere to write them.
     fn save(&mut self, mail: Changes, calendars: CalendarChanges) {
         let Some(database) = &mut self.database else { return };
-        let failing = !self.unsaved.is_empty() || !self.unsaved_calendars.is_empty();
         self.unsaved.merge(mail);
         self.unsaved_calendars.merge(calendars);
         let removing = self.unsaved.removed_accounts().next().is_some();
@@ -207,13 +214,15 @@ impl Keeper {
                 Err(err) => failed = failed.or(Some(err)),
             }
         }
-        match failed {
+        let was_failing = self.failing.is_some();
+        self.failing = failed.map(|err| err.to_string());
+        match &self.failing {
             None if removing => self.scrub(),
             None => {}
-            Some(err) => {
+            Some(why) => {
                 self.again.set();
-                if !failing {
-                    self.answer(Done::SaveFailed(err.to_string()));
+                if !was_failing {
+                    self.answer(Done::SaveFailed(why.clone()));
                 }
             }
         }
@@ -355,6 +364,15 @@ impl Keeper {
         // Sending fails only once the window has gone, and with it anyone to wake.
         if self.answers.send(done).is_ok() {
             self.wake.wake();
+        }
+    }
+}
+
+/// The thread goes by a problem of Ore's, not as the file is closed: the window hears at once.
+impl Drop for Keeper {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.answer(Done::Failed("Ore’s thread that keeps your mail stopped unexpectedly.".to_owned()));
         }
     }
 }

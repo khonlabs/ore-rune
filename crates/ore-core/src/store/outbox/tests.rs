@@ -10,6 +10,7 @@ use crate::{
 };
 
 pub(in crate::store) mod by_draft;
+mod signed_out;
 
 fn at(seconds: i64) -> Timestamp {
     Timestamp::from_second(fixture::DAY0.as_second() + seconds).unwrap()

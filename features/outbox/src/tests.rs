@@ -1,7 +1,7 @@
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use ore_core::outbox::{Failure, Look};
+use ore_core::outbox::{Failure, Look, Unclear};
 use ore_core::{
     Account, Directory, Draft, DraftId, Left, MailboxRole, OutgoingAttachment, Prefill, Provider, Receipt,
     RemoteMailbox, RemoteMailboxId, RemoteRef, SaveOutcome, Stamp, Timestamp, Upload, fixture,
@@ -165,7 +165,7 @@ fn lost(store: &mut MailStore, subject: &str, to: &str) -> OutboxId {
     while let Phase::Settling { stage, .. } = store.queued(id).unwrap().phase {
         at = stage.due().expect("the next look");
         assert_eq!(store.ask_due(at), [id]);
-        assert!(store.not_settled(id, Look::Nothing, at));
+        assert!(store.not_settled(id, Look::Unclear(Unclear::Nothing), at));
     }
     id
 }

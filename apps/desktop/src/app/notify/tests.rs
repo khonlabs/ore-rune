@@ -543,3 +543,24 @@ fn a_message_that_cant_be_sent_is_told_of_while_ore_is_elsewhere_until_it_is_dea
     let asked = quiet(&mut rt, &woken, &notifier);
     assert!(asked.contains(&Asked::Remove(vec!["unsent".to_owned()])), "{asked:?}");
 }
+
+#[test]
+fn the_message_ore_asks_to_notify_for_is_told_of_once_the_person_lets_it() {
+    let notifier = MemoryNotifier::new();
+    let server = Server::default();
+    server.refuse_next(SendError::TurnedBack(ServerError::Refused("Recipient unknown.".to_owned())));
+    let mut app = demo().syncing_with(Box::new(server)).notifying_with(Arc::new(notifier.clone()));
+    app.choices.undo_send = Duration::ZERO;
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    assert_eq!(notifier.take_asked(), [Asked::Read]);
+    rt.update(|app, _| {
+        let lunch = note_from(app, fixture::WORK, "Lunch");
+        app.send(lunch);
+    });
+    settle(&mut rt, &woken);
+    let asked = notifier.take_asked_once(any_post);
+    assert!(asked.contains(&Asked::Ask), "{asked:?}");
+    let telling = Notification::new("unsent", "Mail Not Sent").sound(true);
+    assert_eq!(posted(&asked), [&telling.body("Couldn’t send “Lunch”. Recipient unknown.")]);
+}

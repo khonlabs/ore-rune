@@ -37,6 +37,11 @@ impl Disk {
         }
         self.jobs = Some(held.thread);
     }
+
+    /// Has the thread run into a problem of Ore's, which it doesn't outlive.
+    pub(in crate::app) fn trip(&mut self) {
+        self.send(Job::Trip);
+    }
 }
 
 fn start(source: Source) -> Disk {
@@ -537,4 +542,34 @@ fn chats_that_cant_be_read_are_let_go_and_the_mail_opens_as_ever() {
 
     let (_, again) = open(&path);
     assert!(again.chats_unread.is_none() && again.chats.is_empty(), "they were let go");
+}
+
+#[test]
+fn a_message_may_go_only_once_it_is_written_that_it_does() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let (mut disk, _) = refused_a_save(&path, Duration::from_secs(3600));
+    let going = vec![OutboxId(1)];
+    assert!(disk.note(going.clone()) && disk.is_noting());
+    let answer = disk.finished_by(rune::time::now() + Duration::from_secs(10));
+    assert!(matches!(answer, Some(Done::Unnoted(ids, why)) if ids == going && why.contains("disk full")));
+    assert!(!disk.is_noting(), "answered for");
+
+    free(&path);
+    save(&mut disk, fixture::demo().take_changes());
+    assert!(disk.note(going.clone()));
+    let answer = disk.finished_by(rune::time::now() + Duration::from_secs(10));
+    assert!(matches!(answer, Some(Done::Noted(ids)) if ids == going));
+}
+
+#[test]
+fn the_window_hears_at_once_that_the_thread_stopped() {
+    let mut disk = start(Source::Memory);
+    disk.trip();
+    let going = vec![OutboxId(1)];
+    // Where the thread has yet to come to the trip, it takes this, never to answer.
+    let waiting = if disk.note(going.clone()) { going } else { Vec::new() };
+    assert!(matches!(next(&disk), Done::Failed(why) if why.contains("stopped unexpectedly")));
+    assert!(!disk.note(vec![OutboxId(2)]), "it takes nothing more");
+    assert_eq!(disk.take_noting(), waiting);
 }

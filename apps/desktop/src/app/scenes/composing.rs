@@ -140,10 +140,10 @@ pub(super) fn sending(s: &mut App) {
 pub(super) fn told_of(s: &mut App) {
     sending(s);
     let why = "Couldn’t send “Quarterly plan”. 550 5.1.1 pim@ore.example: no such user here.";
-    s.notices.say(Notice::Unsent(why.to_owned()));
+    s.notices.say(Notice::Unsent { said: why.to_owned(), reconnects: None });
     let why = "“สัญญาเช่าออฟฟิศ” hasn’t been sent yet. No connection. Ore keeps trying while it’s open.";
     s.notices.say(Notice::Late { message: OutboxId(8), why: why.to_owned() });
-    let what = "Message sent".to_owned();
+    let what = "Sent “Minutes of Monday’s stand-up, with what each team is to bring to the next one”".to_owned();
     s.notices.say(Notice::Sent { message: OutboxId(9), what, account: fixture::WORK, copy: None });
 }
 
@@ -157,6 +157,23 @@ pub(super) fn quitting(s: &mut App) {
         return s.report(err);
     }
     s.quitting = Quitting::Saying;
+}
+
+/// Ore quitting with messages that can't go yet, and asking whether to.
+pub(super) fn quitting_unsent(s: &mut App) {
+    scene_reading(s, fixture::WORK_INBOX);
+    let now = format::now();
+    for subject in ["Contract, signed", "Site photos, all 214"] {
+        let Some(draft) = scene_draft(s, subject, "Ploy Srisuk <ploy@ore.example>") else { return };
+        let queued = s.store.queue(draft, stamp(now), now);
+        s.store.ask_due(now);
+        let offline = Failure::Later("The Internet connection appears to be offline.".to_owned());
+        match queued {
+            Ok(id) => drop(s.store.not_delivered(id, offline, now + SignedDuration::from_hours(1))),
+            Err(err) => return s.report(err),
+        }
+    }
+    s.quitting = Quitting::Asking;
 }
 
 /// A file `name` of `size` bytes, holding nothing.

@@ -25,6 +25,7 @@ use crate::app::{App, Half, stamp};
 use crate::testing::{self, click, command, press, reading, said, settle, shift_command, shows, told, window};
 
 mod by_draft;
+mod noted;
 
 /// A server that takes every message, or gives the answers it was told to give, one per message, in the
 /// steps its account's takes mail in. It sends the mail of every account, and syncs none.
@@ -117,7 +118,7 @@ impl Transport for Server {
         self.take(message)
     }
 
-    fn prepare(&mut self, _: &Built, _: &Left) -> Result<Prepared, Unfinished> {
+    fn prepare(&mut self, _: &Built, _: &Left, _: &Sought) -> Result<Prepared, Unfinished> {
         Ok(Prepared::Ready(RemoteRef::new(PLACE)))
     }
 
@@ -195,6 +196,11 @@ fn only_queued(app: &App) -> (ore_core::OutboxId, Phase) {
     only.clone()
 }
 
+/// What says that the message about `subject` went.
+fn sent(subject: &str) -> String {
+    format!("Sent “{subject}”")
+}
+
 const SUBJECT: &str = "Re: ร่างดีไซน์หน้า Reader รอบสอง";
 
 /// Whether one composer is open, expanded, and the window shows `subject`.
@@ -215,7 +221,7 @@ fn a_message_sent_is_held_with_undo_and_leaves_drafts() {
     assert!(rt.find("composer-1-panel").is_none(), "its composer closed");
     assert!(matches!(only_queued(&rt.state).1, Phase::Held { .. }));
     assert_eq!(in_mailbox(&rt.state, fixture::WORK_DRAFTS), drafts_before, "kept in Drafts no longer");
-    assert_eq!(told(&rt).iter().map(|(_, said)| said.as_str()).collect::<Vec<_>>(), ["Sending…"]);
+    assert_eq!(told(&rt).iter().map(|(_, said)| said.as_str()).collect::<Vec<_>>(), [format!("Sending “{SUBJECT}”…")]);
     assert!(server.taken().is_empty(), "held");
 }
 
@@ -296,7 +302,7 @@ fn a_message_goes_once_its_hold_ends_and_is_filed_in_sent_in_its_conversation() 
     std::thread::sleep(Duration::from_millis(30));
     rt.frame(1.0);
     settle(&mut rt, &woken);
-    assert_eq!(said(&rt), ["Message sent"]);
+    assert_eq!(said(&rt), [sent(SUBJECT)]);
     let taken = server.taken();
     assert_eq!(taken.len(), 1);
     assert!(taken[0].contains("To: Ploy Srisuk <ploy@ore.example>"), "{}", taken[0]);
@@ -326,7 +332,7 @@ fn a_message_sent_without_a_hold_goes_at_once() {
     let server = Server::default();
     let (mut rt, woken, _) = sending(&server, Duration::ZERO);
     reply_and_send(&mut rt, &woken);
-    assert_eq!(said(&rt), ["Message sent"], "nothing to take back");
+    assert_eq!(said(&rt), [sent(SUBJECT)], "nothing to take back");
     assert_eq!(server.taken().len(), 1);
 }
 
@@ -355,7 +361,7 @@ fn a_try_that_fails_for_now_is_told_of_once_and_so_is_its_going() {
     settle(&mut rt, &woken);
     assert_eq!(rt.state.store.outbox().count(), 0, "it went");
     assert_eq!(server.taken().len(), 1);
-    assert_eq!(said(&rt), [format!("“{SUBJECT}” was sent")]);
+    assert_eq!(said(&rt), [sent(SUBJECT)]);
 }
 
 #[test]
@@ -369,7 +375,7 @@ fn a_message_sent_again_from_the_outbox_is_followed_as_one_sent_anew() {
     click(&mut rt, &woken, "outbox-button");
     click(&mut rt, &woken, &format!("outbox-{}-send", id.0));
     assert_eq!(rt.state.store.outbox().count(), 0, "it went");
-    assert_eq!(said(&rt), ["Message sent"]);
+    assert_eq!(said(&rt), [sent(SUBJECT)]);
 }
 
 #[test]
@@ -378,7 +384,7 @@ fn the_notice_of_a_message_that_went_opens_its_copy_in_sent() {
     let (mut rt, woken) = sending_from_personal(&server);
     send_from_personal(&mut rt, &woken, "Lunch");
     let (notice, what) = told(&rt)[0].clone();
-    assert_eq!(what, "Message sent");
+    assert_eq!(what, sent("Lunch"));
     rt.update(|app, _| app.show_half(Half::Calendar));
     click(&mut rt, &woken, &format!("notice-{notice}-view"));
 
@@ -578,8 +584,8 @@ impl Transport for Quiet {
         self.server.send(message)
     }
 
-    fn prepare(&mut self, message: &Built, left: &Left) -> Result<Prepared, Unfinished> {
-        self.server.prepare(message, left)
+    fn prepare(&mut self, message: &Built, left: &Left, sought: &Sought) -> Result<Prepared, Unfinished> {
+        self.server.prepare(message, left, sought)
     }
 
     fn send_ready(&mut self, message: &ReadyMessage<'_>) -> Result<Receipt, Unfinished> {
@@ -682,62 +688,6 @@ fn closing_sends_what_is_held_and_keeps_what_came_of_it() {
     assert_eq!(rt.state.store.outbox().count(), 0, "kept as gone");
     let copy = in_mailbox(&rt.state, fixture::WORK_SENT)[0];
     assert!(rt.state.store.conversation(open).contains(&copy), "filed in Sent");
-}
-
-#[test]
-fn a_message_is_handed_to_its_server_once_the_disk_has_it_on_its_way() {
-    let server = Server::default();
-    let (mut rt, woken, _) = sending(&server, Duration::ZERO);
-    let mut held = None;
-    rt.update(|app, _| {
-        held = Some(app.disk.hold_up());
-        let draft = note(app, "While the disk is busy");
-        app.send(draft);
-    });
-    rt.frame(1.0 / 60.0);
-    assert!(matches!(only_queued(&rt.state).1, Phase::Preparing { tries: 1, .. }));
-    assert!(rt.state.mailer.is_idle(), "cut off here, it would go again when Ore opens: it hasn't gone");
-
-    rt.update(|app, _| app.disk.let_go(held.take().expect("held up")));
-    settle(&mut rt, &woken);
-    assert_eq!(server.taken().len(), 1);
-    assert_eq!(rt.state.store.outbox().count(), 0);
-}
-
-#[test]
-fn closing_sends_nothing_the_disk_doesnt_have_on_its_way() {
-    let server = Server::default();
-    let (mut rt, _woken, _) = sending(&server, Duration::from_secs(60));
-    rt.update(|app, tx| {
-        let draft = note(app, "As the disk hangs");
-        app.send(draft);
-        let _held = app.disk.hold_up();
-        app.send_held();
-        app.finish_sending_by(rune::time::now() + Duration::from_millis(50), tx);
-        assert!(app.mailer.is_idle());
-    });
-    assert!(server.taken().is_empty(), "it goes when Ore opens again, once");
-}
-
-#[test]
-fn closing_waits_for_a_server_that_keeps_quiet_no_longer_than_it_can() {
-    let server = Server::default();
-    let (servers, let_go) = OneQuiet::until_let_go(&server);
-    let (mut rt, _woken, _) = sending_through(Box::new(servers), Duration::from_secs(60));
-    rt.update(|app, tx| {
-        let work = note_from(app, fixture::WORK, "To a server that keeps quiet");
-        app.send(work);
-        app.send_held();
-        app.finish_sending_by(rune::time::now() + Duration::from_millis(50), tx);
-        // Known on the disk before the wait: a quit cut short in it leaves nothing to go twice.
-        assert!(app.store.take_changes().is_empty(), "the disk has it on its way");
-    });
-
-    // Left on its way, by its name there: when Ore opens again it asks what came of it.
-    let name = Some(RemoteRef::new(PLACE));
-    assert_eq!(only_queued(&rt.state).1, Phase::Sending { tries: 1, maybe_sent: false, name });
-    assert!(server.taken().is_empty());
-    let_go.send(()).unwrap();
 }
 
 #[test]
@@ -872,7 +822,8 @@ fn a_message_turned_away_for_its_accounts_password_waits_for_the_person_to_sign_
     assert!(matches!(phase, Phase::Retrying { tries: 1, .. }), "{phase:?}");
     let status = rt.state.account_status(demo::ACCOUNT);
     assert!(matches!(&status, Some(Status::Paused { why, .. }) if *why == refused), "its account checked: {status:?}");
-    let why = "“Turned away” hasn’t been sent yet. The server turned down the password. Reconnect its account in Settings, and it goes.";
+    let why =
+        "“Turned away” hasn’t been sent yet. The server turned down the password. Reconnect its account, and it goes.";
     assert_eq!(said(&rt), [why]);
     rt.frame(60.0);
     assert_eq!(said(&rt), [why], "until they do");
@@ -889,7 +840,7 @@ fn a_message_turned_away_for_its_accounts_password_waits_for_the_person_to_sign_
     rt.update(|app, _| app.account_signed_in(demo::ACCOUNT));
     settle(&mut rt, &woken);
     assert_eq!(rt.state.store.outbox().count(), 0, "it goes with no more asked");
-    assert_eq!(said(&rt), ["“Turned away” was sent"]);
+    assert_eq!(said(&rt), [sent("Turned away")]);
 }
 
 #[test]
@@ -966,11 +917,11 @@ fn a_message_whose_server_keeps_no_copy_has_its_copy_filed_in_sent_there() {
     assert!(rt.state.store.outbox_due().is_some(), "the window wakes for it");
     file_copies(&mut rt, &woken);
     let filed = server.filed();
-    let [(sent, copy)] = &filed[..] else { panic!("one copy filed: {filed:?}") };
-    assert_eq!(sent.as_str(), "Sent Messages", "in Sent, as the server names it");
+    let [(mailbox, copy)] = &filed[..] else { panic!("one copy filed: {filed:?}") };
+    assert_eq!(mailbox.as_str(), "Sent Messages", "in Sent, as the server names it");
     assert_eq!(copy, went, "the message that went, which the transport files with its Bcc");
     assert!(copies(&rt.state).is_empty(), "nothing left to do");
-    assert_eq!(said(&rt), ["Message sent"]);
+    assert_eq!(said(&rt), [sent("Kept in Sent")]);
     let sent_here = rt.state.store.mailbox_with_role(fixture::PERSONAL, MailboxRole::Sent).unwrap().id;
     let subjects = in_mailbox(&rt.state, sent_here).into_iter().filter_map(|m| rt.state.store.message(m));
     assert_eq!(subjects.filter(|m| m.subject == "Kept in Sent").count(), 1, "filed here as it went");
@@ -1002,7 +953,7 @@ fn a_copy_that_cant_be_filed_for_now_is_filed_later_quietly() {
     let stages = copies(&rt.state);
     assert!(matches!(stages[..], [Stage::Due { tries: 1, .. }]), "tried again later: {stages:?}");
     assert!(rt.state.store.outbox_due().is_some(), "the window wakes for it");
-    assert_eq!(said(&rt), ["Message sent"], "nothing for the person to do");
+    assert_eq!(said(&rt), [sent("Filed later")], "nothing for the person to do");
     assert!(rt.find("outbox-button").is_none(), "nothing waits to send");
 }
 
@@ -1018,7 +969,7 @@ fn a_copy_the_server_wont_take_is_given_up_after_a_few_tries_with_a_word() {
     for tries in 1..5 {
         let stages = copies(&rt.state);
         assert!(matches!(stages[..], [Stage::Due { tries: tried, .. }] if tried == tries), "{tries}: {stages:?}");
-        assert_eq!(said(&rt), ["Message sent"], "what stops it may pass");
+        assert_eq!(said(&rt), [sent("Given up")], "what stops it may pass");
         rt.update(|app, _| app.store.hurry_outbox(fixture::PERSONAL, format::now()));
         settle(&mut rt, &woken);
     }
@@ -1048,7 +999,7 @@ fn a_copy_filed_later_is_of_the_message_that_went_though_its_address_went_since(
     let [(_, copy)] = &filed[..] else { panic!("one copy filed: {filed:?}, {:?}", told(&rt)) };
     let from = copy.lines().find(|line| line.starts_with("From:")).expect("a From");
     assert!(from.contains("shop@ore.example"), "from where it went: {from}");
-    assert_eq!(said(&rt), ["Message sent"]);
+    assert_eq!(said(&rt), [sent("From the shop")]);
 }
 
 /// Has the work account keep its drafts on its server, which refuses to keep the draft "Budget"
@@ -1115,7 +1066,7 @@ fn a_message_scheduled_waits_in_the_outbox_until_the_person_sends_it_now() {
     click(&mut rt, &woken, &format!("outbox-{}-send", id.0));
     assert_eq!(rt.state.store.outbox().count(), 0, "it went");
     assert_eq!(server.taken().len(), 1);
-    assert_eq!(said(&rt), ["Message sent"], "past taking back, what said it was scheduled closed");
+    assert_eq!(said(&rt), [sent(SUBJECT)], "past taking back, what said it was scheduled closed");
     press(&mut rt, Key::Command('z'), command());
     settle(&mut rt, &woken);
     assert!(!writing(&rt, SUBJECT), "⌘Z has nothing of it to take back");

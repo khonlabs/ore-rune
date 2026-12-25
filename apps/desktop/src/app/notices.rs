@@ -25,14 +25,15 @@ pub(crate) const CHANGE_SECS: f64 = 8.0;
 pub(crate) enum Notice {
     /// What a change of the person's did ("Archived"), and that change, to take back.
     Changed { what: String, change: ChangeId },
-    /// The message the person sent is on its way: while it is held, `undo` takes it back.
-    Sending { message: OutboxId, undo: Option<ChangeId> },
+    /// The message the person sent is on its way, as `what` says: while it is held, `undo` takes it back.
+    Sending { message: OutboxId, what: String, undo: Option<ChangeId> },
     /// The message went, as `what` says, from `account`: its `copy` in Sent opens from here.
     Sent { message: OutboxId, what: String, account: AccountId, copy: Option<MessageId> },
     /// The message hasn't gone yet, for the reason said, and Ore keeps trying.
     Late { message: OutboxId, why: String },
-    /// What says of the messages that can't go, or haven't for long, that they haven't.
-    Unsent(String),
+    /// What says of the messages that can't go, or haven't for long, that they haven't: once the person
+    /// signs in again to the account it `reconnects`, they do.
+    Unsent { said: String, reconnects: Option<AccountId> },
     /// What was done that can't be taken back ("Unsubscribed from Acme"), a sentence.
     Done(String),
     /// A file the person asked to open or print, named `name`, came once they had gone on to
@@ -51,10 +52,18 @@ impl Notice {
     /// What it says.
     pub(crate) fn text(&self) -> &str {
         match self {
-            Self::Changed { what, .. } | Self::Ready { what, .. } | Self::Sent { what, .. } => what,
-            Self::Sending { .. } => "Sending…",
-            Self::Problem(why) | Self::Done(why) | Self::Late { why, .. } | Self::Unsent(why) => why,
+            Self::Changed { what, .. }
+            | Self::Ready { what, .. }
+            | Self::Sending { what, .. }
+            | Self::Sent { what, .. } => what,
+            Self::Problem(why) | Self::Done(why) | Self::Late { why, .. } | Self::Unsent { said: why, .. } => why,
         }
+    }
+
+    /// Whether it says its first words of a message, whose subject may be of any length, and is read by
+    /// those.
+    pub(crate) fn is_cut_short(&self) -> bool {
+        matches!(self, Self::Sending { .. } | Self::Sent { .. })
     }
 
     /// The change it reports, for its Undo to take back.
@@ -64,7 +73,7 @@ impl Notice {
             Self::Sending { undo, .. } => *undo,
             Self::Sent { .. }
             | Self::Late { .. }
-            | Self::Unsent(_)
+            | Self::Unsent { .. }
             | Self::Problem(_)
             | Self::Done(_)
             | Self::Ready { .. } => None,
@@ -73,7 +82,7 @@ impl Notice {
 
     /// Whether it says something is wrong, to be told at once, over what a screen reader is saying.
     pub(crate) fn is_alert(&self) -> bool {
-        matches!(self, Self::Problem(_) | Self::Unsent(_))
+        matches!(self, Self::Problem(_) | Self::Unsent { .. })
     }
 
     fn slot(&self) -> Slot {
@@ -82,7 +91,7 @@ impl Notice {
             Self::Sending { message, .. } | Self::Sent { message, .. } | Self::Late { message, .. } => {
                 Slot::Message(*message)
             }
-            Self::Unsent(_) => Slot::Unsent,
+            Self::Unsent { .. } => Slot::Unsent,
             Self::Ready { path, .. } => Slot::File(path.clone()),
             Self::Problem(_) => Slot::Problem,
         }
@@ -93,7 +102,7 @@ impl Notice {
     fn secs(&self) -> Option<f64> {
         match self {
             Self::Changed { .. } | Self::Done(_) | Self::Sent { .. } | Self::Late { .. } => Some(CHANGE_SECS),
-            Self::Sending { .. } | Self::Unsent(_) | Self::Ready { .. } | Self::Problem(_) => None,
+            Self::Sending { .. } | Self::Unsent { .. } | Self::Ready { .. } | Self::Problem(_) => None,
         }
     }
 
@@ -168,7 +177,7 @@ impl Notices {
         for word in told_together(std::mem::take(&mut self.words)) {
             changed |= match word {
                 Word::Say(notice) => self.show(notice, now),
-                Word::Revise(notice) => self.shown_in(&notice.slot()).is_some() && self.show(notice, now),
+                Word::Revise(notice) => self.revise_shown(notice),
                 Word::Close(slot) => match self.shown_in(&slot) {
                     Some(id) => self.step(ToastEvent::Dismissed { id: Some(id), now }),
                     None => false,
@@ -182,6 +191,14 @@ impl Notices {
         let (key, secs) = (notice.slot().key(), notice.secs());
         self.step(ToastEvent::Shown { key, options: notice, secs, now });
         true
+    }
+
+    /// Has `notice` say what the one showing in its slot does, where it is and for as long. False when the
+    /// person closed that.
+    fn revise_shown(&mut self, notice: Notice) -> bool {
+        let slot = notice.slot();
+        let shown = self.stack.entries_mut().iter_mut().find(|entry| entry.options.slot() == slot);
+        shown.map(|entry| entry.options = notice).is_some()
     }
 
     /// The notice showing in `slot`, by its id.
@@ -210,23 +227,19 @@ impl Notices {
     }
 
     /// `change` can't be taken back any more: the notice reporting it closes, or, of a message sent, goes on
-    /// without its Undo.
+    /// where it is without its Undo.
     pub(crate) fn past_undo(&mut self, change: ChangeId, now: f64) {
-        for word in &mut self.words {
-            if let Word::Say(Notice::Sending { undo, .. }) | Word::Revise(Notice::Sending { undo, .. }) = word {
+        let said = self.words.iter_mut().filter_map(|word| match word {
+            Word::Say(notice) | Word::Revise(notice) => Some(notice),
+            Word::Close(_) => None,
+        });
+        let showing = self.stack.entries_mut().iter_mut().map(|entry| &mut entry.options);
+        for notice in said.chain(showing) {
+            if let Notice::Sending { undo, .. } = notice {
                 undo.take_if(|undo| *undo == change);
             }
         }
-        let sending = self.showing().find_map(|(_, notice)| match notice {
-            Notice::Sending { message, undo } if *undo == Some(change) => Some(*message),
-            _ => None,
-        });
-        match sending {
-            Some(message) => {
-                self.show(Notice::Sending { message, undo: None }, now);
-            }
-            None => self.withdraw(change, now),
-        }
+        self.withdraw(change, now);
     }
 
     /// The pointer came onto the notices (`over`) or left them: their time stands still while it

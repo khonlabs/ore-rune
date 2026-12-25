@@ -1,9 +1,10 @@
 //! The notices over the foot of the window ([`Notices`](crate::app::Notices)), centred below the
 //! content beside the composers in the corner, each with what it offers and a close button: what a
 //! change did and a message being sent, with Undo, one that went, with View, one that hasn't, with the
-//! way to the Outbox, a file that is ready, with Open, and what went wrong. The newest sits lowest.
-//! Their time stands still while the pointer rests on them.
+//! way to the Outbox or to sign in again, a file that is ready, with Open, and what went wrong. The
+//! newest sits lowest. Their time stands still while the pointer rests on them.
 
+use ore_feature_accounts as accounts;
 use ore_feature_composer as composer;
 use ore_ui::{Scheme, space};
 use rune::{Edge, El, Spring, Transition, Tx, col, icon, row, text};
@@ -66,7 +67,7 @@ fn banner(s: &App, id: u64, notice: &Notice, k: &Kit) -> El {
         line = line.child(icon(k.glyph.circle_x, 16.0).color(c.danger.fg).a11y_hidden());
     }
     let said = text(said.to_owned()).key(format!("notice-{id}-said")).font(k.ty.ui).color(c.text_base);
-    line = line.child(said.wrap().shrink());
+    line = line.child(if notice.is_cut_short() { said.truncate().shrink().min_w(0.0) } else { said.wrap().shrink() });
     line = line.children(offer(s, id, notice).map(|(button, key)| {
         let button = button.variant(ButtonVariant::Ghost).control_size(ControlSize::Small);
         button.build(k).key(format!("notice-{id}-{key}"))
@@ -99,7 +100,11 @@ fn offer(s: &App, id: u64, notice: &Notice) -> Option<(Button, &'static str)> {
             };
             Some((Button::new("View").on_press(view), "view"))
         }
-        Notice::Late { .. } | Notice::Unsent(_) => {
+        Notice::Unsent { reconnects: Some(account), .. } => {
+            let sign_in = move |s: &mut App| accounts::renew(s, account);
+            Some((Button::new("Reconnect…").on_press(sign_in), "reconnect"))
+        }
+        Notice::Late { .. } | Notice::Unsent { reconnects: None, .. } => {
             Some((Button::new("Outbox").on_press(|s: &mut App| s.show_outbox()), "outbox"))
         }
         Notice::Ready { .. } => {
