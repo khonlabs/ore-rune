@@ -2,13 +2,15 @@
 //! are tried against, with Microsoft's token server beside it. It keeps folders, messages (each its
 //! source, folder, flags, the files added to it and when it came), the changes delta rounds are
 //! read from, upload sessions and what it sent ([`sending`]), and answers Graph's requests, and
-//! batches of them, as Graph does, as far as Ore asks ([`routes`]), or as it fails to ([`Failure`]).
+//! batches of them, as Graph does, as far as Ore asks ([`routes`]), or as it fails to ([`Failure`]). It
+//! takes no request that Microsoft doesn't document ([`documented`]).
 //! What tests do to it stands for mail arriving and other devices.
 //!
 //! It is as unhelpful as Graph is known to be: `wiki/sync/outlook.md` says what of that is
 //! Microsoft's word, and what was seen.
 
 mod describing;
+pub(crate) mod documented;
 mod failing;
 mod finding;
 pub(crate) mod in_step;
@@ -71,6 +73,8 @@ struct State {
     next: u64,
     uploads: BTreeMap<String, Upload>,
     sent: Vec<Sent>,
+    /// The messages whose senders were told that they were read.
+    receipts: Vec<String>,
     sending: sending::Sending,
     /// Every request to Graph itself, batches whole, and to upload sessions.
     asked: Vec<Request>,
@@ -79,10 +83,14 @@ struct State {
     /// How many entries a page of a delta round holds at most, however many were asked for: as many, for
     /// none.
     delta_page: Option<usize>,
+    /// Lists come in pages as short as Graph may make them, and rounds say again what they said.
+    is_sparing: bool,
     /// How many requests of a batch Graph runs, turning the rest away as too many at once: all, for
     /// none.
     at_once: Option<usize>,
-    /// MAPI properties can be set on drafts only.
+    /// The most messages a search finds.
+    finds: usize,
+    /// MAPI properties, and whether a receipt is asked for, can be set on drafts only.
     only_drafts_properties: bool,
     /// What Exchange drops of a draft as it is made.
     drops: Vec<Dropped>,
@@ -116,6 +124,8 @@ struct Kept {
     folder: String,
     source: Vec<u8>,
     received: Timestamp,
+    /// When it was sent, where that wasn't as it came.
+    sent: Option<Timestamp>,
     read: bool,
     flagged: bool,
     draft: bool,
@@ -125,6 +135,8 @@ struct Kept {
     verb: Option<i64>,
     /// The icon it is shown by (PidTagIconIndex): 261 answered, 262 forwarded.
     icon: Option<i64>,
+    /// Whoever sent it is to hear once it is read.
+    asks_for_receipt: bool,
     /// Outlook kept the `X-Ore-Draft-ID` it was made with.
     names_draft: bool,
     /// The files added to it after it was made.
@@ -132,6 +144,15 @@ struct Kept {
 }
 
 impl Kept {
+    /// Whether `source` asks for a receipt once it is read (RFC 8098).
+    fn asks_for_receipt(source: &[u8]) -> bool {
+        String::from_utf8_lossy(source).contains("\r\nDisposition-Notification-To:")
+    }
+
+    fn sent(&self) -> Timestamp {
+        self.sent.unwrap_or(self.received)
+    }
+
     /// How many bytes it is kept in, with the files added to it.
     fn size(&self) -> usize {
         self.source.len() + self.files.iter().map(|file| file.data.len()).sum::<usize>()
@@ -204,11 +225,14 @@ impl Graph {
             next: 1,
             uploads: BTreeMap::new(),
             sent: Vec::new(),
+            receipts: Vec::new(),
             sending: sending::Sending::default(),
             asked: Vec::new(),
             failures: Vec::new(),
             delta_page: None,
+            is_sparing: false,
             at_once: None,
+            finds: listing::MOST_FOUND,
             only_drafts_properties: false,
             drops: Vec::new(),
             trades: 0,
@@ -261,16 +285,28 @@ impl Graph {
             folder: folder.to_owned(),
             source: source.to_vec(),
             received,
+            sent: None,
             read: false,
             flagged: false,
             draft: false,
             submitted: false,
             verb: None,
             icon: None,
+            asks_for_receipt: Kept::asks_for_receipt(source),
             names_draft: true,
             files: Vec::new(),
         };
         self.lock().add(kept)
+    }
+
+    /// Has message `id` have been sent at `sent`, however long it took to come.
+    pub fn date(&self, id: &str, sent: Timestamp) {
+        self.lock().messages.get_mut(id).unwrap().sent = Some(sent);
+    }
+
+    /// Finds at most `finds` messages in a search from now on.
+    pub fn find_at_most(&self, finds: usize) {
+        self.lock().finds = finds;
     }
 
     /// Marks message `id` read or unread, as another device does.
@@ -347,6 +383,14 @@ impl Graph {
         self.lock().delta_page = Some(entries);
     }
 
+    /// Has lists and rounds be as unhelpful from now on as Microsoft says to expect: a page holds fewer than
+    /// asked for, or none, though more follow (<https://learn.microsoft.com/en-us/graph/paging>), and a
+    /// message changed twice is named twice, and again in the next round
+    /// (<https://learn.microsoft.com/en-us/graph/delta-query-overview#replays>).
+    pub fn answer_sparingly(&self) {
+        self.lock().is_sparing = true;
+    }
+
     pub fn folder_of(&self, id: &str) -> Option<String> {
         self.lock().messages.get(id).map(|kept| kept.folder.clone())
     }
@@ -361,13 +405,18 @@ impl Graph {
         self.lock().messages.get(id).and_then(|kept| kept.verb)
     }
 
+    /// The messages whose senders Outlook told that they were read, in order.
+    pub fn receipts(&self) -> Vec<String> {
+        self.lock().receipts.clone()
+    }
+
     /// The icon message `id` is shown by: 261 answered, 262 forwarded.
     pub fn icon_of(&self, id: &str) -> Option<i64> {
         self.lock().messages.get(id).and_then(|kept| kept.icon)
     }
 
     /// Has MAPI properties be set on drafts only, as one of Microsoft's pages has it and another
-    /// doesn't.
+    /// doesn't; and so with whether a receipt is asked for, which they say nothing of.
     pub fn keep_properties_of_drafts_only(&self) {
         self.lock().only_drafts_properties = true;
     }
@@ -501,6 +550,17 @@ impl State {
         true
     }
 
+    /// How many of what a list holds the page asked for now has, asked for `top`: none, now and then, on the
+    /// first, which no link led to.
+    fn fits(&self, top: usize, by_link: bool) -> usize {
+        match self.asked.len() % 3 {
+            _ if !self.is_sparing => top,
+            0 if !by_link => 0,
+            1 => top.div_ceil(2),
+            _ => top,
+        }
+    }
+
     fn record(&mut self, id: &str, what: What) {
         self.seq += 1;
         self.changes.push(Change { seq: self.seq, id: id.to_owned(), what });
@@ -541,6 +601,7 @@ pub(super) fn conversation(source: &[u8]) -> Option<String> {
 
 impl Http for Graph {
     fn send(&self, request: &Request) -> Result<Response, FetchError> {
+        documented::hold(request);
         let mut state = self.lock();
         if request.url == client(String::new()).token {
             state.trades += 1;

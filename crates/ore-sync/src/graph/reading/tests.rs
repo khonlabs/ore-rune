@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use ore_core::{Flags, RemoteMailboxId, Rest, ServerError, SyncCursor};
 use ore_net::FetchError;
+use serde_json::Value;
 
 use super::*;
 use crate::graph::cursor::FIRST_READ;
@@ -331,6 +332,30 @@ fn what_comes_during_a_long_first_round_comes_with_its_next_page() {
     assert!(held.cursor().has_caught_up());
 }
 
+/// Graph may answer a page with nothing in it and a link to more.
+#[test]
+fn an_empty_page_is_no_word_that_nothing_came() {
+    // Which of the lists asked for starts with one is another each time.
+    for asked_before in 0..3 {
+        let count = DELTA_PAGE * 2 + 10;
+        let (graph, _) = filled(count);
+        let mut held = Held::of(INBOX);
+        while !matches!(
+            held.state.progress.cursor.as_ref().and_then(Cursor::of),
+            Some(Cursor { phase: Phase::FirstRound { .. }, .. })
+        ) {
+            held.step(&graph).unwrap();
+        }
+        held.step(&graph).unwrap();
+        let new = arrive(&graph, count as i64, 1);
+        for _ in 0..asked_before {
+            account(&graph).api.get::<Value>("/me/mailFolders/inbox?%24select=id").unwrap();
+        }
+        graph.answer_sparingly();
+        assert_eq!(upserted(&[held.step(&graph).unwrap()]), new, "{asked_before}");
+    }
+}
+
 /// Read a second time before the round it came with is, it came all the same.
 #[test]
 fn what_came_since_the_folder_was_read_is_said_to_have_come_whoever_brought_it_here() {
@@ -466,6 +491,29 @@ fn a_link_graph_wont_go_on_from_starts_the_first_round_again() {
 
     assert!(flags_said(&read, &ids[1]).contains(&(Flags::SEEN, Flags::FLAGGED)));
     assert!(held.cursor().has_caught_up());
+}
+
+/// A mailbox with no room left may have none for what Outlook keeps of a round, and is read all the same.
+#[test]
+fn a_folder_outlook_starts_no_round_of_is_told_of_once_what_came_to_it_is_in() {
+    let (graph, ids) = filled(2);
+    let mut held = Held::read(&graph, INBOX, 1);
+    let read_up_to = held.cursor();
+
+    let came = graph.put(&message("ploy@example.com", "New", "new@x"), INBOX, at(10));
+    graph.set_read(&ids[1], true);
+    graph.fail(Failure::refusing(403, "ErrorQuotaExceeded").at("/messages/delta"));
+
+    let brought = held.step(&graph).unwrap();
+    assert!(brought.more() && brought.came.unwrap().iter().any(|new| new.as_str() == came));
+    assert!(held.holds(&came));
+    for _ in 0..2 {
+        assert!(matches!(held.step(&graph), Err(ServerError::Refused(why)) if why.contains("full")));
+    }
+
+    graph.heal();
+    assert_eq!(held.cursor(), read_up_to, "and it goes on from where it was once there is room");
+    assert_eq!(flags_said(&held.sync(&graph), &ids[1]), [(Flags::SEEN, Flags::empty())]);
 }
 
 /// Graph names a message as one of the fields its rounds were started for changes: what was started for

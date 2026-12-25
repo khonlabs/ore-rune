@@ -8,7 +8,7 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use ore_core::Timestamp;
-use ore_mime::message::HeaderSummary;
+use ore_mime::message::{HeaderSummary, ParsedMessage};
 use ore_net::{Method, Request, Response};
 use serde_json::{Value, json};
 
@@ -114,7 +114,7 @@ fn route(state: &mut State, request: &Request, path: &str, query: &Query, page: 
         }
         (Method::Post, ["me", "messages", id, "move"]) => move_to(state, id, body),
         (Method::Post, ["me", "messages", id, "send"]) => sending::take_on(state, id),
-        (Method::Get, ["me", "messages", id, "attachments"]) => attached(state, id),
+        (Method::Get, ["me", "messages", id, "attachments"]) => attached(state, id, path, query),
         (Method::Post, ["me", "messages", id, "attachments"]) => attach(state, id, body),
         (Method::Post, ["me", "messages", id, "attachments", "createUploadSession"]) => open_upload(state, id, body),
         _ => refused(400, "BadRequest", "Unsupported segment type."),
@@ -124,13 +124,7 @@ fn route(state: &mut State, request: &Request, path: &str, query: &Query, page: 
 /// The folders in `parent` a listing names, a page of `$top` at a time.
 fn children(state: &State, parent: &str, path: &str, query: &Query) -> Reply {
     let children = state.folders.iter().filter(|folder| folder.parent.as_deref() == Some(parent) && !folder.hidden);
-    let folders: Vec<Value> = children.map(|folder| state.describe_folder(folder)).collect();
-    let (skip, top) = (query.number("$skip").unwrap_or(0), query.number("$top").unwrap_or(listing::PAGE));
-    let mut answer = json!({ "value": folders.iter().skip(skip).take(top).collect::<Vec<_>>() });
-    if skip + top < folders.len() {
-        answer["@odata.nextLink"] = json!(format!("{ROOT}{path}?{}", query.with("$skip", &(skip + top).to_string())));
-    }
-    ok(answer)
+    listing::page(state, children.map(|folder| state.describe_folder(folder)), path, query)
 }
 
 /// Makes a folder of the person's at the top, called as `body` says: none may be called so there yet.
@@ -181,6 +175,7 @@ fn make(state: &mut State, folder: &str, content_type: Option<&str>, body: &[u8]
     let kept = Kept {
         folder,
         received,
+        sent: None,
         source,
         read: true,
         flagged: false,
@@ -188,6 +183,7 @@ fn make(state: &mut State, folder: &str, content_type: Option<&str>, body: &[u8]
         submitted: false,
         verb: None,
         icon: None,
+        asks_for_receipt: false,
         names_draft: !state.drops.contains(&Dropped::DraftId),
         files: Vec::new(),
     };
@@ -223,18 +219,26 @@ fn flag(state: &mut State, id: &str, body: &[u8]) -> Reply {
         asked["value"].as_str()?.parse::<i64>().ok()
     };
     let (verb, icon) = (property("Integer 0x1081"), property("Integer 0x1080"));
+    let receipt = asked["isReadReceiptRequested"].as_bool();
     let is_draft = state.messages.get(id).is_some_and(|kept| kept.draft);
-    if properties.is_some() && state.only_drafts_properties && !is_draft {
+    if (properties.is_some() || receipt.is_some()) && state.only_drafts_properties && !is_draft {
         return refused(400, "ErrorInvalidPropertySet", "The property can only be set on a draft.");
     }
     let changes = [("isRead", read.is_some()), ("flag", flagged.is_some()), ("properties", properties.is_some())];
     let fields: Vec<&'static str> = changes.iter().filter(|(_, asked)| *asked).map(|(field, _)| *field).collect();
+    let mut is_told_of = false;
     let changed = state.change(id, &fields, |kept| {
+        kept.asks_for_receipt = receipt.unwrap_or(kept.asks_for_receipt);
+        is_told_of = kept.asks_for_receipt && !kept.read && read == Some(true);
+        kept.asks_for_receipt &= !is_told_of;
         kept.read = read.unwrap_or(kept.read);
         kept.flagged = flagged.unwrap_or(kept.flagged);
         kept.verb = verb.or(kept.verb);
         kept.icon = icon.or(kept.icon);
     });
+    if is_told_of {
+        state.receipts.push(id.to_owned());
+    }
     if changed { ok(state.describe(id, &Asked::whole()).unwrap()) } else { not_found() }
 }
 
@@ -251,11 +255,14 @@ fn move_to(state: &mut State, id: &str, body: &[u8]) -> Reply {
     if state.file(id, &folder) { made(state.describe(id, &Asked::whole()).unwrap()) } else { not_found() }
 }
 
-/// The files added to message `id`, those its source carries left out.
-fn attached(state: &State, id: &str) -> Reply {
+/// The files message `id` carries, those of its source and those added to it, a page of `$top` at a time.
+fn attached(state: &State, id: &str, path: &str, query: &Query) -> Reply {
     let Some(kept) = state.messages.get(id) else { return not_found() };
-    let files = kept.files.iter().map(|file| json!({ "name": file.name, "size": file.data.len() }));
-    ok(json!({ "value": files.collect::<Vec<_>>() }))
+    let source = ParsedMessage::parse(&kept.source);
+    let carried = source.attachments().into_iter().map(|part| (part.sent_filename(), part.decoded_len()));
+    let added = kept.files.iter().map(|file| (Some(file.name.as_str()), file.data.len()));
+    let files = carried.chain(added).map(|(name, size)| json!({ "name": name, "size": size }));
+    listing::page(state, files, path, query)
 }
 
 fn attach(state: &mut State, id: &str, body: &[u8]) -> Reply {
@@ -405,17 +412,21 @@ fn answer_item(state: &mut State, request: &Request) -> Response {
     }
 }
 
-/// The request `item` of a batch is.
-fn item_of(item: &Value) -> Option<Request> {
-    let method = match item["method"].as_str()? {
+/// The method of `item`, a request of a batch.
+pub(super) fn method(item: &Value) -> Option<Method> {
+    Some(match item["method"].as_str()? {
         "GET" => Method::Get,
         "POST" => Method::Post,
         "PATCH" => Method::Patch,
         "PUT" => Method::Put,
         "DELETE" => Method::Delete,
         _ => return None,
-    };
-    let request = Request::new(method, format!("{ROOT}{}", item["url"].as_str().unwrap_or_default()));
+    })
+}
+
+/// The request `item` of a batch is.
+fn item_of(item: &Value) -> Option<Request> {
+    let request = Request::new(method(item)?, format!("{ROOT}{}", item["url"].as_str().unwrap_or_default()));
     Some(match item.get("body") {
         Some(body) => request.body("application/json", body.to_string()),
         None => request,

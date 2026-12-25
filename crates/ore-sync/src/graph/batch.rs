@@ -5,6 +5,7 @@
 use ore_core::ServerError;
 use ore_net::{Method, Response, seconds};
 use serde::Deserialize;
+use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
 
 use super::api::IMMUTABLE_IDS;
@@ -76,17 +77,19 @@ pub(super) fn write(items: &[&Item]) -> Vec<u8> {
 /// batch missing an answer, or one Ore can't read, is garbled.
 pub(super) fn read(body: &[u8], count: usize) -> Result<Vec<Response>, ServerError> {
     #[derive(Deserialize)]
-    struct Batch {
-        responses: Vec<Answered>,
+    struct Batch<'b> {
+        #[serde(borrow)]
+        responses: Vec<Answered<'b>>,
     }
     #[derive(Deserialize)]
-    struct Answered {
+    struct Answered<'b> {
         id: String,
         status: u16,
         #[serde(default)]
         headers: Map<String, Value>,
-        #[serde(default)]
-        body: Option<Value>,
+        /// As it is written: whoever asked reads it as what they asked for.
+        #[serde(borrow, default)]
+        body: Option<&'b RawValue>,
     }
     let batch: Batch = serde_json::from_slice(body).map_err(|_| garbled())?;
     let mut answers: Vec<Option<Response>> = vec![None; count];
@@ -100,7 +103,7 @@ pub(super) fn read(body: &[u8], count: usize) -> Result<Vec<Response>, ServerErr
             status: answered.status,
             content_type: header("Content-Type").map(str::to_owned),
             retry_after: header("Retry-After").and_then(seconds),
-            body: answered.body.map(|body| body.to_string().into_bytes()).unwrap_or_default(),
+            body: answered.body.map(|body| body.get().as_bytes().to_vec()).unwrap_or_default(),
         });
     }
     answers.into_iter().collect::<Option<Vec<_>>>().ok_or_else(garbled)

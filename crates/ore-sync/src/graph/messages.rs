@@ -95,6 +95,8 @@ pub(super) struct Message {
     #[serde(default)]
     pub received_date_time: Option<String>,
     #[serde(default)]
+    pub sent_date_time: Option<String>,
+    #[serde(default)]
     pub created_date_time: Option<String>,
     #[serde(default)]
     pub subject: Option<String>,
@@ -230,6 +232,11 @@ impl Message {
     /// When it came, where that was said.
     pub fn received(&self) -> Option<Timestamp> {
         self.received_date_time.as_deref()?.parse().ok()
+    }
+
+    /// When it was sent, where that was said.
+    pub fn sent(&self) -> Option<Timestamp> {
+        self.sent_date_time.as_deref()?.parse().ok()
     }
 
     /// Which version of a draft it is, saying what it says where it was read whole: none of what is no

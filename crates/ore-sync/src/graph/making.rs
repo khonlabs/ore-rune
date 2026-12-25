@@ -14,7 +14,7 @@ use ore_mime::address::message_ids;
 use ore_mime::builder::Built;
 use serde::Deserialize;
 
-use super::api::{Api, Page, literal, query, read, segment};
+use super::api::{Api, literal, query, read, segment};
 use super::attaching::{self, MOST_INLINE, Part};
 use super::changing::Made;
 use super::messages::Property;
@@ -129,8 +129,8 @@ pub(super) fn discard(api: &Api, draft: RemoteRef) -> Left {
 pub(super) fn identified(api: &Api, folder: &str, message_id: &str) -> Result<Vec<RemoteRef>, ServerError> {
     let filter = format!("internetMessageId eq {}", literal(&format!("<{message_id}>")));
     let path = format!("/me/mailFolders/{folder}/messages{}", query(&[("$filter", &filter), ("$select", "id")]));
-    let found: Option<Page<Made>> = api.get(&path)?;
-    Ok(found.map_or_else(Vec::new, |page| page.value.into_iter().map(|found| RemoteRef::new(found.id)).collect()))
+    let found: Vec<Made> = api.list(&path, usize::MAX)?.unwrap_or_default();
+    Ok(found.into_iter().map(|found| RemoteRef::new(found.id)).collect())
 }
 
 fn path(message: &RemoteRef) -> String {

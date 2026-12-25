@@ -9,7 +9,7 @@ use ore_core::{DraftVersion, RemoteRef, SavedCopy, ServerError, Wording};
 use ore_mime::text;
 use serde::Deserialize;
 
-use super::api::{Api, Outcome, query, read, segment};
+use super::api::{Api, Outcome, Page, query, read, segment};
 use super::batch::Item;
 use super::messages::{Message, Recipient, header, listed_with};
 
@@ -23,13 +23,7 @@ pub(super) struct ItemBody {
     pub content: Option<String>,
 }
 
-/// The files a draft carries.
-#[derive(Default, Deserialize)]
-struct Files {
-    #[serde(default)]
-    value: Vec<File>,
-}
-
+/// A file a draft carries.
 #[derive(Deserialize)]
 struct File {
     #[serde(default)]
@@ -51,21 +45,22 @@ pub(super) fn read_whole(api: &Api, ids: &[&str]) -> Result<Vec<Result<Option<Me
     let mut answers = api.batch(&items.collect::<Vec<_>>())?.into_iter();
     let mut messages = Vec::new();
     while let (Some(message), Some(files)) = (answers.next(), answers.next()) {
-        let whole = |message: Vec<u8>| read(&message).map(|message| told(message, files));
+        let whole = |message: Vec<u8>| read(&message).map(|message| told(api, message, files));
         messages.push(message.and_then(|message| message.map(whole).transpose()));
     }
     Ok(messages)
 }
 
-/// `message` with what it says, where its files, as `files` lists them, could be read too.
-fn told(mut message: Message, files: Outcome) -> Message {
-    let files = files.ok().flatten().and_then(|files| read::<Files>(&files).ok());
+/// `message` with what it says, where its files, which `files` starts to list, could be read too.
+fn told(api: &Api, mut message: Message, files: Outcome) -> Message {
+    let files = files.ok().flatten().and_then(|files| read::<Page<File>>(&files).ok());
+    let files = files.and_then(|files| api.list_on(files, usize::MAX).ok());
     message.says = files.map(|files| says(&message, &files));
     message
 }
 
 /// What stands for all `message` says, carrying `files`: the same for two that say the same.
-fn says(message: &Message, files: &Files) -> String {
+fn says(message: &Message, files: &[File]) -> String {
     let mut said = String::new();
     let mut say = |part: &str| said.extend([part, "\n"]);
     for recipients in [&message.to_recipients, &message.cc_recipients, &message.bcc_recipients] {
@@ -74,7 +69,7 @@ fn says(message: &Message, files: &Files) -> String {
     }
     say(message.subject.as_deref().unwrap_or_default());
     say(&text_of(message.body.as_ref()));
-    for File { name, size } in &files.value {
+    for File { name, size } in files {
         say(&format!("{} {}", name.as_deref().unwrap_or_default(), size.unwrap_or_default()));
     }
     format!("{:016x}", fnv_1a(said.as_bytes()))

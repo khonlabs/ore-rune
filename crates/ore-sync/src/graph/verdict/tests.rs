@@ -57,10 +57,25 @@ fn a_full_mailbox_is_no_server_out_of_order() {
 }
 
 #[test]
-fn an_account_graph_keeps_no_mailbox_of_is_no_missing_message() {
+fn an_account_graph_keeps_no_mailbox_of_is_no_missing_message_nor_a_refusal_of_one() {
     for code in ["MailboxNotEnabledForRESTAPI", "MailboxNotFound"] {
-        assert!(matches!(judged(404, code), Verdict::Refused(why) if why.contains("no Outlook mailbox")), "{code}");
+        assert!(matches!(judged(404, code), Verdict::Unserved(why) if why.contains("no mailbox")), "{code}");
     }
+}
+
+#[test]
+fn the_most_exact_of_the_codes_graph_gives_is_the_one_that_counts() {
+    let answered = |status, body: &str| judge(&Response { body: body.as_bytes().to_vec(), ..answer(status, "") });
+    let expired = r#"{"error":{"code":"badRequest","message":"No.","innerError":{"code":"resyncRequired"}}}"#;
+    assert_eq!(answered(400, expired), Verdict::Expired);
+    let full = r#"{"error":{"code":"accessDenied","message":"No.",
+        "innererror":{"code":"generalException","innererror":{"code":"ErrorQuotaExceeded","date":"2026-12-23"}}}}"#;
+    assert_eq!(answered(403, full), Verdict::Refused(FULL.to_owned()));
+    // One that says no more than its status leaves the word to those it is in.
+    let unknown = r#"{"error":{"code":"syncStateNotFound","message":"No.","innerError":{"code":"other"}}}"#;
+    assert_eq!(answered(400, unknown), Verdict::Expired);
+    let plain = r#"{"error":{"code":"ErrorInvalidRequest","message":"No.","innerError":{"request-id":"1"}}}"#;
+    assert_eq!(answered(400, plain), Verdict::Refused("No.".to_owned()));
 }
 
 #[test]

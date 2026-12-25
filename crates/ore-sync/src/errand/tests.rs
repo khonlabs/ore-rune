@@ -219,6 +219,7 @@ fn sending_as((pace, copy, by): (Pace, Copy, i64)) -> Ore {
     let graph = Graph::new();
     graph.send_at(pace);
     graph.file_copies(copy);
+    graph.answer_sparingly();
     Ore { delivers: at(by), ..Ore::new(graph) }
 }
 

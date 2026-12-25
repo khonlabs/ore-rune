@@ -7,7 +7,7 @@ use super::*;
 use crate::Session;
 use crate::graph::GraphSession;
 use crate::graph::cursor::FIRST_READ;
-use crate::graph::testing::{Graph, account, message, note};
+use crate::graph::testing::{Failure, Graph, account, message, note};
 use crate::session::{known, learn};
 
 const INBOX: &str = "f-inbox";
@@ -88,7 +88,7 @@ fn listed(part: &SearchHits) -> Vec<String> {
 }
 
 fn pairs(input: &str, tz: &TimeZone) -> Vec<(&'static str, String)> {
-    wanted(&SearchQuery::parse(input), at(0), tz).unwrap().unwrap().pairs
+    wanted(&SearchQuery::parse(input), at(0), tz).unwrap().unwrap().asked.pairs(None)
 }
 
 #[test]
@@ -111,7 +111,7 @@ fn a_query_is_said_in_kql_its_days_widened_to_take_in_every_time_zone() {
 
     let wanted = wanted(&query, at(0), &bangkok).unwrap().unwrap();
 
-    assert_eq!(wanted.pairs, vec![(
+    assert_eq!(wanted.asked.pairs(None), vec![(
         "$search",
         r#""(from:ploy@example.com AND (invoice OR recipients:invoice OR attachment:invoice OR receipt OR recipients:receipt OR attachment:receipt) AND subject:\"lunch plans\" AND attachment:report.pdf AND received>=2026-11-29 AND hasAttachments:true) NOT (spam OR recipients:spam OR attachment:spam)""#
             .to_owned()
@@ -315,6 +315,77 @@ fn a_word_is_found_in_who_mail_is_to_and_what_its_files_are_called() {
         let hits: Vec<RemoteRef> = parts.into_iter().flat_map(|part| part.hits).collect();
         assert_eq!(hits, if found { references(&[&id]) } else { Vec::new() }, "{input:?}");
     }
+}
+
+/// Every page of `search`, to its end: each hit it gave.
+fn search_through(session: &mut GraphSession, search: &ServerSearch) -> Vec<RemoteRef> {
+    let mut asked = search.clone();
+    let mut hits = Vec::new();
+    loop {
+        let (parts, page) = self::search(session, &asked);
+        for hit in parts.into_iter().flat_map(|part| part.hits) {
+            if !hits.contains(&hit) {
+                hits.push(hit);
+            }
+        }
+        let Some(next) = page.next else { return hits };
+        asked.after = Some(next);
+    }
+}
+
+/// Invoices six hours apart, `count` of them, which Outlook finds no more than 150 of in one search.
+fn more_than_outlook_finds(count: i64) -> (Arc<Graph>, Vec<String>) {
+    let (graph, _) = invoices(0);
+    graph.find_at_most(150);
+    let invoice = |n: i64| message("Ploy <ploy@example.com>", &format!("Invoice {n}"), &format!("{n}@example.com"));
+    let ids = (0..count).map(|n| graph.put(&invoice(n), INBOX, at(6 * 3600 * n))).collect();
+    (graph, ids)
+}
+
+#[test]
+fn mail_past_what_outlook_finds_in_one_search_is_found_too() {
+    let (graph, ids) = more_than_outlook_finds(400);
+    // Sent before all the rest, it took until now to come: Outlook finds mail by when it was sent.
+    graph.date(&ids[390], at(-60));
+    let mut session = account(&graph).session();
+    let newest_first = |ids: &[String]| ids.iter().rev().map(|id| RemoteRef::new(id.as_str())).collect::<Vec<_>>();
+
+    let asked = ServerSearch { limit: 60, ..asking("invoice", SearchArea::AllMail) };
+    let mut hits = search_through(&mut session, &asked);
+    assert_eq!(hits.pop(), Some(RemoteRef::new(ids[390].as_str())), "found where it was sent");
+    let rest: Vec<String> = ids.iter().filter(|id| **id != ids[390]).cloned().collect();
+    assert_eq!(hits, newest_first(&rest));
+
+    for id in &ids[20..] {
+        graph.set_read(id, true);
+    }
+    let hits = search_through(&mut session, &asking("invoice is:unread", SearchArea::AllMail));
+    assert_eq!(hits, newest_first(&ids[..20]), "with none that was asked for among the first");
+}
+
+#[test]
+fn a_search_goes_on_where_outlook_forgot_its_place_in_it() {
+    for (input, status) in [("invoice", 404), ("invoice", 410), ("is:unread", 404)] {
+        let (graph, ids) = more_than_outlook_finds(140);
+        let mut session = account(&graph).session();
+        graph.fail(Failure::refusing(status, "ErrorItemNotFound").at("%24skip=").times(1));
+        let hits =
+            search_through(&mut session, &asking(input, SearchArea::Mailboxes(vec![RemoteMailboxId::new(INBOX)])));
+        assert_eq!(hits.len(), if input == "invoice" { 140 } else { 141 }, "{input} {status}");
+        assert_eq!(hits.last(), Some(&RemoteRef::new(ids[0].as_str())));
+    }
+}
+
+/// So many of a day that the day can't be got past, they are all there is.
+#[test]
+fn a_search_that_gets_no_further_ends() {
+    let graph = Graph::new();
+    graph.find_at_most(150);
+    for n in 0..200 {
+        graph.put(&message("ploy@example.com", "Invoice", &format!("{n}@x")), INBOX, at(n));
+    }
+    let hits = search_through(&mut account(&graph).session(), &asking("invoice", SearchArea::AllMail));
+    assert_eq!(hits.len(), 150);
 }
 
 #[test]

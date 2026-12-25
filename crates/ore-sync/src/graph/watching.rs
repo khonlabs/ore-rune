@@ -17,13 +17,13 @@ use std::sync::Arc;
 use ore_core::{RemoteMailboxId, ServerError, SyncScope};
 use serde::Deserialize;
 
-use super::api::{Api, Page, query};
+use super::api::{Api, query};
 use super::folders::{Cabinet, Folders, list_again};
 use crate::watch::ask_on;
 use crate::{Unwatched, Watch, WatchHandle};
 
 /// How many of the messages changed last a question asks for: more than change between two.
-const LATEST: &str = "25";
+const LATEST: usize = 25;
 
 /// A watch of an Outlook account.
 pub struct GraphWatch {
@@ -87,23 +87,24 @@ impl GraphWatch {
     /// The folders of the messages changed since they were last listed, that Ore shows. None the first
     /// time: what the account's sessions read then says how those stand.
     fn look_at_latest(&mut self) -> Result<Vec<RemoteMailboxId>, ServerError> {
+        let top = LATEST.to_string();
         let asked = [
-            ("$top", LATEST),
+            ("$top", top.as_str()),
             ("$orderby", "lastModifiedDateTime desc"),
             ("$select", "parentFolderId,lastModifiedDateTime,isRead"),
         ];
-        let page: Page<Changed> = self
+        let latest: Vec<Changed> = self
             .api
-            .get(&format!("/me/messages{}", query(&asked)))?
+            .list(&format!("/me/messages{}", query(&asked)), LATEST)?
             .ok_or_else(|| ServerError::Garbled("Outlook listed no messages.".to_owned()))?;
-        let Some(before) = self.latest.replace(page.value.clone()) else { return Ok(Vec::new()) };
+        let Some(before) = self.latest.replace(latest.clone()) else { return Ok(Vec::new()) };
         let newest = before.iter().filter_map(|message| message.last_modified_date_time.as_ref()).max();
         let is_news = |message: &&Changed| match before.iter().find(|known| known.id == message.id) {
             Some(known) => known != *message,
             // As one of them is deleted, one changed long before takes its place in the list.
             None => message.last_modified_date_time.as_ref() >= newest,
         };
-        let folders = page.value.iter().filter(is_news).filter_map(|message| message.parent_folder_id.as_deref());
+        let folders = latest.iter().filter(is_news).filter_map(|message| message.parent_folder_id.as_deref());
         let folders: BTreeSet<RemoteMailboxId> = folders.map(RemoteMailboxId::new).collect();
         let shown = |folder: &RemoteMailboxId| self.folders.as_ref().is_some_and(|all| all.shows(folder) == Some(true));
         Ok(folders.into_iter().filter(shown).collect())

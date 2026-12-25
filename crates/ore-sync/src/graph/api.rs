@@ -91,7 +91,6 @@ pub(super) enum Taken {
 /// round, the link the next round starts from.
 #[derive(Debug, Deserialize)]
 pub(super) struct Page<T> {
-    #[serde(default = "Vec::new")]
     pub value: Vec<T>,
     #[serde(rename = "@odata.nextLink", default)]
     pub next_link: Option<String>,
@@ -185,6 +184,26 @@ impl Api {
         })
     }
 
+    /// The first `wanted` or more of what the list at `path` holds, or all of it: none when Graph has no such
+    /// list.
+    pub fn list<T: DeserializeOwned>(&self, path: &str, wanted: usize) -> Result<Option<Vec<T>>, ServerError> {
+        self.get(path)?.map(|page| self.list_on(page, wanted)).transpose()
+    }
+
+    /// The first `wanted` or more of what a list holds, or all of it, `page` being its first. A page may hold
+    /// fewer than were asked for, or none, though more follow: only one without a link is the last
+    /// (<https://learn.microsoft.com/en-us/graph/paging>).
+    pub fn list_on<T: DeserializeOwned>(&self, page: Page<T>, wanted: usize) -> Result<Vec<T>, ServerError> {
+        let Page { value: mut listed, mut next_link, .. } = page;
+        while let Some(next) = next_link.filter(|_| listed.len() < wanted) {
+            let lost = || ServerError::Garbled("Outlook lost its place in a list.".to_owned());
+            let page: Page<T> = self.get(&next)?.ok_or_else(lost)?;
+            listed.extend(page.value);
+            next_link = page.next_link;
+        }
+        Ok(listed)
+    }
+
     /// The bytes Graph keeps at `path`, up to `most`, as they are: none when it keeps nothing there.
     pub fn bytes(&self, path: &str, most: u64) -> Result<Option<Vec<u8>>, ServerError> {
         let request = Request::get(url(path)?).header("Prefer", IMMUTABLE_IDS).taking(most);
@@ -259,18 +278,30 @@ impl Api {
     }
 
     /// What an upload session answers `request`, which its link lets in by itself: the account's
-    /// token never goes with it.
+    /// token never goes with it. It is Outlook's all the same, which counts what it is asked and how
+    /// much it is handed with the rest: it goes through the gate, and no more is asked of a session
+    /// that is to be left alone for longer than a request waits.
     fn session(&self, request: Request) -> Taken {
         if !request.url.starts_with("https://") {
             let why = "Outlook pointed Ore somewhere it can’t send a file safely.".to_owned();
             return Taken::Refused(ServerError::Garbled(why));
         }
+        let place = match self.gate.enter(1, self.priority) {
+            Ok(place) => place,
+            Err(error) => return Taken::Refused(error),
+        };
         let answered = self.http.send(&request).map_err(|error| web::unanswered(OUTLOOK, &request, error));
         let response = match answered.and_then(|response| web::answered(OUTLOOK, response)) {
             Ok(response) => response,
             Err(error) => return Taken::Failed(asked_again(error)),
         };
-        match (response.status, judge(&response)) {
+        let verdict = judge(&response);
+        if verdict == Verdict::Throttled {
+            self.gate.throttled(place.sent(), response.retry_after);
+        } else {
+            self.gate.taken(place.sent());
+        }
+        match (response.status, verdict) {
             (201, _) => Taken::Whole,
             (_, Verdict::Done) => Taken::UpTo(expected_next(&response.body)),
             (416, _) => Taken::Elsewhere,
@@ -280,7 +311,9 @@ impl Api {
             }
             (_, Verdict::Failed(status)) => Taken::Failed(not_answering(status)),
             (_, Verdict::Throttled) => Taken::Failed(slow_down()),
-            (_, Verdict::InTheWay(why) | Verdict::Unread(why)) => Taken::Failed(ServerError::Unavailable(why)),
+            (_, Verdict::InTheWay(why) | Verdict::Unread(why) | Verdict::Unserved(why)) => {
+                Taken::Failed(ServerError::Unavailable(why))
+            }
             (_, Verdict::Refused(why) | Verdict::Denied(why)) => Taken::Refused(ServerError::Refused(why)),
         }
     }
@@ -303,7 +336,7 @@ impl Api {
     /// as it has. An error is what stopped them: what became of those `came` wasn't told of isn't
     /// known.
     ///
-    /// Outlook turning part of a batch away for too many at once is its everyday way: they are asked
+    /// Outlook turns part of a batch away where other requests go at the same time: those are asked
     /// again in the next, for as long as each batch gets one done.
     pub fn each(&self, items: &[Item], mut came: impl FnMut(usize, Outcome)) -> Result<(), ServerError> {
         let mut waiting: VecDeque<(usize, Tries)> = (0..items.len()).map(|index| (index, Tries::default())).collect();
@@ -463,7 +496,7 @@ impl Api {
                 ServerError::Garbled(format!("Outlook failed at it, and only at it ({status})."))
             }
             Verdict::InTheWay(why) => ServerError::Garbled(why),
-            Verdict::Unread(why) => ServerError::Unavailable(why),
+            Verdict::Unread(why) | Verdict::Unserved(why) => ServerError::Unavailable(why),
         })
     }
 
@@ -502,7 +535,7 @@ fn serves(verdict: Verdict) -> Result<(), ServerError> {
         Verdict::TokenRefused => turned_out(),
         Verdict::Throttled => slow_down(),
         Verdict::Failed(status) => not_answering(status),
-        Verdict::InTheWay(why) | Verdict::Unread(why) => ServerError::Unavailable(why),
+        Verdict::InTheWay(why) | Verdict::Unread(why) | Verdict::Unserved(why) => ServerError::Unavailable(why),
         Verdict::Refused(why) => ServerError::Refused(why),
         Verdict::Missing | Verdict::Expired => {
             ServerError::Garbled("Outlook has no Inbox for this account.".to_owned())

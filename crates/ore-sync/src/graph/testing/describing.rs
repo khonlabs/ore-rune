@@ -3,8 +3,9 @@
 
 use ore_core::{Address, Timestamp};
 use ore_mime::headers::Headers;
-use ore_mime::message::HeaderSummary;
+use ore_mime::message::{HeaderSummary, ParsedMessage};
 use ore_mime::part::header_boundary;
+use ore_mime::text::plain_text;
 use serde_json::{Map, Value, json};
 
 use super::{Folder, Kept, State, conversation};
@@ -47,7 +48,10 @@ impl State {
     pub fn describe(&self, id: &str, asked: &Asked) -> Option<Value> {
         let kept = self.messages.get(id)?;
         let mut described = json!({ "@odata.type": "#microsoft.graph.message", "id": id });
-        let fields = self.fields(id, kept);
+        let mut fields = self.fields(id, kept);
+        if ["body", "bodyPreview"].iter().any(|field| asked.names(field)) {
+            fields.extend(text(kept));
+        }
         for (name, value) in fields {
             if asked.names(&name) {
                 described[name.as_str()] = value;
@@ -64,12 +68,12 @@ impl State {
         let recipient =
             |address: &Address| json!({ "emailAddress": { "name": address.name, "address": address.email } });
         let recipients = |addresses: &[Address]| addresses.iter().map(recipient).collect::<Vec<_>>();
-        let content = String::from_utf8_lossy(&kept.source[header_boundary(&kept.source).1..]).trim().to_owned();
         let version = self.version(id);
         let fields = json!({
             "parentFolderId": kept.folder,
             "conversationId": conversation(&kept.source),
             "receivedDateTime": written(kept.received),
+            "sentDateTime": written(kept.sent()),
             "lastModifiedDateTime": written(self.modified(id)),
             "subject": summary.subject,
             "from": summary.from.first().map(recipient),
@@ -78,16 +82,13 @@ impl State {
             "bccRecipients": recipients(&summary.bcc),
             "replyTo": recipients(&summary.reply_to),
             "internetMessageId": summary.message_id.as_ref().map(|id| format!("<{id}>")),
-            "bodyPreview": content.chars().take(255).collect::<String>(),
-            "body": { "contentType": "text", "content": content },
             "hasAttachments": summary.likely_has_attachments || !kept.files.is_empty(),
             "isRead": kept.read,
             "isDraft": kept.draft,
             "changeKey": version,
             "flag": { "flagStatus": if kept.flagged { "flagged" } else { "notFlagged" } },
         });
-        let Value::Object(fields) = fields else { unreachable!("an object is written") };
-        fields
+        object(fields)
     }
 
     /// Folder `folder` as Graph describes it.
@@ -108,6 +109,22 @@ impl State {
         }
         described
     }
+}
+
+/// What `kept` says: how its text starts, and all of it.
+fn text(kept: &Kept) -> Map<String, Value> {
+    let body = ParsedMessage::parse(&kept.source).body().clone();
+    let text = body.text.clone().or_else(|| body.html.as_deref().map(plain_text)).unwrap_or_default();
+    let (kind, content) = body.html.map_or(("text", body.text), |html| ("html", Some(html)));
+    object(json!({
+        "bodyPreview": text.trim().chars().take(255).collect::<String>(),
+        "body": { "contentType": kind, "content": content.unwrap_or_default() },
+    }))
+}
+
+fn object(fields: Value) -> Map<String, Value> {
+    let Value::Object(fields) = fields else { unreachable!("an object is written") };
+    fields
 }
 
 /// The MAPI properties of `kept` that `expand` asks for, each named the way Graph writes it back.

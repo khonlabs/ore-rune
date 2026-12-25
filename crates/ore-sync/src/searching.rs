@@ -24,7 +24,7 @@ pub(crate) trait Finder {
     fn list(&mut self, ids: &[String]) -> Result<Vec<ChangeSet>, ServerError>;
 }
 
-/// One page of what a service finds, newest first.
+/// One page of what a service finds, newest first. It may name again what a page before it did.
 pub(crate) struct Finds {
     pub found: Vec<Find>,
     /// What names the next page; none at the end.
@@ -81,6 +81,7 @@ fn search_part(
     mut place: Place,
 ) -> Result<(SearchHits, Option<(Place, RemoteRef)>), ServerError> {
     let mut hits: Vec<RemoteRef> = Vec::new();
+    let mut given: HashSet<RemoteRef> = HashSet::new();
     let mut unknown: Vec<String> = Vec::new();
     let mut last = None;
     let more = loop {
@@ -93,7 +94,7 @@ fn search_part(
             place.covered += 1;
             let reference = RemoteRef::new(find.id.as_str());
             last = Some(reference.clone());
-            if find.is_hit {
+            if find.is_hit && given.insert(reference.clone()) {
                 if !search.known.contains(&reference) {
                     unknown.push(find.id);
                 }
