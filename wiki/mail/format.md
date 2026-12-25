@@ -52,8 +52,13 @@ grapheme ที่มี combining mark นับแสน) — test ของ�
     (non-transitional, `CheckHyphens` `CheckBidi` `CheckJoiners` `UseSTD3ASCIIRules` `VerifyDnsLength`): map + NFC และ
     status ของ IDNA mapping table จาก `icu_normalizer::uts46`, mark/bidi/joining type จาก `icu_properties`, กฎ joiner
     RFC 5892 Appendix A, bidi rule RFC 5893 §2, A-label ที่พิมพ์มาถูก decode แล้วตรวจแบบเดียวกัน, Punycode RFC 3492
-    (`idna/punycode.rs`). โดเมนนอก ASCII ที่ไม่ผ่าน = `is_envelope_path` false → draft ไม่ส่ง (`Unsendable::Unreadable`),
-    ไม่เป็นคนใน people; ฝั่งอ่านไม่แปลง `xn--` กลับ (กัน homograph) และ `same_email` ถือว่ารูป U-label กับ A-label
+    (`idna/punycode.rs`). ฝั่งอ่านไม่แปลง `xn--` กลับ (กัน homograph) และ `same_email` ถือว่ารูป U-label กับ A-label
     เป็นที่อยู่เดียวกัน
+- **ที่อยู่ที่คนพิมพ์และที่ header เขียน** (`ore-core/src/address/list.rs`) อ่านด้วยตัวเดียวกัน กฎสองข้อ: ไม่มีใครหายไปโดยไม่เห็น และไม่มีที่อยู่ที่ไม่มี server ไหนรับ
+  - `"`, `(` หรือ `<` ที่ไม่มีตัวปิดไม่ครอบอะไร (`outside_quotes`): ถ้าครอบไปจนจบ ทุกคนที่ชื่ออยู่หลังมันจะหาย. `<` ที่ไม่ปิด = คนนั้นอ่านไม่ออกคนเดียว
+  - สิ่งที่ติดมาจากที่ copy ถูกตัด (`clean_email`): quote ที่ครอบ, `mailto:`, จุดจบประโยคหลังโดเมน, ตัวบอกทิศและช่องว่างที่มองไม่เห็น
+  - `is_envelope_path` ตัดสินว่าส่งได้ไหมก่อนถาม server; ไม่ผ่าน → draft ไม่ส่ง (`Unsendable::Unreadable`) และไม่เป็นคนใน people. ชื่อโดเมน: label ตามกฎ DNS
+    (ว่าง, ขึ้นต้นหรือลงท้ายด้วย `-`, ยาวเกิน = ไม่ใช่), นอก ASCII ต้องผ่าน IDNA, หรือ `[192.0.2.1]`. ที่มีจริงแต่ผิดมาตรฐานรับ: `_` ในโดเมน (Postfix รับ), จุดท้ายหรือจุดติดกันใน
+    local part (docomo, au เคยแจก), local part เกิน 64 ตัว (ที่อยู่สำหรับตอบ notification). ตัวที่ต้องอยู่ใน quote (`,` `:` `@` …) อยู่นอก quote ไม่ได้
 - **`mailto:`** อ่านได้แค่ to/cc/bcc/subject/body: link มาจากเว็บไหนก็ได้ จึงทำได้แค่เติม composer
 - **Document:** `document::of_body(&Body)` อ่าน HTML (หรือ text เมื่อไม่มี HTML) เป็น `ore_core::Document` — ดู [Document](document.md)

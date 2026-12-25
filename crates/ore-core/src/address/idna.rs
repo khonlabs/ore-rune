@@ -10,6 +10,7 @@
 //! one is decoded and held to the same criteria. A name that fails any is no domain mail can go to.
 
 use std::borrow::Cow;
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 use icu_normalizer::uts46::Uts46MapperBorrowed;
 use icu_properties::CodePointMapData;
@@ -27,9 +28,8 @@ const MAX_LABEL_LEN: usize = 63;
 const MAX_DOMAIN_LEN: usize = 253;
 
 /// `email` with its domain in ASCII, so it needs no SMTPUTF8 unless its local part does. The local
-/// part is the mailbox's own and stays as it is; so does a domain already ASCII, which is the
-/// server's to judge, or one that is no domain ([`to_ascii`]), which
-/// [`is_envelope_path`](super::is_envelope_path) keeps from being sent.
+/// part is the mailbox's own and stays as it is; so does a domain already ASCII, or one that is no
+/// domain ([`is_domain`]).
 pub fn ascii_domain(email: &str) -> Cow<'_, str> {
     let Some((local, domain)) = email.rsplit_once('@') else { return Cow::Borrowed(email) };
     if domain.is_ascii() {
@@ -41,10 +41,38 @@ pub fn ascii_domain(email: &str) -> Cow<'_, str> {
     }
 }
 
+/// Whether mail can go to `domain`: a host name, one IDNA writes as one, or an address literal
+/// (`[192.0.2.1]`, `[IPv6:2001:db8::1]`, RFC 5321 §4.1.3).
+pub fn is_domain(domain: &str) -> bool {
+    if !domain.is_ascii() {
+        return to_ascii(domain).is_some();
+    }
+    match domain.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
+        Some(literal) => match literal.split_at_checked(5) {
+            Some((tag, address)) if tag.eq_ignore_ascii_case("IPv6:") => address.parse::<Ipv6Addr>().is_ok(),
+            _ => literal.parse::<Ipv4Addr>().is_ok(),
+        },
+        None => is_host_name(domain),
+    }
+}
+
+/// Whether `domain`, in ASCII, is a name DNS holds: labels within its lengths, of letters, digits and
+/// hyphens inside them. An underscore, which no host's name should have and mail servers take, may be
+/// there too, and what an A-label stands for is the server's to judge.
+fn is_host_name(domain: &str) -> bool {
+    let is_label = |label: &str| {
+        (1..=MAX_LABEL_LEN).contains(&label.len())
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    };
+    domain.len() <= MAX_DOMAIN_LEN && domain.split('.').all(is_label)
+}
+
 /// `domain` processed and written in ASCII (UTS #46 §4 and §4.2, with `CheckHyphens`, `CheckBidi`,
 /// `CheckJoiners`, `UseSTD3ASCIIRules` and `VerifyDnsLength`), or `None` when it is no domain name.
 /// A trailing dot, the root's, is one too: an address names no root (RFC 5321 §4.1.2).
-pub fn to_ascii(domain: &str) -> Option<String> {
+fn to_ascii(domain: &str) -> Option<String> {
     let mapper = Uts46MapperBorrowed::new();
     let mapped: String = mapper.map_normalize(domain.chars()).collect();
     let labels = mapped.split('.').map(|label| Label::read(label, &mapper)).collect::<Option<Vec<_>>>()?;

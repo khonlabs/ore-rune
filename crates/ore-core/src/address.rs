@@ -164,20 +164,39 @@ pub fn same_email(a: &str, b: &str) -> bool {
     ascii_domain(a.trim()).eq_ignore_ascii_case(&ascii_domain(b.trim()))
 }
 
-/// Whether `email` can go verbatim into an SMTP forward- or reverse-path (`<email>`) and a header:
-/// a local part, one last `@` and a domain, at most 254 bytes, and none of what would end the
-/// command or the brackets early — whitespace, controls, `<` or `>` (the rest of the line would
-/// turn into ESMTP parameters such as `NOTIFY=`). A domain beyond ASCII must be one IDNA can write
-/// in ASCII ([`ascii_domain`]), as it goes out. Not a full RFC 5322 grammar: anything else odd is
-/// left for the server to refuse visibly.
+/// Longest address a server is given (RFC 5321 §4.5.3.1.3, less its brackets).
+const MAX_EMAIL_LEN: usize = 254;
+
+/// Whether `email` is an address mail can go to, as far as can be told before a server is asked: a
+/// mailbox's name, an `@` and a domain ([`is_local_part`], [`idna::is_domain`]), no longer than a server
+/// reads. It goes as it is into an SMTP forward- or reverse-path (`<email>`) and a header: it holds
+/// nothing that would end the command or the brackets early, and turn what follows into parameters such
+/// as `NOTIFY=`.
 pub fn is_envelope_path(email: &str) -> bool {
-    let Some(at) = email.rfind('@') else { return false };
-    let domain = &email[at + 1..];
-    email.len() <= 254
-        && at > 0
-        && !domain.is_empty()
-        && !email.chars().any(|c| c.is_whitespace() || c.is_control() || c == '<' || c == '>')
-        && (domain.is_ascii() || idna::to_ascii(domain).is_some())
+    let Some((local, domain)) = email.rsplit_once('@') else { return false };
+    is_local_part(local) && idna::is_domain(domain) && ascii_domain(email).len() <= MAX_EMAIL_LEN
+}
+
+/// Whether `local` can name a mailbox: in quotes, or without a character only quotes may hold (RFC 5321
+/// §4.1.2). Dots may stand anywhere, as they do in addresses Japan's mobile carriers gave out
+/// (`a..b.@docomo.ne.jp`), and it may be longer than the standard has it, as the addresses made to answer a
+/// notification are.
+fn is_local_part(local: &str) -> bool {
+    if local.is_empty() || local.contains(|c: char| c.is_whitespace() || c.is_control() || c == '<' || c == '>') {
+        return false;
+    }
+    match local.strip_prefix('"') {
+        Some(rest) => rest.strip_suffix('"').is_some_and(|quoted| {
+            // An escape that is the last thing in the quotes escapes the quote that would close them.
+            let mut escaped = false;
+            quoted.chars().all(|c| {
+                let ends = c == '"' && !escaped;
+                escaped = c == '\\' && !escaped;
+                !ends
+            }) && !escaped
+        }),
+        None => !local.contains(['(', ')', '[', ']', ':', ';', '@', '\\', ',', '"']),
+    }
 }
 
 #[cfg(test)]

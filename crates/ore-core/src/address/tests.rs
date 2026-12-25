@@ -25,11 +25,74 @@ fn envelope_paths_that_could_change_a_command_are_refused() {
 #[test]
 fn a_domain_beyond_ascii_must_be_one_idna_can_write() {
     assert!(is_envelope_path("พลอย@ตัวอย่าง.ไทย"));
-    assert!(is_envelope_path("ploy@xn--zz.com"), "ASCII is the server's to judge");
+    assert!(is_envelope_path("ploy@xn--zz.com"), "what stands for it in ASCII is the server's to judge");
     for path in ["ploy@ตัว_อย่าง.ไทย", "ploy@ตัวอย่าง..ไทย", "ploy@-ไทย.com", "ploy@a\u{200C}ไทย.com", "ploy@1\u{5D0}.com"]
     {
         assert!(!is_envelope_path(path), "{path:?}");
     }
+}
+
+#[test]
+fn an_address_no_server_could_take_is_refused() {
+    for path in [
+        "bob@example.com.",
+        "'bob@x.com'",
+        "bob@gmail..com",
+        "bob@.x.com",
+        "bob@x..",
+        "bob@@x.com",
+        "bob@-x.com",
+        "bob@x-.com",
+        "bob@x.com,",
+        "bob@x.com\"",
+        "bob@x com",
+        "bob@x/y.com",
+        "bob,ann@x.com",
+        "bob;ann@x.com",
+        "mailto:bob@x.com",
+        "bob(work)@x.com",
+        "\"bob@x.com",
+        "\"b\"ob\"@x.com",
+        "\"bob\\\"@x.com",
+        "\"@x.com",
+        "bob@[1.2.3]",
+        "bob@[1.2.3.4",
+        "bob@[x.com]",
+        "bob@[IPv6:1.2.3.4]",
+        "bob@[IPv6]",
+    ] {
+        assert!(!is_envelope_path(path), "{path:?}");
+    }
+    assert!(!is_envelope_path(&format!("bob@{}.com", "x".repeat(64))));
+    assert!(!is_envelope_path(&format!("b@{}com", "x.".repeat(126))));
+}
+
+/// Refusing one of these would keep a person from writing to someone they can write to.
+#[test]
+fn an_odd_address_that_mail_reaches_is_taken() {
+    for path in [
+        "bob@X.Com",
+        "taro.@docomo.ne.jp",
+        ".taro..yamada-@ezweb.ne.jp",
+        "o'neil@x.com",
+        "'bob@x.com",
+        "bob+tag/a=b&c!#$%^*?`{|}~@x.com",
+        "IMCEAEX-_o=First+20Org_cn=bob@x.com",
+        "\"a\\\"b(c),d:e@f\"@x.com",
+        "bob@my_host.example.com",
+        "bob@a1--b2.com",
+        "bob@1.example.123",
+        "bob@localhost",
+        "bob@[192.0.2.1]",
+        "bob@[IPv6:2001:db8::1]",
+        "bob@[ipv6:::1]",
+    ] {
+        assert!(is_envelope_path(path), "{path:?}");
+    }
+    let answer = format!("reply+{}@reply.github.com", "A".repeat(80));
+    assert!(is_envelope_path(&answer), "longer than the standard has a mailbox's name");
+    let thai = format!("{}@ตัวอย่าง.ไทย", "b".repeat(222));
+    assert!(thai.len() > MAX_EMAIL_LEN && is_envelope_path(&thai), "as long as it goes out");
 }
 
 #[test]
