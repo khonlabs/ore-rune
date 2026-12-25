@@ -121,7 +121,7 @@ fn a_page_in_a_bubble_is_as_wide_as_what_it_says_and_no_wider_than_its_room() {
 
 #[test]
 fn lines_are_drawn_where_they_were_laid_out() {
-    let html = "<div style=\"color:#333;font-size:16px;line-height:24px;width:200px;text-align:right\">\
+    let html = "<div style=\"color:#c00;font-size:16px;line-height:24px;width:200px;text-align:right\">\
                 The quick brown fox jumps over the lazy dog and runs</div>";
     let rt = open(html);
     let text = "The quick brown fox jumps over the lazy dog and runs";
