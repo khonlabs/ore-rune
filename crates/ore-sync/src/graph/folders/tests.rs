@@ -1,7 +1,7 @@
 use ore_core::{Discarded, MailboxRole, RemoteMailbox, RemoteMailboxId, ServerError};
 
 use super::{Cabinet, is_yet_to_be, list, list_again};
-use crate::graph::testing::{Graph, account, at, message};
+use crate::graph::testing::{Failure, Graph, account, at, message};
 
 fn id(id: &str) -> RemoteMailboxId {
     RemoteMailboxId::new(id)
@@ -32,6 +32,22 @@ fn every_mailbox_lists_its_folders_by_what_each_is_for_leaving_outbox_and_sync_i
     assert_eq!(folders.shows(&id("f-inbox")), Some(true));
     assert_eq!([folders.shows(&id("f-outbox")), folders.shows(&id("f-conflicts"))], [Some(false); 2]);
     assert_eq!(folders.shows(&id("f-new")), None, "one made since may be shown or not");
+}
+
+/// Not every mailbox has each folder Graph names, and it needn't say so by nothing being there.
+#[test]
+fn a_name_graph_wont_hear_of_leaves_the_rest_listed() {
+    for name in ["syncissues", "archive", "recoverableitemsdeletions"] {
+        let graph = Graph::new();
+        graph.fail(Failure::refusing(400, "ErrorInvalidIdMalformed").at(&format!("/me/mailFolders/{name}")));
+
+        let folders = list(&account(&graph).api).unwrap();
+
+        let roles: Vec<MailboxRole> = folders.mailboxes.iter().map(|mailbox| mailbox.role).collect();
+        for role in [MailboxRole::Inbox, MailboxRole::Drafts, MailboxRole::Archive] {
+            assert_eq!(roles.iter().filter(|listed| **listed == role).count(), 1, "{name}: {role:?}");
+        }
+    }
 }
 
 /// A search folder lists what lies elsewhere: nothing can be filed in it.

@@ -1,7 +1,8 @@
 //! (Tests only.) The lists of messages the Outlook in memory answers: a folder's messages, or the
 //! account's, by `$filter` (dates, flags, Message-IDs, conversations) and `$orderby` or by a
 //! `$search` in KQL, a page of `$top` at a time; and the rounds of a folder's delta, a page of the
-//! size asked for at a time.
+//! size asked for at a time. What a `$search` finds is named by ids that change as mail moves
+//! ([`ordinary`]), whatever ids the request prefers.
 //!
 //! A delta link holds the change its round goes on from; a page's link within a round also holds
 //! the change the round reads up to, and how far into it the page is. A first round names every
@@ -25,6 +26,8 @@ use crate::web::testing::Query;
 pub(super) const PAGE: usize = 10;
 /// The most messages a `$search` finds, those sent last.
 pub(super) const MOST_FOUND: usize = 1000;
+/// The most ids translated at a time.
+const MOST_TRANSLATED: usize = 1000;
 /// How many changes back a round starts where Graph says again what it said.
 const REPLAYED: u64 = 3;
 
@@ -72,7 +75,43 @@ pub(super) fn list(state: &State, folder: Option<&str>, path: &str, query: &Quer
         hits.sort_by(|a, b| b.1.received.cmp(&a.1.received).then_with(|| b.0.cmp(a.0)));
     }
     let asked = Asked::by(query);
-    page(state, hits.iter().filter_map(|(id, _)| state.describe(id, &asked)), path, query)
+    let describe = |&(id, kept): &(&String, &Kept)| {
+        let mut described = state.describe(id, &asked)?;
+        if search.is_some() {
+            described["id"] = json!(ordinary(id, &kept.folder));
+        }
+        Some(described)
+    };
+    page(state, hits.iter().filter_map(describe), path, query)
+}
+
+/// The id Graph has for message `id` while it is in `folder`, to whoever doesn't ask for one that lasts.
+pub(crate) fn ordinary(id: &str, folder: &str) -> String {
+    format!("{folder}!{id}")
+}
+
+/// The message that `name` names: by the id that lasts, or by the one it has where it is.
+pub(super) fn named<'n>(state: &State, name: &'n str) -> &'n str {
+    let ordinary = name.split_once('!');
+    let is_there = |(folder, id): &(&str, &str)| state.messages.get(*id).is_some_and(|kept| kept.folder == *folder);
+    ordinary.filter(is_there).map_or(name, |(_, id)| id)
+}
+
+/// The ids `body` asks for in the other form, those that last for the ordinary ones: each on its own,
+/// so that one of nothing Graph keeps says so in its place.
+pub(super) fn translate(state: &State, body: &Value) -> Reply {
+    if (&body["sourceIdType"], &body["targetIdType"]) != (&json!("restId"), &json!("restImmutableEntryId")) {
+        return refused(400, "ErrorInvalidIdType", "The id types aren't ones Ore has to do with.");
+    }
+    let asked: Vec<&str> = body["inputIds"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    if asked.is_empty() || asked.len() > MOST_TRANSLATED {
+        return refused(400, "ErrorInvalidRequest", "Between 1 and 1000 ids are translated at a time.");
+    }
+    let translated = asked.into_iter().map(|name| match named(state, name) {
+        id if id != name => json!({ "sourceId": name, "targetId": id }),
+        _ => json!({ "sourceId": name, "errorDetails": { "code": "ErrorItemNotFound", "message": "Not found." } }),
+    });
+    ok(json!({ "value": translated.collect::<Vec<_>>() }))
 }
 
 /// The page of what a list at `path` holds, `items`, that `query` asks for, with the link to the next.

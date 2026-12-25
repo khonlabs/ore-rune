@@ -9,6 +9,9 @@
 //! among them, as does what the search checks itself and passes over. So once a listing that took several
 //! pages ends, mail sent before the last it listed is searched for, until there is none ([`Stretch`]).
 //!
+//! It names them by ids that change as a message moves, whatever ids it is asked for: those of each page are
+//! translated into the ones Ore knows its messages by before anything is made of them ([`Api::lasting`]).
+//!
 //! A page lists at most its limit of hits new to Ore in each part; the hits Ore holds come with
 //! them, costing nothing ([`crate::searching`]). Mail in folders Ore doesn't list is no hit. New mail
 //! is one like any other: sync says that it came ([`ChangeSet::came`]).
@@ -90,7 +93,11 @@ impl searching::Finder for Finder<'_> {
     fn finds(&mut self, folder: Option<&str>, page: Option<&str>) -> Result<Option<Finds>, ServerError> {
         let Stretch { before, link, last } = page.map(|page| read(page.as_bytes())).transpose()?.unwrap_or_default();
         let at = link.clone().unwrap_or_else(|| first_page(folder, &self.wanted.asked, before));
-        let page: Page<Message> = match self.api.read(&at, None)? {
+        let got = match self.wanted.asked {
+            Asked::Kql(_) => self.api.find(&at)?,
+            Asked::Filter(_) => self.api.read(&at, None)?,
+        };
+        let page: Page<Message> = match got {
             Got::Found(page) => page,
             // Outlook lost its place in the listing: what it is yet to give is in another.
             Got::Expired => Page { value: Vec::new(), next_link: None, delta_link: None },
@@ -107,16 +114,33 @@ impl searching::Finder for Finder<'_> {
             is_hit: !self.wanted.asked.gave(&entry, before) && is_hit(&entry, &self.wanted, self.search),
             id: entry.id,
         };
-        Ok(Some(Finds {
-            found: page.value.into_iter().map(find).collect(),
-            next: next.map(|next| json!(next).to_string()),
-        }))
+        let mut found: Vec<Find> = page.value.into_iter().map(find).collect();
+        if matches!(self.wanted.asked, Asked::Kql(_)) {
+            self.rename(&mut found)?;
+        }
+        Ok(Some(Finds { found, next: next.map(|next| json!(next).to_string()) }))
     }
 
     fn list(&mut self, ids: &[String]) -> Result<Vec<ChangeSet>, ServerError> {
         let found = messages::fetch(self.api, ids)?.found;
         let header = |message| Some(messages::header(message, listed(message, self.search)?.id.clone()));
         Ok(by_folder(found.iter().filter_map(header).collect()))
+    }
+}
+
+impl Finder<'_> {
+    /// Has each of `found`, which a search names by ids that change with a move, go by the id Ore knows its
+    /// message by. One that Graph has no such id for, moved or gone since, is no hit.
+    fn rename(&self, found: &mut [Find]) -> Result<(), ServerError> {
+        let ids: Vec<&str> = found.iter().map(|find| find.id.as_str()).collect();
+        let lasting = self.api.lasting(&ids)?;
+        for find in found {
+            match lasting.get(&find.id) {
+                Some(id) => find.id.clone_from(id),
+                None => find.is_hit = false,
+            }
+        }
+        Ok(())
     }
 }
 

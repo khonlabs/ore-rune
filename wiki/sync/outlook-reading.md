@@ -38,7 +38,8 @@ Graph บอกว่าอะไรเปลี่ยนทีละ folder แ
   ถามทุกฉบับที่ Ore มีใน folder ทีละ 100 หาที่ออกไปโดยไม่เห็น → **`Rounds`** รอบต่อไปทีละหน้า
 - ที่ Graph เอ่ยแต่ Ore ไม่มี: มาใน range ของ folder (`Cursor::holds`) → อ่านเข้ามา; เก่ากว่านั้น → *คนย้ายเอง* หรือ *ทั้งกล่องถูกจัด*: หน้าหนึ่งเอ่ยไม่เกิน `BY_HAND` (50) → อ่าน,
   เกินกว่านั้นปล่อยให้ Load Older และ survey. ไม่อย่างนั้นเมลเก่าที่ลากเข้า folder จากมือถือไม่โผล่ที่นี่ หรือการ import แสนฉบับถูกดาวน์โหลดหมด
-- **ฉบับเดียวไม่หยุด folder** — ที่ Outlook ไม่ยอมบอก (500, ถูกล็อก) ไปอยู่ใน `left_out` แล้วถูกถามใหม่ตามชื่อทีหลัง ([Doubt](in-doubt.md)) และมาถึง (แจ้งเตือน) ตอนนั้น
+- **ฉบับเดียวไม่หยุด folder** — ที่ Outlook ไม่ยอมบอก (500, ถูกล็อก) ไปอยู่ใน `left_out` แล้วถูกถามใหม่ตามชื่อทีหลัง ([Doubt](in-doubt.md)) และมาถึง (แจ้งเตือน) ตอนนั้น.
+  ในรายการ ฉบับที่ Outlook เล่าไม่ได้ทำให้ทั้งหน้าอ่านไม่ออก (`back`): หน้านั้นถูก list ใหม่เอาแค่ชื่อ แล้วถามทีละฉบับ
 - **เมลใหม่ไม่รอของเก่า** (`keep_up`) — รอบแรกของ folder แสนฉบับใช้เวลาหลายนาที ระหว่างนั้นทุก change set ถามหาฉบับใหม่สุดที่ Ore ไม่มีข้าง ๆ แล้วบอก `all_since`;
   ที่เหลือจึงเป็น `Rest::Old` ซึ่งรอให้ folder อื่นให้เมลใหม่ของมันก่อน ([Sync ต่อ account](account-sync.md))
 - รอบที่ Graph ลืม (410) หรือไม่ยอมไปต่อ → เริ่มรอบแรกใหม่ ไม่ลืมเมลไหน เพราะ id ไม่เคย stale; รอบแรกที่ไปต่อไม่ได้ซ้ำ ๆ รอ pass ถัดไป ไม่วน
@@ -52,6 +53,7 @@ Graph บอกว่าอะไรเปลี่ยนทีละ folder แ
 
 - role มาจาก well-known name (inbox, sentitems, drafts, deleteditems, junkemail, archive) ที่ขอใน batch เดียวกับชั้นแรก; ชั้นถัดไปขอจากทุก folder ที่มีลูก. ไม่นับ: Outbox, Sync Issues, dumpster และที่อยู่ใต้มัน
   กับ search folder (มันแสดงเมลที่อยู่ที่อื่น)
+- ชื่อที่ Graph ปฏิเสธ (ไม่ใช่แค่ตอบว่าไม่มี) นับว่ากล่องนั้นไม่มี folder ชื่อนั้น: ใช่ว่าทุกกล่องจะมี Sync Issues หรือ Archive และข้อนั้นต้องไม่ทำให้ list folder ไม่ได้ทั้ง account
 - **Online Archive ขององค์กรไม่แสดง** — เป็นอีกกล่องหนึ่ง (คนละเรื่องกับ folder Archive) ที่ Graph [ให้อ่านได้แค่ใน beta](https://learn.microsoft.com/en-us/graph/archive-mailbox-mail-api). เมลที่นโยบายขององค์กรย้ายไปที่นั่น
   จึงหายจาก folder ใน Ore เหมือนถูกลบ แต่ยังเปิดได้ใน Outlook
 - **folder ที่ถูกลบ** ไปอยู่ใต้ Deleted Items ทั้งก้อน เมลในนั้นจึงถูกทิ้งแล้ว (`within` → `Mailbox::discarded`): ไม่อยู่ใน All Mail, ไม่ถูกค้น, ย้ายเมลเข้าไปไม่ได้ จนกว่า folder ถูกเอากลับ. IMAP เหมือนกัน
@@ -76,6 +78,10 @@ Graph บอกเองได้ทางเดียวคือเรีย�
 - **ค้น** (`searching`) — `SearchQuery` เป็น KQL ใน `$search`. คำธรรมดาเป็น `(คำ OR recipients:คำ OR attachment:คำ)` เพราะ KQL หาคำที่ไม่บอก property แค่ใน
   [from, subject และ body](https://learn.microsoft.com/graph/search-query-parameter); ไม่เอาอย่างเดียว → `Refused`; ค่าที่มี syntax ของ KQL ใส่ quote; วันที่ขยายข้างละวัน (KQL เป็นวันเต็ม) แล้วตรวจถึงวินาทีที่ hit;
   อ่าน/flag ค้นไม่ได้จึงตรวจที่ hit และ query ที่มีแค่สองอย่างนั้นใช้ `$filter`. All Mail ไม่รวมที่ถูกทิ้ง, Mailboxes ค้นทีละ folder เป็น part ของตัวเอง
+- **`$search` ไม่มี id ที่ไม่เปลี่ยน** — ขอ immutable id ไปก็ได้[ id ธรรมดากลับมาเงียบ ๆ](https://learn.microsoft.com/en-us/answers/questions/1282123/idtype-immutableid)
+  และช่วงหนึ่ง[การค้นถูกปฏิเสธเพราะขอ](https://learn.microsoft.com/en-us/answers/questions/1286551/email-search-issue-with-idtype-immutableid) (`$filter` ไม่เป็น). ถ้าใช้ id นั้นตรง ๆ ผลทุกฉบับดูเหมือนเมลที่ Ore ไม่มี
+  และพอถามก็ได้ชื่ออื่นกลับมา การค้นจึงไม่เจออะไรเลย. Ore จึงไม่ขอ (`Api::find`) แล้วแปลง id ทั้งหน้าด้วย [`translateExchangeIds`](https://learn.microsoft.com/en-us/graph/api/user-translateexchangeids)
+  ครั้งเดียว (`Api::lasting`) ก่อนใช้ทำอะไรทั้งสิ้น; ที่แปลงไม่ได้เพราะเพิ่งถูกย้ายไม่นับเป็นผล
 - **เกินที่ `$search` ให้** — ครั้งหนึ่ง[ให้ไม่เกิน 1,000 ฉบับ เรียงตามเวลาที่ส่ง](https://learn.microsoft.com/en-us/graph/search-query-parameter) และที่ถูกทิ้งหรือที่ Ore คัดออกเอง (อ่านแล้ว, ไม่มี flag)
   ก็นับรวม. list ที่ยาวเกินหน้าเดียวจบลงจึงยังไม่แปลว่าหมด (`Stretch`): ค้นต่อเฉพาะที่ส่งก่อนฉบับสุดท้าย (`sent<วัน`) จนไม่เหลือ. link ของหน้าที่ Graph ลืมระหว่างที่ผู้ใช้ค่อย ๆ เลื่อนก็ไปต่อแบบเดียวกัน.
   ที่ไปต่อไม่ได้เหลืออย่างเดียว: เกินพันฉบับที่ส่งในราวสองวัน
