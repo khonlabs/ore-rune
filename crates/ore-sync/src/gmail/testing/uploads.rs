@@ -9,6 +9,7 @@ use serde_json::Value;
 use super::routes::{HOST, Reply, refused, take_in};
 use super::spec::Asked;
 use super::{State, header};
+use crate::google::testing::nothing;
 use crate::web::testing::Query;
 
 /// An upload opened.
@@ -133,9 +134,4 @@ fn take(state: &mut State, name: &str, request: &Request, most: usize) -> Progre
         upload.done = Some(done.clone());
     }
     Response::from(done).into()
-}
-
-/// An answer that says all it does in its header.
-fn nothing(status: u16) -> Response {
-    Response { status, content_type: Some("text/html; charset=UTF-8".to_owned()), retry_after: None, body: Vec::new() }
 }

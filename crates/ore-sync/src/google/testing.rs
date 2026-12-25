@@ -75,6 +75,11 @@ pub(crate) fn answer(status: u16, json: &str) -> Response {
     }
 }
 
+/// An answer with `status` and nothing in it, which Google's servers call a page all the same.
+pub(crate) fn nothing(status: u16) -> Response {
+    Response { status, content_type: Some("text/html; charset=UTF-8".to_owned()), retry_after: None, body: Vec::new() }
+}
+
 /// One of Google's APIs turning a request down with `status` for `reason`, saying `message`, in the
 /// words they all say it in.
 pub(crate) fn refusing(status: u16, reason: &str, message: &str) -> Response {

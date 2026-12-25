@@ -4,7 +4,7 @@ use ore_calendar::Window;
 use serde_json::json;
 
 use super::*;
-use crate::google::testing::{Scripted, answer, authorization, refusing, tokens};
+use crate::google::testing::{Scripted, answer, authorization, nothing, refusing, tokens};
 use crate::quota::testing::Stopwatch;
 
 const CALENDAR_URL: &str =
@@ -52,7 +52,7 @@ fn changes_say_who_is_told_and_keep_calls_and_files() {
     let google = Scripted::answering(vec![
         answer(200, event),
         answer(200, event),
-        Response { status: 204, content_type: None, retry_after: None, body: Vec::new() },
+        nothing(204),
         answer(200, event),
         answer(200, r#"{"id":"c"}"#),
         answer(200, r#"{"items":[{"id":"s_20261207"}]}"#),

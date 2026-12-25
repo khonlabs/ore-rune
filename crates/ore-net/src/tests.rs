@@ -39,6 +39,19 @@ fn a_refusal_says_what_the_server_answered() {
 }
 
 #[test]
+fn a_person_is_told_who_couldnt_be_reached_and_why_in_a_sentence() {
+    let told = |err: ureq::Error| FetchError::from(err).told("Gmail");
+    let reset = std::io::Error::other("connection reset by peer");
+    assert_eq!(told(ureq::Error::Io(reset)), "Gmail’s answer never came: connection reset by peer.");
+    assert_eq!(told(ureq::Error::Timeout(ureq::Timeout::PerRead)), "Gmail’s answer never came: it took too long.");
+    assert_eq!(told(ureq::Error::ConnectionFailed), "Ore couldn’t reach Gmail: connection failed.");
+    // As when this computer is offline: the system's words, which differ, and no name of a library's before them.
+    let offline = Web::new().send(&Request::get("https://gmail.invalid/")).unwrap_err().told("Gmail");
+    assert!(offline.starts_with("Ore couldn’t reach Gmail: ") && offline.ends_with('.'), "{offline}");
+    assert!(!offline.contains("io: "), "{offline}");
+}
+
+#[test]
 fn a_request_stopped_before_it_went_is_told_from_one_that_may_have_gone() {
     use std::io::{Error, ErrorKind};
     let unreachable = |err: ureq::Error| matches!(FetchError::from(err), FetchError::Unreachable(_));
