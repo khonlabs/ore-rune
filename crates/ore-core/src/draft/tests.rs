@@ -174,15 +174,19 @@ fn an_answer_switched_to_another_way_keeps_what_the_person_wrote() {
         in_reply_to: Some("plans@ore.example".to_owned()),
         references: vec!["plans@ore.example".to_owned()],
         enclosure: Some(crate::fixture::quote("On Friday, Ploy wrote:", "Lunch?")),
+        from: Some("me@alias.example".to_owned()),
         ..Prefill::default()
     };
     let mut draft = Draft::start(id(), &reply, &home());
     type_text(&mut draft, "Sounds good");
     draft.bcc = "nok@ore.example".to_owned();
-    let (text, from) = (draft.text.clone(), draft.from.clone());
+    let text = draft.text.clone();
+    assert_eq!(draft.from, "me@alias.example", "it came to that one");
 
     let forward = Prefill {
         subject: "Fwd: Plans".to_owned(),
+        account: Some(draft.account),
+        from: Some("me@home.example".to_owned()),
         enclosure: Some(crate::fixture::forward("---------- Forwarded message ----------", "Lunch?")),
         ..Prefill::default()
     };
@@ -191,7 +195,13 @@ fn an_answer_switched_to_another_way_keeps_what_the_person_wrote() {
     assert_eq!(draft.subject, "Fwd: Plans");
     assert_eq!((draft.in_reply_to.as_deref(), draft.references.len()), (None, 0), "nor continues the conversation");
     assert_eq!(draft.enclosure, forward.enclosure);
-    assert_eq!((draft.text, draft.from, draft.bcc.as_str()), (text, from, "nok@ore.example"));
+    assert_eq!(draft.from, "me@home.example");
+    assert_eq!((draft.text.as_str(), draft.bcc.as_str()), (text.as_str(), "nok@ore.example"));
+
+    // Moved to another account, it goes from there still.
+    draft.send_from(&work(), "anan@work.example");
+    draft.answer_as(&forward);
+    assert_eq!(draft.from, "anan@work.example");
 }
 
 #[test]

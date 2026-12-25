@@ -100,4 +100,5 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     → notice "Ore can’t open its mail right now…" แทนการทิ้งเงียบ ๆ; ไม่มี account ให้ส่งจาก → "Add an account first…"
   - ทั้งสองทางปิด Settings ก่อน (`App::close_settings`, ตัวเดียวกับที่ notification และ alert ใช้): Settings คลุมทั้งหน้าต่าง
     composer หรือ notice จะจมอยู่ข้างหลัง
-  - เขียนจาก account ของ mailbox ที่หน้าต่างแสดง (`Scope::Mailbox`) ไม่งั้น account แรก — New Message (⌘N, ปุ่ม) ก็เหมือนกัน
+  - เขียนจาก account ของ mailbox ที่หน้าต่างแสดง (`Scope::Mailbox`) ไม่งั้น account แรก — เหมือนกันทุกข้อความใหม่ (`App::new_here`):
+    New Message (⌘N, ปุ่ม) และเมลที่ผู้ช่วย AI เขียนให้

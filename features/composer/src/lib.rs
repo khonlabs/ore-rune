@@ -168,20 +168,10 @@ pub fn open_with_files<H: ComposerHost>(
     start::open_with_files(host, prefill, files)
 }
 
-/// Starts a message from `text`, an email the assistant wrote for the person to read over and
-/// send, at `now`: an answer to a message, as `answering` says, or a new one from the first
-/// account. An answer to that message already being written comes forward and takes the text
-/// where the person is in it. False when there is nothing to write from.
-pub fn open_drafted<H: ComposerHost>(
-    host: &mut H,
-    answering: Option<(MessageId, ore_core::Answer)>,
-    text: String,
-    now: f64,
-) -> bool {
-    let request = match answering {
-        Some((message, answer)) => Request::Answer(message, answer),
-        None => Request::New(Box::default()),
-    };
+/// Opens a composer for `request` as [`open`] does, its message saying `text`, an email the assistant
+/// wrote for the person to read over and send, at `now`. An answer already being written comes
+/// forward and takes the text where the person is in it. False when there is nothing to write from.
+pub fn open_drafted<H: ComposerHost>(host: &mut H, request: Request, text: String, now: f64) -> bool {
     start::open_saying(host, request, text, now)
 }
 

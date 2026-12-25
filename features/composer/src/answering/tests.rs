@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use ore_core::{Answer, DraftId, Enclosed, MessageId, OutgoingAttachment};
+use ore_core::{AccountEdit, Answer, DraftId, Enclosed, MessageId, OutgoingAttachment, SenderAlias, fixture};
 use rune::{Key, Runtime};
 
 use crate::dock::{ComposerId, Opened};
@@ -299,4 +299,46 @@ fn an_answer_emptied_again_is_not_kept_as_it_closes() {
     rt.update(|host, _| crate::leaving::close(host, composer));
     assert!(rt.state.dock.is_empty());
     assert!(rt.state.store.draft_message(&DraftId::new("D-1")).is_none(), "it says nothing of the person's");
+}
+
+#[test]
+fn switching_chooses_where_it_goes_from_again_unless_the_person_did() {
+    let (mut rt, _, composer) = answering(Answer::Reply, read_as("Lunch?", Vec::new()));
+    // Mail to them comes to hello@, and new mail goes from sales@.
+    let aliases = ["sales@example.com", "hello@example.com"].map(SenderAlias::new);
+    rt.update(|host, _| {
+        let own = SenderAlias::new("nok@example.com");
+        let listed = [&aliases[..], &[own]].concat();
+        host.store.edit_account(fixture::PERSONAL, AccountEdit::Aliases(listed)).unwrap();
+    });
+    let from = |rt: &Runtime<Host>| only(rt).draft.from.clone();
+    let came_to = from(&rt);
+    assert_eq!(came_to, "nok@example.com");
+    switch_to(&mut rt, "forward");
+    assert_eq!(from(&rt), "sales@example.com", "as a forward opened so would");
+    switch_to(&mut rt, "reply");
+    assert_eq!(from(&rt), came_to, "a reply goes from the address the message came to");
+
+    rt.update(|host, tx| {
+        let account = host.store.account(fixture::PERSONAL).unwrap().clone();
+        host.dock.writing_mut(composer).unwrap().send_from(&account, "sales@example.com", tx.clock());
+    });
+    switch_to(&mut rt, "forward");
+    switch_to(&mut rt, "reply-all");
+    assert_eq!(from(&rt), "sales@example.com", "the one the person chose, though a forward would go from there too");
+}
+
+#[test]
+fn switching_keeps_a_subject_the_person_wrote() {
+    let (mut rt, _, composer) = answering(Answer::Reply, read_as("Lunch?", Vec::new()));
+    rt.update(|host, tx| {
+        let writing = host.dock.writing_mut(composer).unwrap();
+        writing.edit_mut(Field::Subject).replace_text("Khao soi on Friday".to_owned());
+        writing.typed(Field::Subject, tx.clock());
+    });
+    for way in ["forward", "reply-all", "reply"] {
+        switch_to(&mut rt, way);
+        assert_eq!(only(&rt).draft.subject, "Khao soi on Friday", "{way}");
+        assert_eq!(only(&rt).edit(Field::Subject).text, "Khao soi on Friday", "{way}");
+    }
 }

@@ -202,9 +202,13 @@ impl Draft {
     }
 
     /// Answers as `answer` does instead, the person switching a reply to one to everyone, say, or
-    /// to a forward: who it goes to, its subject, the conversation it continues and what it
-    /// encloses come from that. What they wrote, whom they put in Bcc and where it goes from stay.
+    /// to a forward: who it goes to, the address of its account it goes from, its subject, the
+    /// conversation it continues and what it encloses come from that. What they wrote and whom they
+    /// put in Bcc stay.
     pub fn answer_as(&mut self, answer: &Prefill) {
+        if let Some(from) = answer.from.as_ref().filter(|_| answer.account == Some(self.account)) {
+            self.from.clone_from(from);
+        }
         self.to = written(&answer.to);
         self.cc = written(&answer.cc);
         self.subject = single_line(&answer.subject).trim().to_owned();

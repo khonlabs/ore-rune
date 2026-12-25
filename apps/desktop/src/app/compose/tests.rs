@@ -8,6 +8,7 @@ use ore_core::{
     MailboxRole, MessageId, OutgoingAttachment, OutgoingMessage, Prefill, Provider, RemoteMailbox, RemoteMailboxId,
     RemoteRef, Scope, ServerError, Timestamp, fixture,
 };
+use ore_feature_assistant::Drafted;
 use ore_feature_composer::{self as composer, Request, Unattached};
 use ore_mime::builder::{Purpose, build};
 use ore_mime::text::plain_text;
@@ -103,6 +104,16 @@ fn a_reply_quotes_the_open_message_once_the_disk_has_read_it() {
     assert!(!shows(&rt, "Ploy Srisuk wrote:"), "its quote waits behind three dots, as Gmail's does");
     click(&mut rt, &woken, "composer-1-quoted");
     assert!(shows(&rt, "Ploy Srisuk wrote:"), "it quotes the message: {:?}", texts(&rt));
+}
+
+#[test]
+fn an_email_the_assistant_wrote_goes_from_the_account_the_window_shows_as_a_new_message_does() {
+    let (app, _) = reading(Scope::Mailbox(fixture::WORK_INBOX));
+    let (mut rt, woken) = window(app);
+    rt.update(|app, tx| app.write_drafted(Drafted::New, "Khao soi on Friday?".to_owned(), tx.clock()));
+    settle(&mut rt, &woken);
+    let work = rt.state.store.account(fixture::WORK).unwrap().address();
+    assert_eq!(sent_from(&rt, 1), work.to_string());
 }
 
 /// The messages the reader shows of the conversation it shows, by the key of each one's card.

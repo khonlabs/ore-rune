@@ -52,8 +52,14 @@ impl App {
     /// Opens a composer for a new message, from the account of the mailbox the window shows, or
     /// the first. False when there is none.
     pub(crate) fn new_message(&mut self) -> bool {
-        let prefill = Prefill { account: self.shown_account(), ..Prefill::default() };
-        composer::open(self, Request::New(Box::new(prefill)))
+        let request = self.new_here(Prefill::default());
+        composer::open(self, request)
+    }
+
+    /// A new message as `prefill` fills it in, from the account of the mailbox the window shows, or the
+    /// first.
+    fn new_here(&self, prefill: Prefill) -> Request {
+        Request::New(Box::new(Prefill { account: self.shown_account(), ..prefill }))
     }
 
     /// The account of the mailbox the window shows; `None` while it shows several accounts' mail.
@@ -79,9 +85,9 @@ impl App {
     /// the mailbox the window shows, or the first. Settings closes first, not to cover them.
     pub(crate) fn write_links(&mut self, messages: Vec<Prefill>) {
         self.close_settings();
-        let account = self.shown_account();
         for prefill in messages {
-            if !composer::open(self, Request::New(Box::new(Prefill { account, ..prefill }))) {
+            let request = self.new_here(prefill);
+            if !composer::open(self, request) {
                 self.tell("Add an account first, then open the email link again.".to_owned());
                 return;
             }
@@ -105,11 +111,15 @@ impl App {
     /// Has a composer take `text`, an email the assistant wrote in its chat, as `how` says, at
     /// `now` on the window's clock: the person reads it over there, and sends it themselves.
     pub(crate) fn write_drafted(&mut self, how: Drafted, text: String, now: f64) {
-        let written = match how {
-            Drafted::Insert => composer::insert(self, &text, now),
-            Drafted::Reply(message) => composer::open_drafted(self, Some((message, Answer::Reply)), text, now),
-            Drafted::ReplyAll(message) => composer::open_drafted(self, Some((message, Answer::ReplyAll)), text, now),
-            Drafted::New => composer::open_drafted(self, None, text, now),
+        let request = match how {
+            Drafted::Insert => None,
+            Drafted::Reply(message) => Some(Request::Answer(message, Answer::Reply)),
+            Drafted::ReplyAll(message) => Some(Request::Answer(message, Answer::ReplyAll)),
+            Drafted::New => Some(self.new_here(Prefill::default())),
+        };
+        let written = match request {
+            Some(request) => composer::open_drafted(self, request, text, now),
+            None => composer::insert(self, &text, now),
         };
         if !written {
             self.tell("Ore can’t write the message: there’s no account to send it from.".to_owned());
