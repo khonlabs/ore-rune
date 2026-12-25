@@ -182,8 +182,8 @@ impl OutgoingAttachment {
     }
 }
 
-/// What makes one build of a message its own, kept with it from the moment it is sent so every try
-/// sends the same bytes: when it was sent, which its Date header says, and a random number its
+/// What makes one build of a message its own, kept with it from the moment it is sent so that every try
+/// sends the same message: when it was sent, which its Date header says, and a random number its
 /// Message-ID and MIME boundaries are made from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stamp {

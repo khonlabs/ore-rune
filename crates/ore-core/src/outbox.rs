@@ -84,7 +84,7 @@ pub struct Queued {
     pub id: OutboxId,
     /// The message as the person wrote it: from its account, to the addresses its fields read as.
     pub draft: Draft,
-    /// When it was sent, and what its Message-ID is made from: every try sends the same bytes.
+    /// When it was sent, and what its Message-ID is made from, the same for every try.
     pub stamp: Stamp,
     /// When the person gave it to Ore to send, whatever it is dated: no try of it was made before.
     pub given: Timestamp,
@@ -119,8 +119,7 @@ pub struct Went {
 pub struct SentCopy {
     /// The id it had in the outbox.
     pub id: OutboxId,
-    /// The message as the person wrote it, and what it went with: the copy is built from them
-    /// again, the same bytes each try sent.
+    /// The message as the person wrote it, and what it went with: the copy is built from them again.
     pub draft: Draft,
     pub stamp: Stamp,
     /// The message filed here in Sent for it, until the server's copy takes that one's place: none

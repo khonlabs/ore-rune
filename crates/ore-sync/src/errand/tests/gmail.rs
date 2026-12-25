@@ -148,6 +148,34 @@ fn a_message_that_breaks_off_goes_on_from_where_gmail_has_it_once_ore_opens_agai
     }
 }
 
+/// What Gmail sent, but for the Message-ID it gave it.
+fn as_sent(google: &Google) -> String {
+    let source = String::from_utf8(google.gmail.source_of(&google.sent()[0]).unwrap()).unwrap();
+    source.split_inclusive('\n').filter(|line| !line.starts_with("Message-ID:")).collect()
+}
+
+#[test]
+fn a_message_goes_once_and_whole_though_the_person_renames_themselves_between_its_tries() {
+    let mut either_name = Vec::new();
+    renames_before_each_errand(|| opens(false), |ore, _| either_name.push(as_sent(&ore.world)));
+    let before_the_first = either_name.last().and_then(|sent: &String| sent.find("Me <")).unwrap();
+    // None of it got there, up to the middle of the name, or all.
+    for got_there in [0, before_the_first + 1, usize::MAX] {
+        let opens = || {
+            let ore = opens(false);
+            ore.world.gmail.break_uploads([Break::Spared, Break::After(got_there)]);
+            ore.world.gmail.break_uploads(std::iter::repeat_n(Break::Unreachable, 12));
+            ore
+        };
+        renames_before_each_errand(opens, |mut ore, how| {
+            let how = format!("{how}, {got_there} bytes of it there");
+            ore.went_once(&how);
+            let sent = as_sent(&ore.world);
+            assert!(either_name.contains(&sent), "no mix of the two: {how}: {sent}");
+        });
+    }
+}
+
 #[test]
 fn a_message_is_found_in_sent_while_the_place_it_was_handed_over_at_fails() {
     let mut ore = opens(false);

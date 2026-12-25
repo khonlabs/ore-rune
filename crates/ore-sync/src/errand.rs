@@ -41,8 +41,10 @@ enum Ask {
     Clear { left: Left, message_id: String },
 }
 
-/// A message as the person wrote it, and what it goes with: built from them, it is the same bytes
-/// each time, so the copy filed is the message that went.
+/// A message as the person wrote it, from the name and with the Reply-To its address has in Settings now,
+/// and what it goes with. Built from them, it is the same bytes each time, until the person changes one of
+/// those: it is the same message then all the same, by its Message-ID, and a server that has some of what
+/// it was is handed all of what it is ([`ReadyMessage::build`]).
 #[derive(Clone, Debug)]
 struct Written {
     message: Box<OutgoingMessage>,
@@ -168,7 +170,7 @@ impl Errand {
         // Never missing: an account removed takes its copies with it.
         let account = store.account(copy.account())?;
         let sent = store.mailbox_with_role(account.id, MailboxRole::Sent).and_then(|sent| sent.remote.clone());
-        // It went: whatever changed in Settings since, this is the message that did.
+        // It went: its copy is filed though Settings would no longer let it go.
         let written = Written::new(copy.draft.filed(account), copy.stamp);
         let (id, account) = (copy.id, account.id);
         Some(match sent {

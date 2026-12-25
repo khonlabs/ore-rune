@@ -193,6 +193,21 @@ fn a_message_goes_once_wherever_the_connection_breaks() {
 }
 
 #[test]
+fn a_message_goes_once_though_the_person_renames_themselves_between_its_tries() {
+    for (host, unheard) in [(Host::Own, false), (Host::Gmail, false), (Host::Gmail, true)] {
+        let opens = || {
+            let ore = Ore::new(Servings::of(host));
+            (0..2).for_each(|_| ore.world.smtp.answer("DATA", "451 4.3.0 Try again later"));
+            if unheard {
+                ore.world.smtp.hang_up_after_message();
+            }
+            ore
+        };
+        renames_before_each_errand(opens, |mut ore, how| ore.went_once(&format!("{how}, {host:?}, {unheard}")));
+    }
+}
+
+#[test]
 fn a_message_goes_once_wherever_ore_ends() {
     for host in [Host::Own, Host::Gmail] {
         ends_at_each_errand(|| Ore::new(Servings::of(host)), |mut ore, how| ore.went_once_or_asks(how));

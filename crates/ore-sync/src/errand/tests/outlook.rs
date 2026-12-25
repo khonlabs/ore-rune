@@ -158,6 +158,20 @@ fn a_message_goes_once_wherever_ore_ends_and_opens_again() {
 }
 
 #[test]
+fn a_message_goes_once_though_the_person_renames_themselves_between_its_tries() {
+    for way in ways() {
+        for (what, failure) in failures() {
+            let opens = || {
+                let ore = sending_as(way);
+                ore.world.graph.fail(failure.clone().at("/send").times(2));
+                ore
+            };
+            renames_before_each_errand(opens, |mut ore, how| ore.went_once(&format!("{how}, {what}, {way:?}")));
+        }
+    }
+}
+
+#[test]
 fn a_message_goes_once_whichever_request_fails_and_closes_ore() {
     for way in ways() {
         let opens = || sending_as(way);
