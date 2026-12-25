@@ -1,8 +1,9 @@
 use crate::store::sync::tests::{HOME, WORK, at, header, home_listing, inbox, listed, name, named, reference, upserts};
 use crate::store::tests::{open_from, saved};
 use crate::{
-    Account, Action, ChangeSet, Directory, Draft, DraftId, DraftSave, Flags, Header, MailIntent, MailStore, Outcome,
-    Prefill, Provider, RemoteRef, SaveOutcome, SyncScope, UploadTry, Work, fixture,
+    Account, Action, ChangeSet, Directory, Draft, DraftId, DraftSave, Flags, Header, MailIntent, MailStore,
+    MailboxRole, Outcome, OutgoingAttachment, Prefill, Provider, RemoteMailbox, RemoteRef, SaveOutcome, SyncScope,
+    UploadTry, Work, fixture,
 };
 
 fn drafts() -> SyncScope {
@@ -135,15 +136,21 @@ fn a_save_left_on_the_server_is_no_draft_of_its_own_while_the_drafts_copy_may_be
     assert_eq!(asks(&mut store), [(Work::LetGo(None), vec![reference("D1")])]);
 }
 
-/// HOME on a server that changes drafts in place, "D-1" written there and `tries` tries at uploading it
-/// lost, each a day after the last: the next try, handed out.
-fn in_place(tries: i64) -> (MailStore, DraftSave) {
+/// HOME on a server that changes drafts in place, "D-1" written there, carrying `files`.
+fn outlook(files: Vec<OutgoingAttachment>) -> MailStore {
     let mut store = MailStore::new();
     let outlook = Account::new(HOME, Provider::Microsoft(Directory::Personal), "me@home.example", "Me");
     store.add_account(outlook, Vec::new()).unwrap();
-    store.replace_mailboxes(HOME, home_listing()).unwrap();
+    let sent = RemoteMailbox::new(name("Sent"), MailboxRole::Sent, "Sent");
+    store.replace_mailboxes(HOME, [home_listing(), vec![sent]].concat()).unwrap();
     let draft = Draft::start(DraftId::new("D-1"), &Prefill::default(), store.account(HOME).unwrap());
-    store.save_draft(draft, None, fixture::stamp(at(0))).unwrap();
+    store.save_draft(Draft { files, ..draft }, None, fixture::stamp(at(0))).unwrap();
+    store
+}
+
+/// [`outlook`], `tries` tries at uploading "D-1" lost, each a day after the last: the next try, handed out.
+fn in_place(tries: i64) -> (MailStore, DraftSave) {
+    let mut store = outlook(Vec::new());
     for day in 1..=tries {
         let lost = store.claim_saves(HOME, at(day * 86_400)).remove(0);
         store.answer_save(&lost, SaveOutcome::Later, at(day * 86_400));
@@ -212,5 +219,119 @@ fn a_try_yet_to_be_answered_got_there_when_its_copy_is_listed() {
         store.answer_save(&first, SaveOutcome::Saved(reference("D1").into()), at(86_401));
         assert_eq!(store.upload(id), None);
         assert_eq!(store.claim(HOME, at(90_000)), [], "it is the draft's copy");
+    }
+}
+
+/// Known by its name from the moment it is listed, it is no stray whatever another device writes in it since.
+#[test]
+fn where_drafts_change_in_place_a_copy_once_found_is_told_by_its_name_alone() {
+    let (mut store, second) = in_place(1);
+    let first = DraftSave { tries: 1, ..second.clone() };
+    let there = copy_of("D1", &message_id_of(&first), true);
+    store.apply_changes(HOME, upserts(drafts(), vec![there.clone()])).unwrap();
+    assert_eq!(store.draft(named(&store, HOME, "D1")).map(|draft| &draft.id), Some(&DraftId::new("D-1")));
+
+    store.answer_save(&second, SaveOutcome::Saved(reference("D2").into()), at(200_000));
+    let let_go = store.claim(HOME, at(200_000)).remove(0);
+    assert_eq!(let_go.references, [reference("D1")]);
+    store.answer(&let_go, Outcome::Elsewhere, at(200_001));
+    store.apply_changes(HOME, upserts(drafts(), vec![there])).unwrap();
+    assert!(store.message_named(HOME, &reference("D1")).is_some());
+    assert_eq!(store.claim(HOME, at(300_000)), []);
+}
+
+#[test]
+fn a_copy_listed_before_its_upload_was_lost_is_in_doubt_no_more() {
+    let (mut store, first) = in_place(0);
+    store.apply_changes(HOME, upserts(drafts(), vec![copy_of("D1", &message_id_of(&first), true)])).unwrap();
+    store.take_changes();
+    store.answer_save(&first, SaveOutcome::Later, at(86_401));
+    assert_eq!(store.take_changes().strays().count(), 0);
+}
+
+/// [`outlook`], the answer to the one try at uploading "D-1" lost: the try.
+fn lost_in_place(files: Vec<OutgoingAttachment>) -> (MailStore, DraftSave) {
+    let mut store = outlook(files);
+    let lost = store.claim_saves(HOME, at(200_000)).remove(0);
+    store.answer_save(&lost, SaveOutcome::Later, at(200_000));
+    (store, lost)
+}
+
+/// Whether "D-1" is still to be uploaded, having waited for long.
+fn uploads_again(store: &mut MailStore) -> bool {
+    !store.claim_saves(HOME, at(900_000)).is_empty()
+}
+
+#[test]
+fn a_copy_found_of_the_latest_save_answers_its_upload() {
+    let (mut store, lost) = lost_in_place(Vec::new());
+    let mut elsewhere = in_doubt();
+    let draft = Draft::start(DraftId::new("D-2"), &Prefill::default(), elsewhere.account(HOME).unwrap());
+    elsewhere.save_draft(draft, None, fixture::stamp(at(7))).unwrap();
+    let lost_there = elsewhere.claim_saves(HOME, at(100)).remove(0);
+    elsewhere.answer_save(&lost_there, SaveOutcome::Later, at(100));
+
+    for (store, lost, draft) in [(&mut store, lost, "D-1"), (&mut elsewhere, lost_there, "D-2")] {
+        let draft = DraftId::new(draft);
+        let there = Header { draft_id: Some(draft.clone()), ..copy_of("D1", &message_id_of(&lost), true) };
+        store.apply_changes(HOME, upserts(drafts(), vec![there])).unwrap();
+        assert_eq!(store.draft_message(&draft), Some(named(store, HOME, "D1")));
+        assert!(!uploads_again(store), "{draft:?}");
+        assert_eq!(store.claim(HOME, at(900_000)), [], "{draft:?}");
+    }
+}
+
+/// Saved again here since, what is there says less than the draft does.
+#[test]
+fn a_copy_found_of_an_earlier_save_gives_way_to_the_next() {
+    let (mut store, lost) = lost_in_place(Vec::new());
+    let draft = store.draft(lost.message).unwrap().clone();
+    store.save_draft(draft, None, fixture::stamp(at(200_001))).unwrap();
+    store.apply_changes(HOME, upserts(drafts(), vec![copy_of("D1", &message_id_of(&lost), true)])).unwrap();
+    let next = store.claim_saves(HOME, at(900_000)).remove(0);
+    store.answer_save(&next, SaveOutcome::Saved(reference("D2").into()), at(900_000));
+    assert_eq!(store.claim(HOME, at(900_000)).remove(0).references, [reference("D1")]);
+}
+
+/// Outlook has a draft before it has the files of a large one.
+#[test]
+fn a_copy_found_that_may_lack_the_files_is_no_answer() {
+    let file = OutgoingAttachment { name: "Menu.pdf".to_owned(), mime_type: String::new(), data: vec![7; 9].into() };
+    let (mut store, lost) = lost_in_place(vec![file]);
+    store.apply_changes(HOME, upserts(drafts(), vec![copy_of("D1", &message_id_of(&lost), true)])).unwrap();
+    assert!(uploads_again(&mut store));
+}
+
+/// It was the whole of the draft here before it was anything else.
+#[test]
+fn what_another_device_made_of_a_copy_before_it_was_found_takes_the_drafts_place() {
+    let (store, lost) = lost_in_place(Vec::new());
+    let there = copy_of("D1", &message_id_of(&lost), false);
+    let written_on = Header { revised: true, preview: "Written on".to_owned(), ..there.clone() };
+    let sent = Header { flags: Flags::SEEN, mailboxes: vec![name("Sent")], ..there };
+    for (found, folder) in [(written_on, "Drafts"), (sent, "Sent")] {
+        let mut store = store.clone();
+        store.apply_changes(HOME, upserts(SyncScope::Mailbox(name(folder)), vec![found.clone()])).unwrap();
+        assert_eq!(store.draft_message(&DraftId::new("D-1")), None, "{folder}");
+        assert_eq!(store.message(named(&store, HOME, "D1")).unwrap().preview, found.preview, "{folder}");
+        assert!(!uploads_again(&mut store), "{folder}");
+        assert_eq!(store.claim(HOME, at(900_000)), [], "{folder}: it stays where it is, as it is");
+    }
+}
+
+#[test]
+fn what_another_device_made_of_a_copy_is_kept_though_the_draft_here_is_gone_or_was_saved_again() {
+    let (store, lost) = lost_in_place(Vec::new());
+    let written_on = Header { revised: true, ..copy_of("D1", &message_id_of(&lost), false) };
+    let mut gone = store.clone();
+    gone.discard_draft(&DraftId::new("D-1"), None, at(200_001));
+    let mut saved_again = store;
+    let draft = saved_again.draft(lost.message).unwrap().clone();
+    saved_again.save_draft(draft, None, fixture::stamp(at(200_001))).unwrap();
+    for (mut store, uploads) in [(gone, false), (saved_again, true)] {
+        store.apply_changes(HOME, upserts(drafts(), vec![written_on.clone()])).unwrap();
+        assert!(store.draft(named(&store, HOME, "D1")).is_none());
+        assert_eq!(uploads_again(&mut store), uploads);
+        assert_eq!(store.claim(HOME, at(900_000)), []);
     }
 }

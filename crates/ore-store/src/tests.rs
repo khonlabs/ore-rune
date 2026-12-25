@@ -982,6 +982,7 @@ pub(crate) fn header(name: &str, mailbox: &str) -> Header {
         attachments: Attachments::default(),
         draft_id: None,
         version: None,
+        revised: false,
         list_id: None,
         category: ore_core::Category::Primary,
     }

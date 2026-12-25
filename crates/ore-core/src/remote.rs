@@ -308,6 +308,9 @@ pub struct Header {
     /// Which version of the draft it is, one its server changes in place. None of any other
     /// message: what it says never changes.
     pub version: Option<DraftVersion>,
+    /// Whether that server says that the draft was changed a while after it was made, as another device
+    /// writing on in it does.
+    pub revised: bool,
     /// The tab of the Inbox it belongs in: the server's word where it sorts mail itself (Gmail's
     /// categories), else Ore's guess from its header block ([`Category::guess`]).
     pub category: Category,

@@ -73,6 +73,7 @@ pub(crate) fn header_of(
         attachments: attachments.into(),
         draft_id: summary.draft_id.map(DraftId::new),
         version: None,
+        revised: false,
         category,
     }
 }

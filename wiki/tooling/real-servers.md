@@ -2,6 +2,7 @@
 sources:
   - scripts/mail-servers.sh
   - crates/ore-sync/src/in_step.rs
+  - crates/ore-sync/src/graph/tests/drafts.rs
   - crates/ore-sync/src/smtp/real.rs
   - crates/ore-sync/src/imap/real.rs
 ---
@@ -44,4 +45,4 @@ server ใดก็ใช้ได้ที่มองและเปลี่�
 `graph/tests/in_step.rs`) เพราะสิ่งที่ต้องตรวจที่นั่นเป็นของมันเอง: label ต่อ conversation, history ที่ลืม, folder ที่เกิดและหาย
 
 draft มีรอบของตัวเองบน IMAP (`in_step/imap/drafts`): เขียน save ปิด ทิ้ง ติดดาว ลง Trash ที่นี่ และเขียนต่อ ลบ ที่เครื่องอื่น ใต้ทางที่ขาดแบบเดียวกัน. จบแล้วแต่ละฉบับอยู่บน server
-หนึ่งเดียวตามที่เขียนล่าสุด ที่ทิ้งหรือส่งแล้วไม่เหลือ และที่เขียนจากเครื่องอื่นไม่หาย
+หนึ่งเดียวตามที่เขียนล่าสุด ที่ทิ้งหรือส่งแล้วไม่เหลือ และที่เขียนจากเครื่องอื่นไม่หาย. Outlook ก็มีของตัวเอง (`graph/tests/drafts.rs`) เพราะที่นั่นสำเนาถูกเขียนต่อและส่งใต้ชื่อเดิม

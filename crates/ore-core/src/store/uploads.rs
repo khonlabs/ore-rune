@@ -14,8 +14,8 @@ use jiff::Timestamp;
 
 use crate::request::{Effect, Event, step};
 use crate::{
-    AccountId, Deletion, DraftSave, Hold, MailStore, MailboxRole, MessageId, RefusedDraft, RemoteMailboxId,
-    SaveOutcome, SavedCopy, ServerCopy, Stage, Stamp, StoreError, Upload,
+    AccountId, Deletion, DraftSave, Flags, Header, Hold, MailStore, MailboxId, MailboxRole, MessageId, RefusedDraft,
+    RemoteMailboxId, SaveOutcome, SavedCopy, ServerCopy, Stage, Stamp, StoreError, Upload, UploadTry,
 };
 
 mod holding;
@@ -81,6 +81,36 @@ impl MailStore {
             }
             (None, SaveOutcome::Later | SaveOutcome::Refused(_)) => {}
         }
+    }
+
+    /// The server lists `header`, which `upload` left there. Where that try, its answer lost, was at the latest
+    /// save of its draft, it is answered so: that is the draft's copy, whatever became of it there since.
+    pub(super) fn upload_found(&mut self, upload: &UploadTry, header: &Header) {
+        let Some(id) = self.draft_message(&upload.draft).filter(|&id| self.has_all_from(id, upload)) else { return };
+        let Some(flags) = self.messages.get(&id).map(|message| message.flags) else { return };
+        let drafts = self.mailbox_with_role(upload.account, MailboxRole::Drafts).map(|drafts| drafts.id);
+        if let Some(drafts) = drafts {
+            self.take_copy(id, header.reference.clone().into(), drafts, flags, header.received);
+            self.drop_upload(id);
+            self.changed_here(id, header.received);
+        }
+    }
+
+    /// Whether the server had all that the draft filed as message `id`, waiting to be uploaded again, says
+    /// from `upload`. A server makes a message whole or not at all, but for Outlook, which is given the
+    /// files of a large one after.
+    fn has_all_from(&self, id: MessageId, upload: &UploadTry) -> bool {
+        let Some(Upload::Going { stamp, stage: Stage::Due { tries, .. }, .. }) = self.servers.uploads.get(&id) else {
+            return false;
+        };
+        let (Some(message), Some(draft)) = (self.messages.get(&id), self.drafts.get(&id)) else { return false };
+        let Some(owner) = self.account(message.account).filter(|owner| owner.id == upload.account) else {
+            return false;
+        };
+        let from = draft.filed(owner).from.email;
+        let is_latest = (1..=*tries).any(|tries| stamp.of_try(tries).message_id(&from) == upload.message_id);
+        let carries_none = draft.files.is_empty() && draft.pictures.is_empty();
+        is_latest && (carries_none || !owner.provider.changes_drafts_in_place())
     }
 
     /// The drafts written here that their servers refused to keep, still in their accounts'
@@ -197,8 +227,24 @@ impl MailStore {
             self.drop_upload(id);
             return;
         };
+        self.take_copy(id, kept, mailbox, save.flags, now);
+        if stamp == save.stamp {
+            self.drop_upload(id);
+        } else {
+            // Saved again since it was handed out: that save goes next.
+            self.hold_upload(id, stamp, hold, Stage::first(now));
+        }
+        // What changed here while the upload was on its way goes to the server as it would for
+        // any message.
+        self.changed_here(id, now);
+    }
+
+    /// Has `kept`, made in `mailbox` of the draft filed as message `id` as that was flagged, `flags`, be its copy
+    /// on its server from `now` on. The one it takes the place of goes.
+    fn take_copy(&mut self, id: MessageId, kept: SavedCopy, mailbox: MailboxId, flags: Flags, now: Timestamp) {
+        let Some(account) = self.messages.get(&id).map(|message| message.account) else { return };
         let SavedCopy { reference, version, wording } = kept;
-        // The copy it takes the place of goes. One sync found left by a try before may be this one.
+        // One sync found left by a try before may be this one.
         if self.servers.copy(id).is_some_and(|had| had.reference.as_ref() != Some(&reference)) {
             self.let_go_of_copy(id, now);
         }
@@ -209,18 +255,9 @@ impl MailStore {
         }
         // Or, an upload before it never having been answered, for a copy that one left there.
         self.undoom(account, &reference);
-        let flags = self.account(account).map_or(save.flags, |account| account.provider.flags_kept(save.flags));
+        let flags = self.account(account).map_or(flags, |account| account.provider.flags_kept(flags));
         let copy = ServerCopy { reference: Some(reference), mailboxes: [mailbox].into(), flags, wording, version };
         self.keep_copy(account, id, copy);
-        if stamp == save.stamp {
-            self.drop_upload(id);
-        } else {
-            // Saved again since it was handed out: that save goes next.
-            self.hold_upload(id, stamp, hold, Stage::first(now));
-        }
-        // What changed here while the upload was on its way goes to the server as it would for
-        // any message.
-        self.changed_here(id, now);
     }
 
     fn set_upload(&mut self, id: MessageId, upload: Upload) {

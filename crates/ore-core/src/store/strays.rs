@@ -5,18 +5,19 @@
 //! than come back as a draft of its own ([`sync`](super::sync)).
 //!
 //! So each try at an upload is noted from the moment it is handed out, saved with the rest, until its
-//! answer names its copy or says there is none. One whose answer never came stays in doubt until its
-//! account's Drafts has been read up to the present [`SETTLED`] after: a copy left there was listed by
-//! then. From then on such a copy was written elsewhere. A draft Ore on another computer uploaded is
-//! never taken for a stray: a draft's id is of the one computer it is written on
-//! ([`Draft::take_up`](crate::Draft::take_up) gives the draft an id of its own), and a try's Message-ID
-//! of the one try.
+//! answer names its copy or says there is none, or its copy is listed, known by the Message-ID of the one
+//! try: a try leaves one copy, which goes by its name from then on. One neither answered nor found stays
+//! in doubt until its account's Drafts has been read up to the present [`SETTLED`] after: a copy left
+//! there was listed by then. From then on such a copy was written elsewhere. A draft Ore on another
+//! computer uploaded is never taken for a stray: a draft's id is of the one computer it is written on
+//! ([`Draft::take_up`](crate::Draft::take_up) gives the draft an id of its own).
 //!
 //! Most servers give a draft written on another name, and a copy without a known one that carries the
 //! draft's id is then a try's. One that changes drafts in place has the id stay on what was written on
 //! or sent elsewhere, which Ore lets be and so knows by name no more ([`Work::LetGo`](crate::Work::LetGo)):
 //! there the try's own Message-ID tells, and the id is not needed, which Exchange may not keep of a
-//! message that was never delivered.
+//! message that was never delivered. Another device may have written on in that copy too before Ore first
+//! heard of it: one changed since it was made ([`Header::revised`]) is a draft of its own.
 
 use jiff::{SignedDuration, Timestamp};
 
@@ -52,7 +53,7 @@ impl MailStore {
     pub(super) fn strayed(&self, account: AccountId, header: &Header) -> Option<&DraftId> {
         let in_place = self.changes_drafts_in_place(account);
         let is_its_copy = |upload: &&UploadTry| match in_place {
-            true => went_as(upload, header),
+            true => went_as(upload, header) && !header.revised,
             false => header.draft_id.as_ref() == Some(&upload.draft),
         };
         self.tries(account).find(is_its_copy).map(|upload| &upload.draft)
@@ -74,22 +75,29 @@ impl MailStore {
         self.servers.strays.keys().filter(move |upload| upload.account == account)
     }
 
+    /// The try that left what `account`'s server lists as `header`, wherever that is now.
+    pub(super) fn left_by(&self, account: AccountId, header: &Header) -> Option<UploadTry> {
+        self.tries(account).find(|upload| went_as(upload, header)).cloned()
+    }
+
     /// Notes that `upload` is handed out at `now`.
     pub(super) fn await_upload(&mut self, upload: UploadTry, now: Timestamp) {
         self.set_stray(upload, Stray::Awaited { since: now });
     }
 
-    /// Notes that `upload` was answered: it left no copy but the one the answer named, if any. What a
-    /// try before it left is in doubt still.
+    /// Notes that `upload` was answered, or its copy found: it left no copy but that one, if any. What a try
+    /// before it left is in doubt still.
     pub(super) fn upload_answered(&mut self, upload: UploadTry) {
         if self.servers.strays.remove(&upload).is_some() {
             self.journal.strays.insert(upload);
         }
     }
 
-    /// Notes that the answer to `upload` was lost at `now`.
+    /// Notes that the answer to `upload` was lost at `now`, unless its copy was found already.
     pub(super) fn upload_lost(&mut self, upload: UploadTry, now: Timestamp) {
-        self.set_stray(upload, Stray::InDoubt { since: now });
+        if self.servers.strays.contains_key(&upload) {
+            self.set_stray(upload, Stray::InDoubt { since: now });
+        }
     }
 
     /// Notes that the answer to every upload on its way to `account`'s server was lost at `now`.

@@ -8,6 +8,7 @@ use super::testing::{Graph, account, at, documented, message, note};
 use super::{client, who};
 use crate::{Session, Transport};
 
+mod drafts;
 mod in_step;
 
 /// Graph answering `/me` with `status` and `body`, keeping what it was asked.

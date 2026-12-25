@@ -8,17 +8,18 @@
 //! the server ([`standing_in`](super::standing_in)). One whose name there Ore lost is told by what it
 //! says ([`sought`](super::sought)).
 //!
-//! A draft written here is the one to keep while its upload waits ([`uploads`](super::uploads)),
-//! and its server's copy, known by the draft's id, is no more than that: it changes how the draft
-//! is filed and flagged, never what it says. Another copy of it in Drafts is one an upload whose
-//! answer never came left there, and goes from the server; where every upload was answered, it was
-//! written elsewhere, by Ore on another computer or on the server's own page, and is a draft of its
-//! own ([`DraftsCopy`]). Once its server has its latest save, the draft goes when its copy does,
-//! deleted, sent or written over elsewhere: under another name, as most servers do, or in place
-//! ([`DraftVersion`], [`Wording`]). Written over or sent in place while a save here waits, the copy is
-//! mail of its own, and that save goes up beside it: neither is lost. One written elsewhere that its
-//! server changes in place stays the message it is, but what was read of it is forgotten as it comes
-//! in another version, and read anew.
+//! A draft written here is the one to keep while its upload waits ([`uploads`](super::uploads)), and
+//! its server's copy, known by the draft's id, is no more than that: it changes how the draft is
+//! filed and flagged, never what it says. Listed though the answer to its upload was lost, that copy
+//! is the answer. Another copy of it in Drafts is one an upload whose answer never came left there,
+//! and goes from the server; where every upload was answered, it was written elsewhere, by Ore on
+//! another computer or on the server's own page, and is a draft of its own ([`DraftsCopy`]). Once its
+//! server has its latest save, the draft goes when its copy does, deleted, sent or written over
+//! elsewhere: under another name, as most servers do, or in place ([`DraftVersion`], [`Wording`]).
+//! Written over or sent in place while a save here waits, the copy is mail of its own, and that save
+//! goes up beside it: neither is lost. One written elsewhere that its server changes in place stays
+//! the message it is, but what was read of it is forgotten as it comes in another version, and read
+//! anew.
 //!
 //! Mail new to Ore arrived only when a change set reads its scope on from where it had been read
 //! up to the present ([`Progress::has_caught_up`]): a first read and a reset read what was there
@@ -267,10 +268,17 @@ impl MailStore {
             wording: None,
             version: header.version.clone(),
         };
+        let left_by = self.left_by(account, &header);
+        if let Some(upload) = &left_by {
+            self.upload_found(upload, &header);
+        }
         let drafts_copy = match again.filter(|id| self.drafts.contains_key(id)) {
             Some(id) => DraftsCopy::Of(id),
             None => self.drafts_copy(account, &header, &mailboxes, vanished),
         };
+        if let Some(upload) = left_by {
+            self.upload_answered(upload);
+        }
         match drafts_copy {
             DraftsCopy::Of(id) => {
                 let in_place = self.changes_drafts_in_place(account);
@@ -372,12 +380,15 @@ impl MailStore {
     /// Whether `header` says of the draft filed as message `id` what the server said of its copy
     /// before, on a server that changes drafts in place: one written over elsewhere says otherwise.
     /// Where its versions don't tell, as neither of a draft in a list was read whole, what is listed of
-    /// it does.
+    /// it does; and where nothing is known of what it said, whether it was changed at all since.
     fn says_as_before(&self, id: MessageId, header: &Header) -> bool {
         let Some(before) = self.servers.copy(id) else { return true };
         let by_version =
             before.version.as_ref().zip(header.version.as_ref()).and_then(|(one, other)| one.says_as(other));
-        by_version.unwrap_or_else(|| before.wording.as_ref().is_none_or(|wording| *wording == Wording::of(header)))
+        by_version.unwrap_or_else(|| match &before.wording {
+            Some(wording) => *wording == Wording::of(header),
+            None => !header.revised,
+        })
     }
 
     /// What the message `header` describes, filed in `mailboxes`, is to the drafts written here, by

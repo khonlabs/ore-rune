@@ -21,6 +21,7 @@ mod sending;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use jiff::SignedDuration;
 use ore_core::{Address, OutgoingMessage, Secret, ServerError, Stamp, Timestamp};
 use ore_mime::builder::{self, Built, Purpose};
 use ore_mime::message::HeaderSummary;
@@ -67,6 +68,8 @@ struct State {
     changes: Vec<Change>,
     /// The number of the last change.
     seq: u64,
+    /// When it is: each change takes a second.
+    clock: Timestamp,
     /// Delta rounds that started before this change are forgotten.
     forgotten: u64,
     /// The number the next message, folder or upload session is named by.
@@ -172,6 +175,7 @@ pub(crate) struct File {
 /// One change to message `id`.
 struct Change {
     seq: u64,
+    at: Timestamp,
     id: String,
     what: What,
 }
@@ -221,6 +225,7 @@ impl Graph {
             messages: BTreeMap::new(),
             changes: Vec::new(),
             seq: 100,
+            clock: at(1_796_000_000),
             forgotten: 0,
             next: 1,
             uploads: BTreeMap::new(),
@@ -361,6 +366,12 @@ impl Graph {
     /// Deletes message `id` for good, as when the time Outlook keeps it for runs out.
     pub fn purge(&self, id: &str) {
         self.lock().purge(id);
+    }
+
+    /// Has it be `now`, unless it is later already.
+    pub fn turn_to(&self, now: Timestamp) {
+        let mut state = self.lock();
+        state.clock = state.clock.max(now);
     }
 
     /// Forgets the delta rounds so far, as Graph does after a while: one that started before now
@@ -563,27 +574,33 @@ impl State {
 
     fn record(&mut self, id: &str, what: What) {
         self.seq += 1;
-        self.changes.push(Change { seq: self.seq, id: id.to_owned(), what });
+        self.clock += SignedDuration::from_secs(1);
+        self.changes.push(Change { seq: self.seq, at: self.clock, id: id.to_owned(), what });
     }
 
-    /// The number of the last change to message `id` that its version tells of: any but its being
-    /// read, which Exchange keeps with the folder.
-    fn last_change(&self, id: &str) -> u64 {
+    /// The changes to message `id` that its version tells of: any but its being read, which Exchange keeps
+    /// with the folder.
+    fn versions(&self, id: &str) -> impl DoubleEndedIterator<Item = &Change> {
         let tells = |change: &&Change| match &change.what {
             What::Fields { fields, .. } => fields.iter().any(|field| *field != "isRead"),
             What::Came { .. } | What::Left { .. } => true,
         };
-        self.changes.iter().rev().filter(|change| change.id == id).find(tells).map_or(0, |change| change.seq)
+        self.changes.iter().filter(move |change| change.id == id).filter(tells)
     }
 
     /// The version message `id` is.
     fn version(&self, id: &str) -> String {
-        format!("CQAAABYA{}", self.last_change(id))
+        format!("CQAAABYA{}", self.versions(id).next_back().map_or(0, |change| change.seq))
+    }
+
+    /// When message `id` was made.
+    fn created(&self, id: &str) -> Timestamp {
+        self.versions(id).next().map_or(Timestamp::UNIX_EPOCH, |change| change.at)
     }
 
     /// When message `id` was last changed.
     fn modified(&self, id: &str) -> Timestamp {
-        at(1_796_000_000 + self.last_change(id) as i64)
+        self.versions(id).next_back().map_or(Timestamp::UNIX_EPOCH, |change| change.at)
     }
 }
 

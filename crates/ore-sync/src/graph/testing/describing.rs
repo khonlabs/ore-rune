@@ -74,6 +74,7 @@ impl State {
             "conversationId": conversation(&kept.source),
             "receivedDateTime": written(kept.received),
             "sentDateTime": written(kept.sent()),
+            "createdDateTime": written(self.created(id)),
             "lastModifiedDateTime": written(self.modified(id)),
             "subject": summary.subject,
             "from": summary.from.first().map(recipient),

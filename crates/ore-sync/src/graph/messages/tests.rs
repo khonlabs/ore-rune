@@ -97,6 +97,27 @@ fn a_draft_is_listed_with_its_version() {
     assert_eq!(header.version, Some(DraftVersion::new("CQAAABYAAAD")));
 }
 
+/// Exchange goes on with a draft for a moment, and the files of a large one are added to it one at a time.
+#[test]
+fn a_draft_changed_once_making_it_was_over_is_revised() {
+    let is_revised = |changed: &str, size: &str, is_draft: bool| {
+        let message = json!({
+            "id": "m1",
+            "createdDateTime": "2026-12-07T02:00:00Z",
+            "lastModifiedDateTime": changed,
+            "isDraft": is_draft,
+            "singleValueExtendedProperties": [{ "id": "Integer 0xe08", "value": size }],
+        });
+        header(&described(message), inbox()).revised
+    };
+    assert!(!is_revised("2026-12-07T02:00:03Z", "6116", true));
+    assert!(is_revised("2026-12-07T02:02:00Z", "6116", true));
+    assert!(!is_revised("2026-12-07T02:06:00Z", "20000000", true), "its files took so long");
+    assert!(is_revised("2026-12-07T03:00:00Z", "20000000", true));
+    assert!(!is_revised("2026-12-08T02:00:00Z", "6116", false), "mail is flagged and filed, never written on");
+    assert!(!header(&described(json!({ "id": "m1", "isDraft": true })), inbox()).revised, "nothing said of it");
+}
+
 #[test]
 fn flags_say_read_flagged_and_draft_and_a_finished_follow_up_is_no_flag() {
     let flags = |json: Value| described(json).flags();
