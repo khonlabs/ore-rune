@@ -3,13 +3,15 @@
 //! and the header's chevron turns over rather than being replaced.
 
 use std::f32::consts::PI;
+use std::hash::Hash;
 
 use ore_core::adding::Reconnection;
 use ore_core::{Account, Address, Attachment, Document, Message, MessageId, ServerError};
 use ore_page::{Amount, Room};
+use ore_ui::face::{self, Logo};
 use ore_ui::prose::{self, TextScale};
-use ore_ui::{Scheme, face, format, icons, space, surface, widgets};
-use rune::{El, Span, Transition, col, el, icon, row, text};
+use ore_ui::{Scheme, format, icons, space, surface, widgets};
+use rune::{El, Span, Transition, col, el, icon, memo, row, text};
 use rune_kit::{Button, Callout, ControlSize, IconButton, IconButtonVariant, Kit, Loader};
 
 use crate::{
@@ -21,17 +23,37 @@ use crate::{
 /// one from its server mostly does.
 const LOADER_AFTER: f32 = 0.5;
 
+/// `message` as `fold` has it. Most of a long conversation is folded to lines, and each of those stays as
+/// it was drawn until it says something else.
+pub(crate) fn view<H: ReaderHost>(host: &H, message: &Message, fold: Fold, scheme: &Scheme) -> El {
+    if fold != Fold::Closed {
+        return card(host, message, fold, scheme);
+    }
+    memo(key(message.id), folded_from(host, message, scheme), || card(host, message, fold, scheme))
+}
+
+/// What the card of `message` goes by, folded or open.
+fn key(message: MessageId) -> String {
+    format!("reader-message-{}", message.0)
+}
+
+/// All a message folded to a line is drawn from: while none of it changes, a drawing of it is as good as
+/// a new one.
+fn folded_from<H: ReaderHost>(host: &H, message: &Message, scheme: &Scheme) -> impl Hash {
+    let starts = translation::first_words(host, message.id);
+    let goes = scheduled::time(host, message).map(|at| format::coming(at, format::now()));
+    let says = (&message.from, starts, &message.preview, format::long_date(message.received), goes);
+    let marked = (message.is_read(), message.has_files(), Logo(host.logo(&message.from.email)));
+    (says, marked, scheme)
+}
+
 /// `message` as `fold` has it: its header, and, unless it is closed, what it says and its files.
 ///
 /// Each is a card of its own on the page: a conversation reads as the messages it is made of,
 /// one after another, and the open one stands a step lighter than those folded to a line.
-pub(crate) fn view<H: ReaderHost>(host: &H, message: &Message, fold: Fold, scheme: &Scheme) -> El {
+fn card<H: ReaderHost>(host: &H, message: &Message, fold: Fold, scheme: &Scheme) -> El {
     let k = &scheme.kit;
-    let card = col()
-        .key(format!("reader-message-{}", message.id.0))
-        .w_full()
-        .padding(space::SM)
-        .child(header(host, message, fold, scheme));
+    let card = col().key(key(message.id)).w_full().padding(space::SM).child(header(host, message, fold, scheme));
     if fold == Fold::Closed {
         surface::tile(k, card)
     } else {

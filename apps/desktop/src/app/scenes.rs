@@ -50,7 +50,7 @@ pub(crate) type Scene = (&'static str, fn(&mut App));
 
 /// `--snap out.png --scene reading` renders the window in that state. What ships has none, as it has no demo
 /// to build them on ([`super::asks_for_demo`]).
-pub(crate) const SCENES: &[Scene] = if cfg!(debug_assertions) { ALL } else { &[] };
+pub(crate) const SCENES: &[Scene] = if cfg!(any(debug_assertions, test)) { ALL } else { &[] };
 
 const ALL: &[Scene] = &[
     ("reading", scene_open_first),

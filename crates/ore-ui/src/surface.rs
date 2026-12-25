@@ -15,7 +15,7 @@ use crate::panes::{self, Seam};
 use crate::space;
 
 /// How the panes of the window meet one another, the sidebar and the window's edges.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum PaneStyle {
     /// Each pane a rounded surface of its own, the window showing round it: depth from lightness.
     #[default]

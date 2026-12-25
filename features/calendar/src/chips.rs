@@ -62,14 +62,20 @@ impl<H> Pen<'_, H> {
         let kit = &self.scheme.kit;
         let edge = if look.has_edge() { EDGE } else { 0.0 };
         let room = [width - edge - 2.0 * space::XS, height - 2.0 * GAP];
-        let words = block_words(occurrence, look, room, self.zone, kit, title_key(key));
-        let mut shape =
-            row().h_full().radius(RADIUS).clip_rounded(RADIUS).label(label(occurrence, look, self.zone)).role("button");
+        let mut shape = col()
+            .h_full()
+            .pl(edge + space::XS)
+            .pr(space::XS)
+            .py(GAP)
+            .radius(RADIUS)
+            .clip_rounded(RADIUS)
+            .label(label(occurrence, look, self.zone))
+            .role("button")
+            .children(block_words(occurrence, look, room, self.zone, kit, title_key(key)));
         if edge > 0.0 {
-            shape = shape.child(el().w(edge).h_full().fill(look.mark()));
+            shape = shape.child(el().pin(Some(0.0), Some(0.0), None, Some(0.0)).w(edge).fill(look.mark()));
         }
-        let words = col().grow(1.0).min_w(0.0).h_full().px(space::XS).py(GAP).children(words);
-        look.paint(shape.child(words), kit.c.bg_base)
+        look.paint(shape, kit.c.bg_base)
     }
 
     /// An event drawn across days, as tall as a bar: its title and, for one at a time of day, its

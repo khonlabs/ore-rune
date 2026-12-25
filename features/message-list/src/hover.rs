@@ -75,13 +75,12 @@ pub(crate) fn actions<H: MessageListHost>(host: &H, m: &Message, gist: &Gist, de
         .children(gist.important.map(|important| importance::<H>(id, important, k)));
     let controls = if discarded.is_none() { controls.child(snooze_button::<H>(id, k)) } else { controls };
     let cluster = on_hover(surface::cluster(k, controls).key(format!("message-{}-actions", id.0)));
-    let pinned = match density {
-        Density::Full => row().pin(None, None, Some(space::SM), Some(space::SM)),
+    match density {
+        Density::Full => cluster.pin(None, None, Some(space::SM), Some(space::SM)),
         Density::Compact => {
-            row().pin(None, Some((row_height(density) - surface::CLUSTER) / 2.0), Some(space::SM), None)
+            cluster.pin(None, Some((row_height(density) - surface::CLUSTER) / 2.0), Some(space::SM), None)
         }
-    };
-    pinned.child(cluster)
+    }
 }
 
 fn act_button<H: MessageListHost>(id: MessageId, (key, glyph, label, act): Button, k: &Kit) -> El {
