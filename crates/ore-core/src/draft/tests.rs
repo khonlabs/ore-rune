@@ -372,6 +372,26 @@ fn a_draft_taken_up_from_elsewhere_goes_on_as_it_was_filed() {
 }
 
 #[test]
+fn the_signature_of_a_draft_taken_up_from_elsewhere_follows_a_change_of_account() {
+    let store = crate::fixture::demo();
+    let filed = store.messages_in(crate::Scope::Mailbox(crate::fixture::PERSONAL_DRAFTS))[0];
+    let mut message = store.message(filed).unwrap().clone();
+    message.from = std::sync::Arc::new(Address::email("me@home.example"));
+    let quoted = said("Friday works.\n\nAnan\nBangkok");
+    let quoted = TakenUp { enclosure: reply().enclosure, ..quoted };
+    for (written, own) in [(said("Hello,\n\n-- \nAnan\nBangkok"), "Hello,"), (quoted, "Friday works.")] {
+        let mut draft = Draft::take_up(id(), &message, &home(), written, Vec::new());
+        assert_eq!(&draft.text[..draft.own_text_end()], own);
+        draft.send_from(&unsigned(), "anan@plain.example");
+        assert_eq!(draft.text, own, "none from an account without one");
+    }
+
+    let mut other = Draft::take_up(id(), &message, &home(), said("Hello,\n\n-- \nNok"), Vec::new());
+    other.send_from(&unsigned(), "anan@plain.example");
+    assert_eq!(other.text, "Hello,\n\n-- \nNok", "one Ore knows nothing of stays");
+}
+
+#[test]
 fn a_draft_taken_up_from_elsewhere_keeps_the_address_it_was_written_from() {
     let store = crate::fixture::demo();
     let filed = store.messages_in(crate::Scope::Mailbox(crate::fixture::PERSONAL_DRAFTS))[0];

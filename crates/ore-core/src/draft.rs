@@ -128,8 +128,9 @@ impl Draft {
 
     /// Draft `id`, going on with `message`, a draft written elsewhere, from `account`: addressed as
     /// it was filed, from the address it was written from even where the account doesn't send from
-    /// that, saying `said`, as read from its body, and carrying `files`. Ore placed no signature in it, so
-    /// none follows a change of account.
+    /// that, saying `said`, as read from its body, and carrying `files`. The account's signature where Ore
+    /// places it, as another of the person's devices did, say, is the one it placed: it follows a change
+    /// of account. Any other end of the text is the person's.
     pub fn take_up(
         id: DraftId,
         message: &Message,
@@ -139,6 +140,8 @@ impl Draft {
     ) -> Self {
         let from = message.from.email.trim();
         let TakenUp { text, formatting, pictures, enclosure, is_reduced: _ } = said;
+        let block = signature_block(&account.signature, enclosure.is_some());
+        let is_signed = !block.is_empty() && text.ends_with(&block);
         Self {
             id,
             account: account.id,
@@ -153,7 +156,7 @@ impl Draft {
             files,
             in_reply_to: message.in_reply_to.as_deref().map(str::to_owned),
             references: message.references.iter().map(ToString::to_string).collect(),
-            signature: None,
+            signature: is_signed.then_some(Signature { block, after: 0 }),
             enclosure,
         }
     }
