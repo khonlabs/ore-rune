@@ -18,7 +18,8 @@ grapheme ที่มี combining mark นับแสน) — test ของ�
   อะไรเป็นไฟล์ → `content()` คืน `ore_core::Body` + preview + `Attachment` ที่ชื่อไฟล์ถูก sanitize แล้ว
   - preview (`text::snippet`) เป็นทางเดียวของทุก provider รวม `snippet` ของ Gmail และ `bodyPreview` ของ Graph เพราะสองอันนั้นก็มีของที่แถวไม่ควรแสดงติดมา:
     ตัวอักษรที่มองไม่เห็นซึ่งจดหมายข่าวเติมท้ายบรรทัดแรก (U+034F, U+200C, U+FEFF …), `[cid:…]` และ `<https://…>` ที่ Outlook เขียนแทนรูปและลิงก์,
-    `[image: …]` ของ Gmail และเส้นที่พิมพ์ด้วย `____`
+    `[image: …]` ของ Gmail และเส้นที่พิมพ์ด้วย `____`. ทำครั้งเดียวตอนเมลมาถึงแล้วเก็บลง disk: ที่ Ore รุ่นก่อนเก็บไว้พร้อมตัวที่มองไม่เห็นจึงถูกตัดตอนอ่านขึ้นมา
+    (`without_padding`, `ore-store/src/load.rs`)
   - `Layout` ใช้ร่วมกันทุก provider: IMAP BODYSTRUCTURE และ Gmail payload สร้าง `Outline` เองได้โดยไม่ต้องมี bytes.
     outline บอกไม่ได้ว่าหน้าแสดงรูปไหนด้วย `cid:` จึงเดา (รูปที่มี Content-ID ใน `related` = แสดง); HTML เท่านั้นที่บอกจริง เมลที่อ่านทั้งฉบับ
     จึง list ไฟล์ของมันใหม่ทับของ server
