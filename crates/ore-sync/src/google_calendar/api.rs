@@ -14,6 +14,7 @@
 
 use std::sync::Arc;
 
+use jiff::Timestamp;
 use ore_calendar::InstanceStart;
 use ore_calendar::sync::EventRead;
 use ore_core::ServerError;
@@ -125,6 +126,11 @@ pub(crate) struct Api {
 impl Api {
     pub fn new(http: Arc<dyn Http>, tokens: Arc<AccessTokens>, timer: Arc<dyn Timer>) -> Self {
         Self { google: Google::new(http, tokens, &CALENDAR, timer) }
+    }
+
+    /// What time it is.
+    pub fn now(&self) -> Timestamp {
+        self.google.now()
     }
 
     /// `request` sent, once the account's quota has room for it.

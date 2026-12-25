@@ -152,6 +152,11 @@ impl Google {
         self.answer(request.quiet_for(TAKING_IN), units, Way::InParts)
     }
 
+    /// What time it is, by the clock the account's access tokens run out by.
+    pub fn now(&self) -> Timestamp {
+        self.tokens.now()
+    }
+
     /// Waits `how_long` on the thread that asks, by the timer the quota keeps time by.
     pub fn wait(&self, how_long: Duration) {
         self.quota.wait(how_long);
@@ -198,7 +203,7 @@ impl Google {
 
     /// How long there is `until` then; none when it has gone by.
     fn left(&self, until: Timestamp) -> Option<Duration> {
-        Duration::try_from(until.duration_since(self.tokens.now())).ok()
+        Duration::try_from(until.duration_since(self.now())).ok()
     }
 
     /// As [`Self::answer`], with when the request went, the quota told of the API turning it down for

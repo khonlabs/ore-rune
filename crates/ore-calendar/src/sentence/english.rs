@@ -299,7 +299,10 @@ pub(super) fn day(at: At, cued: bool) -> Option<(At, Day)> {
         Some((past.whole()?, Day::After(days)))
     };
     let of_month = || {
-        let (past, day) = nth(at.word("the ").filter(|_| cued)?.spaced())?;
+        let the = at.word("the ").map(At::spaced);
+        // What it is a day of is its cue: "1st of every month".
+        let of_a_month = || of_a_month(the.unwrap_or(at));
+        let (past, day) = the.filter(|_| cued).and_then(nth).or_else(of_a_month)?;
         Some((past, Day::of_month(day, None)?))
     };
     let dated = || month_date(at).or_else(|| iso(at)).or_else(|| slashed(at));
@@ -316,6 +319,19 @@ fn nth(at: At) -> Option<(At, u32)> {
         || part_after(past).1.is_some()
         || every(next).is_some();
     stands.then_some((past, day))
+}
+
+/// "5th of the month", or the "5th" of "5th of every month": how often it comes again is read next.
+fn of_a_month(at: At) -> Option<(At, u32)> {
+    let (past, day) = at.number()?;
+    let past = past.one_of(&ORDINALS)?.0.whole()?;
+    let of = past.spaced().word("of ")?.spaced();
+    let this = || of.word("the month").and_then(At::whole);
+    let each = || {
+        let (_, piece) = every(of)?;
+        matches!(piece, Piece::Every(Every { frequency: Frequency::Monthly, .. }, _)).then_some(past)
+    };
+    Some((this().or_else(each)?, day))
 }
 
 /// "in 3 days", "in 2 weeks".
