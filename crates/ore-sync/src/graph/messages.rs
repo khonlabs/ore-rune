@@ -5,6 +5,7 @@
 
 use std::mem;
 
+use jiff::SignedDuration;
 use ore_core::{
     Address, Attachments, Category, Change, DraftId, DraftVersion, Flags, Header, RemoteMailboxId, RemoteRef,
     ServerError, Timestamp, Traits, single_line,
@@ -19,9 +20,14 @@ use super::batch::Item;
 use super::drafts::{self, ItemBody};
 
 /// Graph's fields a message is listed by.
-const FIELDS: &str = "parentFolderId,conversationId,receivedDateTime,createdDateTime,subject,from,toRecipients,\
-                      ccRecipients,bccRecipients,replyTo,internetMessageId,bodyPreview,hasAttachments,isRead,isDraft,\
-                      changeKey,flag";
+const FIELDS: &str = "parentFolderId,conversationId,receivedDateTime,createdDateTime,lastModifiedDateTime,subject,\
+                      from,toRecipients,ccRecipients,bccRecipients,replyTo,internetMessageId,bodyPreview,\
+                      hasAttachments,isRead,isDraft,changeKey,flag";
+
+/// How long after a draft is made Exchange may go on with it by itself.
+const MADE_WITHIN: SignedDuration = SignedDuration::from_mins(1);
+/// The fewest bytes a second the files too large for the request that makes a draft are added to it at.
+const LEAST_PACE: u64 = 32_000;
 
 /// The MAPI properties a message is listed by besides its fields.
 mod property {
@@ -95,7 +101,11 @@ pub(super) struct Message {
     #[serde(default)]
     pub received_date_time: Option<String>,
     #[serde(default)]
+    pub sent_date_time: Option<String>,
+    #[serde(default)]
     pub created_date_time: Option<String>,
+    #[serde(default)]
+    pub last_modified_date_time: Option<String>,
     #[serde(default)]
     pub subject: Option<String>,
     #[serde(default)]
@@ -232,11 +242,32 @@ impl Message {
         self.received_date_time.as_deref()?.parse().ok()
     }
 
+    /// When it was sent, where that was said.
+    pub fn sent(&self) -> Option<Timestamp> {
+        self.sent_date_time.as_deref()?.parse().ok()
+    }
+
     /// Which version of a draft it is, saying what it says where it was read whole: none of what is no
     /// draft.
     pub fn version(&self) -> Option<DraftVersion> {
         let version = DraftVersion::new(self.change_key.as_deref().filter(|_| self.is_draft == Some(true))?);
         Some(self.says.as_ref().map(|says| version.saying(says)).unwrap_or(version))
+    }
+
+    /// Whether it is a draft that was changed once making it was over, however long adding its files took.
+    pub fn is_revised(&self) -> bool {
+        let at = |said: &Option<String>| said.as_deref()?.parse::<Timestamp>().ok();
+        let (Some(made), Some(changed)) = (at(&self.created_date_time), at(&self.last_modified_date_time)) else {
+            return false;
+        };
+        let adding = i64::try_from(self.size().unwrap_or_default() / LEAST_PACE).unwrap_or(i64::MAX);
+        let making = MADE_WITHIN.saturating_add(SignedDuration::from_secs(adding));
+        self.is_draft == Some(true) && changed.duration_since(made) > making
+    }
+
+    /// How many bytes Exchange keeps it in, where that was said.
+    fn size(&self) -> Option<u64> {
+        self.property(property::SIZE)?.trim().parse().ok()
     }
 
     /// The folder it is filed in.
@@ -344,11 +375,12 @@ pub(super) fn header(message: &Message, folder: RemoteMailboxId) -> Header {
         in_reply_to: first_id(message.property(property::IN_REPLY_TO)),
         references: message.property(property::REFERENCES).map(message_ids).map(trim_references).unwrap_or_default(),
         thread_hint: message.conversation_id.clone(),
-        size: message.property(property::SIZE).and_then(|size| size.trim().parse().ok()),
+        size: message.size(),
         list_id: message.property(property::LIST_ID).map(single_line).filter(|id| !id.trim().is_empty()),
         attachments: Attachments::Unlisted { files: message.has_attachments == Some(true) },
         draft_id: message.property(property::DRAFT_ID).map(str::trim).filter(|id| !id.is_empty()).map(DraftId::new),
         version: message.version(),
+        revised: message.is_revised(),
         category,
     }
 }

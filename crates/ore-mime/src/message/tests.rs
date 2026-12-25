@@ -78,6 +78,19 @@ fn a_message_comes_in_as_the_category_its_sending_says() {
 }
 
 /// The summary read from the header block alone is the one the whole message gives.
+/// RFC 5322 §4.5.3: several To or Cc fields are one, so a reply to all misses no one. Whom it is from
+/// is the first field's to say: a second is most often someone pretending.
+#[test]
+fn several_recipient_fields_read_as_one() {
+    let summary = HeaderSummary::of_message(
+        b"From: a@x.com\r\nTo: b@x.com\r\nCc: c@x.com, d@x.com\r\nTo: e@x.com\r\ncc: f@x.com\r\nFrom: z@x.com\r\n\r\n",
+    );
+    let emails = |list: &[Address]| list.iter().map(|address| address.email.clone()).collect::<Vec<_>>();
+    assert_eq!(emails(&summary.to), ["b@x.com", "e@x.com"]);
+    assert_eq!(emails(&summary.cc), ["c@x.com", "d@x.com", "f@x.com"]);
+    assert_eq!(emails(&summary.from), ["a@x.com"]);
+}
+
 #[test]
 fn the_header_block_alone_gives_the_same_summary() {
     let file = encode_base64_lines(&vec![7; 1 << 20]);
@@ -313,4 +326,20 @@ fn a_message_read_whole_lists_the_files_its_page_doesnt_show() {
     let invoice = vec!["invoice.pdf".to_owned()];
     let part = "Content-Type: application/octet-stream; name=invoice.pdf";
     assert_eq!(listed(part), (invoice.clone(), invoice));
+}
+
+#[test]
+fn an_encrypted_message_says_nothing_but_that_it_is() {
+    let pgp = "Content-Type: multipart/encrypted; protocol=\"application/pgp-encrypted\"; boundary=\"b\"\r\n\
+        \r\n\
+        --b\r\nContent-Type: application/pgp-encrypted\r\n\r\nVersion: 1\r\n\
+        --b\r\nContent-Type: application/octet-stream; name=\"encrypted.asc\"\r\n\r\n\
+        -----BEGIN PGP MESSAGE-----\r\n--b--\r\n";
+    let smime = "Content-Type: application/pkcs7-mime; smime-type=enveloped-data; name=smime.p7m\r\n\
+        Content-Transfer-Encoding: base64\r\n\r\nMIAGCSqGSIb3DQEHA6CAMIACAQA=\r\n";
+    for source in [pgp, smime] {
+        let content = ParsedMessage::parse(source.as_bytes()).content();
+        assert!(crate::document::of_body(&content.body).is_empty(), "{:?}", content.body);
+        assert!(content.attachments.iter().any(ore_core::Attachment::is_encryption), "{:?}", content.attachments);
+    }
 }

@@ -55,12 +55,15 @@ impl MailStore {
         let (account_id, on_server) = (account.id, drafts.remote.is_some());
 
         let saved = earlier.and_then(|id| self.drafts.get(&id)).map(|d| d.files.clone()).unwrap_or_default();
-        // Its copy on the account's server, and where uploading it stands, go on as they were: this
-        // save's copy replaces that one. One of another account goes.
+        // Its copy on the account's server, what that one is being asked, and where uploading it stands,
+        // go on as they were: this save's copy replaces that one. One of another account goes.
         let goes_on =
             on_server && earlier.and_then(|id| self.messages.get(&id)).is_some_and(|m| m.account == account.id);
-        let copy = earlier.filter(|_| goes_on).and_then(|id| self.servers.copy(id).cloned());
-        let upload = earlier.filter(|_| goes_on).and_then(|id| self.servers.uploads.get(&id).cloned());
+        let stays = earlier.filter(|_| goes_on);
+        let copy = stays.and_then(|id| self.servers.copy(id).cloned());
+        let request =
+            stays.and_then(|id| self.servers.requests.get(&id).filter(|asked| asked.stage.tries() > 0).cloned());
+        let upload = stays.and_then(|id| self.servers.uploads.get(&id).cloned());
         let id = earlier.unwrap_or(MessageId(self.last_message + 1));
         if let Some(earlier) = earlier {
             if !goes_on {
@@ -74,6 +77,9 @@ impl MailStore {
         self.set_muted(id, kept.muted);
         if let Some(copy) = copy {
             self.keep_copy(account_id, id, copy);
+        }
+        if let Some(request) = request {
+            self.servers.requests.insert(id, request);
         }
         if let Some(upload) = upload {
             self.servers.uploads.insert(id, upload);

@@ -1,7 +1,8 @@
 //! (Tests only.) Gmail's search words, as far as Ore writes them, and what they find: words and
 //! phrases anywhere in a message, the fields it names (`from:`, `subject:` and the like), marks
 //! (`is:unread`, `is:starred`, `has:attachment`), moments in seconds (`after:`, `before:`), a
-//! Message-ID (`rfc822msgid:`), any of several in braces, and a word left out (`-`).
+//! Message-ID (`rfc822msgid:`), any of several in braces, all of several in brackets, and a word left
+//! out (`-`).
 
 use ore_mime::message::HeaderSummary;
 
@@ -15,6 +16,8 @@ enum Word {
     Term { negated: bool, field: String, value: String },
     /// Any of these.
     Any(Vec<Word>),
+    /// All of these.
+    All(Vec<Word>),
 }
 
 /// Whether every word of `search` finds `kept`.
@@ -23,14 +26,14 @@ pub(super) fn finds(search: &str, kept: &Kept) -> bool {
     words(&mut chars).iter().all(|word| matches(word, kept))
 }
 
-/// The words up to the end, or to the brace that closes a group.
+/// The words up to the end, or to what closes a group.
 fn words(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Vec<Word> {
     let mut words = Vec::new();
     loop {
         while chars.next_if(|c| c.is_whitespace()).is_some() {}
         match chars.peek() {
             None => return words,
-            Some('}') => {
+            Some('}' | ')') => {
                 chars.next();
                 return words;
             }
@@ -38,19 +41,24 @@ fn words(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Vec<Word> {
                 chars.next();
                 words.push(Word::Any(self::words(chars)));
             }
+            Some('(') => {
+                chars.next();
+                words.push(Word::All(self::words(chars)));
+            }
             Some(_) => words.push(term(chars)),
         }
     }
 }
 
-/// One term: a sign, a field and a value, the value quoted or running to the next space or brace.
+/// One term: a sign, a field and a value, the value quoted or running to the next space, brace or
+/// bracket.
 fn term(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Word {
     let negated = chars.next_if_eq(&'-').is_some();
     let mut field = String::new();
     let mut value = String::new();
     loop {
         match chars.peek().copied() {
-            None | Some(' ' | '{' | '}') => break,
+            None | Some(' ' | '{' | '}' | '(' | ')') => break,
             Some('"') => {
                 chars.next();
                 value.extend(chars.by_ref().take_while(|c| *c != '"'));
@@ -71,6 +79,7 @@ fn term(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Word {
 fn matches(word: &Word, kept: &Kept) -> bool {
     match word {
         Word::Any(words) => words.iter().any(|word| matches(word, kept)),
+        Word::All(words) => words.iter().all(|word| matches(word, kept)),
         Word::Term { negated, field, value } => found(field, value, kept) != *negated,
     }
 }

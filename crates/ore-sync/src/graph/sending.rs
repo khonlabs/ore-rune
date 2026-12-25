@@ -31,7 +31,7 @@ pub(super) fn prepare(api: &Api, message: &Built, left: &Left) -> Result<Prepare
     {
         return Ok(Prepared::Went(receipt));
     }
-    making::make(api, &RemoteMailboxId::new(DRAFTS), &fitted).map(Prepared::Draft)
+    making::make(api, &RemoteMailboxId::new(DRAFTS), &fitted).map(|made| Prepared::Draft(made.name))
 }
 
 /// Has Outlook send `draft` to the recipients it names. Refused, it is deleted: it would linger

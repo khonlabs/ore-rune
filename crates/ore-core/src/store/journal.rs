@@ -10,7 +10,7 @@ use jiff::Timestamp;
 
 use crate::{
     Account, AccountId, Body, Deed, DeedId, Deletion, Draft, Leftover, Mailbox, MailboxId, Message, MessageId,
-    OutboxId, Progress, Queued, RemoteRef, Request, SentCopy, ServerCopy, SyncScope, Upload, UploadTry,
+    OutboxId, Progress, Queued, RemoteRef, Request, SentCopy, ServerCopy, SoughtDeletion, SyncScope, Upload, UploadTry,
 };
 
 /// Which records changed since the changes were last taken, and the bodies and files that came
@@ -27,6 +27,8 @@ pub(super) struct Journal {
     pub progress: BTreeSet<ScopeKey>,
     /// The messages deleted for good whose deleting moved on, or is over.
     pub doomed: BTreeSet<NameKey>,
+    /// Those whose names on their servers weren't known: sought, or no more.
+    pub sought: BTreeSet<SoughtKey>,
     /// The deeds noted or over.
     pub deeds: BTreeSet<DeedId>,
     /// The drafts whose uploads may have left a copy on their server, or no longer may.
@@ -40,6 +42,10 @@ pub(super) type ScopeKey = (AccountId, SyncScope);
 
 /// A message by what its account's server calls it, here or not.
 pub(super) type NameKey = (AccountId, RemoteRef);
+
+/// A message deleted for good here that is sought on its server: the message it was here, and a mailbox it
+/// may be in there.
+pub(super) type SoughtKey = (MessageId, MailboxId);
 
 /// One of a message's files: the message, and the file's part in it.
 pub(super) type FileKey = (MessageId, String);
@@ -103,6 +109,7 @@ pub struct Changes {
     pub(super) files: BTreeMap<FileKey, Arc<[u8]>>,
     pub(super) progress: BTreeMap<ScopeKey, Option<Progress>>,
     pub(super) doomed: BTreeMap<NameKey, Option<Deletion>>,
+    pub(super) sought: BTreeMap<SoughtKey, Option<SoughtDeletion>>,
     pub(super) deeds: BTreeMap<DeedId, Option<Deed>>,
     /// When each upload that may have left a copy went or was lost; none once it may have no more.
     pub(super) strays: BTreeMap<UploadTry, Option<Timestamp>>,
@@ -123,6 +130,7 @@ impl Changes {
             && self.files.is_empty()
             && self.progress.is_empty()
             && self.doomed.is_empty()
+            && self.sought.is_empty()
             && self.deeds.is_empty()
             && self.strays.is_empty()
             && self.secrets_to_forget.is_empty()
@@ -282,6 +290,18 @@ impl Changes {
         self.doomed.iter().filter(|(_, deletion)| deletion.is_none()).map(|((account, name), _)| (*account, name))
     }
 
+    /// Messages deleted for good here before their names on their servers were known, by the message each was
+    /// here and a mailbox it may be in there.
+    pub fn sought(&self) -> impl Iterator<Item = (MessageId, MailboxId, &SoughtDeletion)> {
+        self.sought.iter().filter_map(|((id, mailbox), sought)| Some((*id, *mailbox, sought.as_ref()?)))
+    }
+
+    /// Messages no longer sought for their servers to delete: found, or not there, or their account is
+    /// gone.
+    pub fn no_longer_sought(&self) -> impl Iterator<Item = (MessageId, MailboxId)> + '_ {
+        self.sought.iter().filter(|(_, sought)| sought.is_none()).map(|(key, _)| *key)
+    }
+
     /// What was done to conversations whole, newly kept for what is to come of each.
     pub fn deeds(&self) -> impl Iterator<Item = (DeedId, &Deed)> {
         self.deeds.iter().filter_map(|(id, deed)| Some((*id, deed.as_ref()?)))
@@ -332,6 +352,7 @@ impl Changes {
         self.files.extend(later.files);
         self.progress.extend(later.progress);
         self.doomed.extend(later.doomed);
+        self.sought.extend(later.sought);
         self.deeds.extend(later.deeds);
         self.strays.extend(later.strays);
         self.secrets_to_forget.extend(later.secrets_to_forget);

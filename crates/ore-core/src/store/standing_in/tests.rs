@@ -208,8 +208,8 @@ fn the_only_copy_there_is_never_gives_way() {
     let mut store = filing();
     let id = sending_from(&mut store, HOME);
     let only = store.delivered(id, &unnamed("abc@home.example"), at(6)).unwrap();
-    store.file_due(at(6));
-    store.copy_not_filed(id, &ServerError::Refused("Mailbox full.".to_owned()), at(7));
+    store.file_due(at(16));
+    store.copy_not_filed(id, &ServerError::Refused("Mailbox full.".to_owned()), at(17));
 
     let mut store = reopened(&store);
     store.apply_changes(HOME, read_to_now(SyncScope::Mailbox(name("Sent")), Vec::new())).unwrap();

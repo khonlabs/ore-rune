@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use super::{Address, breaks_line, is_complete_address, is_envelope_path, single_line};
+use super::{Address, breaks_line, is_complete_address, is_envelope_path, single_line, without_comments};
 use crate::filename::is_hidden;
 
 /// One entry of an address field.
@@ -193,19 +193,17 @@ fn parse_mailbox(raw: &str) -> Option<Address> {
     match brackets(text) {
         // "Name <address>".
         Brackets::One { open, close } => {
-            let email = clean_email(&text[open + 1..close]);
+            let (email, _) = without_comments(&text[open + 1..close]);
+            let email = clean_email(&joined(&email));
             return email.contains('@').then(|| Address::new(clean_name(&text[..open]), email));
         }
         Brackets::Unclear => return None,
         Brackets::None => {}
     }
     // A bare address, with an optional "(Comment Name)".
-    let (email, name) = match (text.find('('), text.rfind(')')) {
-        (Some(open), Some(close)) if open < close => {
-            (format!("{}{}", &text[..open], &text[close + 1..]), clean_name(&text[open + 1..close]))
-        }
-        _ => (text.to_owned(), String::new()),
-    };
+    let (email, comments) = without_comments(text);
+    let name = comments.first().copied().map(clean_name).unwrap_or_default();
+    let email = if comments.is_empty() { email } else { joined(&email).into() };
     let email = clean_email(&email);
     email.contains('@').then(|| Address::new(name, email))
 }
@@ -216,6 +214,21 @@ fn parse_mailbox(raw: &str) -> Option<Address> {
 fn clean_email(raw: &str) -> String {
     let seen: String = raw.chars().filter(|&c| breaks_line(c) || !is_hidden(c)).collect();
     seen.trim().to_owned()
+}
+
+/// An address without the spaces a header may have around its dots and its `@` (RFC 5322 §4.4), where
+/// one too long for its line is folded.
+fn joined(email: &str) -> String {
+    let joins = |c: char| c == '.' || c == '@';
+    let mut words = email.split_whitespace();
+    let mut joined = words.next().unwrap_or_default().to_owned();
+    for word in words {
+        if !joined.ends_with(joins) && !word.starts_with(joins) {
+            joined.push(' ');
+        }
+        joined.push_str(word);
+    }
+    joined
 }
 
 /// Where an entry's `<address>` is.

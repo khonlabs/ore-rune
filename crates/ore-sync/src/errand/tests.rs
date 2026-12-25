@@ -2,6 +2,8 @@
 //! memory on the other, and between them the errands, run in turn as the account's worker would.
 //! Whatever fails on the way, and wherever Ore ends, a message goes once.
 
+mod smtp;
+
 use std::sync::Arc;
 
 use ore_core::{
@@ -217,6 +219,7 @@ fn sending_as((pace, copy, by): (Pace, Copy, i64)) -> Ore {
     let graph = Graph::new();
     graph.send_at(pace);
     graph.file_copies(copy);
+    graph.answer_sparingly();
     Ore { delivers: at(by), ..Ore::new(graph) }
 }
 

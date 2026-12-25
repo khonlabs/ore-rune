@@ -122,6 +122,19 @@ fn what_the_server_offers_is_kept_from_wherever_it_says() {
 }
 
 #[test]
+fn a_server_that_takes_it_is_told_the_program_whatever_it_makes_of_that() {
+    let mut told = client("ID", "* ID (\"name\" \"Dovecot\")\r\na1 OK Done\r\na2 BAD What?\r\n");
+    told.identify("Ore", "1.2.3").unwrap();
+    told.identify("Ore", "1.2.3").unwrap();
+    let said = "ID (\"name\" \"Ore\" \"version\" \"1.2.3\" \"vendor\" \"Ore\")\r\n";
+    assert_eq!(sent(&told), format!("a1 {said}a2 {said}"));
+
+    let mut untold = client("IDLE", "");
+    untold.identify("Ore", "1.2.3").unwrap();
+    assert_eq!(sent(&untold), "");
+}
+
+#[test]
 fn a_literal_waits_for_the_server_to_be_ready() {
     let mut client = client("", "+ go ahead\r\na1 OK\r\n");
     client.run(&Command::new("X").literal(b"abc").arg("y")).unwrap();
@@ -136,14 +149,18 @@ fn a_server_that_takes_literals_unasked_isnt_waited_for() {
 }
 
 #[test]
-fn literal_minus_takes_only_small_literals_unasked() {
+fn a_big_literal_waits_whatever_the_server_takes_unasked() {
     let big = vec![b'x'; 4097];
-    let mut client = client("LITERAL-", "+\r\na1 OK\r\na2 OK\r\n");
-    client.run(&Command::new("X").literal(&big)).unwrap();
-    client.run(&Command::new("Y").literal(b"abc")).unwrap();
-    let sent = sent(&client);
-    assert!(sent.starts_with("a1 X {4097}\r\nxxx"), "a big literal waits");
-    assert!(sent.ends_with("a2 Y {3+}\r\nabc\r\n"), "a small one goes at once");
+    for offered in ["LITERAL+", "LITERAL-"] {
+        let mut client = client(offered, "+\r\na1 OK\r\na2 OK\r\na3 NO [OVERQUOTA] Mailbox full\r\n");
+        client.run(&Command::new("X").literal(&big)).unwrap();
+        client.run(&Command::new("Y").literal(&big[1..])).unwrap();
+        client.run(&Command::new("Z").literal(&big)).unwrap_err();
+        let sent = sent(&client);
+        assert!(sent.starts_with("a1 X {4097}\r\nxxx"), "{offered}: a big literal waits");
+        assert!(sent.contains("a2 Y {4096+}\r\nxxx"), "{offered}: a small one goes at once");
+        assert!(sent.ends_with("a3 Z {4097}\r\n"), "{offered}: one the server won't have never goes");
+    }
 }
 
 #[test]

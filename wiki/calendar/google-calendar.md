@@ -5,7 +5,7 @@ sources:
 
 # Google Calendar (`ore_sync::google_calendar`)
 
-เกี่ยวข้อง: [Sync ปฏิทิน](sync.md), [แก้ทั้ง series](series-changes.md), [Gmail API](../sync/gmail.md)
+เกี่ยวข้อง: [Sync ปฏิทิน](sync.md), [แก้ทั้ง series](series-changes.md), [การถาม Gmail API](../sync/gmail-api.md)
 
 ปฏิทินของ Google account ผ่าน Google Calendar API v3 โดยใช้ token ชุดเดียวกับ Gmail. หน้านี้คือสิ่งที่ Google ทำต่างจากที่คาด และที่ Ore ทำเพราะ
 เหตุนั้น. ท้ายหน้าคือสิ่งที่เอกสารไม่บอกและ Ore ทำตามที่เชื่อ.
@@ -88,6 +88,8 @@ Google รู้ได้ทางเมลเท่านั้น.
 ## Google Calendar ใน test
 
 `testing::GoogleCalendar` อยู่หลัง `Http` และตั้งใจให้เข้มเท่าของจริง: ปฏิเสธ event ที่ Google ไม่รับด้วยเหตุผลของมัน และทำทุกข้อข้างบนรวมถึงที่ Ore เชื่อ.
+ทุก request ที่ test ขอถูกเทียบกับ [discovery document](https://calendar-json.googleapis.com/$discovery/rest?version=v3) ของ Google
+(`testing/discovery.json`: เฉพาะ method ที่ Ore ขอ กับ field ที่เขียนได้): method, parameter หรือ field ที่ API ไม่มี หรือค่าผิดชนิด ทำให้ test ล้มตรงนั้น.
 
 `calendar/syncing/tests/in_step.rs` เล่นการแก้แบบสุ่มจากหนึ่งหรือสองเครื่อง ผ่านทางที่ล้มเป็นระยะ กับ service นี้และ `DemoCalendar`: นิ่งแล้วทุกเครื่องต้อง
 เท่ากับเครื่องที่อ่านใหม่หมด. กฎใหม่ของการเขียนควรผ่านมัน.

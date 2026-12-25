@@ -251,13 +251,15 @@ pub struct HeaderSummary {
 impl HeaderSummary {
     pub fn new(headers: &Headers) -> Self {
         let list = |name: &str| headers.get(name).map(address::parse_list).unwrap_or_default();
+        // A message with several is to all they name (RFC 5322 §4.5.3).
+        let everyone = |name: &str| headers.all(name).flat_map(address::parse_list).collect();
         let ids = |name: &str| headers.get(name).map(address::message_ids).unwrap_or_default();
         Self {
             subject: headers.decoded("Subject").map(|subject| single_line(&subject)).unwrap_or_default(),
             from: list("From"),
-            to: list("To"),
-            cc: list("Cc"),
-            bcc: list("Bcc"),
+            to: everyone("To"),
+            cc: everyone("Cc"),
+            bcc: everyone("Bcc"),
             reply_to: list("Reply-To"),
             date: headers.get("Date").and_then(date::parse),
             message_id: ids("Message-ID").into_iter().next(),

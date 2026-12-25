@@ -71,6 +71,7 @@ pub fn client(id: String) -> Client {
         id,
         secret: None,
         scopes: SCOPES.map(str::to_owned).to_vec(),
+        mail_scope: None,
     }
 }
 

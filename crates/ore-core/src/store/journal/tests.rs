@@ -179,7 +179,7 @@ fn a_server_copy_and_how_far_a_scope_was_read_follow_their_later_records() {
     let cursors: Vec<_> = changes.progress().map(|(_, _, progress)| progress.cursor.clone()).collect();
     assert_eq!(cursors, vec![Some(SyncCursor::new("B"))]);
 
-    store.apply_changes(HOME, ChangeSet { reset: true, ..ChangeSet::new(inbox()) }).unwrap();
+    store.apply_changes(HOME, ChangeSet { reset: true, is_through: true, ..ChangeSet::new(inbox()) }).unwrap();
     changes.merge(store.take_changes());
     assert_eq!((changes.server_copy(id), changes.removed().collect::<Vec<_>>()), (None, vec![id]));
     assert_eq!(changes.progress().count(), 0);

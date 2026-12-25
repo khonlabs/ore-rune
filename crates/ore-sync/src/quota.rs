@@ -16,9 +16,10 @@
 //! never waits behind small requests that keep fitting in where it doesn't.
 //!
 //! If the API turns a request down for asking too much all the same (the person's other copies of Ore
-//! asked meanwhile), every request of the account is held back for a while, as the API asks: a
+//! asked meanwhile), every request of the account is held back: for as long as the API says, or a
 //! second at first, twice as long each time in a row ([`Standing`]). The request turned down
-//! is asked again after the hold, up to [`TRIES`] times in all.
+//! is asked again after the hold, up to [`TRIES`] times in all. A hold longer than anyone waits is for
+//! the account's syncing to wait out: no request goes until it is over.
 //!
 //! The quota keeps time by a [`Timer`] the app gives it, and waits on the worker that asks.
 
@@ -26,7 +27,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use crate::standing::Standing;
+use crate::standing::{LONGEST_WAIT, Standing};
 
 /// Units of a quota.
 pub(crate) type Units = u32;
@@ -111,8 +112,9 @@ pub(crate) struct Ask {
 pub(crate) enum Event {
     /// This request is to go, for the first time or having waited as it was told to.
     Asking(Ask),
-    /// The API turned down a request that went at `sent`, for asking too much.
-    Throttled { sent: Duration },
+    /// The API turned down a request that went at `sent`, for asking too much, and asked to be left
+    /// alone this long, where it said.
+    Throttled { sent: Duration, asked: Option<Duration> },
     /// The API took a request that went at `sent`: its answer was anything but that it asked too
     /// much.
     Taken { sent: Duration },
@@ -125,6 +127,8 @@ pub(crate) enum Effect {
     Send,
     /// Wait this long, then ask again.
     Wait(Duration),
+    /// Don't: the API asked to be left alone for longer than a request waits.
+    GiveUp,
     /// Nothing more.
     Done,
 }
@@ -133,8 +137,8 @@ pub(crate) enum Effect {
 pub(crate) fn step(allowance: &mut Allowance, event: Event, now: Duration) -> Effect {
     match event {
         Event::Asking(ask) => allowance.take_turn(ask, now),
-        Event::Throttled { sent } => {
-            allowance.standing = allowance.standing.throttled(sent, None, now);
+        Event::Throttled { sent, asked } => {
+            allowance.standing = allowance.standing.throttled(sent, asked, now);
             Effect::Done
         }
         Event::Taken { sent } => {
@@ -161,9 +165,12 @@ impl Allowance {
         while self.spent.front().is_some_and(|&(at, _)| at + self.budget.window <= now) {
             self.spent.pop_front();
         }
-        let wait = self.standing.holds(now).or_else(|| self.wait_for_room(ask, now));
         self.waiting.retain(|waiting| waiting.number != ask.number);
-        match wait {
+        let held = self.standing.holds(now);
+        if held.is_some_and(|held| held > LONGEST_WAIT) {
+            return Effect::GiveUp;
+        }
+        match held.or_else(|| self.wait_for_room(ask, now)) {
             None => {
                 self.spent.push_back((now, ask.units));
                 Effect::Send
@@ -216,20 +223,27 @@ impl Quota {
     }
 
     /// Waits until a request of `priority` costing `units` may go, and spends them. Returns when it
-    /// went.
-    pub fn spend(&self, units: Units, priority: Priority) -> Sent {
+    /// went; none when it may not for longer than a request waits.
+    pub fn spend(&self, units: Units, priority: Priority) -> Option<Sent> {
         let ask = self.allowance().ask(units, priority);
         loop {
             match self.step(Event::Asking(ask)) {
                 (Effect::Wait(how_long), _) => self.timer.wait(how_long),
-                (Effect::Send | Effect::Done, now) => return Sent(now),
+                (Effect::Send, now) => return Some(Sent(now)),
+                (Effect::GiveUp | Effect::Done, _) => return None,
             }
         }
     }
 
-    /// The API turned down the request that went at `sent`, for asking too much.
-    pub fn throttled(&self, sent: Sent) {
-        self.step(Event::Throttled { sent: sent.0 });
+    /// Waits `how_long` on the thread that asks, for what the quota has no part in.
+    pub fn wait(&self, how_long: Duration) {
+        self.timer.wait(how_long);
+    }
+
+    /// The API turned down the request that went at `sent`, for asking too much, and `asked` to be
+    /// left alone, where it said for how long.
+    pub fn throttled(&self, sent: Sent, asked: Option<Duration>) {
+        self.step(Event::Throttled { sent: sent.0, asked });
     }
 
     /// The API took the request that went at `sent`.

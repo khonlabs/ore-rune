@@ -2,7 +2,7 @@
 //! again, and a message whole.
 //!
 //! Gmail is read as one scope, the whole account, Spam and Trash included. Gmail numbers each
-//! change it keeps a history of, and the cursor holds the number Ore has read the history up to
+//! change it keeps a history of, and the cursor holds the number of the last Ore has read
 //! ([`Cursor`]). A first read takes that number before it lists anything, so whatever changes while
 //! it lists is read after; it then lists the newest messages, a batch at a time, up to
 //! [`FIRST_READ`]. Each read after takes the whole history since ([`Fold`]): messages that came are
@@ -15,8 +15,8 @@
 //! back). What came meanwhile is listed a batch at a time whenever the history has nothing new
 //! ([`read_gap`]), so however much it is, neither new mail nor what changes now waits for it.
 //!
-//! Older mail is read back a batch at a time by listing what came before the oldest message read
-//! so far, which the cursor also holds. A message is listed from what Gmail says of it without its
+//! Older mail is read back a batch at a time by listing what came before all that is read so far,
+//! since when the cursor also holds. A message is listed from what Gmail says of it without its
 //! bodies ([`messages`](super::messages)), many at a time in batches. One Gmail fails to describe
 //! holds up none of the others: it is asked for again with each sync, or, one there all along, by
 //! the survey of the account ([`surveying`](super::surveying)).
@@ -169,16 +169,16 @@ fn read_history(
     cursor: Cursor,
     mut changes: ChangeSet,
 ) -> Result<ChangeSet, ServerError> {
-    let (records, now) = match history_since(api, cursor.history)? {
-        Some(history) => history,
+    let records = match history_since(api, cursor.history)? {
+        Some(records) => records,
         None => match history_now(api)? {
             // Nothing happened since: it is the history before that Gmail let go of.
-            now if now == cursor.history => (Vec::new(), now),
+            now if now == cursor.history => Vec::new(),
             now => return catch_up(api, labels, state, Cursor { history: now, ..cursor }, changes),
         },
     };
     if let (Left::Gap(before), true) = (cursor.left, records.is_empty()) {
-        return read_gap(api, labels, state, Cursor { history: now, ..cursor }, before, changes);
+        return read_gap(api, labels, state, cursor, before, changes);
     }
     let places = labels.placing(records.iter().flat_map(Record::labels))?;
     let mut fold = Fold::new(state, &cursor.failing);
@@ -216,7 +216,8 @@ fn read_history(
     changes.reading = Reading::On { more: cut_at.is_some() || cursor.left != Left::Nothing };
     // Cut where it began, it has more that came than one batch lists.
     changes.all_since = cursor.all_since().filter(|_| cut_at != Some(cursor.history));
-    changes.cursor = Some(Cursor { history: cut_at.unwrap_or(now), failing, ..cursor }.write());
+    let history = cut_at.or(fold.last()).unwrap_or(cursor.history);
+    changes.cursor = Some(Cursor { history, failing, ..cursor }.write());
     Ok(changes)
 }
 
@@ -295,8 +296,8 @@ fn new_to<'a>(state: &'a SyncState, listed: &'a Listed) -> impl Iterator<Item = 
     headers.filter(|header| state.progress.is_new(header.received)).map(|header| header.reference.clone())
 }
 
-/// Since when what Ore lacks came while Gmail kept no history of it, in milliseconds since 1970: the
-/// oldest message read. Read to its end, the account has nothing older that Ore was to leave
+/// Since when what Ore lacks came while Gmail kept no history of it, in milliseconds since 1970: all
+/// from there on was read. Read to its end, the account has nothing older that Ore was to leave
 /// unread, and all it lacks came since.
 fn gap_since(cursor: &Cursor, state: &SyncState) -> Option<i64> {
     cursor.back.filter(|_| !state.progress.reached_end)
@@ -344,7 +345,7 @@ struct Step {
     held: Vec<RemoteRef>,
     /// How many messages Ore lacked it asked Gmail to describe.
     asked: usize,
-    /// When the oldest of them came; none when it read none.
+    /// Since when all that came is read, in milliseconds since 1970; none when it read none.
     back: Option<i64>,
     /// It went through everything there was.
     exhausted: bool,
@@ -389,8 +390,18 @@ fn read_back(
         page_token = page.next_page_token;
     };
     let listed = messages::listed(api, labels, &ids)?;
-    let back = listed.headers.iter().map(|header: &Header| header.received.as_millisecond()).min();
+    let back = read_to(&listed.headers, exhausted);
     Ok(Step { listed, held, asked: ids.len(), back, exhausted })
+}
+
+/// Since when all that came is read once `headers` are, the next of a list, or the last of it. Gmail
+/// lists the newest first, but now and then an old message among them, which says nothing of those
+/// between: the middle one of them says how far the list has come, whatever a few of them say. Those
+/// before it are held by the next read, and passed over.
+fn read_to(headers: &[Header], is_last: bool) -> Option<i64> {
+    let mut received: Vec<i64> = headers.iter().map(|header| header.received.as_millisecond()).collect();
+    received.sort_unstable();
+    received.get(if is_last { 0 } else { received.len() / 2 }).copied()
 }
 
 #[cfg(test)]

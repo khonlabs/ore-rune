@@ -8,8 +8,8 @@ use ore_mime::builder::{self, Built, Purpose};
 use ore_net::{FetchError, Http, Method, Request};
 
 use super::*;
-use crate::gmail::testing::{self, Gmail, message, note};
-use crate::{Session, Transport};
+use crate::gmail::testing::{self, Break, Gmail, message, note};
+use crate::{Answered, Fate, Session, Transport};
 
 fn ids(labels: &[&str]) -> Vec<RemoteMailboxId> {
     labels.iter().map(|label| RemoteMailboxId::new(*label)).collect()
@@ -33,6 +33,11 @@ fn call(work: Work, references: &[&str]) -> Call {
     }
 }
 
+/// The labels `change` puts on a message, and takes off it, in that account.
+fn relabelled(set: Flags, clear: Flags, refile: Option<Refile<RemoteMailboxId>>) -> Relabel {
+    Relabel::of(&Change { set, clear, refile }, &listed())
+}
+
 /// The labels Gmail lists for an account with the person's label "Travel".
 fn listed() -> Vec<Label> {
     let label = |id: &str, kind: &str| Label { id: id.to_owned(), name: id.to_owned(), kind: kind.to_owned() };
@@ -43,30 +48,28 @@ fn listed() -> Vec<Label> {
 #[test]
 fn a_change_says_its_flags_and_filing_in_labels_ore_may_set() {
     let refile = Refile::Labels { add: ids(&["Label_1", "SENT"]), remove: ids(&["INBOX", "ore:all-mail", "DRAFT"]) };
-    let relabel = Relabel::of(&change(Flags::SEEN, Flags::FLAGGED, Some(refile)), &listed());
+    let relabel = relabelled(Flags::SEEN, Flags::FLAGGED, Some(refile));
     let expected = Relabel { add: strings(&["Label_1"]), remove: strings(&["UNREAD", "STARRED", "INBOX"]) };
     assert_eq!(relabel, expected);
-    let unread = Relabel::of(&change(Flags::FLAGGED, Flags::SEEN, None), &listed());
+    let unread = relabelled(Flags::FLAGGED, Flags::SEEN, None);
     assert_eq!(unread, Relabel { add: strings(&["UNREAD", "STARRED"]), remove: vec![] });
     // Answered and draft are no mark Gmail keeps.
-    assert!(Relabel::of(&change(Flags::ANSWERED, Flags::DRAFT, None), &listed()).is_empty());
+    assert!(relabelled(Flags::ANSWERED, Flags::DRAFT, None).is_empty());
 }
 
 #[test]
 fn trash_and_spam_are_labels_like_any_other() {
     let labels = |add: &[&str], remove: &[&str]| {
         let refile = Refile::Labels { add: ids(add), remove: ids(remove) };
-        Relabel::of(&change(Flags::empty(), Flags::empty(), Some(refile)), &listed())
+        relabelled(Flags::empty(), Flags::empty(), Some(refile))
     };
     assert_eq!(labels(&["TRASH"], &["INBOX"]), Relabel { add: strings(&["TRASH"]), remove: strings(&["INBOX"]) });
     assert_eq!(labels(&["INBOX"], &["TRASH"]), Relabel { add: strings(&["INBOX"]), remove: strings(&["TRASH"]) });
-    let deleted = Relabel::of(&Work::DeleteForever, &listed());
-    assert_eq!(deleted, Relabel { add: strings(&["TRASH"]), remove: strings(&["SPAM", "INBOX"]) });
 }
 
 #[test]
 fn a_message_moved_to_a_mailbox_leaves_every_other_place_it_can() {
-    let moved = Relabel::of(&change(Flags::empty(), Flags::empty(), Some(Refile::To(ids(&["Label_1"])))), &listed());
+    let moved = relabelled(Flags::empty(), Flags::empty(), Some(Refile::To(ids(&["Label_1"]))));
     // Sent, Drafts and the marks stay as they are.
     let expected = Relabel { add: strings(&["Label_1"]), remove: strings(&["INBOX", "IMPORTANT", "SPAM", "TRASH"]) };
     assert_eq!(moved, expected);
@@ -346,6 +349,29 @@ fn a_draft_sent_or_discarded_is_deleted_and_leaves_no_copy_in_trash() {
 }
 
 #[test]
+fn a_copy_of_a_draft_let_go_of_is_deleted_while_it_is_a_draft_and_no_longer() {
+    let gmail = Gmail::new();
+    let mut session = testing::account(&gmail).session();
+    let mut save = || {
+        let (save, message) = draft(None);
+        session.save_draft(&save, &message).unwrap().reference
+    };
+    let (copy, sent, deleted, unlisted) = (save(), save(), save(), save());
+    gmail.relabel(sent.as_str(), &["SENT"], &["DRAFT"]);
+    gmail.delete(deleted.as_str());
+    gmail.pass_over(unlisted.as_str());
+
+    let of = [&copy, &sent, &deleted, &unlisted].map(|message| message.as_str());
+    let Answered { each, rest } = session.perform(&call(Work::LetGo(None), &of));
+    assert_eq!((each.len(), rest), (4, None));
+    let each: HashMap<RemoteRef, Fate> = each.into_iter().collect();
+    assert_eq!([&copy, &sent, &deleted].map(|message| &each[message]), [&Fate::DONE, &Fate::Elsewhere, &Fate::Gone]);
+    assert!(matches!(each[&unlisted], Fate::Refused(ServerError::Garbled(_))), "asked again, for Gmail to list it");
+    assert_eq!(gmail.labels_of(copy.as_str()), None);
+    assert_eq!(gmail.labels_of(sent.as_str()).unwrap(), ["SENT"], "a message sent is no draft's copy to throw away");
+}
+
+#[test]
 fn a_reply_drafted_or_sent_joins_the_conversation_it_answers() {
     let gmail = Gmail::new();
     let original = put(&gmail, 1, &["INBOX"]);
@@ -375,6 +401,37 @@ fn a_reply_drafted_or_sent_joins_the_conversation_it_answers() {
 }
 
 #[test]
+fn a_reply_finds_its_conversation_by_whatever_name_the_message_it_answers_has() {
+    let gmail = Gmail::new();
+    let account = testing::account(&gmail);
+    put(&gmail, 1, &["INBOX"]);
+    for name in ["{0F3A-11}@example.com", "a(b)c@example.com", "-x:y|z@example.com"] {
+        let source = testing::message("Ploy <ploy@example.com>", "Note 1", name);
+        let original = gmail.put(&source, &["INBOX"], Timestamp::from_second(1_796_428_800).unwrap());
+        let (save, message) = draft(Some(name));
+        let kept = account.session().save_draft(&save, &message).unwrap().reference;
+        assert_eq!(gmail.thread_of(kept.as_str()), gmail.thread_of(&original), "{name}");
+    }
+}
+
+#[test]
+fn a_reply_to_a_conversation_deleted_meanwhile_starts_one_of_its_own() {
+    let gmail = Gmail::new();
+    let account = testing::account(&gmail);
+    let (save, message) = draft(Some("note-1@example.com"));
+
+    gmail.delete_before_upload(&put(&gmail, 1, &["INBOX"]));
+    let kept = account.session().save_draft(&save, &message).unwrap().reference;
+    assert_eq!(gmail.labels_of(kept.as_str()).unwrap(), ["DRAFT"]);
+
+    gmail.delete_before_upload(&put(&gmail, 1, &["INBOX"]));
+    let reply = builder::build(&save.copy, Purpose::Transmission, save.stamp);
+    let sent = account.transport().send(&reply).unwrap().unwrap();
+    assert_eq!(gmail.labels_of(sent.as_str()).unwrap(), ["SENT"]);
+    assert_eq!(gmail.ids().len(), 2, "each kept once");
+}
+
+#[test]
 fn mail_sent_names_its_bcc_recipients_and_gmail_keeps_it_in_sent() {
     let gmail = Gmail::new();
     let mut transport = testing::account(&gmail).transport();
@@ -387,40 +444,42 @@ fn mail_sent_names_its_bcc_recipients_and_gmail_keeps_it_in_sent() {
     assert!(source.starts_with("Bcc: Anan <anan@example.org>\r\n"), "{source}");
     assert_eq!(transport.file_sent(&message, &RemoteMailboxId::new("SENT")), Ok(()), "nothing left to file");
     assert_eq!(gmail.ids().len(), 1);
-    let upload = gmail.asked().into_iter().find(|request| request.method == Method::Post).unwrap();
-    assert!(upload.url.ends_with("/upload/gmail/v1/users/me/messages/send?uploadType=multipart"));
 }
 
 #[test]
-fn a_message_whose_answer_never_came_may_have_gone() {
+fn a_message_whose_answer_never_came_is_asked_after_and_goes_once() {
+    let gmail = Gmail::new();
+    let mut transport = testing::account(&gmail).transport();
+    gmail.break_uploads([Break::After(usize::MAX)]);
+    let sent = transport.send(&note("me@gmail.com")).unwrap();
+    assert_eq!(gmail.ids(), [sent.unwrap().as_str()]);
+
+    // Nor can it be asked after: it may have gone.
+    gmail.break_uploads([Break::After(usize::MAX), Break::Forgotten]);
+    assert!(matches!(transport.send(&note("me@gmail.com")), Err(SendError::Uncertain(_))));
+}
+
+#[test]
+fn a_message_that_never_got_to_gmail_didnt_go() {
     let gmail = Gmail::new();
     let mut transport = testing::account(&gmail).transport();
     let message = note("me@gmail.com");
-
-    gmail.cut_off_uploads(FetchError::Unanswered("connection reset".to_owned()));
-    assert!(matches!(transport.send(&message), Err(SendError::Uncertain(_))));
-    gmail.cut_off(FetchError::Unreachable("no route to host".to_owned()));
-    assert!(matches!(transport.send(&message), Err(SendError::TurnedBack(ServerError::Unavailable(_)))));
+    for error in ["connection reset", "timed out"].map(|why| FetchError::Unanswered(why.to_owned())) {
+        gmail.cut_off(error);
+        let sent = transport.send(&message);
+        assert!(matches!(sent, Err(SendError::TurnedBack(ServerError::Unavailable(_)))), "{sent:?}");
+    }
+    for status in [500, 502, 503, 504] {
+        gmail.fail_with(status, r#"{"error":{"message":"Internal error encountered."}}"#);
+        let sent = transport.send(&message);
+        assert!(matches!(sent, Err(SendError::TurnedBack(ServerError::Unavailable(_)))), "{status}: {sent:?}");
+    }
     gmail.fail_with(400, r#"{"error":{"code":400,"message":"Invalid To header"}}"#);
     let refused = ServerError::Refused("Invalid To header".to_owned());
     assert_eq!(transport.send(&message), Err(SendError::TurnedBack(refused)));
     gmail.heal();
     transport.send(&message).unwrap();
     assert_eq!(gmail.ids().len(), 1);
-}
-
-#[test]
-fn a_message_gmail_failed_on_may_have_gone_but_one_it_was_too_busy_for_didnt() {
-    let gmail = Gmail::new();
-    let mut transport = testing::account(&gmail).transport();
-    for status in [500, 502, 504] {
-        gmail.fail_with(status, r#"{"error":{"message":"Internal error encountered."}}"#);
-        let sent = transport.send(&note("me@gmail.com"));
-        assert!(matches!(sent, Err(SendError::Uncertain(_))), "{status}: {sent:?}");
-    }
-    gmail.fail_with(503, r#"{"error":{"message":"The service is currently unavailable."}}"#);
-    let sent = transport.send(&note("me@gmail.com"));
-    assert!(matches!(sent, Err(SendError::TurnedBack(ServerError::Unavailable(_)))), "{sent:?}");
 }
 
 #[test]
@@ -436,8 +495,9 @@ fn a_draft_gmail_failed_on_is_saved_again_later() {
 fn a_message_gmail_took_went_though_its_answer_cant_be_read() {
     let gmail = Gmail::new();
     let mut transport = testing::account(&gmail).transport();
-    gmail.fail_with(200, "<html>");
+    gmail.break_uploads([Break::DoneWith(200)]);
     assert_eq!(transport.send(&note("me@gmail.com")), Ok(None), "only its copy's name is missing");
+    assert_eq!(gmail.ids().len(), 1);
 }
 
 #[test]

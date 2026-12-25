@@ -6,14 +6,18 @@
 //! Only Graph's own words refuse anything ([`web`](crate::web)): an answer without them stops the
 //! account for now, and undoes nothing.
 //!
-//! The codes: <https://learn.microsoft.com/en-us/graph/errors>, and those Exchange gives of its own
-//! (`Error…`), which no page of Microsoft's lists.
+//! The codes, the one within saying more than the one it is in:
+//! <https://learn.microsoft.com/en-us/graph/errors>. Exchange gives its own (`Error…`), which it has
+//! from its older ways in:
+//! <https://learn.microsoft.com/en-us/exchange/client-developer/web-service-reference/responsecode>.
+
+use std::iter;
 
 use ore_net::Response;
-use serde::Deserialize;
+use serde_json::Value;
 
 /// Codes Graph gives an account it keeps no mailbox of: a work account whose organization keeps
-/// its mail elsewhere, or none.
+/// its mail elsewhere, or has no licence for it as things stand.
 const NO_MAILBOX: [&str; 3] = ["MailboxNotEnabledForRESTAPI", "MailboxNotSupportedForRESTAPI", "MailboxNotFound"];
 /// Codes Graph gives a delta round it no longer knows.
 const EXPIRED: [&str; 3] = ["syncStateNotFound", "syncStateInvalid", "resyncRequired"];
@@ -24,6 +28,8 @@ const DELETED_ALREADY: [&str; 1] = ["ErrorCannotDeleteObject"];
 
 /// What a mailbox with no room left is told as.
 const FULL: &str = "This account’s mailbox is full.";
+/// What an account Graph keeps no mailbox of is told as.
+const NOT_THERE: &str = "Outlook has no mailbox for this account now, or its organization keeps its mail elsewhere.";
 
 /// What Graph's answer to a request comes to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,6 +56,8 @@ pub(super) enum Verdict {
     Denied(String),
     /// It won't, for this reason.
     Refused(String),
+    /// It serves nothing of the account as that stands, for this reason. Nothing was done.
+    Unserved(String),
     /// What came, told so, isn't Graph's word on what was asked.
     Unread(String),
 }
@@ -58,54 +66,64 @@ pub(super) enum Verdict {
 pub(super) fn judge(response: &Response) -> Verdict {
     let status = response.status;
     let said = said(&response.body);
-    let is_coded = |codes: &[&str]| {
-        said.as_ref().is_some_and(|said| codes.iter().any(|code| code.eq_ignore_ascii_case(&said.code)))
+    let why = || {
+        let message = said.as_ref().and_then(|said| said["message"].as_str()).map(str::trim);
+        let message = message.filter(|message| !message.is_empty());
+        message.map_or_else(|| format!("Outlook answered {status}."), str::to_owned)
     };
-    let message = said.as_ref().map(|said| said.message.trim()).filter(|message| !message.is_empty());
-    let why = || message.map_or_else(|| format!("Outlook answered {status}."), str::to_owned);
-    let refused = |why: &str| Verdict::Refused(why.to_owned());
     match status {
-        200..=299 => Verdict::Done,
-        401 => Verdict::TokenRefused,
-        429 | 509 => Verdict::Throttled,
+        200..=299 => return Verdict::Done,
+        401 => return Verdict::TokenRefused,
+        429 | 509 => return Verdict::Throttled,
         // Too busy to have begun: it says when to come back.
-        503 if response.retry_after.is_some() => Verdict::Throttled,
-        507 => refused(FULL),
-        _ if is_coded(&NO_ROOM) => refused(FULL),
-        410 => Verdict::Expired,
-        _ if is_coded(&EXPIRED) => Verdict::Expired,
-        _ if is_coded(&NO_MAILBOX) => {
-            refused("This account has no Outlook mailbox Ore can reach: its organization keeps its mail elsewhere.")
-        }
-        _ if is_coded(&DELETED_ALREADY) => Verdict::Missing,
+        503 if response.retry_after.is_some() => return Verdict::Throttled,
+        507 => return Verdict::Refused(FULL.to_owned()),
+        410 => return Verdict::Expired,
+        _ => {}
+    }
+    if let Some(verdict) = said.as_ref().and_then(|said| codes(said).find_map(meant_by)) {
+        return verdict;
+    }
+    match status {
         404 if said.is_some() => Verdict::Missing,
         403 if said.is_some() => Verdict::Denied(why()),
         // Its own servers turn away what is too large without a word from Graph.
-        413 => refused("The message is larger than Outlook takes."),
+        413 => Verdict::Refused("The message is larger than Outlook takes.".to_owned()),
         409 | 412 | 423 => Verdict::InTheWay(why()),
-        501 => refused("Outlook doesn’t do what Ore asked."),
+        501 => Verdict::Refused("Outlook doesn’t do what Ore asked.".to_owned()),
         408 | 500.. => Verdict::Failed(status),
         _ if said.is_some() => Verdict::Refused(why()),
         _ => Verdict::Unread(format!("Outlook answered {status}, and didn’t say why.")),
     }
 }
 
-/// How Graph says why it turned a request down (OData's JSON error format).
-#[derive(Deserialize)]
-struct Refusal {
-    error: Said,
+/// What `code` says, whatever the status it comes with: none for one that says no more than that.
+fn meant_by(code: &str) -> Option<Verdict> {
+    let is_of = |codes: &[&str]| codes.iter().any(|known| known.eq_ignore_ascii_case(code));
+    if is_of(&NO_ROOM) {
+        Some(Verdict::Refused(FULL.to_owned()))
+    } else if is_of(&EXPIRED) {
+        Some(Verdict::Expired)
+    } else if is_of(&NO_MAILBOX) {
+        Some(Verdict::Unserved(NOT_THERE.to_owned()))
+    } else if is_of(&DELETED_ALREADY) {
+        Some(Verdict::Missing)
+    } else {
+        None
+    }
 }
 
-#[derive(Deserialize)]
-struct Said {
-    #[serde(default)]
-    code: String,
-    #[serde(default)]
-    message: String,
+/// How Graph says why it turned a request down (OData's JSON error format), in `body`.
+fn said(body: &[u8]) -> Option<Value> {
+    let mut answer: Value = serde_json::from_slice(body).ok()?;
+    answer.get_mut("error").map(Value::take).filter(Value::is_object)
 }
 
-fn said(body: &[u8]) -> Option<Said> {
-    serde_json::from_slice::<Refusal>(body).ok().map(|refusal| refusal.error)
+/// The codes `said` gives, from the one that says most: each error may hold another, more exact one.
+fn codes(said: &Value) -> impl Iterator<Item = &str> {
+    let within = |error: &Value| ["innerError", "innererror"].into_iter().find(|name| error.get(name).is_some());
+    let errors: Vec<&Value> = iter::successors(Some(said), |error| error.get(within(error)?)).collect();
+    errors.into_iter().rev().filter_map(|error| error.get("code")?.as_str())
 }
 
 #[cfg(test)]

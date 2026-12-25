@@ -70,9 +70,14 @@ impl MailStore {
         }
         self.journal.bodies.insert(id, Some(Body::text(draft.plain())));
         self.text_revision += 1;
-        if let Some(reference) = receipt.kept_as.clone() {
-            let copy =
-                ServerCopy { reference, mailboxes: [sent].into(), flags: Flags::SEEN, wording: None, version: None };
+        if receipt.kept_as.is_some() {
+            let copy = ServerCopy {
+                reference: receipt.kept_as.clone(),
+                mailboxes: [sent].into(),
+                flags: Flags::SEEN,
+                wording: None,
+                version: None,
+            };
             self.keep_copy(queued.account(), id, copy);
         }
         Some(id)

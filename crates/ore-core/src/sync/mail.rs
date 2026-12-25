@@ -101,8 +101,6 @@ impl Task for MailTask {
     type Call = Fetch;
     type Answer = Answer;
 
-    const PASSES_OVER_OUTAGES: bool = false;
-
     fn read(scope: SyncScope) -> Self {
         Self::new(scope, Way::On)
     }
@@ -182,13 +180,16 @@ impl Pass<MailTask> {
     /// asked for meanwhile comes before it: the older mail they scrolled to, and, once each scope has
     /// given its new mail, what is to be handed over.
     fn read_rest(&mut self, task: &MailTask, rest: Rest) {
-        if rest == Rest::Nothing {
-            return self.has_read(&task.scope);
-        }
+        let has_new = match rest {
+            Rest::Nothing => return self.has_read(&task.scope),
+            Rest::Refused(why) => return self.skip(&task.scope, why),
+            Rest::Old => false,
+            Rest::New => true,
+        };
         if !self.plans_new(|_| true) {
             self.order = Order::HandOverFirst;
         }
-        if rest == Rest::New {
+        if has_new {
             let asked = self.plan.iter().take_while(|job| job.is_asked()).count();
             self.plan.insert(asked, Job::Task(MailTask { way: Way::On, ..task.clone() }));
         // Planned already, as the server said meanwhile that it changed, it is read on for that.

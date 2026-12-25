@@ -13,22 +13,32 @@ account ของ Google และ Microsoft sign in บนหน้าของ
   Microsoft (`ore_sync::graph::client`) เป็น public client: ไม่มี secret และไม่มี endpoint ให้ revoke, authority `common`
   (account ส่วนตัวและของที่ทำงาน), scope `openid offline_access User.Read Mail.ReadWrite Mail.Send`
   - app registration ใน Microsoft Entra ต้องตรงกับนี้: account ทุกชนิด, redirect URI `http://127.0.0.1` ใต้ Mobile and desktop
-    applications (Microsoft ไม่ดู port ของ loopback), delegated permission ตาม scope ข้างบน
+    applications, delegated permission ตาม scope ข้างบน. [Microsoft แนะนำ `127.0.0.1` มากกว่า `localhost` และไม่รับ
+    `[::1]`](https://learn.microsoft.com/en-us/entra/identity-platform/reply-url), แต่เอกสารเดียวกันพูดเรื่องไม่ดู port ไว้กับ `localhost`
+    เท่านั้น และหน้า Azure portal ไม่ให้กรอก `http://127.0.0.1`: ต้องใส่ใน manifest (`replyUrlsWithType`)
+  - `mail_scope` — scope ที่ account ขาดไม่ได้ ใน service ที่หน้า sign in ให้ผู้ใช้ติ๊กเลือกทีละอย่าง: `gmail.modify` ของ Google
+    ([granular consent](https://developers.google.com/identity/protocols/oauth2/resources/granular-permissions)); Microsoft
+    ให้ทั้งหมดหรือไม่ให้เลย จึงไม่มี
 - **`Authorization`** — หน้า sign in: `client_id`, `redirect_uri`, `response_type=code`, scope, `code_challenge` (S256 ของ `Pkce`
   verifier 32 byte สุ่ม), `state` (32 byte สุ่ม) และสิ่งที่ `Purpose` ขอ: `Add` → `prompt=select_account` ให้ผู้ใช้เลือก account เสมอ (ถ้าไม่ขอ
   หน้าจะ sign in เป็น account ที่ browser เปิดค้างอยู่โดยไม่ถาม account ที่สองจึงเพิ่มไม่ได้เลย), `Renew(address)` → `login_hint` โดยไม่มี `prompt` จึงผ่านไป
   เลยถ้า browser ยัง sign in อยู่. ไม่ต้องขอ `prompt=consent` หรือ `access_type=offline` เพื่อให้ได้ refresh token: Google
   [ให้ app บน desktop ทุกครั้ง](https://developers.google.com/identity/protocols/oauth2/native-app), Microsoft ให้ตาม scope
-  `offline_access`; `code(query)`: `error=access_denied` →
-  `Declined`, error อื่น → `Refused(ประโยคของ Ore ตามชนิด)`, state ไม่ตรง → `Mismatched`, ไม่มี code → `Refused`
-- **`Loopback`** — `127.0.0.1:<port ที่ระบบเลือก>` ฟังเฉพาะขณะ sign in รอ (redirect `http://127.0.0.1:<port>`); request แรกที่
-  `/?…` คือคำตอบ: ตอบหน้า "You’re signed in / Ore wasn’t signed in — close this tab" (ไม่แสดง code กลับ, `no-store`,
-  `no-referrer`) แล้วคืน query; อย่างอื่น (favicon) 404; ตอบหลังอ่าน head ของ request ครบ (ไม่เกิน 256 KiB รวม cookie ที่ app
+  `offline_access`. `answer(query)` อ่าน query ที่ browser กลับมาด้วย: `state` ต้องเป็นของการ sign in นี้ (RFC 6749 §10.12) ไม่งั้น
+  ไม่ใช่คำตอบของมันเลย — ยกเว้น `error` ที่ไม่มี `state` ซึ่ง[ตัวอย่างของ Microsoft](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow)
+  เขียนแบบนั้น และที่ปลอมมาก็ไม่ให้ใครเข้า; `access_denied` → `Declined`, error อื่น → `Refused(ประโยคของ Ore ตามชนิด)`,
+  ไม่มี code → `Refused`
+- **`Loopback`** — `127.0.0.1:<port ที่ระบบเลือก>` ฟังเฉพาะขณะ sign in รอ (redirect `http://127.0.0.1:<port>`). โปรแกรมไหนบน
+  เครื่องและหน้าไหนใน browser ก็ถามที่นี่ได้ จึงจบการรอเฉพาะ `/?…` ที่ `Authorization::answer` บอกว่าเป็นคำตอบของการ sign in นี้: tab
+  เก่าของการ sign in ก่อนหน้า หรือคำตอบที่แต่งขึ้น ได้ 400 พร้อมหน้าที่บอกว่าไม่ใช่การ sign in ที่ Ore รอ แล้วรอต่อ; อย่างอื่น (favicon) 404.
+  หน้าที่ตอบเมื่อได้ code คือ "Go back to Ore" ไม่ใช่ "signed in": ตอนนั้นยังไม่ได้แลก code ผลจริง Ore เป็นคนบอก
+  (ไม่แสดง code กลับ, `no-store`, `no-referrer`); ตอบหลังอ่าน head ของ request ครบ (ไม่เกิน 256 KiB รวม cookie ที่ app
   อื่นตั้งไว้ให้ address นี้) แล้วปิดฝั่งเขียน — สิ่งที่ browser ส่งมาแต่ยังไม่ได้อ่านตอนปิดทำให้ connection ถูก reset และหน้าหาย;
-  connection ที่ browser เปิดไว้ก่อนแต่ไม่ถามอะไรถูกปิดหลัง 1 s;
+  connection ที่ browser เปิดไว้ก่อนแต่ไม่ถามอะไรถูกปิดหลัง 1 s, ที่หายไปก่อนรับไม่จบการรอ;
   `Stopper::stop` จาก thread อื่น (ปุ่ม Cancel) → `Stopped`
 - **`exchange` / `refresh` / `revoke`** — form POST ไป token server (escape ทุกอย่างนอก unreserved ของ RFC 3986 ให้ `+ / =`
-  ใน token รอด); `Tokens { access, lasts (expires_in หรือ 1 ชม.), refresh, identity, tenant }`; `Identity` (email, name) และ `tenant`
+  ใน token รอด); `Tokens { access, lasts (expires_in หรือ 1 ชม.), refresh, scopes, identity, tenant }` (`scopes` ไม่มี = ได้ทุกอย่างที่ขอ,
+  RFC 6749 §5.1); `Identity` (email, name) และ `tenant`
   (claim `tid`: directory ที่ Microsoft เก็บ account) อ่านจาก ID token ที่มาจาก token server ตรง ๆ บน TLS
   (OpenID Connect Core §3.1.3.7) ไม่ตรวจ signature และไม่ใช้ให้สิทธิ์อะไร;
   429 → `RateLimited`; ปฏิเสธด้วย `error` ของ OAuth → ตามชนิดของ `Refusal`; 401 ที่อ่านออกแต่ไม่มี `error` → `SignInRefused`;
@@ -49,7 +59,8 @@ account ของ Google และ Microsoft sign in บนหน้าของ
   | `Misasked` | ที่เหลือ (`invalid_client`, `invalid_scope` …): ผิดที่ Ore ไม่ใช่ที่ account | `Unavailable` |
 - **`SignIn`** — หนึ่งการ sign in: `begin(client, purpose)` เปิด `Loopback` และสร้าง `Authorization`, `page()` = หน้าที่ให้ browser
   เปิด, `stopper()`, `finish(http)` รอผู้ใช้กลับมา แลก code แล้วคืน `Granted { refresh, access, identity, tenant }`; ไม่มี refresh
-  token → `NoRefreshToken`; คำตอบที่ถูกปฏิเสธหรือปลอม (state ไม่ตรง) ไม่แลกอะไร. `Granted::signed_in(identity)` =
+  token → `NoRefreshToken`; ผู้ใช้ไม่ได้ให้ `mail_scope` → `NoMail` ก่อนเขียนอะไรลง keychain: ถ้าเก็บไว้ account ใหม่จะไม่มีเมล และ
+  การ sign in ใหม่จะแทน token ที่ยังใช้ได้ด้วยตัวที่ใช้ไม่ได้ (ปฏิทินที่ไม่ได้ติ๊กไม่ห้ามการ sign in: ปฏิทินรอเอง). `Granted::signed_in(identity)` =
   `SignedIn { email, name, tenant, refresh }` ตามคนที่ app ยืนยันว่า sign in (ไม่มี address → `Refused`): ID token ของ Google หรือ
   `/me` ของ Graph ด้วย access token ที่ได้ — `preferred_username` ใน ID token ของ Microsoft อาจไม่ใช่ address ของ mailbox
 - **`AccessTokens`** — ถือ access token ไว้จนเหลือ 1 นาที แล้วแลกใหม่ด้วย refresh token ที่อ่านจาก `Keep` (keychain) ตอนนั้น;

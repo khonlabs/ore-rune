@@ -4,7 +4,7 @@ use ore_core::{
     Stage, SyncScope, Timestamp, Upload, UploadTry, Work, fixture,
 };
 
-use crate::tests::{HOME, as_left_by, delete_forever, header, remote, saved, synced};
+use crate::tests::{HOME, as_left_by, delete_forever, header, imap_account, remote, saved, synced};
 use crate::{Database, Error};
 
 const WORK: AccountId = AccountId(2);
@@ -168,6 +168,93 @@ fn what_is_taken_back_once_a_label_is_gone_is_saved_with_the_rest() {
     db.save(&store.take_changes()).unwrap();
     let restored = db.load().unwrap();
     assert_eq!(*restored.message(w1).unwrap().mailboxes, [inbox]);
+}
+
+/// An IMAP account whose server lists `mail` in its Inbox.
+fn on_imap(mail: &[&str]) -> MailStore {
+    let mut store = MailStore::new();
+    store.add_account(imap_account(HOME), Vec::new()).unwrap();
+    let listing = vec![
+        RemoteMailbox::new(remote("INBOX"), MailboxRole::Inbox, "INBOX"),
+        RemoteMailbox::new(remote("Trash"), MailboxRole::Trash, "Trash"),
+    ];
+    store.replace_mailboxes(HOME, listing).unwrap();
+    let upserts = mail.iter().map(|name| header(name, "INBOX")).collect();
+    store.apply_changes(HOME, ChangeSet { upserts, ..ChangeSet::new(SyncScope::Mailbox(remote("INBOX"))) }).unwrap();
+    store
+}
+
+#[test]
+fn what_is_sought_for_its_name_reads_back_as_it_was_saved() {
+    let mut store = on_imap(&["INBOX:7:1", "INBOX:7:2"]);
+    let [one, two] = ["INBOX:7:1", "INBOX:7:2"].map(|name| named(&store, HOME, name));
+    act(&mut store, Action::Trash, one, 0);
+    act(&mut store, Action::Trash, two, 0);
+    let mut db = Database::in_memory().unwrap();
+    let call = store.claim(HOME, at(5)).remove(0);
+    store.apply(&MailIntent::one(Action::DeleteForever, two), at(6)).unwrap();
+    let changes = store.take_changes();
+    db.save(&changes).unwrap();
+    assert_eq!(db.kept().unwrap(), saved(&changes), "being moved");
+
+    store.answer(&call, Outcome::Done { renamed: Vec::new() }, at(7));
+    db.save(&store.take_changes()).unwrap();
+    let mut restored = db.load().unwrap();
+    assert_eq!(restored.server_copy(one).unwrap().reference, None);
+    let trash = SyncScope::Mailbox(remote("Trash"));
+    assert_eq!((restored.sought(HOME), store.sought(HOME)), ([(trash.clone(), 2)].into(), [(trash.clone(), 2)].into()));
+
+    restored.apply_changes(HOME, ChangeSet { is_through: true, ..ChangeSet::new(trash) }).unwrap();
+    db.save(&restored.take_changes()).unwrap();
+    assert_eq!((rows(&db, "sought"), rows(&db, "server_copy")), (0, 0), "neither is there");
+}
+
+#[test]
+fn what_is_sought_in_two_mailboxes_is_saved_as_sought_in_each() {
+    let mut store = on_imap(&["INBOX:7:1"]);
+    let one = named(&store, HOME, "INBOX:7:1");
+    act(&mut store, Action::Trash, one, 0);
+    let call = store.claim(HOME, at(5)).remove(0);
+    store.answer(&call, Outcome::Later, at(6));
+    let inbox = SyncScope::Mailbox(remote("INBOX"));
+    store.apply_changes(HOME, ChangeSet { reset: true, ..ChangeSet::new(inbox.clone()) }).unwrap();
+    store.apply(&MailIntent::one(Action::DeleteForever, one), at(7)).unwrap();
+
+    let mut db = Database::in_memory().unwrap();
+    db.save(&store.take_changes()).unwrap();
+    let mut restored = db.load().unwrap();
+    assert_eq!((restored.sought(HOME), rows(&db, "sought")), (store.sought(HOME), 2));
+
+    restored.apply_changes(HOME, ChangeSet { is_through: true, ..ChangeSet::new(inbox) }).unwrap();
+    db.save(&restored.take_changes()).unwrap();
+    let trash = SyncScope::Mailbox(remote("Trash"));
+    assert_eq!((db.load().unwrap().sought(HOME), rows(&db, "sought")), ([(trash, 1)].into(), 1));
+}
+
+/// An Ore before this kept calling a message it moved what it had been called where that was.
+#[test]
+fn a_file_from_before_names_could_be_unknown_seeks_the_mail_called_by_another_mailbox() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let mut store = on_imap(&["INBOX:7:1", "Trash:9:4"]);
+    let elsewhere = named(&store, HOME, "Trash:9:4");
+    act(&mut store, Action::Flag(true), elsewhere, 0);
+    let one = named(&store, HOME, "INBOX:7:1");
+    let others = Account::new(WORK, Provider::Demo, "me@work.example", "Me");
+    store.add_account(others, Vec::new()).unwrap();
+    store.replace_mailboxes(WORK, vec![RemoteMailbox::new(remote("INBOX"), MailboxRole::Inbox, "INBOX")]).unwrap();
+    let theirs = ChangeSet { upserts: vec![header("w1", "INBOX")], ..ChangeSet::new(SyncScope::Account) };
+    store.apply_changes(WORK, theirs).unwrap();
+    Database::open(&path).unwrap().save(&store.take_changes()).unwrap();
+    as_left_by(&path, 39);
+
+    let mut store = Database::open(&path).unwrap().load().unwrap();
+    assert_eq!(
+        (named(&store, HOME, "INBOX:7:1"), store.server_copy(elsewhere).unwrap().reference.clone()),
+        (one, None)
+    );
+    assert!(store.message_named(WORK, &RemoteRef::new("w1")).is_some(), "named so wherever it is");
+    assert_eq!((store.unsent_changes(HOME), store.claim(HOME, at(60))), (1, Vec::new()), "its flag waits for its name");
 }
 
 #[test]

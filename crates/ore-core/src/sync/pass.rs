@@ -43,8 +43,8 @@ pub enum Job<T> {
 /// What a pass is for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Kind<S> {
-    /// Listing what the server has and reading every scope of it.
-    Full,
+    /// Listing what the server has and reading every scope of it, any of which it has `answered` for.
+    Full { answered: bool },
     /// Between full passes, handing over requests that came due or doing what was asked for, then
     /// resting as before: until `next`, the last full pass having ended as `last` says.
     Between { next: Timestamp, last: Last<S> },
@@ -117,7 +117,7 @@ impl<T: Task> Pass<T> {
     /// A full pass, the server standing as `reach` says and the scopes `failing` lately. What waits
     /// for a later try is due at once with it when in a `hurry`.
     pub(super) fn full(hurry: bool, reach: Reach, failing: Vec<T::Scope>) -> Self {
-        Self::new([Job::List { hurry }].into(), Kind::Full, reach, failing)
+        Self::new([Job::List { hurry }].into(), Kind::Full { answered: false }, reach, failing)
     }
 
     /// A pass between full passes, with nothing to do yet: the next is due at `next`, the last having
@@ -145,7 +145,7 @@ impl<T: Task> Pass<T> {
     /// How the last full pass ended, when this one comes after it and before the next.
     pub fn last(&self) -> Option<&Last<T::Scope>> {
         match &self.kind {
-            Kind::Full => None,
+            Kind::Full { .. } => None,
             Kind::Between { last, .. } => Some(last),
         }
     }
@@ -155,7 +155,7 @@ impl<T: Task> Pass<T> {
     pub(super) fn next_tick(&self) -> Option<Timestamp> {
         match &self.kind {
             Kind::Between { next, .. } if !self.again => Some(*next),
-            Kind::Between { .. } | Kind::Full => None,
+            Kind::Between { .. } | Kind::Full { .. } => None,
         }
     }
 
@@ -207,11 +207,9 @@ impl<T: Task> Pass<T> {
     }
 
     /// Whether `error`, `job`'s, is that of the scope it reads alone, though one like it stops
-    /// everything: the server couldn't be reached as that was last read either, and answered since
-    /// ([`Task::PASSES_OVER_OUTAGES`]).
+    /// everything: the server couldn't be reached as that was last read either, and answered since.
     pub(super) fn passes_over(&self, job: &Job<T>, error: &ServerError) -> bool {
-        T::PASSES_OVER_OUTAGES
-            && matches!(error, ServerError::Unavailable(_))
+        matches!(error, ServerError::Unavailable(_))
             && matches!(self.reach, Reach::Held | Reach::Lost { streak: None })
             && job.scope().is_some_and(|scope| self.failing.contains(scope))
     }
@@ -230,11 +228,20 @@ impl<T: Task> Pass<T> {
             (Job::List { .. } | Job::Perform, Event::Failed(error)) => Err(error),
             (Job::Task(task), Event::Failed(error)) => {
                 if let Some(scope) = task.scope() {
+                    self.answers(!error.stops_all());
                     self.skip(scope, error);
                 }
                 Ok(true)
             }
-            (Job::Task(task), result) => Ok(task.took(result, self)),
+            (Job::Task(task), result) => {
+                let took = task.took(result, self);
+                if let Some(scope) = task.scope().filter(|_| took) {
+                    self.answers(true);
+                    // However much there is to read of it still, the server doesn't fail at it.
+                    self.failing.retain(|failing| failing != scope);
+                }
+                Ok(took)
+            }
             (Job::List { .. } | Job::Perform, _) => Ok(false),
         };
         // The server answered: whatever paused the account is over.
@@ -242,6 +249,13 @@ impl<T: Task> Pass<T> {
             self.reach = Reach::Lost { streak: None };
         }
         went
+    }
+
+    /// Notes whether the server `answers` for a scope.
+    fn answers(&mut self, answers: bool) {
+        if let Kind::Full { answered } = &mut self.kind {
+            *answered |= answers;
+        }
     }
 
     /// Goes on with its next job, or ends at `now` when none is left: where that leaves the account.
@@ -269,7 +283,7 @@ impl<T: Task> Pass<T> {
         if error == ServerError::NoCredentials {
             return State::SignedOut;
         }
-        let stopped_at = job.scope().filter(|scope| T::PASSES_OVER_OUTAGES && !self.failing.contains(scope));
+        let stopped_at = job.scope().filter(|scope| !self.failing.contains(scope));
         self.failing.extend(stopped_at.cloned());
         let failures = match &self.reach {
             Reach::Reopened | Reach::Renewed if matches!(error, ServerError::Unavailable(_)) => 0,
@@ -282,17 +296,22 @@ impl<T: Task> Pass<T> {
     }
 
     /// Where the account stands once this pass ends at `now`, failed with `failure` or not: in
-    /// another full pass when one was asked for or came due, resting otherwise. What the person asked
+    /// another full pass when one was asked for or came due, resting otherwise. A server that wasn't in
+    /// reach for any scope of a full pass is out of reach for the account, whatever it listed. What the person asked
     /// for that it didn't get to goes on in the full pass, or in a pass of its own. A scope the last
     /// full pass read, and this one couldn't, brings the next one sooner, and so does one this pass
     /// was to read and failed before it got to: the server may never say again that it changed. One
     /// that the last couldn't read either doesn't, so a scope that can't be read is tried at the pace
     /// of full passes.
     pub(super) fn end(mut self, now: Timestamp, failure: Option<ServerError>) -> State<T> {
+        if let (Kind::Full { answered: false }, Some((_, error))) = (&self.kind, self.skipped.first()) {
+            let (until, error) = (now + error.pause_after(1), error.clone());
+            return State::Paused { since: now, until, error, failures: 1, order: self.order, failing: self.failing };
+        }
         let mut soon = self.plan.iter().any(|job| job.scope().is_some());
         let asked = self.asked();
         let (next, last, reach) = match self.kind {
-            Kind::Full => (now + FULL_PASS_EVERY, Last::Synced { at: now, skipped: self.skipped }, Reach::Held),
+            Kind::Full { .. } => (now + FULL_PASS_EVERY, Last::Synced { at: now, skipped: self.skipped }, Reach::Held),
             Kind::Between { next, mut last } => {
                 soon |= last.skip(self.skipped);
                 (next, last, self.reach)

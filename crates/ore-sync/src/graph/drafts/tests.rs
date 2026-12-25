@@ -1,14 +1,14 @@
 use std::sync::Arc;
 
 use jiff::SignedDuration;
-use ore_core::{Action, DraftId, DraftVersion, Flags};
+use ore_core::{Action, DraftId, DraftVersion, Flags, OutgoingAttachment};
 use ore_net::{FetchError, Method};
 use serde_json::json;
 
 use super::{is_as_known, read_whole};
 use crate::graph::messages::Message;
 use crate::graph::testing::in_step::{ACCOUNT, InStep};
-use crate::graph::testing::{Dropped, Failure, Graph, account};
+use crate::graph::testing::{Dropped, Failure, Graph, account, note};
 
 /// Has draft `id` say `text` where it said `was`, as written on in Outlook on another device.
 fn write_on(graph: &Graph, id: &str, was: &str, text: &str) {
@@ -159,6 +159,42 @@ fn a_draft_is_kept_though_it_cant_be_read_back() {
     assert_eq!((graph.ids_in("f-drafts").len(), ore.drafts().len()), (1, 1));
 }
 
+/// Not read back, it is known by what Outlook answered as it made it.
+#[test]
+fn a_draft_written_on_elsewhere_before_it_was_ever_read_back_is_kept() {
+    type Does = fn(&mut InStep);
+    let then: [(&str, Does); 3] = [
+        ("thrown away", |ore| ore.store.discard_draft(&DraftId::new("D-1"), None, ore.now)),
+        ("written on", |ore| {
+            ore.writes("Friday at noon?");
+        }),
+        ("left", |_| {}),
+    ];
+    for (what, does) in then {
+        for hears_first in [true, false] {
+            let graph = Graph::new();
+            let mut ore = InStep::with(&graph);
+            graph.fail(Failure::cut_off(FetchError::Unreachable("offline".to_owned())).at("$batch"));
+            ore.writes("Friday?");
+            ore.hands_over();
+            graph.heal();
+            let [draft] = graph.ids_in("f-drafts").try_into().unwrap();
+
+            write_on(&graph, &draft, "Friday?", "Saturday?");
+            if hears_first {
+                ore.refresh();
+            }
+            does(&mut ore);
+            ore.hands_over();
+            ore.refresh();
+            let source = String::from_utf8(graph.source_of(&draft).unwrap()).unwrap();
+            assert!(source.contains("Saturday?"), "{what}, heard first: {hears_first}");
+            assert_eq!(graph.folder_of(&draft).as_deref(), Some("f-drafts"), "{what}, heard first: {hears_first}");
+            assert!(ore.drafts().contains(&(draft, "Saturday?".to_owned())), "{what}, heard first: {hears_first}");
+        }
+    }
+}
+
 #[test]
 fn what_a_draft_says_is_whom_it_goes_to_its_subject_its_text_and_its_files() {
     let graph = Graph::new();
@@ -179,6 +215,26 @@ fn what_a_draft_says_is_whom_it_goes_to_its_subject_its_text_and_its_files() {
     }
 }
 
+/// Outlook lists the files of a message a page at a time.
+#[test]
+fn a_file_added_to_a_draft_that_carries_many_is_something_else_said() {
+    let graph = Graph::new();
+    let carrying = |count: usize| {
+        let file = |number: usize| OutgoingAttachment {
+            name: format!("{number}.txt"),
+            mime_type: "text/plain".to_owned(),
+            data: vec![b'x'; 10].into(),
+        };
+        let note = note((0..count).map(file).collect());
+        let id = graph.put(&note.bytes(), "f-drafts", crate::graph::testing::at(0));
+        graph.set_draft(&id);
+        read_whole(&account(&graph).api, &[&id]).unwrap()[0].as_ref().unwrap().as_ref().unwrap().version().unwrap()
+    };
+    let draft = carrying(25);
+    assert_eq!(draft.says_as(&carrying(25)), Some(true));
+    assert_eq!(draft.says_as(&carrying(26)), Some(false));
+}
+
 #[test]
 fn html_says_its_words() {
     let read = |content: &str| {
@@ -197,6 +253,14 @@ fn what_was_sent_is_no_draft_in_any_version() {
     let (known, before) = (DraftVersion::new("CQAAABYA7"), DraftVersion::new("CQAAABYA6 says"));
     assert_eq!(is_as_known(&read(true), Some(&known)), Some(true));
     assert_eq!(is_as_known(&read(true), None), Some(true));
+    let changed = |at: &str| Message {
+        created_date_time: Some("2026-12-07T02:00:00Z".to_owned()),
+        last_modified_date_time: Some(at.to_owned()),
+        ..read(true)
+    };
+    assert_eq!(is_as_known(&changed("2026-12-07T02:00:03Z"), None), Some(true));
+    assert_eq!(is_as_known(&changed("2026-12-07T09:00:00Z"), None), Some(false), "written on elsewhere, it may be");
+    assert_eq!(is_as_known(&changed("2026-12-07T09:00:00Z"), Some(&known)), Some(true), "as it was known since");
     assert_eq!(is_as_known(&read(false), Some(&known)), Some(false));
     assert_eq!(is_as_known(&read(false), None), Some(false));
 
@@ -311,4 +375,48 @@ fn a_draft_written_on_elsewhere_is_never_taken_for_what_a_lost_upload_left() {
     assert_eq!(said.len(), 2, "{said:?}");
     assert!(said.contains(&"Saturday?".to_owned()) && said.contains(&"Friday at noon?".to_owned()), "{said:?}");
     assert_eq!(graph.ids_in("f-drafts").len(), 2);
+}
+
+/// What the other device did with it is what came last, but for what was written here since.
+#[test]
+fn a_draft_another_device_got_to_before_ore_heard_that_it_was_made_is_as_that_device_left_it() {
+    type Does = fn(&mut InStep);
+    let then: [(&str, Does, usize); 3] = [
+        ("left", |_| {}, 0),
+        ("thrown away", |ore| ore.store.discard_draft(&DraftId::new("D-1"), None, ore.now), 0),
+        (
+            "written on",
+            |ore| {
+                ore.writes("Friday at noon?");
+            },
+            1,
+        ),
+    ];
+    for (what, does, drafts_here) in then {
+        for sent in [true, false] {
+            let graph = Graph::new();
+            let mut ore = InStep::with(&graph);
+            ore.writes("Friday?");
+            lose_an_answer(&graph);
+            ore.hands_over();
+            let [draft] = graph.ids_in("f-drafts").try_into().unwrap();
+            ore.now += SignedDuration::from_mins(5);
+            graph.turn_to(ore.now);
+            if sent {
+                graph.send_elsewhere(&draft);
+            } else {
+                write_on(&graph, &draft, "Friday?", "Saturday?");
+            }
+
+            does(&mut ore);
+            ore.refresh();
+            ore.now += SignedDuration::from_mins(5);
+            ore.refresh();
+            let (folder, drafts_there) = if sent { ("f-sentitems", 0) } else { ("f-drafts", 1) };
+            assert!(ore.is_in(&draft, folder), "{what}, sent: {sent}");
+            assert!(graph.folder_of(&draft).as_deref() == Some(folder), "{what}, sent: {sent}");
+            assert_eq!(ore.drafts().len(), drafts_there + drafts_here, "{what}, sent: {sent}: {:?}", ore.drafts());
+            assert_eq!(graph.ids_in("f-drafts").len(), drafts_there + drafts_here, "{what}, sent: {sent}");
+        }
+    }
 }

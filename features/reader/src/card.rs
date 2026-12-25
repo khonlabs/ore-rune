@@ -5,7 +5,7 @@
 use std::f32::consts::PI;
 
 use ore_core::adding::Reconnection;
-use ore_core::{Account, Address, Document, Message, MessageId, ServerError};
+use ore_core::{Account, Address, Attachment, Document, Message, MessageId, ServerError};
 use ore_page::{Amount, Room};
 use ore_ui::prose::{self, TextScale};
 use ore_ui::{Scheme, face, format, icons, space, surface, widgets};
@@ -252,7 +252,10 @@ pub(crate) fn said<H: ReaderHost>(
         (Reading::Read(_) | Reading::Unavailable, Some(translated)) => over.child(translated),
         (Reading::Read(document), None) => {
             let withheld = document.has_remote_images() && !crate::loads_remote_images(host, id);
-            over.children(withheld.then(|| remote_images_withheld::<H>(id, scheme))).children(page(document))
+            let locked = document.is_empty() && message.attachments.listed().iter().any(Attachment::is_encryption);
+            over.children(withheld.then(|| remote_images_withheld::<H>(id, scheme)))
+                .children(locked.then(|| encrypted(id, k)))
+                .children(page(document))
         }
         (Reading::Unavailable, None) => over.child(preview()),
     };
@@ -330,6 +333,14 @@ fn remote_images_withheld<H: ReaderHost>(message: MessageId, scheme: &Scheme) ->
         .trailing(load)
         .build(k)
         .key(format!("reader-remote-images-{}", message.0))
+}
+
+/// That what `message` says is encrypted, where nothing of it can be read.
+fn encrypted(message: MessageId, k: &Kit) -> El {
+    Callout::neutral()
+        .description("This message is encrypted, and Ore can’t decrypt it.")
+        .build(k)
+        .key(format!("reader-encrypted-{}", message.0))
 }
 
 #[cfg(test)]

@@ -69,6 +69,30 @@ fn flags_are_set_on_each_message_and_one_gone_is_said_to_be() {
     assert_eq!(graph.flags_of(&ids[0]), Some((true, false)));
 }
 
+/// Whether a sender hears that their mail was read is the person's to say, and Exchange doesn't ask.
+#[test]
+fn mail_marked_read_tells_no_sender_who_asked_to_hear_of_it() {
+    let asking = |n: i64| {
+        let source = String::from_utf8(message("ploy@example.com", "Hi", &format!("{n}@x"))).unwrap();
+        source.replacen("Subject", "Disposition-Notification-To: ploy@example.com\r\nSubject", 1).into_bytes()
+    };
+    for only_on_drafts in [false, true] {
+        let graph = Graph::new();
+        let ids: Vec<String> = (0..2).map(|n| graph.put(&asking(n), "f-inbox", at(n))).collect();
+        if only_on_drafts {
+            graph.keep_properties_of_drafts_only();
+        }
+        let reading = change(Flags::SEEN, Flags::empty(), to(&["f-archive"]));
+        let answered = perform(&account(&graph).api, &call(reading, &[&ids[0], &ids[1], "gone"]));
+
+        let done = |id: &String| (id.clone(), Fate::DONE);
+        assert_eq!(fates(answered).0, [done(&ids[0]), done(&ids[1]), ("gone".to_owned(), Fate::Gone)]);
+        assert!(ids.iter().all(|id| graph.flags_of(id) == Some((true, false))));
+        // Where Outlook won't have the request taken off mail that came, reading it comes first.
+        assert_eq!(graph.receipts(), if only_on_drafts { ids } else { Vec::new() });
+    }
+}
+
 #[test]
 fn a_flag_outlook_doesnt_keep_asks_nothing_of_it() {
     let graph = Graph::new();

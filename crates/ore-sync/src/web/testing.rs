@@ -26,13 +26,18 @@ impl Query {
         self.0.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str())
     }
 
+    /// Its names, each with its value.
+    pub fn pairs(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.0.iter().map(|(name, value)| (name.as_str(), value.as_str()))
+    }
+
     pub fn number(&self, name: &str) -> Option<usize> {
         self.get(name).and_then(|value| value.parse().ok())
     }
 
     /// The query written again, `name` set to `value`.
     pub fn with(&self, name: &str, value: &str) -> String {
-        let pairs = self.0.iter().filter(|(key, _)| key != name).map(|(key, value)| (key.as_str(), value.as_str()));
+        let pairs = self.pairs().filter(|(key, _)| *key != name);
         let encode = |text: &str| utf8_percent_encode(text, NON_ALPHANUMERIC).to_string();
         let written = pairs.chain([(name, value)]).map(|(key, value)| format!("{}={}", encode(key), encode(value)));
         written.collect::<Vec<_>>().join("&")

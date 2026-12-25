@@ -80,14 +80,29 @@ fn a_no_to_anything_else_is_for_good_unless_it_says_that_it_passes() {
         no(Some(Code::NonExistent), "No such mailbox"),
         no(None, "Can't move there"),
         no(None, "Too many keywords in the mailbox"),
+        // A limit of what it keeps (RFC 5530), which asking again never gets past.
+        no(Some(Code::Limit), "At most 32 flags in one mailbox supported"),
         Error::Rejected(state(Condition::Bad, None, "Could not parse command")),
     ] {
         comes_to(failure(error.clone()), ServerError::Refused, &error);
     }
-    let busy = no(None, "System Error (Failure)");
-    comes_to(failure(busy.clone()), ServerError::Unavailable, &busy);
+    for busy in [
+        no(None, "System Error (Failure)"),
+        no(None, "UID FETCH Temporary failure on server"),
+        no(None, "UID FETCH Service is temporarily not available"),
+        Error::Rejected(state(Condition::Bad, None, "User is authenticated but not connected.")),
+    ] {
+        comes_to(failure(busy.clone()), ServerError::Unavailable, &busy);
+    }
     let signed_out = no(Some(Code::SignInRefused), "Session expired");
     comes_to(failure(signed_out.clone()), ServerError::SignInRefused, &signed_out);
+}
+
+#[test]
+fn a_server_that_reads_ascii_alone_is_said_to_in_words_a_person_knows() {
+    let refused = failure(no(Some(Code::BadCharset), "The specified charset is not supported."));
+    let ServerError::Refused(why) = refused else { panic!("{refused:?}") };
+    assert_eq!(why, "This server can only look for words in plain Latin letters.");
 }
 
 #[test]

@@ -25,7 +25,7 @@ pub(super) fn survey(api: &Api, labels: &mut Labels, state: &SyncState) -> Resul
     let Some(cursor) = caught_up else { return Ok(Survey { standings, ..Survey::default() }) };
     let since: HashSet<RemoteRef> = match cursor.back {
         Some(back) if !state.progress.reached_end => {
-            // Of the second the oldest message read came in, some may be older mail, not read yet.
+            // Of the second mail is read back to, some may be older mail, not read yet.
             messages::since(api, back.div_euclid(1000) + 1)?.into_iter().map(RemoteRef::new).collect()
         }
         _ => every.iter().cloned().collect(),

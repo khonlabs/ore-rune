@@ -21,7 +21,27 @@ pub struct Reply {
     pub lines: Vec<String>,
 }
 
+/// What a reply has to say for the conversation to go on, by the first digit of its code: the one a
+/// client acts on, whatever the others are (RFC 5321 §4.3.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Wanted {
+    /// The command is done (2yz).
+    Done,
+    /// The server waits for the rest: the message, a username, a password (3yz).
+    More,
+}
+
 impl Reply {
+    /// This reply where the conversation wants `wanted`: a no (4yz, 5yz) is [`Error::Refused`], and
+    /// a yes to something else isn't an answer.
+    pub(crate) fn wanted(self, wanted: Wanted) -> Result<Self, Error> {
+        match (self.code / 100, wanted) {
+            (2, Wanted::Done) | (3, Wanted::More) => Ok(self),
+            (4 | 5, _) => Err(Error::Refused(self)),
+            _ => Err(Error::Garbled(format!("It said “{self}” out of turn."))),
+        }
+    }
+
     /// Whether the server may do better later (4xx): busy, greylisting, a mailbox it can't reach
     /// now.
     pub fn is_transient(&self) -> bool {

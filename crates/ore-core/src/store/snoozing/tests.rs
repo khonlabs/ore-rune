@@ -175,7 +175,8 @@ fn snoozed_mail_filed_in_a_folder_elsewhere_stays_there_and_a_label_put_on_it_le
     store.apply(&MailIntent::new(Action::Snooze { until }, [one, labelled]), server::at(0)).unwrap();
     for account in [HOME, WORK] {
         let calls = store.claim(account, server::at(5));
-        store.answer(&calls[0], Outcome::Done { renamed: Vec::new() }, server::at(6));
+        let renamed = calls[0].references.iter().map(|name| (name.clone(), name.clone())).collect();
+        store.answer(&calls[0], Outcome::Done { renamed }, server::at(6));
     }
 
     let placed = |remote: &str, mailbox: &str| ChangeSet {

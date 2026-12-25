@@ -90,7 +90,8 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
 - **Drafts ใน store (`store/drafts.rs`)** — `save_draft` file draft เป็นเมลใน Drafts ของ account (list, เปิด, ค้น และอยู่ใน
   conversation แบบเมลทั่วไป) แล้วเก็บ `Draft` ไว้ข้างเมลนั้น; save ครั้งถัดไป file ใหม่ใต้ `MessageId` เดิม และสิ่งที่ผู้ใช้ทำกับมันแล้ว
   ยังอยู่ (`Kept`: ดาว, label, snooze, การปิดเสียง — label ของฉบับที่อยู่ใน Trash ไม่ตามมา, ย้าย account แล้วเหลือแค่ดาว; label ไปถึงสำเนาใหม่บน
-  server เป็นการเปลี่ยนตามหลัง upload เพราะ server file สำเนาใหม่ไว้ใน Drafts อย่างเดียว); draft
+  server เป็นการเปลี่ยนตามหลัง upload เพราะ server file สำเนาใหม่ไว้ใน Drafts อย่างเดียว); คำขอที่ถาม server เรื่องสำเนาเดิมไปแล้วยังรอคำตอบ
+  ต่อ: draft ที่เขียนต่อขณะกำลังย้ายลง Trash ได้ชื่อใหม่ของสำเนาจากคำตอบนั้น ไม่อย่างนั้นสำเนาค้างอยู่ใน Trash; draft
   ที่ take up มา save ครั้งแรกแทนที่เมลต้นทาง — คนเขียนต่อเมลฉบับเดียว ไม่มีสำเนา; ไฟล์ที่ยังเป็น bytes เดิม (`Arc::ptr_eq`)
   ไม่เขียนซ้ำ; `discard_draft(id, taken_from, now)` ลบเมลที่ draft file ไว้ (หรือเมลต้นทางเมื่อยังไม่เคย save)
   - `save_draft(draft, taken_from, stamp)` — `Stamp` (เวลา + Message-ID) ของ save นั้นมาจาก app (`app::stamp`, unique สุ่ม)

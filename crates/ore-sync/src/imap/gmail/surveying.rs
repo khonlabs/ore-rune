@@ -92,7 +92,7 @@ fn asked<D: Dial>(link: &mut Link<D>, held: &[u32], read: Option<&Cursor>) -> Re
     let (oldest, next) = read.map_or((1, 1), |read| (read.oldest.max(1), read.next));
     let read_back = oldest..next.max(oldest);
     let flagged = if oldest > 1 {
-        link.run(|client| client.uid_search(&format!("UID 1:{} FLAGGED", oldest - 1)))?.uids
+        link.run(|client| client.uid_search_in(&UidSet::between(1, oldest - 1), "FLAGGED"))?.uids
     } else {
         Vec::new()
     };

@@ -12,7 +12,7 @@ use jiff::Timestamp;
 
 use crate::{
     Address, Attachments, Category, Change, Discarded, DraftId, Flags, MailboxId, MailboxRole, MessageId, Placement,
-    new_mail,
+    ServerError, new_mail,
 };
 
 macro_rules! name {
@@ -48,7 +48,7 @@ macro_rules! name {
 name!(
     /// A message's name on its server: an IMAP mailbox, UIDVALIDITY and UID, or a Gmail or Graph
     /// id. One message's alone within its account; a server that renames a message, as an IMAP
-    /// move does, reports it under the new name as another.
+    /// move does, lists it under the new name as another, for Ore to know it again.
     RemoteRef
 );
 name!(
@@ -200,6 +200,10 @@ pub struct SyncState {
     /// Those of `known` that are drafts, whose words may change where the server changes drafts in
     /// place ([`Provider::changes_drafts_in_place`](crate::Provider::changes_drafts_in_place)).
     pub drafts: HashSet<RemoteRef>,
+    /// How many messages are sought in the scope: each is there, or may be, under a name Ore doesn't
+    /// know ([`ServerCopy::reference`]). While any is, it is read through, though nothing changed in it
+    /// since.
+    pub sought: usize,
     /// Of the whole account, on a server read a mailbox at a time: how far each mailbox was read.
     pub mailboxes: HashMap<RemoteMailboxId, Progress>,
 }
@@ -304,6 +308,9 @@ pub struct Header {
     /// Which version of the draft it is, one its server changes in place. None of any other
     /// message: what it says never changes.
     pub version: Option<DraftVersion>,
+    /// Whether that server says that the draft was changed a while after it was made, as another device
+    /// writing on in it does.
+    pub revised: bool,
     /// The tab of the Inbox it belongs in: the server's word where it sorts mail itself (Gmail's
     /// categories), else Ore's guess from its header block ([`Category::guess`]).
     pub category: Category,
@@ -348,9 +355,9 @@ pub struct Survey {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChangeSet {
     pub scope: SyncScope,
-    /// The scope's names went stale (an IMAP mailbox's UIDVALIDITY changed): every message the
-    /// scope held is forgotten, with how far it was read, before the rest is taken. A provider
-    /// whose names never go stale never sets it.
+    /// The scope's names went stale (an IMAP mailbox's UIDVALIDITY changed): how far it was read is
+    /// forgotten before the rest is taken, and so is what the server calls each message it held, or,
+    /// of the whole account, each message. A provider whose names never go stale never sets it.
     pub reset: bool,
     /// Messages new to Ore, or changed on the server. One already here keeps its place in Ore
     /// while only its flags, filing or preview change; one that says something else is another
@@ -381,9 +388,16 @@ pub struct ChangeSet {
     pub reached_end: bool,
     /// Which way it reads the scope.
     pub reading: Reading,
+    /// The scope is read through: whatever the server has in it that Ore was to have is here once
+    /// this is taken, so what is sought there ([`SyncState::sought`]) and not among it isn't there.
+    /// For servers that call a message by the mailbox it is in alone.
+    pub is_through: bool,
     /// Of one that leaves more to read on: since when all the mail that came is in, so that what is
     /// left brings no newer. `None` while it may.
     pub all_since: Option<Timestamp>,
+    /// Of one that leaves more to read on: why the server wouldn't tell it now. It is asked again with the
+    /// next pass over the account, not at once.
+    pub refused: Option<ServerError>,
 }
 
 /// Which way a change set reads its scope.
@@ -415,7 +429,9 @@ impl ChangeSet {
             cursor: None,
             reached_end: false,
             reading: Reading::On { more: false },
+            is_through: false,
             all_since: None,
+            refused: None,
         }
     }
 
@@ -433,16 +449,17 @@ impl ChangeSet {
     /// What it leaves to read on of its scope, at `now`: new mail is what came
     /// [recently](new_mail::is_recent).
     pub fn rest(&self, now: Timestamp) -> Rest {
-        match self.all_since {
+        match (&self.refused, self.all_since) {
             _ if !self.more() => Rest::Nothing,
-            Some(since) if !new_mail::is_recent(since, now) => Rest::Old,
-            _ => Rest::New,
+            (Some(why), _) => Rest::Refused(why.clone()),
+            (None, Some(since)) if !new_mail::is_recent(since, now) => Rest::Old,
+            (None, _) => Rest::New,
         }
     }
 }
 
 /// What a change set leaves to read on of its scope.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Rest {
     /// Nothing, or nothing it was to read: it is read up to the present, or was read back.
     Nothing,
@@ -450,6 +467,8 @@ pub enum Rest {
     Old,
     /// New mail too, perhaps.
     New,
+    /// What the server wouldn't tell now, for this.
+    Refused(ServerError),
 }
 
 /// A synced message's copy on its server: its name there, and where the server last said it is
@@ -457,7 +476,10 @@ pub enum Rest {
 /// this while a change they made is on its way to the server.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServerCopy {
-    pub reference: RemoteRef,
+    /// None while Ore doesn't know what the server calls it: it has another name than Ore knew it by,
+    /// and which wasn't said. It is sought then in the mailbox it is in there, and until it is found its
+    /// server is asked nothing of it ([`SyncState::sought`]).
+    pub reference: Option<RemoteRef>,
     /// Sorted, without repeats, as a message's own mailboxes are.
     pub mailboxes: Arc<[MailboxId]>,
     pub flags: Flags,

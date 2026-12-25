@@ -1,7 +1,7 @@
 use std::any::Any;
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use keyring_core::api::{CredentialApi, CredentialStoreApi};
 use keyring_core::{Credential, CredentialStore, Entry, mock};
@@ -148,6 +148,75 @@ fn a_secret_the_store_loses_is_not_kept() {
 }
 
 #[test]
+fn a_secret_too_long_for_the_store_is_kept_whole_in_pieces() {
+    let store = Arc::new(Narrow::default());
+    let keychain = {
+        let store = store.clone();
+        SystemKeychain::with(SERVICE, Box::new(move || Ok(store.clone())))
+    };
+    let long = |letter: &str, length: usize| Secret::new(letter.repeat(length));
+
+    for (secret, entries) in [
+        (long("a", 1280), 1),
+        (long("b", 1281), 4),
+        (long("c", 6000), 11),
+        (long("😀", 700), 3),
+        (long("d", 2000), 5),
+        (Secret::new("short"), 1),
+    ] {
+        keychain.write(HOME, &secret).unwrap();
+        assert_eq!(keychain.read(HOME).unwrap(), Some(secret));
+        assert_eq!(store.count(), entries, "none of the one before stays");
+    }
+
+    keychain.write(HOME, &long("e", 3000)).unwrap();
+    assert!(keychain.replace(HOME, &long("e", 3000), &long("f", 3000)).unwrap());
+    assert_eq!(keychain.read(HOME).unwrap(), Some(long("f", 3000)));
+    keychain.delete(HOME).unwrap();
+    assert_eq!((keychain.read(HOME).unwrap(), store.count()), (None, 0));
+}
+
+#[test]
+fn a_secret_whose_successor_is_kept_only_in_part_stays() {
+    let store = Arc::new(Narrow::default());
+    let keychain = {
+        let store = store.clone();
+        SystemKeychain::with(SERVICE, Box::new(move || Ok(store.clone())))
+    };
+    keychain.write(HOME, &Secret::new("a".repeat(3000))).unwrap();
+    store.breaks_in(3);
+    assert!(keychain.write(HOME, &Secret::new("b".repeat(3000))).is_err());
+    assert_eq!(keychain.read(HOME).unwrap(), Some(Secret::new("a".repeat(3000))));
+    keychain.write(HOME, &Secret::new("c".repeat(3000))).unwrap();
+    assert_eq!(keychain.read(HOME).unwrap(), Some(Secret::new("c".repeat(3000))));
+}
+
+#[test]
+fn a_store_that_fails_partway_leaves_a_whole_secret_and_once_it_is_forgotten_nothing() {
+    let secret = |character: &str, length| Secret::new(character.repeat(length));
+    for (old, new) in [(3000, 3000), (3000, 5), (5, 3000), (1300, 6000)] {
+        let (old, new) = (secret("a", old), secret("b", new));
+        for (keeping, forgetting) in (0..24).flat_map(|keeping| (0..24).map(move |forgetting| (keeping, forgetting))) {
+            let store = Arc::new(Narrow::default());
+            let keychain = {
+                let store = store.clone();
+                SystemKeychain::with(SERVICE, Box::new(move || Ok(store.clone())))
+            };
+            keychain.write(HOME, &old).unwrap();
+            store.breaks_in(keeping);
+            let kept = if keychain.write(HOME, &new).is_ok() { &new } else { &old };
+            assert_eq!(keychain.read(HOME).unwrap().as_ref(), Some(kept), "{keeping} changes before it broke");
+
+            store.breaks_in(forgetting);
+            if keychain.delete(HOME).is_err() {
+                keychain.delete(HOME).unwrap();
+            }
+            assert_eq!(store.count(), 0, "{keeping} changes before it broke, and {forgetting}");
+        }
+    }
+}
+
+#[test]
 fn the_store_is_named_in_what_went_wrong() {
     let error = Error::Locked("it is locked".to_owned());
     assert_eq!(error.to_string(), format!("Ore wasn’t let into {STORE}: it is locked"));
@@ -186,6 +255,90 @@ impl CredentialApi for Forgetful {
 
     fn delete_credential(&self) -> keyring_core::Result<()> {
         Err(keyring_core::Error::NoEntry)
+    }
+
+    fn get_credential(&self) -> keyring_core::Result<Option<Arc<Credential>>> {
+        Ok(None)
+    }
+
+    fn get_specifiers(&self) -> Option<(String, String)> {
+        None
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// A store that takes no secret longer than 1280 characters in UTF-16, as Credential Manager.
+#[derive(Clone, Debug, Default)]
+struct Narrow {
+    kept: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    /// How many more secrets it takes or lets go of before it fails to, once, where it is to.
+    breaks_in: Arc<Mutex<Option<usize>>>,
+}
+
+/// An entry of [`Narrow`].
+#[derive(Debug)]
+struct Slot {
+    store: Narrow,
+    name: String,
+}
+
+impl Narrow {
+    fn count(&self) -> usize {
+        self.kept.lock().unwrap().len()
+    }
+
+    fn breaks_in(&self, changes: usize) {
+        *self.breaks_in.lock().unwrap() = Some(changes);
+    }
+
+    /// Counts a change down, and fails it when it is the one to.
+    fn change(&self) -> keyring_core::Result<()> {
+        let mut breaks_in = self.breaks_in.lock().unwrap();
+        let fails = *breaks_in == Some(0);
+        *breaks_in = breaks_in.and_then(|left| left.checked_sub(1));
+        if fails { Err(keyring_core::Error::PlatformFailure("the disk is full".into())) } else { Ok(()) }
+    }
+}
+
+impl CredentialStoreApi for Narrow {
+    fn vendor(&self) -> String {
+        "narrow".to_owned()
+    }
+
+    fn id(&self) -> String {
+        "narrow".to_owned()
+    }
+
+    fn build(&self, _: &str, user: &str, _: Option<&HashMap<&str, &str>>) -> keyring_core::Result<Entry> {
+        Ok(Entry::new_with_credential(Arc::new(Slot { store: self.clone(), name: user.to_owned() })))
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+impl CredentialApi for Slot {
+    fn set_secret(&self, secret: &[u8]) -> keyring_core::Result<()> {
+        if str::from_utf8(secret).unwrap().encode_utf16().count() > 1280 {
+            return Err(keyring_core::Error::TooLong("secret".to_owned(), 2560));
+        }
+        self.store.change()?;
+        self.store.kept.lock().unwrap().insert(self.name.clone(), secret.to_vec());
+        Ok(())
+    }
+
+    fn get_secret(&self) -> keyring_core::Result<Vec<u8>> {
+        self.store.kept.lock().unwrap().get(&self.name).cloned().ok_or(keyring_core::Error::NoEntry)
+    }
+
+    fn delete_credential(&self) -> keyring_core::Result<()> {
+        self.get_secret()?;
+        self.store.change()?;
+        self.store.kept.lock().unwrap().remove(&self.name).map(|_| ()).ok_or(keyring_core::Error::NoEntry)
     }
 
     fn get_credential(&self) -> keyring_core::Result<Option<Arc<Credential>>> {

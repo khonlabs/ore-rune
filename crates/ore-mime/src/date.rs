@@ -3,13 +3,14 @@
 use jiff::Timestamp;
 use jiff::fmt::rfc2822::DateTimeParser;
 use jiff::tz::TimeZone;
+use ore_core::without_comments;
 
 const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
 /// The instant a Date value names, or `None` when it names none.
 ///
 /// Reads RFC 5322 dates and the obsolete forms senders still write: two-digit years, zone names
-/// (`GMT`, `EST`, military letters), no seconds, a comment anywhere after the date (`(ICT)`), a
+/// (`GMT`, `EST`, military letters), no seconds, comments anywhere (`(ICT)`), a
 /// weekday in full, without its comma or wrong, a month in full, and no zone at all (read as UTC).
 pub fn parse(raw: &str) -> Option<Timestamp> {
     let text = normalized(raw);
@@ -29,7 +30,9 @@ pub fn format(at: Timestamp) -> String {
 /// `raw` as the strict parser reads it: without comments or the weekday (it says nothing the date
 /// doesn't), months abbreviated, words one space apart.
 fn normalized(raw: &str) -> String {
-    let text = raw.split('(').next().unwrap_or_default().trim();
+    let (text, _) = without_comments(raw);
+    // One that never closes ends the date.
+    let text = text.split('(').next().unwrap_or_default().trim();
     let without_weekday = text.trim_start_matches(|c: char| c.is_ascii_alphabetic());
     let text = if without_weekday.len() < text.len() {
         without_weekday.trim_start_matches(|c: char| c == ',' || c == '.' || c.is_whitespace())

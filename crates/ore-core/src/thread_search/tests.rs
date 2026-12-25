@@ -25,6 +25,7 @@ fn header(name: &str, answers: Option<&str>, references: &[&str]) -> Header {
         attachments: Attachments::default(),
         draft_id: None,
         version: None,
+        revised: false,
         list_id: None,
         category: crate::Category::Primary,
     }

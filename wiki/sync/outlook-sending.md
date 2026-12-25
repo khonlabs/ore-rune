@@ -25,7 +25,11 @@ sources:
 - **`send_draft(ชื่อ)`** — `202 Accepted` เท่านั้นที่แปลว่า [Outlook รับไว้](https://learn.microsoft.com/en-us/graph/api/message-send) (`Api::entrust`); 2xx อื่น (หน้าเว็บของ proxy) = `Uncertain`.
   ปฏิเสธ → ดูชื่อนั้นก่อนเชื่อ: เป็นเมลแล้ว = try ก่อนส่งไปแล้ว นับว่าไปแล้ว; ยังเป็น draft = ไม่ได้ไปแน่ ลบมันแล้วจึงบอกว่าไม่ได้ส่ง; ไม่พบหรือกำลังไป = `Uncertain`
 - **`settle(ชื่อ, Message-ID)`** — เมลแล้ว → `Went`; ยังเป็น draft → `Draft`; เป็น draft ที่มีเครื่องหมายว่ากำลังส่ง → `Going`; ไม่พบตามชื่อ → หาใน Sent ด้วย Message-ID ก่อนจึงบอก `Nothing`.
-  Outlook ตอบว่ารับแล้วก่อนส่งจริง `Draft` และ `Nothing` ไม่นานหลังส่งจึงยังไม่แปลว่าอะไร: คนที่นับว่าพอหรือยังคือ [`Phase::Settling`](../writing/sending.md)
+  202 มาก่อนส่งจริง: ฉบับนั้น[อยู่ใน Drafts จนระบบขนส่งรับไป แล้วจึงย้ายไป Sent](https://learn.microsoft.com/en-us/graph/outlook-things-to-know-about-send-mail) และการถามตาม id
+  [อาจยังไม่พบ](https://learn.microsoft.com/en-us/graph/outlook-immutable-id#immutable-id-with-sending-mail)ในระหว่างนั้น. `Draft` และ `Nothing` ไม่นานหลังส่งจึงยังไม่แปลว่าอะไร:
+  คนที่นับว่าพอหรือยังคือ [`Phase::Settling`](../writing/sending.md). เครื่องหมายว่ากำลังส่งคือ bit `mfSubmitted` ของ `PidTagMessageFlags` ซึ่ง Exchange
+  [ตั้งเมื่อรับไว้ส่ง](https://learn.microsoft.com/en-us/openspecs/exchange_server_protocols/ms-oxcmsg/a0c52fe2-3014-43a7-942d-f43f6f91c366).
+  ส่งไม่ถึงหลังจากนั้น (address ผิด, นโยบายขององค์กร) ไม่มีทางรู้จาก Graph: Outlook บอกเป็นเมลแจ้งใน Inbox ซึ่งมาถึงเหมือนเมลอื่น
 - **`clear(left, Message-ID)`** — ลบสิ่งที่ฉบับที่ออกจาก outbox ทิ้งไว้ (`Leftover`)
 
 Message-ID ใน Sent อาจเป็นของ Ore หรือของ Outlook เอง: คำตอบ (`Receipt`) ใช้ตัวที่ Outlook เก็บเมื่อรู้ สิ่งที่ตอบฉบับนั้นต่อจึงอ้างชื่อที่ผู้รับเห็น; ตอน 202 ยังไม่รู้ จึงใช้ของ Ore
@@ -46,7 +50,9 @@ Message-ID ใน Sent อาจเป็นของ Ore หรือของ 
   คำตอบครั้งก่อนหาย) → รอ 1, 4, 16 s แล้ว GET address เดิมถามว่าถึงไหน (`nextExpectedRanges`) และส่งต่อจากตรงนั้น จึงเสียไม่เกินชิ้นเดียว; คืบหน้าเมื่อไหร่เริ่มนับการรอใหม่, ถอยหลังหรือไม่บอก = จบ
   ทุก upload จึงมีจุดจบ. เอกสารของ Outlook ไม่พูดถึง GET นี้ แต่ session ของ OneDrive มี และ SDK ของ Microsoft เอง (.NET, JS) ทำกับของ Outlook เหมือนกัน; Outlook เขียนชื่อ field ขึ้นต้นด้วยตัวเล็ก
   หรือใหญ่ก็ได้ และเลขมีหรือไม่มี `-` ก็ได้. 401/403/404 = session หมดอายุ → `Unavailable` ลองใหม่ทั้งฉบับทีหลัง. **คำตอบรับชิ้นสุดท้าย (201) เท่านั้นที่แปลว่าไฟล์อยู่ในข้อความ**: คำตอบนั้นหายแล้วถามไม่ได้อีก
-  (session จบ → 404) จึงถือว่าไม่ถึงและทำข้อความใหม่ ดีกว่าส่งเมลที่ขาดไฟล์
+  (session จบ → 404) จึงถือว่าไม่ถึงและทำข้อความใหม่ ดีกว่าส่งเมลที่ขาดไฟล์.
+  ทุกชิ้นผ่าน[ประตูของ account](outlook-api.md): Outlook นับ[สิ่งที่ upload ไม่เกิน 150 MB ใน 5 นาที](https://learn.microsoft.com/en-us/graph/throttling-limits#outlook-service-limits)
+  ต่อ app ต่อกล่อง ไฟล์ใหญ่ฉบับเดียวจึงถูกปัดกลางทางได้ แล้วรอเท่าที่มันบอกก่อนไปต่อจากที่ค้าง; บอกให้รอนานกว่าที่ใครรอ → `RateLimited` ทำใหม่ทั้งฉบับทีหลัง
 
 ## พิสูจน์อย่างไร
 

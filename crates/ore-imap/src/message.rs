@@ -1,11 +1,14 @@
 //! The messages of the chosen mailbox, named by UID: finding them, reading them, flagging, moving
 //! and deleting them. A set of UIDs too long for a line a server reads goes in as many commands as
-//! it takes ([`UidSet::per_command`]).
+//! it takes ([`UidSet::per_command`]), and what a server leaves that takes only so many messages at
+//! a time is asked of it again (MESSAGELIMIT, RFC 9738): it says OK to the part it did, Yahoo's
+//! among them, whether or not a client reads how far that went.
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::io::{Read, Write};
 
+use crate::client::Answer;
 use crate::command::Command;
 use crate::response::{Code, Data, Fetch};
 use crate::{Client, Error, UidSet};
@@ -35,17 +38,38 @@ pub struct Moved {
 }
 
 impl<S: Read + Write> Client<S> {
-    /// The UIDs of the messages `criteria` matches: Ore's own words (`UID 120:4294967295`,
-    /// `MODSEQ 7`), never a person's, which go as strings.
+    /// The UIDs of the messages `criteria` matches: Ore's own words (`UNSEEN UNDELETED`), never a
+    /// person's, which go as strings.
     pub fn uid_search(&mut self, criteria: &str) -> Result<Searched, Error> {
-        let answer = self.run(&Command::new("UID SEARCH").arg(criteria))?;
+        self.uid_search_in(&UidSet::everything(), criteria)
+    }
+
+    /// The UIDs of the messages among `uids` that `criteria`, Ore's own words, matches.
+    pub fn uid_search_in(&mut self, uids: &UidSet, criteria: &str) -> Result<Searched, Error> {
+        self.find(uids, || Command::new("UID SEARCH"), |command| command.arg(criteria))
+    }
+
+    /// The UIDs of the messages among `uids` that the keys `written` onto `search` match.
+    pub(crate) fn find<'a>(
+        &mut self,
+        uids: &UidSet,
+        search: impl Fn() -> Command<'a>,
+        written: impl Fn(Command<'a>) -> Command<'a>,
+    ) -> Result<Searched, Error> {
         let mut searched = Searched::default();
-        for item in answer.data {
-            if let Data::Search { numbers, modseq } = item {
-                searched.uids.extend(numbers);
-                searched.highest_modseq = searched.highest_modseq.max(modseq);
+        let command = |set: &UidSet| match set == &UidSet::everything() {
+            true => written(search()),
+            false => written(search().arg("UID").arg(&set.to_string())),
+        };
+        self.run_on(uids, command, |set, answer| {
+            for item in answer.data {
+                if let Data::Search { numbers, modseq } = item {
+                    searched.uids.extend(numbers.into_iter().filter(|&uid| set.contains(uid)));
+                    searched.highest_modseq = searched.highest_modseq.max(modseq);
+                }
             }
-        }
+            Ok(())
+        })?;
         Ok(searched)
     }
 
@@ -57,12 +81,15 @@ impl<S: Read + Write> Client<S> {
     pub fn uid_fetch(&mut self, uids: &UidSet, items: &str, changed_since: Option<u64>) -> Result<Vec<Fetch>, Error> {
         let mut fetched: Vec<Fetch> = Vec::new();
         let mut places: HashMap<u32, usize> = HashMap::new();
-        for set in uids.per_command() {
-            let mut command = Command::new("UID FETCH").arg(&set.to_string()).arg(items);
-            if let Some(modseq) = changed_since {
-                command = command.arg(&format!("(CHANGEDSINCE {modseq})"));
+        let command = |set: &UidSet| {
+            let command = Command::new("UID FETCH").arg(&set.to_string()).arg(items);
+            match changed_since {
+                Some(modseq) => command.arg(&format!("(CHANGEDSINCE {modseq})")),
+                None => command,
             }
-            for item in self.run(&command)?.data {
+        };
+        self.run_on(uids, command, |set, answer| {
+            for item in answer.data {
                 let Data::Fetch(fetch) = item else { continue };
                 match fetch.uid() {
                     None if fetch.is_cut_short() => fetched.push(fetch),
@@ -77,7 +104,8 @@ impl<S: Read + Write> Client<S> {
                     _ => {}
                 }
             }
-        }
+            Ok(())
+        })?;
         Ok(fetched)
     }
 
@@ -91,7 +119,8 @@ impl<S: Read + Write> Client<S> {
             Store::Remove => "-FLAGS.SILENT",
         };
         let flags = format!("({})", flags.join(" "));
-        self.run_on(uids, |set| Command::new("UID STORE").arg(set).arg(change).arg(&flags))
+        let command = |set: &UidSet| Command::new("UID STORE").arg(&set.to_string()).arg(change).arg(&flags);
+        self.run_on(uids, command, |_, _| Ok(()))
     }
 
     /// Adds Gmail's `labels` to each message `uids` names, or takes them away (X-GM-EXT-1): its
@@ -105,53 +134,103 @@ impl<S: Read + Write> Client<S> {
             Store::Add => "+X-GM-LABELS.SILENT",
             Store::Remove => "-X-GM-LABELS.SILENT",
         };
-        self.run_on(uids, |set| Command::new("UID STORE").arg(set).arg(change).labels(labels))
+        let command = |set: &UidSet| Command::new("UID STORE").arg(&set.to_string()).arg(change).labels(labels);
+        self.run_on(uids, command, |_, _| Ok(()))
     }
 
-    /// Moves each message `uids` names to `mailbox`, named as the server lists it: in one step
-    /// where the server moves (MOVE), else by copying, then deleting. Each time the server says
-    /// where some of them went, in order: none when it doesn't say.
+    /// Moves each message `uids` names to `mailbox`, named as the server lists it, on a server that
+    /// moves (MOVE). Each time the server says where some of them went, in order: none when it doesn't
+    /// say.
     pub fn uid_move(&mut self, uids: &UidSet, mailbox: &[u8]) -> Result<Vec<Moved>, Error> {
-        if uids.is_empty() {
-            return Ok(Vec::new());
-        }
-        self.capabilities()?;
-        let moves = self.offers("MOVE");
-        let verb = if moves { "UID MOVE" } else { "UID COPY" };
         let mut went = Vec::new();
-        for set in uids.per_command() {
-            let answer = self.run(&Command::new(verb).arg(&set.to_string()).string(mailbox))?;
-            if !moves {
-                self.uid_expunge(&set)?;
-            }
-            went.extend(answer.codes().filter_map(moved));
-        }
+        self.file_in("UID MOVE", uids, mailbox, &mut went)?;
         Ok(went)
     }
 
-    /// Deletes each message `uids` names for good. Where the server can't expunge by UID
-    /// (UIDPLUS), the mailbox is expunged whole, as other clients do, which takes with them
-    /// any other messages already marked deleted.
+    /// Copies each message `uids` names to `mailbox`, named as the server lists it. Where the copies are is
+    /// put in `copies`, as [`uid_move`](Self::uid_move) says where messages went: those of some of them too,
+    /// when the rest is refused.
+    pub fn uid_copy(&mut self, uids: &UidSet, mailbox: &[u8], copies: &mut Vec<Moved>) -> Result<(), Error> {
+        self.file_in("UID COPY", uids, mailbox, copies)
+    }
+
+    fn file_in(
+        &mut self,
+        verb: &'static str,
+        uids: &UidSet,
+        mailbox: &[u8],
+        went: &mut Vec<Moved>,
+    ) -> Result<(), Error> {
+        let command = |set: &UidSet| Command::new(verb).arg(&set.to_string()).string(mailbox);
+        self.run_on(uids, command, |_, answer| {
+            went.extend(answer.codes().filter_map(moved));
+            Ok(())
+        })
+    }
+
+    /// Deletes each message `uids` names for good, and no other.
     pub fn uid_expunge(&mut self, uids: &UidSet) -> Result<(), Error> {
         if uids.is_empty() {
             return Ok(());
         }
-        self.uid_store(uids, Store::Add, &["\\Deleted"])?;
         self.capabilities()?;
-        if self.offers("UIDPLUS") {
-            self.run_on(uids, |set| Command::new("UID EXPUNGE").arg(set))
-        } else {
-            self.run(&Command::new("EXPUNGE")).map(drop)
+        if !self.offers("UIDPLUS") {
+            return self.expunge_only(uids);
         }
+        self.uid_store(uids, Store::Add, &["\\Deleted"])?;
+        self.run_on(uids, |set| Command::new("UID EXPUNGE").arg(&set.to_string()), |_, _| Ok(()))
     }
 
-    /// Runs what `command` writes for each part of `uids` one command names, in turn.
-    fn run_on(&mut self, uids: &UidSet, command: impl Fn(&str) -> Command<'static>) -> Result<(), Error> {
-        uids.per_command().try_for_each(|set| self.run(&command(&set.to_string())).map(drop))
+    /// [`uid_expunge`](Self::uid_expunge) on a server that expunges only a mailbox whole: what
+    /// others marked deleted, and may still take back, is unmarked meanwhile (RFC 4549 §4.2.4).
+    fn expunge_only(&mut self, uids: &UidSet) -> Result<(), Error> {
+        let marked = self.uid_search("DELETED")?.uids;
+        let others = UidSet::of(marked.into_iter().filter(|&uid| !uids.contains(uid)));
+        self.uid_store(&others, Store::Remove, &["\\Deleted"])?;
+        self.uid_store(uids, Store::Add, &["\\Deleted"])?;
+        let expunged = self.run(&Command::new("EXPUNGE"));
+        self.uid_store(&others, Store::Add, &["\\Deleted"])?;
+        expunged.map(drop)
+    }
+
+    /// Runs what `command` writes for each part of `uids` one command names, in turn, and again for
+    /// what of it a server left that takes only so many messages at a time: `take` is given each
+    /// answer with the UIDs it is of. One that won't say how far it went, or went nowhere, refuses,
+    /// and so does one that says on the way that it hit a limit, OK or not: Yahoo answers with part
+    /// of what was asked and `* NO [LIMIT] Rate limit hit.`.
+    fn run_on<'a>(
+        &mut self,
+        uids: &UidSet,
+        command: impl Fn(&UidSet) -> Command<'a>,
+        mut take: impl FnMut(&UidSet, Answer) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        for mut left in uids.per_command() {
+            while !left.is_empty() {
+                let answer = self.run(&command(&left))?;
+                if let Some(warned) = answer.warned(&Code::Limit) {
+                    return Err(Error::Refused(warned.clone()));
+                }
+                let limited = answer.codes().find_map(|code| match code {
+                    Code::MessageLimit(down_to) => Some(*down_to),
+                    _ => None,
+                });
+                let (rest, done) = match limited {
+                    None => (UidSet::default(), left),
+                    Some(Some(uid)) => left.split_at(uid),
+                    Some(None) => (left, UidSet::default()),
+                };
+                if done.is_empty() {
+                    return Err(Error::Refused(answer.done));
+                }
+                take(&done, answer)?;
+                left = rest;
+            }
+        }
+        Ok(())
     }
 }
 
-/// What COPYUID says of a move.
+/// What COPYUID says of a move, or a copy.
 fn moved(code: &Code) -> Option<Moved> {
     let Code::CopyUid { validity, from, to } = code else { return None };
     Some(Moved { validity: *validity, uids: from.uids().zip(to.uids()).collect() })

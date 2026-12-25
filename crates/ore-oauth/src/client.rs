@@ -19,4 +19,7 @@ pub struct Client {
     pub secret: Option<String>,
     /// What Ore asks to be let do.
     pub scopes: Vec<String>,
+    /// The one of them that lets Ore at the mail, which no account can do without, where the page
+    /// has the person choose among them. None where they allow all or nothing.
+    pub mail_scope: Option<String>,
 }

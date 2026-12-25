@@ -13,6 +13,32 @@ fn labels_are_read_as_browsers_read_them() {
     assert_eq!(decode("สวัสดี".as_bytes(), Some("UTF-8")), "สวัสดี");
 }
 
+/// A letter the label's charset hasn't, a vendor's own or a byte gone wrong, costs that letter alone.
+#[test]
+fn a_bad_byte_in_labeled_text_keeps_the_rest() {
+    let shift_jis = [0x82, 0xa0].repeat(20); // あ
+    let text = [&shift_jis[..], &[0xFF], &shift_jis[..]].concat();
+    let read = decode(&text, Some("shift_jis"));
+    assert_eq!(read.matches('あ').count(), 40, "{read}");
+    // Text that is something else altogether is read as that.
+    assert_eq!(decode("สวัสดีครับ".as_bytes(), Some("shift_jis")), "สวัสดีครับ");
+    assert_eq!(decode("สวัสดีครับ".as_bytes(), Some("iso-8859-1")), "สวัสดีครับ");
+}
+
+/// Each encoded word in ISO-2022-JP ends back in ASCII (RFC 2047 §3), so joined they switch there and
+/// away with nothing said between, which a browser's decoder takes for an error.
+#[test]
+fn japanese_reads_whatever_switches_it_makes() {
+    let word = |text: &[u8]| [b"\x1b$B", text, b"\x1b(B"].concat();
+    let joined = [word(b";3EDB@"), word(b"O:")].concat();
+    assert_eq!(decode(&joined, Some("ISO-2022-JP")), "山田太郎");
+    assert_eq!(decode_start(&joined[..joined.len() - 4], Some("ISO-2022-JP")), "山田太");
+    let odd = [&joined[..], b" \x1b$(D0!\x1b(B ok"].concat(); // JIS X 0212, which browsers don't read
+    assert!(decode(&odd, Some("ISO-2022-JP")).starts_with("山田太郎 "));
+    // The label is wrong: the text is UTF-8.
+    assert_eq!(decode("山田".as_bytes(), Some("ISO-2022-JP")), "山田");
+}
+
 #[test]
 fn thai_mislabeled_or_unlabeled_reads_as_thai() {
     for label in [Some("us-ascii"), None, Some("utf-8"), Some("x-unknown")] {
@@ -28,6 +54,7 @@ fn text_cut_short_leaves_out_the_character_it_halved() {
         let start = decode_start(&thai[..cut], Some("utf-8"));
         assert!("สวัสดี".starts_with(&start) && start.len() + 3 > cut, "cut {cut}: {start:?}");
         assert_eq!(decode_start(&thai[..cut], None), start, "cut {cut} unlabeled");
+        assert_eq!(decode_start(&thai[..cut], Some("iso-8859-1")), start, "cut {cut} mislabeled");
     }
     let shift_jis = [0x82, 0xa0, 0x82, 0xa2]; // あい
     assert_eq!(decode_start(&shift_jis[..3], Some("shift_jis")), "あ");

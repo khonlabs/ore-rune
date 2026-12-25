@@ -174,8 +174,6 @@ impl Task for CalendarTask {
     type Call = Self;
     type Answer = Answer;
 
-    const PASSES_OVER_OUTAGES: bool = true;
-
     fn read(calendar: CalendarId) -> Self {
         Self::Read { calendar, page: None }
     }

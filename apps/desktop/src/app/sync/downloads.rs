@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use ore_core::{
     Account, AccountId, Attachments, Body, DraftVersion, MailStore, MailboxRole, Message, MessageId, RemoteRef,
-    ServerCopy, ServerError, StoreError, Timestamp,
+    ServerError, StoreError, Timestamp,
 };
 use ore_mime::message::{Content, File, ParsedMessage};
 use ore_sync::Session;
@@ -93,8 +93,8 @@ enum Read {
 
 /// What came of downloading a message: the message, or why its server didn't give it.
 struct Came {
-    /// Which version of a draft it was asked for as.
-    version: Option<DraftVersion>,
+    /// What was asked.
+    of: Download,
     read: Result<Read, ServerError>,
 }
 
@@ -206,11 +206,15 @@ impl Downloads {
     }
 
     /// Takes in what came of `ask`. A draft its server said is in another version meanwhile is asked
-    /// for again: what came may be from before.
+    /// for again: what came may be from before. So is a message its server didn't give by the name it
+    /// had, which was moved meanwhile.
     fn take_in(&mut self, store: &mut MailStore, ask: Ask, came: Came, finished: &mut Finished) {
-        let is_other = store.server_copy(ask.message).is_some_and(|copy| copy.version != came.version);
+        let copy = store.server_copy(ask.message);
+        let is_other = copy.is_some_and(|copy| copy.version != came.of.version);
+        let is_moved = copy.is_some() && store.name_there(ask.message) != Some(&came.of.reference);
         match came.read {
             Ok(_) if is_other => self.queue.add(ask),
+            Err(_) if is_moved => self.queue.add(ask),
             read => finished.take(store, ask, read),
         }
     }
@@ -249,7 +253,7 @@ impl Downloads {
         }
         let may_go = self.may_go();
         match next(&mut self.queue, store, may_go, finished) {
-            Some((ask, copy)) => self.main.give(ask, copy),
+            Some((ask, download)) => self.main.give(ask, download),
             None => Ok(()),
         }
     }
@@ -284,35 +288,37 @@ impl Downloads {
         }
         let Passing::Open(lane) = &mut self.passing else { return Ok(()) };
         match next(&mut self.queue, store, may_pass, finished) {
-            Some((ask, copy)) => lane.give(ask, copy),
+            Some((ask, download)) => lane.give(ask, download),
             None => Ok(()),
         }
     }
 }
 
-/// The next of `queue` that `may` go, and its copy on its server. Those gone from their server
-/// since they were asked for, or from here, go to `finished`, with nothing to download.
-fn next<'s>(
+/// The next of `queue` that `may` go, and what to ask its server. One whose name there isn't known, or
+/// is about to change, waits for it ([`MailStore::name_there`]). Those gone from their server since they
+/// were asked for, or from here, go to `finished`, with nothing to download.
+fn next(
     queue: &mut Queue,
-    store: &'s MailStore,
+    store: &MailStore,
     may: impl Fn(&Ask) -> bool,
     finished: &mut Finished,
-) -> Option<(Ask, &'s ServerCopy)> {
+) -> Option<(Ask, Download)> {
+    let is_gone = |ask: &Ask| store.server_copy(ask.message).is_none();
     loop {
-        let ask = queue.take(&may)?;
-        match store.server_copy(ask.message) {
-            Some(copy) => return Some((ask, copy)),
-            None => finished.fail(ask, &ServerError::Refused(GONE.to_owned())),
+        let ask = queue.take(|ask| may(ask) && (is_gone(ask) || store.name_there(ask.message).is_some()))?;
+        let copy = store.server_copy(ask.message).zip(store.name_there(ask.message));
+        if let Some((copy, name)) = copy {
+            let (reference, version) = (name.clone(), copy.version.clone());
+            return Some((ask, Download { reference, version, wanted: ask.wanted }));
         }
+        finished.fail(ask, &ServerError::Refused(GONE.to_owned()));
     }
 }
 
 impl Lane {
     fn start(session: Box<dyn Session>, wake: &Wake) -> io::Result<Self> {
-        let worker = serve("ore-download", session, wake, |session, job: Download| Came {
-            read: download(session, &job),
-            version: job.version,
-        })?;
+        let worker =
+            serve("ore-download", session, wake, |session, of: Download| Came { read: download(session, &of), of })?;
         Ok(Self { worker, at: None })
     }
 
@@ -322,11 +328,10 @@ impl Lane {
         Ok(came.and_then(|came| Some((self.at.take()?, came))))
     }
 
-    /// Hands it `ask`, whose copy on its server is `copy`, being free.
-    fn give(&mut self, ask: Ask, copy: &ServerCopy) -> Result<(), Stopped> {
+    /// Hands it `download`, for `ask`, being free.
+    fn give(&mut self, ask: Ask, download: Download) -> Result<(), Stopped> {
         self.at = Some(ask);
-        let (reference, version) = (copy.reference.clone(), copy.version.clone());
-        self.worker.hand(Download { reference, version, wanted: ask.wanted })
+        self.worker.hand(download)
     }
 }
 

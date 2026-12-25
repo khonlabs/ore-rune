@@ -174,23 +174,24 @@ pub(super) fn listed_alone(api: &Api, labels: &mut Labels, ids: &[String]) -> Re
     Ok(listed)
 }
 
-/// Which of `messages` Gmail still has, in the order named: each asked for by its id alone, many at a
-/// time in batches. Fails when it can't say of one.
+/// Which of `messages` Gmail still has, in the order named. Fails when it can't say of one.
 pub(super) fn held(api: &Api, messages: &[RemoteRef]) -> Result<Vec<RemoteRef>, ServerError> {
+    let there = standing(api, messages)?.into_iter().zip(messages);
+    Ok(there.filter_map(|(there, message)| there.map(|_| message.clone())).collect())
+}
+
+/// Each of `messages` as it stands now, by its labels; none for one Gmail hasn't. Each is asked for by
+/// its id alone, many at a time in batches. Fails when Gmail can't say of one.
+pub(super) fn standing(api: &Api, messages: &[RemoteRef]) -> Result<Vec<Option<Message>>, ServerError> {
     let items: Vec<Item> = messages
         .iter()
         .map(|message| {
-            let path = format!("{MAILBOX}/messages/{message}{}", query(&[("format", "minimal"), ("fields", "id")]));
-            Item::get(path, cost::MESSAGE_MINIMAL)
+            let fields = query(&[("format", "minimal"), ("fields", "id,labelIds")]);
+            Item::get(format!("{MAILBOX}/messages/{message}{fields}"), cost::MESSAGE_MINIMAL)
         })
         .collect();
-    let mut held = Vec::new();
-    for (message, answer) in messages.iter().zip(api.batch(&items)?) {
-        if answer?.is_some() {
-            held.push(message.clone());
-        }
-    }
-    Ok(held)
+    let answers = api.batch(&items)?;
+    answers.into_iter().map(|answer| answer?.as_deref().map(read).transpose()).collect()
 }
 
 /// One part of a message's MIME tree, without its body.

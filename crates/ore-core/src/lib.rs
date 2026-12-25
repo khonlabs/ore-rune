@@ -26,6 +26,7 @@ pub mod formatting;
 mod ids;
 mod intent;
 pub mod later;
+mod likeness;
 mod mailbox;
 mod message;
 pub mod new_mail;
@@ -56,7 +57,7 @@ pub use account::{Account, AccountEdit, Directory, Organization, Provider, Revoc
 pub use address::{
     Address, Typed, addr_spec, ascii_domain, breaks_line, choosing_entry, ends_line, finished_entries,
     is_complete_address, is_envelope_path, joined_lines, parse_typed, pasted_entries, phrase, same_email, single_line,
-    typed_entries, typing_entry, unescape_quoted_pairs,
+    typed_entries, typing_entry, unescape_quoted_pairs, without_comments,
 };
 pub use body::{Body, Content, InlineImage};
 pub use category::{Categories, Category, Tabs, Traits};
@@ -70,6 +71,7 @@ pub use ids::{AccountId, MailboxId, MessageId, OutboxId, ThreadId};
 pub use intent::{Action, MailIntent};
 pub use jiff::Timestamp;
 pub use jiff::tz::TimeZone;
+pub use likeness::Likeness;
 pub use mailbox::{Discarded, Labeled, Mailbox, MailboxRole};
 pub use message::{Attachment, Attachments, Flags, Message, NewMessage, display_subject};
 pub use open_conversation::OpenConversation;
@@ -89,7 +91,7 @@ pub use server::{Protocol, Security, Server, Servers};
 pub use server_search::{Reached, SearchArea, SearchHits, SearchPage, ServerHits, ServerSearch};
 pub use store::{
     AccountRecord, Changes, Deed, DeedId, Gathered, Gathering, MailStore, PendingWork, Saved, SavedMessage, Seen,
-    StoreError, TabCounts, Undo, base_subject, normalize_message_id,
+    SoughtDeletion, StoreError, TabCounts, Undo, base_subject, normalize_message_id,
 };
 pub use sync::ServerError;
 pub use thread_search::ThreadSearch;

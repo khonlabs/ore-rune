@@ -17,6 +17,7 @@ use ore_core::{
 use super::{News, Older, Syncing};
 use crate::demo::DemoServer;
 use crate::demo::tests::{header, listing, name, reference, server};
+use crate::imap::testing::{TestServer, named as imap_name, note};
 use crate::job::tests::Dropping;
 use crate::kept::{Kept, Turn};
 use crate::{Done, DoubtReply, Job, Listing, Session, run};
@@ -41,11 +42,21 @@ fn store() -> MailStore {
 /// Runs `job` and every job after it at `now`, as the account's worker and the app do: what came
 /// of them all.
 fn work(syncing: &mut Syncing, store: &mut MailStore, server: &DemoServer, job: Option<Job>, now: Timestamp) -> News {
-    let mut session = server.session();
+    work_with(syncing, store, &mut server.session(), job, now)
+}
+
+/// [`work`], through `session`.
+fn work_with(
+    syncing: &mut Syncing,
+    store: &mut MailStore,
+    session: &mut dyn Session,
+    job: Option<Job>,
+    now: Timestamp,
+) -> News {
     let mut all = News::default();
     let mut job = job;
     while let Some(next) = job {
-        let turn = syncing.finished(store, run(&mut session, next), now);
+        let turn = syncing.finished(store, run(session, next), now);
         all.inserted.extend(turn.news.inserted);
         all.arrived.extend(turn.news.arrived);
         all.refused.extend(turn.news.refused);
@@ -316,6 +327,36 @@ fn an_answer_that_arrives_brings_back_the_conversation_snoozed_even_one_a_filter
 }
 
 #[test]
+fn what_comes_to_a_muted_conversation_is_filtered_and_junked_as_any_other_mail() {
+    let filter = Filter {
+        criteria: Criteria::from("news@example.com"),
+        actions: Actions { mark_read: true, ..Actions::default() },
+    };
+    for (edit, role, is_read) in [
+        (AccountEdit::Filters(vec![filter]), MailboxRole::Archive, true),
+        (AccountEdit::Blocked(vec!["news@example.com".to_owned()]), MailboxRole::Junk, false),
+    ] {
+        let server = server();
+        server.list([listing(), vec![RemoteMailbox::new(name("Junk"), MailboxRole::Junk, "Junk")]].concat());
+        let (mut store, mut syncing) = synced(&server);
+        store.edit_account(ACCOUNT, edit).unwrap();
+        store.apply(&MailIntent::one(Action::Mute(true), named(&store, "m1")), at(1)).unwrap();
+        server.put(Header {
+            from: Address::new("News", "news@example.com"),
+            subject: "Re: About m1".to_owned(),
+            references: vec!["<m1@example.com>".to_owned()],
+            cc: vec![Address::new("Mika", "mika@example.com")],
+            ..header("answer", "INBOX", 60)
+        });
+        let job = syncing.handle(&mut store, Event::Refresh, at(10));
+        assert_eq!(work(&mut syncing, &mut store, &server, job, at(10)).arrived, [], "without a word");
+        let answer = store.message(named(&store, "answer")).unwrap();
+        let mailbox = store.mailbox_with_role(ACCOUNT, role).unwrap().id;
+        assert!(answer.is_filed_in(mailbox) && answer.is_read() == is_read, "{role:?}: {answer:?}");
+    }
+}
+
+#[test]
 fn a_change_the_server_refuses_is_undone_here_and_told() {
     let server = server();
     let (mut store, mut syncing) = synced(&server);
@@ -525,7 +566,7 @@ fn read_part(mail: &[(&str, i64)], all_since: Option<Timestamp>) -> Done {
     changes.cursor = Some(SyncCursor::new("part"));
     changes.reading = Reading::On { more: true };
     changes.all_since = all_since;
-    Done::Synced(Ok(changes))
+    Done::Synced(Ok(Box::new(changes)))
 }
 
 #[test]
@@ -537,7 +578,11 @@ fn new_mail_waits_for_the_rest_of_its_burst_and_not_for_older_mail() {
     let told = |store: &MailStore, turn: &Turn<Syncing>| -> Vec<String> {
         assert!(matches!(turn.job, Some(Job::Sync { .. })), "it reads on");
         assert_eq!(turn.news.inserted, turn.news.arrived);
-        turn.news.arrived.iter().map(|id| store.server_copy(*id).unwrap().reference.to_string()).collect()
+        turn.news
+            .arrived
+            .iter()
+            .map(|id| store.server_copy(*id).unwrap().reference.as_ref().unwrap().to_string())
+            .collect()
     };
     syncing.handle(&mut store, Event::Asked(Ask::Pushed(SyncScope::Account)), now);
 
@@ -608,7 +653,7 @@ fn save_draft(store: &mut MailStore, text: &str, seconds: i64) -> MessageId {
 
 /// What the server calls the copy of the draft filed as `id`.
 fn copy_of(store: &MailStore, id: MessageId) -> ore_core::RemoteRef {
-    store.server_copy(id).expect("a copy on the server").reference.clone()
+    store.server_copy(id).expect("a copy on the server").reference.clone().expect("a name there")
 }
 
 #[test]
@@ -769,4 +814,68 @@ fn older_mail_that_cant_be_read_fails_for_its_reason_until_the_person_turns_away
 
     syncing.forget_failed_older();
     assert_eq!(syncing.older(&SyncScope::Account), None);
+}
+
+/// An IMAP account on `server`, with its first full pass done at 0.
+fn on_imap(server: &TestServer) -> (MailStore, Syncing) {
+    let mut store = MailStore::new();
+    let there = ore_core::Server::new("mail.example.com", 993, ore_core::Security::Tls, "me");
+    let provider = Provider::Imap(ore_core::Servers { imap: there.clone(), smtp: there });
+    store.add_account(Account::new(ACCOUNT, provider, "me@example.com", "Me"), Vec::new()).unwrap();
+    let mut syncing = Syncing::new(ACCOUNT, at(0));
+    wakes(&mut syncing, &mut store, server, 0);
+    (store, syncing)
+}
+
+/// Does all there is to do for the account on `server` at `seconds`.
+fn wakes(syncing: &mut Syncing, store: &mut MailStore, server: &TestServer, seconds: i64) {
+    let job = syncing.wake(store, at(seconds));
+    work_with(syncing, store, &mut server.session(), job, at(seconds));
+}
+
+fn act(store: &mut MailStore, action: Action, message: MessageId, seconds: i64) {
+    store.apply(&MailIntent::one(action, message), at(seconds)).unwrap();
+}
+
+#[test]
+fn a_message_whose_new_name_its_server_doesnt_say_is_found_at_once_and_what_waited_is_done_to_it() {
+    let server = TestServer::new().without("UIDPLUS");
+    server.deliver("INBOX", &note(1), &[]);
+    let (mut store, mut syncing) = on_imap(&server);
+    let message = store.message_named(ACCOUNT, &imap_name("INBOX", 101, 1)).unwrap();
+    act(&mut store, Action::Archive, message, 10);
+    wakes(&mut syncing, &mut store, &server, 15);
+    assert_eq!(copy_of(&store, message), imap_name("Archive", 104, 1));
+
+    act(&mut store, Action::Flag(true), message, 16);
+    act(&mut store, Action::Trash, message, 16);
+    wakes(&mut syncing, &mut store, &server, 21);
+    assert_eq!((server.uids("Archive"), server.flags("Trash", 1)), (vec![], vec!["\\Flagged".to_owned()]));
+
+    store.apply(&MailIntent::one(Action::DeleteForever, message), at(22)).unwrap();
+    wakes(&mut syncing, &mut store, &server, 22);
+    assert!(server.uids("Trash").is_empty() && !store.has_unsent(ACCOUNT));
+}
+
+#[test]
+fn what_was_done_to_mail_of_a_mailbox_numbered_anew_is_done_once_it_is_found_again() {
+    let server = TestServer::new();
+    for n in 1..=3 {
+        server.deliver("INBOX", &note(n), &[]);
+    }
+    let (mut store, mut syncing) = on_imap(&server);
+    let [one, two] = [1, 2].map(|uid| store.message_named(ACCOUNT, &imap_name("INBOX", 101, uid)).unwrap());
+    act(&mut store, Action::Flag(true), one, 10);
+    act(&mut store, Action::Archive, two, 10);
+    server.renumber("INBOX");
+    wakes(&mut syncing, &mut store, &server, 15);
+    let validity = server.validity("INBOX");
+    assert_eq!(copy_of(&store, one), imap_name("INBOX", validity, 1), "the same message, called otherwise");
+    assert!(store.message(one).unwrap().is_flagged(), "as the person left it");
+
+    let due = store.requests_due(ACCOUNT).unwrap().as_second() - at(0).as_second();
+    wakes(&mut syncing, &mut store, &server, due);
+    assert_eq!(server.flags("INBOX", 1), ["\\Flagged"]);
+    assert_eq!((server.uids("INBOX"), copy_of(&store, two)), (vec![1, 3], imap_name("Archive", 104, 1)));
+    assert!(!store.has_unsent(ACCOUNT));
 }

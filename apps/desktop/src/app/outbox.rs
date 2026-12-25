@@ -16,6 +16,7 @@
 use std::collections::HashMap;
 use std::panic::{self, AssertUnwindSafe};
 
+use ore_core::outbox::COPY_WAIT;
 use ore_core::selection::Cause;
 use ore_core::{AccountId, Draft, MailboxRole, OutboxId, Phase, Scope, ServerError, Stage, Timestamp, display_subject};
 use ore_feature_composer as composer;
@@ -163,7 +164,8 @@ impl App {
                 break;
             }
         }
-        self.tidy_up(format::now());
+        // The copy of one just sent is filed now, not left until Ore opens again.
+        self.tidy_up(format::now() + COPY_WAIT);
         self.take_in_by(deadline);
     }
 

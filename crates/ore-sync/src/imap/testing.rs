@@ -10,6 +10,7 @@
 mod commands;
 mod connection;
 pub(crate) mod gmail;
+mod manner;
 mod structure;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -25,7 +26,7 @@ use super::dial::sign_in;
 use super::{Dial, ImapSession, Way};
 use crate::session::known;
 use crate::{Credentials, Session};
-use connection::Connection;
+pub(crate) use connection::Connection;
 
 pub(crate) const USERNAME: &str = "me@example.com";
 pub(crate) const PASSWORD: &str = "app-specific password";
@@ -59,6 +60,8 @@ struct State {
     /// Every command sent, without its tag, literals and all.
     commands: Vec<String>,
     connections: usize,
+    /// How many mailboxes were ever made.
+    made: u32,
     /// The connection hangs up on a command, unanswered.
     hang_up: Option<HangUp>,
     /// A command turned down, undone.
@@ -78,6 +81,10 @@ struct State {
     arriving: Option<Arriving>,
     /// What the names of the account's own mailboxes start with.
     prefix: &'static str,
+    /// It says what it says as another server might ([`manner`]).
+    speaks_freely: bool,
+    /// How many messages a command is done to at most.
+    at_a_time: Option<usize>,
 }
 
 /// Mail that arrives in the Inbox as a command is answered.
@@ -233,6 +240,7 @@ impl TestServer {
             capabilities,
             username: USERNAME.to_owned(),
             password: PASSWORD.to_owned(),
+            made: mailboxes.len() as u32,
             mailboxes,
             commands: Vec::new(),
             connections: 0,
@@ -246,6 +254,8 @@ impl TestServer {
             way: Way::default(),
             arriving: None,
             prefix: "",
+            speaks_freely: false,
+            at_a_time: None,
         };
         Self { state: Arc::new(Mutex::new(state)) }
     }
@@ -269,6 +279,19 @@ impl TestServer {
         self
     }
 
+    /// The same server, saying all it says as another server might ([`manner`]).
+    pub(crate) fn speaking_freely(self) -> Self {
+        self.lock().speaks_freely = true;
+        self
+    }
+
+    /// The same server, doing what a command asks to no more than `most` messages, the newest, and
+    /// saying how far that went (MESSAGELIMIT, RFC 9738).
+    pub(crate) fn taking_at_a_time(self, most: usize) -> Self {
+        self.lock().at_a_time = Some(most);
+        self
+    }
+
     /// A session with it, signed in with the password the account keeps.
     pub(crate) fn session(&self) -> ImapSession<TestDial> {
         self.session_with(keeping(Some(PASSWORD)))
@@ -289,6 +312,12 @@ impl TestServer {
         TestDial { server: self.clone(), username: username.to_owned(), credentials, way: self.way() }
     }
 
+    /// A connection to it, as anyone makes one, on which it greets.
+    pub(crate) fn connect(&self) -> Connection {
+        self.lock().connections += 1;
+        Connection::new(self.state.clone())
+    }
+
     /// The way every session, transport and watch reaches it.
     pub(crate) fn way(&self) -> Way {
         self.lock().way.clone()
@@ -297,6 +326,11 @@ impl TestServer {
     /// Files `source` in `mailbox` flagged `flags`, as mail arriving or filed elsewhere: its UID.
     pub(crate) fn deliver(&self, mailbox: &str, source: &str, flags: &[&str]) -> u32 {
         self.lock().deliver(mailbox, source, flags)
+    }
+
+    /// Files `source` in `mailbox`, having come at `date`: its UID.
+    pub(crate) fn deliver_at(&self, mailbox: &str, source: &str, date: Timestamp) -> u32 {
+        self.lock().file(mailbox, Vec::new(), Some(date), source.as_bytes().to_vec())
     }
 
     /// Makes `mailbox` list as well, marked with `attributes`.
@@ -465,9 +499,10 @@ impl TestServer {
 }
 
 impl State {
+    /// Makes a mailbox, numbered as none before it was, one of the same name among them.
     fn add_mailbox(&mut self, name: &str, attributes: &[&str]) {
-        let validity = 200 + self.mailboxes.len() as u32;
-        self.mailboxes.push(Mailbox::new(name, attributes.to_vec(), validity, None));
+        self.mailboxes.push(Mailbox::new(name, attributes.to_vec(), 200 + self.made, None));
+        self.made += 1;
     }
 
     fn next_modseq(&mut self) -> u64 {
@@ -604,8 +639,7 @@ impl Dial for TestDial {
 
     fn dial(&mut self) -> Result<Client<Connection>, ServerError> {
         let password = self.credentials.password()?;
-        self.server.lock().connections += 1;
-        let client = Client::greet(Connection::new(self.server.state.clone())).map_err(super::failure::failure)?;
+        let client = Client::greet(self.server.connect()).map_err(super::failure::failure)?;
         sign_in(client, &self.username, &password)
     }
 

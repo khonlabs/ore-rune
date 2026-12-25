@@ -79,22 +79,25 @@ pub(super) fn sync(
     if !cursor.named.is_empty() {
         return read.look_on(ChangeSet::new(read.scope()), cursor);
     }
-    match cursor.phase.clone() {
-        Phase::Listing { left } => read.list_on(cursor, left),
-        Phase::FirstRound { link: None } => read.first_round(cursor),
-        Phase::FirstRound { link: Some(link) } => match read.page(&link)? {
-            Some(page) => read.round(cursor, page, Round::First),
+    let went = match cursor.phase.clone() {
+        Phase::Listing { left } => return read.list_on(cursor, left),
+        Phase::FirstRound { link: None } => read.first_round(cursor.clone()),
+        Phase::FirstRound { link: Some(link) } => match read.page(&link) {
+            Ok(Some(page)) => read.round(cursor.clone(), page, Round::First),
             // Graph won't go on with the round, which starts again with the next pass: one it never
             // goes on with is asked for no more often.
-            None => read.paused(Cursor { phase: Phase::FirstRound { link: None }, ..cursor }),
+            Ok(None) => return read.paused(Cursor { phase: Phase::FirstRound { link: None }, ..cursor }),
+            Err(why) => Err(why),
         },
-        Phase::Sweeping { after, next } => read.sweep(cursor, after, next),
-        Phase::Round { link } | Phase::Rounds { link } => match read.page(&link)? {
-            Some(page) => read.round(cursor, page, Round::Since),
+        Phase::Sweeping { after, next } => read.sweep(cursor.clone(), after, next),
+        Phase::Round { link } | Phase::Rounds { link } => match read.page(&link) {
+            Ok(Some(page)) => read.round(cursor.clone(), page, Round::Since),
             // Graph forgot the round.
-            None => read.first_round(cursor),
+            Ok(None) => read.first_round(cursor.clone()),
+            Err(why) => Err(why),
         },
-    }
+    };
+    went.or_else(|why| if why.stops_all() { Err(why) } else { read.without_a_round(cursor, why) })
 }
 
 /// The newest batch of the mail in `folder` older than the oldest `state` read it back to. Under a
@@ -387,6 +390,21 @@ impl Reader<'_> {
         Ok(changes)
     }
 
+    /// What came to the folder lately, Graph giving no round of it for `why`, which is told with it: a
+    /// mailbox with no room left may have none for what a round is to go on from, and is read all the
+    /// same (<https://learn.microsoft.com/en-us/graph/api/mailfolder-delta>). The rounds go on from `cursor`
+    /// with the next pass.
+    fn without_a_round(&self, cursor: Cursor, why: ServerError) -> Result<ChangeSet, ServerError> {
+        let mut changes = ChangeSet::new(self.scope());
+        match self.keep_up(&mut changes) {
+            Err(error) if error.stops_all() => return Err(error),
+            Ok(_) if !changes.upserts.is_empty() => {}
+            _ => return Err(why),
+        }
+        let changes = self.left_at(changes, &cursor);
+        Ok(ChangeSet { reading: Reading::On { more: true }, refused: Some(why), ..changes })
+    }
+
     /// The newest mail in the folder that Ore lacks, into `changes`: it came since the round under way
     /// started, which says only what the folder held then, or is yet to be named by it. Since when all
     /// that came is in, where that can be told: all of it, where Ore held the newest there are already.
@@ -394,7 +412,7 @@ impl Reader<'_> {
         let top = BATCH.to_string();
         let asked = [("$top", top.as_str()), ("$orderby", "receivedDateTime desc"), ("$select", "receivedDateTime")];
         let at = format!("/me/mailFolders/{}/messages{}", segment(self.folder.as_str()), query(&asked));
-        let Some(Page { value: newest, .. }) = self.api.get::<Page<Message>>(&at)? else { return Ok(None) };
+        let Some(newest) = self.api.list::<Message>(&at, BATCH)? else { return Ok(None) };
         let oldest = newest.last().and_then(Message::received);
         let lacked = newest.into_iter().map(|message| RemoteRef::new(message.id));
         let lacked: Vec<RemoteRef> = lacked.filter(|reference| self.state.wants(reference)).collect();

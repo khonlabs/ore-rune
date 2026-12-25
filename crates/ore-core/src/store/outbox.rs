@@ -12,7 +12,7 @@
 
 use jiff::Timestamp;
 
-use crate::outbox::{self, Effect, Event, Failed, Look, Phase, Queued, Receipt, SentCopy};
+use crate::outbox::{self, COPY_WAIT, Effect, Event, Failed, Look, Phase, Queued, Receipt, SentCopy};
 use crate::request::{self, Stage};
 use crate::{
     AccountId, Draft, Flags, Header, Left, MailStore, MailboxId, MailboxRole, MessageId, OutboxId, Placement,
@@ -94,7 +94,9 @@ impl MailStore {
         for id in waiting {
             self.step_outbox(id, Event::Hurry(now));
         }
-        for copy in self.sent_copies.values_mut().filter(|copy| copy.account() == account) {
+        // A copy not tried yet waits for its server to file one itself, not to be reached.
+        let tried = |copy: &&mut SentCopy| copy.account() == account && copy.stage.tries() > 0;
+        for copy in self.sent_copies.values_mut().filter(tried) {
             if request::step(&mut copy.stage, request::Event::Hurry(now)) != request::Effect::None {
                 self.journal.outbox.insert(copy.id);
             }
@@ -128,7 +130,7 @@ impl MailStore {
     /// The server took message `id` at `at`, as `receipt` says: it leaves the outbox, and the copy
     /// Sent keeps is filed in its account's Sent, joining its conversation, unless a sync brought
     /// the server's own before its answer came. Where the server keeps no copy of what it sends,
-    /// the copy is to be filed there too, from `at` on ([`file_due`](Self::file_due)). A message it
+    /// the copy is to be filed there too, [`COPY_WAIT`] later ([`file_due`](Self::file_due)). A message it
     /// answers is marked answered. Gives the copy here; `None` when the account has no Sent, or the
     /// message wasn't on its way: taken for gone already, its copy listed first
     /// ([`found_in_sent`](Self::found_in_sent)).
@@ -156,7 +158,8 @@ impl MailStore {
         let filed = self.file_stand_in(&queued, receipt, at);
         if filed.is_some() && self.files_sent(queued.account()) {
             let Queued { id, draft, stamp, .. } = queued;
-            self.sent_copies.insert(id, SentCopy { id, draft, stamp, filed_as: filed, stage: Stage::first(at) });
+            self.sent_copies
+                .insert(id, SentCopy { id, draft, stamp, filed_as: filed, stage: Stage::first(at + COPY_WAIT) });
         }
         filed
     }

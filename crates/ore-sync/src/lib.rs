@@ -26,6 +26,8 @@ pub mod google;
 pub mod google_calendar;
 pub mod graph;
 pub mod imap;
+#[cfg(test)]
+mod in_step;
 mod job;
 mod kept;
 pub mod quota;

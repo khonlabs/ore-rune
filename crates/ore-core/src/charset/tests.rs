@@ -42,7 +42,7 @@ fn western_text_with_accents_is_not_taken_for_thai() {
         "Ærø",
     ] {
         let bytes = latin1(text);
-        assert!(!looks_thai(&bytes), "{text}");
+        assert!(!Thai::in_text(&bytes).is_likely(), "{text}");
         assert_eq!(decode_unlabeled(&bytes), text);
     }
 }
@@ -59,7 +59,31 @@ fn short_thai_reads_as_thai_not_utf8() {
         &[0xB7, 0xB4, 0xCA, 0xCD, 0xBA, 0x20, 0x31, 0x32], // ทดสอบ 12
     ] {
         assert!(!reads_as_utf8(tis620), "{tis620:X?}");
-        assert!(looks_thai(tis620), "{tis620:X?}");
+        assert!(Thai::in_text(tis620).is_likely(), "{tis620:X?}");
     }
     assert_eq!(decode_unlabeled(&[0xC5, 0xD2, 0xA1, 0xD4, 0xA8]), "ลากิจ");
+}
+
+/// "©" is a consonant's byte in TIS-620, and so are "°", "£" and "«": one alone is a sign.
+#[test]
+fn a_sign_alone_is_not_taken_for_thai() {
+    let latin1 = |text: &str| text.chars().map(|c| u8::try_from(u32::from(c)).unwrap()).collect::<Vec<_>>();
+    for text in ["© 2026 Example Ltd.", "25° C", "£5 or ¥700", "« 3 »", "5 ª"] {
+        assert_eq!(decode_unlabeled(&latin1(text)), text);
+        assert_eq!(decode_latin(&latin1(text)), text);
+    }
+}
+
+/// Mailers say Latin-1 of whatever they were given.
+#[test]
+fn text_said_to_be_latin_reads_as_what_it_plainly_is() {
+    assert_eq!(decode_latin("สวัสดีครับ".as_bytes()), "สวัสดีครับ");
+    assert_eq!(decode_latin("café".as_bytes()), "café");
+    let request = [0xA2, 0xCD, 0xE3, 0xBA, 0xE0, 0xCA, 0xB9, 0xCD, 0xC3, 0xD2, 0xA4, 0xD2]; // ขอใบเสนอราคา
+    assert_eq!(decode_latin(&request), "ขอใบเสนอราคา");
+    for text in ["café Müller", "INFORMAÇÃO", "«à la carte»", "Ça va, déjà", "\u{ba}\u{aa}\u{b2}", "¿Qué?", "ÆØÅ æøå"]
+    {
+        let bytes: Vec<u8> = text.chars().map(|c| u8::try_from(u32::from(c)).unwrap()).collect();
+        assert_eq!(decode_latin(&bytes), text);
+    }
 }

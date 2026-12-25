@@ -59,8 +59,8 @@ impl<'a> Cursor<'a> {
         self.expect(b' ')
     }
 
-    /// Passes over the spaces that come next, however many: a list's values are told apart by
-    /// one, but servers write more, or one before the list ends.
+    /// Passes over the spaces that come next, however many: values are told apart by one, but
+    /// servers write more, or one before a list or a line ends.
     pub(crate) fn spaces(&mut self) {
         while self.eat(b' ') {}
     }
@@ -172,6 +172,7 @@ impl<'a> Cursor<'a> {
     pub(crate) fn atoms_to_end(&mut self) -> Result<Vec<String>, Error> {
         let mut atoms = Vec::new();
         while self.eat(b' ') {
+            self.spaces();
             if self.at_end() || self.peek() == Some(b']') {
                 break;
             }
@@ -195,11 +196,12 @@ impl<'a> Cursor<'a> {
             Some(b'{') => self.literal().map(drop),
             Some(b'(') => {
                 self.at += 1;
+                self.spaces();
                 while !self.eat(b')') {
                     self.skip_nested(depth + 1)?;
                     // Not every list has a space between its values: an envelope's addresses and a
                     // multipart's parts run together (RFC 3501 §9).
-                    self.eat(b' ');
+                    self.spaces();
                 }
                 Ok(())
             }

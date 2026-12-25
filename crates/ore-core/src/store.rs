@@ -39,6 +39,7 @@ mod search;
 mod servers;
 mod snoozing;
 mod sorting;
+mod sought;
 mod standing_in;
 mod strays;
 mod succession;
@@ -58,6 +59,7 @@ pub use journal::{AccountRecord, Changes};
 pub use moving::Seen;
 pub use saving::{Saved, SavedMessage};
 pub use sorting::TabCounts;
+pub use sought::SoughtDeletion;
 pub use threading::{base_subject, normalize_message_id};
 
 use alike::Alike;
@@ -577,7 +579,7 @@ impl MailStore {
         self.threads.leave(&message);
         self.drafts.remove(&id);
         self.snoozes.remove(&id);
-        self.mutes.remove(&id);
+        self.pass_mute_on(&message);
         self.servers.forget(message.account, id);
         self.journal.messages.insert(id);
         self.journal.bodies.remove(&id);

@@ -31,18 +31,26 @@
 ## Sync
 
 - [สิ่งที่ server มี](sync/server-copy.md) — ชื่อบน server, scope, cursor, `ChangeSet` และเมลที่ server บอกเข้ามาที่นี่อย่างไร
+- [เมลที่ยังไม่รู้ชื่อ](sync/names.md) — ย้ายแล้ว server ไม่บอกชื่อใหม่ หรือ mailbox เรียกทุกฉบับใหม่: รอ ค้น และรู้จักกันจากอะไร
 - [สำเนาของ draft บน server](sync/draft-copies.md) — สำเนาไหนเป็นของ draft ไหน, ใครแก้หรือส่งจากที่อื่น และที่ upload ทิ้งไว้
 - [เมลที่อาจไม่ตรงกับ server](sync/in-doubt.md) — สิ่งที่ sync อาจพลาด: survey ของทั้ง account, เมลที่การค้นนำมา และการอ่านใหม่ทีละชุด
 - [สิ่งที่ขอ server](sync/requests.md) — การเปลี่ยนแบบ local-first: แสดงทันที ขอทีหลัง ถูกปฏิเสธแล้วย้อน
 - [รอบของ sync](sync/passes.md) — state machine ที่เมลและปฏิทินใช้ร่วม: ถามเมื่อไร ส่งก่อนอ่าน การล้มและหยุดพัก
 - [Sync ต่อ account](sync/account-sync.md) — สิ่งที่รอบของเมลทำเอง, `Session`, `Transport`, `Watch`, demo server
-- [Gmail API](sync/gmail.md) — session ของ Gmail: history, label, quota, batch, draft, ส่ง, ค้น และ send-as
+- [Gmail API](sync/gmail.md) — session ของ Gmail: label, การเปลี่ยนสถานะ ย้าย ลบ, ค้น และ Gmail ใน memory ที่ใช้ทดสอบ
+- [อ่านเมลจาก Gmail](sync/gmail-reading.md) — history พูดแค่ไหน, cursor, ตามให้ทันเมื่อ history หาย, survey และรู้ว่าอะไรเปลี่ยน
+- [ส่งผ่าน Gmail](sync/gmail-sending.md) — ส่ง, draft, conversation ของคำตอบ และ send-as
+- [การถาม Gmail API](sync/gmail-api.md) — คำตอบของ Google แปลว่าอะไร, quota ที่แบ่งกันทั้ง account และ batch
 - [Microsoft Graph](sync/outlook.md) — session ของ Outlook: เมลกับ draft เป็นอย่างไรที่นั่น และการเปลี่ยนสถานะ ย้าย ลบ
 - [อ่านเมลจาก Outlook](sync/outlook-reading.md) — delta พูดแค่ไหน, folder, รู้ว่าอะไรเปลี่ยน, survey และค้นด้วย KQL
 - [ส่งผ่าน Outlook](sync/outlook-sending.md) — ทุกฉบับเป็น draft ที่มีชื่อก่อนส่ง, ไปหรือยังรู้จากชื่อ และไฟล์ใหญ่
 - [การถาม Microsoft Graph](sync/outlook-api.md) — ประตูที่จำกัด request, batch, และคำตอบของ Graph แปลว่าอะไร
 - [สิ่งที่ยังต้องถาม Outlook จริง](sync/outlook-unknowns.md) — ที่เอกสารของ Microsoft ไม่ได้บอก Ore ถือว่าอย่างไร และลองกับกล่องจริงอย่างไร
-- [IMAP](sync/imap.md) — session ของ IMAP: cursor, CONDSTORE, IDLE และสำเนาใน Sent
+- [IMAP](sync/imap.md) — session ของ IMAP: connection, error แปลว่าอะไร และ mailbox ไหนเป็นอะไร
+- [อ่านเมลจาก IMAP](sync/imap-reading.md) — cursor, CONDSTORE, mailbox ที่ข้ามได้, `\Deleted` และการ list โดยไม่อ่านทั้งฉบับ
+- [เปลี่ยน เก็บ และส่งเมลบน IMAP](sync/imap-changing.md) — flag, ย้าย, ลบ, draft และสำเนาใน Sent ที่ทำซ้ำได้โดยไม่เกิดสองครั้ง
+- [ค้นบน IMAP](sync/imap-search.md) — คำค้นของ Ore เป็น key ของ IMAP อย่างไร วัน charset และไฟล์
+- [เฝ้าดู IMAP](sync/imap-watching.md) — IDLE ที่ Inbox และ STATUS ที่อื่น
 - [Gmail ผ่าน IMAP](sync/gmail-imap.md) — Gmail ด้วย app password: label, ย้ายเข้าออก Trash/Spam, draft และ watch
 - [สิ่งที่ยังต้องถาม Gmail จริง](sync/gmail-unknowns.md) — ที่เอกสารของ Google ไม่บอก Ore ถือว่าอย่างไร และตรวจได้อย่างไร
 - [Sync ในหน้าต่าง](sync/in-the-app.md) — worker และ timer ใน app, provider ต่อ account, watch, demo และเครื่องหมายใน sidebar
@@ -116,3 +124,4 @@
 - [Bump Rune](tooling/rune.md) — เปลี่ยน rev ของ Rune ให้ครบทุกที่ และเลือก rev ไหน
 - [ขนาดของแอป](tooling/size.md) — ไฟล์ที่ส่งให้ผู้ใช้ประกอบจากอะไร ตัดอะไรออกที่ไหน อะไรยัง build ให้เร็ว และวัดอย่างไร
 - [ความเร็ว](tooling/speed.md) — วัดกับเมล 50,000 ฉบับอย่างไร อะไรทำให้เร็ว และตัวเลขก่อนและหลัง
+- [server จริงและรอบที่สุ่ม](tooling/real-servers.md) — Dovecot, Cyrus และ Postfix บนเครื่องนี้ และการสุ่มเหตุการณ์แล้วตรวจว่า Ore ตรงกับ server

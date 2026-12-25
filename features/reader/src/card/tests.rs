@@ -1,9 +1,10 @@
+use ore_core::document::{Block, Text};
 use ore_core::{Document, MailStore, NewMessage, Scope, fixture};
 use ore_ui::{Contrast, PaneStyle};
 use rune::Runtime;
 
 use super::*;
-use crate::tests::{Host, fill, logo, reading, reading_sized, settle, texts};
+use crate::tests::{Host, carrying, fill, logo, reading, reading_sized, settle, texts};
 
 /// The message of `mailbox` from `email` open in the reader.
 fn reading_from(store: MailStore, mailbox: ore_core::MailboxId, email: &str) -> (Runtime<Host>, MessageId) {
@@ -189,4 +190,22 @@ fn a_narrow_header_moves_when_and_its_buttons_under_the_name() {
     let name = top(&format!("reader-message-{}-sender", open.0));
     let reply = top(&format!("reader-message-{}-reply", open.0));
     assert!(reply[1] >= name[1] + name[3], "{reply:?} under {name:?}");
+}
+
+#[test]
+fn an_encrypted_message_says_why_nothing_of_it_shows() {
+    let of = |mime_type: &str| Attachment { part: "1".into(), mime_type: mime_type.into(), ..Attachment::default() };
+    let locked = |rt: &Runtime<Host>, open: MessageId| rt.find(&format!("reader-encrypted-{}", open.0)).is_some();
+    for (mime_type, says) in
+        [("application/pkcs7-mime", true), ("application/pgp-encrypted", true), ("application/pdf", false)]
+    {
+        let (rt, open) = carrying(vec![of(mime_type)], (900.0, 700.0));
+        assert_eq!(locked(&rt, open), says, "{mime_type}");
+    }
+    // One only signed says what it says.
+    let (mut rt, open) = carrying(vec![of("application/pkcs7-mime")], (900.0, 700.0));
+    let said = Document::new(vec![Block::Paragraph(Text::plain("Hello."))], Vec::new());
+    rt.update(|host, _| drop(host.bodies.insert(open, Some(said))));
+    settle(&mut rt);
+    assert!(!locked(&rt, open));
 }

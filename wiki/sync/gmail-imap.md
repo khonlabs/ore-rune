@@ -6,11 +6,11 @@ sources:
 
 # Gmail ผ่าน IMAP (`ore_sync::imap::gmail`)
 
-เกี่ยวข้อง: [IMAP](imap.md), [Gmail API](gmail.md), [สิ่งที่ยังต้องถาม Gmail จริง](gmail-unknowns.md), [Sync ต่อ account](account-sync.md)
+เกี่ยวข้อง: [IMAP](imap.md), [อ่านเมลจาก IMAP](imap-reading.md), [Gmail API](gmail.md), [สิ่งที่ยังต้องถาม Gmail จริง](gmail-unknowns.md), [Sync ต่อ account](account-sync.md)
 
 `GmailImapSession<D: Dial>` คือ session ของ account Gmail ที่ sign in ด้วย app password (`Provider::GmailImap`) อ่านเหมือน Gmail
 API: scope เดียว `SyncScope::Account`, `Organization::Labels`, เมลฉบับเดียวต่อข้อความ (ไม่ซ้ำใน Inbox/Important/label) และ
-Archive = เอา `\Inbox` ออก. connection, cursor ของแต่ละ folder, การ list และความหมายของ error เป็นของ [IMAP](imap.md); server ที่ไม่มี
+Archive = เอา `\Inbox` ออก. connection กับความหมายของ error เป็นของ [IMAP](imap.md) cursor ของแต่ละ folder กับการ list เป็นของ [การอ่าน](imap-reading.md); server ที่ไม่มี
 X-GM-EXT-1 → `Refused` ("isn’t Gmail’s")
 
 - ที่ (`places::Places`) — folder ตาม SPECIAL-USE เท่านั้น (ไม่เดาจากชื่อ: label ชื่อ "Archive" ของผู้ใช้เป็น Custom) +

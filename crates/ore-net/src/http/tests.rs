@@ -217,3 +217,37 @@ fn a_refusal_whose_words_break_off_is_still_a_refusal() {
     let answered = Web::new().send(&Request::get(answering(broken)));
     assert!(matches!(answered, Err(FetchError::Unanswered(_))), "{answered:?}");
 }
+
+#[test]
+fn an_upload_hears_where_it_is_taken_and_how_much_of_it_the_service_has() {
+    let asked = |answer: &str| Web::new().upload(&Request::get(answering(answer.as_bytes().to_vec()))).unwrap();
+    let opened = asked("HTTP/1.1 200 OK\r\nLocation: https://example.com/upload/1\r\nContent-Length: 0\r\n\r\n");
+    assert_eq!((opened.place.as_deref(), opened.taken), (Some("https://example.com/upload/1"), None));
+    let half = asked("HTTP/1.1 308 Resume Incomplete\r\nRange: bytes=0-42\r\nContent-Length: 0\r\n\r\n");
+    assert_eq!((half.response.status, half.taken), (308, Some(43)), "an answer, and no redirect");
+    let elsewhere = asked("HTTP/1.1 308 Moved\r\nLocation: http://127.0.0.1:1/\r\nContent-Length: 0\r\n\r\n");
+    assert_eq!(elsewhere.response.status, 308, "nor does it go where one would send it");
+    let done = asked("HTTP/1.1 201 Created\r\nContent-Length: 2\r\n\r\n{}");
+    assert_eq!((done.response.body, done.place, done.taken), (b"{}".to_vec(), None, None));
+    assert_eq!(end("0-1999999"), Some(2_000_000));
+    assert_eq!((end("bytes=5-9"), end("*/9"), end("")), (None, None, None), "not from the first on");
+}
+
+#[test]
+fn a_request_with_nothing_to_send_says_so() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let request = Request::new(Method::Put, format!("http://{}/", listener.local_addr().unwrap()))
+        .header("Content-Range", "bytes */100");
+    let asking = thread::spawn(move || Web::new().upload(&request));
+    let (mut stream, _) = listener.accept().unwrap();
+    let mut asked = Vec::new();
+    while !asked.ends_with(b"\r\n\r\n") {
+        let mut next = [0];
+        stream.read_exact(&mut next).unwrap();
+        asked.extend(next);
+    }
+    stream.write_all(b"HTTP/1.1 308 Resume Incomplete\r\nContent-Length: 0\r\n\r\n").unwrap();
+    assert_eq!(asking.join().unwrap().unwrap().response.status, 308);
+    let asked = String::from_utf8(asked).unwrap().to_ascii_lowercase();
+    assert!(asked.contains("content-length: 0\r\n") && asked.contains("content-range: bytes */100\r\n"), "{asked}");
+}

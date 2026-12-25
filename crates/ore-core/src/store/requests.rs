@@ -3,7 +3,8 @@
 //! change being asked made over it, and over that the change that waits; whatever moves beneath
 //! (the server's own changes, a request answered or refused) leaves what waits standing over it.
 //! A draft on its way to its server goes whole, flags and all: what changed of it waits for its
-//! upload ([`uploads`](super::uploads)).
+//! upload ([`uploads`](super::uploads)). What Ore doesn't know its server's name for is asked nothing
+//! until it does ([`sought`](super::sought)).
 
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashSet};
@@ -32,9 +33,10 @@ impl MailStore {
 
     /// When `account`'s server next has something to be asked or sent, a message in doubt asked for
     /// again among it ([`claim_doubtful`](Self::claim_doubtful)): none while there is nothing, or
-    /// all there is awaits an answer or a request or an upload ahead of it.
+    /// all there is awaits an answer or a request or an upload ahead of it, or its server's name for the
+    /// message.
     pub fn requests_due(&self, account: AccountId) -> Option<Timestamp> {
-        let requests = self.requests_of(account).filter_map(|(_, request)| request.stage.due());
+        let requests = self.askable(account).filter_map(|(_, request)| request.stage.due());
         let doomed = self.doomed_of(account).filter_map(|(_, deletion)| deletion.stage()?.due());
         let waiting = self.releasable(account).map(|(_, since)| since + HOLD);
         let uploads = self.uploads_of(account).filter_map(|(_, upload)| upload.stage()?.due());
@@ -86,7 +88,7 @@ impl MailStore {
             }
         };
         let mut unaskable = Vec::new();
-        for (id, request) in self.requests_of(account) {
+        for (id, request) in self.askable(account) {
             match request.change.named(|mailbox| self.mailbox(*mailbox)?.remote.clone()) {
                 Some(change) => {
                     let from = self.leaves_from(account, id, request);
@@ -123,7 +125,7 @@ impl MailStore {
     fn ask(&mut self, asked: Asked, now: Timestamp) -> Option<RemoteRef> {
         match asked {
             Asked::Change(id) => {
-                let reference = self.servers.copy(id)?.reference.clone();
+                let reference = self.servers.copy(id)?.reference.clone()?;
                 step(&mut self.servers.requests.get_mut(&id)?.stage, Event::Tick(now));
                 self.journal.messages.insert(id);
                 Some(reference)
@@ -150,7 +152,10 @@ impl MailStore {
         }
         for reference in &call.references {
             match &call.work {
-                Work::Change(_) => self.answer_change(call, reference, &outcome, now),
+                Work::Change(_) => {
+                    self.settle_sought(call.account, reference, &outcome, call.tries);
+                    self.answer_change(call, reference, &outcome, now);
+                }
                 Work::DeleteForever | Work::LetGo(_) => self.answer_doom(call, reference, &outcome, now),
             }
         }
@@ -187,7 +192,9 @@ impl MailStore {
     pub fn unsent_changes(&self, account: AccountId) -> usize {
         let requested = self.requests_of(account).map(|(id, _)| id);
         let changed: BTreeSet<MessageId> = requested.chain(self.waiting_of(account).map(|(id, _)| id)).collect();
-        changed.len() + self.doomed_of(account).filter(|(_, deletion)| deletion.stage().is_some()).count()
+        let sought = self.servers.sought.iter().filter(|(_, sought)| sought.account == account);
+        let sought = sought.map(|((id, _), _)| id).collect::<BTreeSet<_>>().len();
+        changed.len() + self.doomed_of(account).filter(|(_, deletion)| deletion.stage().is_some()).count() + sought
     }
 
     /// Whether `account`'s server lacks anything done here that it could yet take: a message changed
@@ -211,9 +218,7 @@ impl MailStore {
     /// Notes that message `id`, deleted for good at `now`, is to be deleted from its server too,
     /// when it is synced.
     pub(super) fn doom(&mut self, id: MessageId, now: Timestamp) {
-        let (Some(message), Some(copy)) = (self.messages.get(&id), self.servers.copy(id)) else { return };
-        let (account, reference) = (message.account, copy.reference.clone());
-        self.doom_named(account, reference, Deletion::first(now));
+        self.delete_copy(id, Deletion::first(now));
     }
 
     /// Notes that the message its server calls `reference` in `account` is to go from there, as
@@ -418,15 +423,18 @@ impl MailStore {
     }
 
     /// Message `id`'s server made the change it was asked, giving the message `renamed` as its new
-    /// name if it did. When the server's word on it under that name came meanwhile, that stands
-    /// for it, and the message it came as goes.
+    /// name if it said one: one moved on a server that calls a message by its mailbox has another there
+    /// all the same, which it is then sought for. When the server's word on it under that name came
+    /// meanwhile, that stands for it, and the message it came as goes.
     pub(super) fn made(&mut self, account: AccountId, id: MessageId, renamed: Option<RemoteRef>) {
         let Some(copy) = self.servers.copy(id).cloned() else { return };
         let waiting = self.waiting_change(id);
         let placed = self.base_on(id, &copy);
-        let reference = renamed.unwrap_or(copy.reference);
+        let is_moved = *placed.mailboxes != *copy.mailboxes;
+        let reference = renamed.or(copy.reference.filter(|_| !is_moved || !self.names_by_mailbox(account)));
+        let other = reference.as_ref().and_then(|name| self.servers.named(account, name));
         let mut copy = ServerCopy { reference, mailboxes: placed.mailboxes.into(), flags: placed.flags, ..copy };
-        if let Some(other) = self.servers.named(account, &copy.reference).filter(|other| *other != id) {
+        if let Some(other) = other.filter(|other| *other != id) {
             if let Some(theirs) = self.servers.copy(other) {
                 copy = theirs.clone();
             }
@@ -443,17 +451,6 @@ impl MailStore {
     /// ([`Provider::names_by_mailbox`]).
     pub(super) fn names_by_mailbox(&self, account: AccountId) -> bool {
         self.account(account).is_some_and(|account| account.provider.names_by_mailbox())
-    }
-
-    /// Whether `account`'s message `id`, which its server no longer has where it was, may have been
-    /// moved from there at Ore's asking, on a server that names it anew where it went.
-    pub(super) fn may_have_moved(&self, account: AccountId, id: MessageId) -> bool {
-        self.names_by_mailbox(account)
-            && self
-                .servers
-                .requests
-                .get(&id)
-                .is_some_and(|request| request.change.refile.is_some() && request.stage.may_be_done())
     }
 
     /// Drops message `id`'s request, which its server won't make: it shows again what the server
@@ -515,14 +512,26 @@ impl MailStore {
         self.journal.doomed.extend([old, new]);
     }
 
-    fn requests_of(&self, account: AccountId) -> impl Iterator<Item = (MessageId, &Request)> {
+    pub(super) fn requests_of(&self, account: AccountId) -> impl Iterator<Item = (MessageId, &Request)> {
         let of = move |id: &MessageId| self.messages.get(id).is_some_and(|m| m.account == account);
         self.servers.requests.iter().filter(move |(id, _)| of(id)).map(|(id, request)| (*id, request))
     }
 
-    /// `account`'s changes that wait, each since when, that no request or upload is ahead of.
+    /// `account`'s requests its server can be asked: of messages it has a name for that Ore knows.
+    fn askable(&self, account: AccountId) -> impl Iterator<Item = (MessageId, &Request)> {
+        self.requests_of(account).filter(|(id, _)| self.has_name(*id))
+    }
+
+    /// `account`'s changes that wait, each since when, that no request or upload is ahead of, nor the
+    /// server's name for the message.
     fn releasable(&self, account: AccountId) -> impl Iterator<Item = (MessageId, Timestamp)> {
-        self.waiting_of(account).filter(|(id, _)| !self.servers.requests.contains_key(id) && !self.awaits_upload(*id))
+        let is_free = |id| !self.servers.requests.contains_key(&id) && !self.awaits_upload(id) && self.has_name(id);
+        self.waiting_of(account).filter(move |(id, _)| is_free(*id))
+    }
+
+    /// Whether Ore knows what message `id`'s server calls it.
+    fn has_name(&self, id: MessageId) -> bool {
+        self.servers.copy(id).is_some_and(|copy| copy.reference.is_some())
     }
 
     fn waiting_of(&self, account: AccountId) -> impl Iterator<Item = (MessageId, Timestamp)> {

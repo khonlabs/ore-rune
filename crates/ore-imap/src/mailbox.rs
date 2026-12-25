@@ -25,12 +25,14 @@ pub struct Selected {
 }
 
 impl Selected {
-    /// Whether the mailbox keeps `flag` on a message for good. One that takes new keywords
-    /// (`\*`) keeps any.
+    /// Whether the mailbox keeps `flag` on a message for good. A system flag (`\Seen`) it names, or
+    /// it doesn't; one that takes new keywords (`\*`) keeps any keyword. One that names `\*` alone
+    /// speaks of keywords, and leaves the system flags unsaid.
     pub fn keeps(&self, flag: &str) -> bool {
-        self.kept_flags
-            .as_ref()
-            .is_none_or(|kept| kept.iter().any(|kept| kept == "\\*" || kept.eq_ignore_ascii_case(flag)))
+        let Some(kept) = &self.kept_flags else { return true };
+        let takes_any = kept.iter().any(|kept| kept == "\\*");
+        let is_named = kept.iter().any(|kept| kept.eq_ignore_ascii_case(flag));
+        is_named || takes_any && (!flag.starts_with('\\') || kept.len() == 1)
     }
 }
 
@@ -114,7 +116,7 @@ impl<S: Read + Write> Client<S> {
                 Code::UidValidity(validity) => uid_validity = Some(*validity),
                 // UIDs start at 1: a UIDNEXT of 0 says nothing.
                 Code::UidNext(next) => uid_next = Some(*next).filter(|&next| next > 0),
-                Code::HighestModSeq(modseq) if condstore => highest_modseq = Some(*modseq),
+                Code::HighestModSeq(modseq) if condstore => highest_modseq = Some(*modseq).filter(|&modseq| modseq > 0),
                 Code::NoModSeq => highest_modseq = None,
                 Code::PermanentFlags(kept) => kept_flags = Some(kept.clone()),
                 _ => {}
@@ -148,15 +150,20 @@ impl<S: Read + Write> Client<S> {
                 Err(error) => return Err(error),
             }
         }
-        let mut said = Vec::new();
+        let mut statuses = Statuses::default();
         for mailbox in mailboxes {
-            match self.run(&Command::new("STATUS").string(mailbox).arg(items)) {
-                Ok(answer) => said.extend(answer.data),
-                Err(Error::Refused(_) | Error::Rejected(_)) => {}
+            let said = match self.run(&Command::new("STATUS").string(mailbox).arg(items)) {
+                Ok(answer) => Statuses::of(answer.data),
+                Err(Error::Refused(_) | Error::Rejected(_)) => continue,
                 Err(error) => return Err(error),
-            }
+            };
+            // By the name it was asked by: a server may answer in a spelling of its own, as `INBOX`
+            // for the `Inbox` it lists.
+            let stands = said.of.into_iter().last().map(|status| Status { name: mailbox.to_vec(), ..status });
+            statuses.of.extend(stands);
+            statuses.meanwhile.extend(said.meanwhile);
         }
-        Ok(Statuses::of(said))
+        Ok(statuses)
     }
 
     /// What a mailbox is asked of how it stands: with its latest change where the server keeps

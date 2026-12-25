@@ -28,6 +28,7 @@ fn reads_what_senders_write_besides() {
         "Fri, 16 Oct 2026 02:30:00",
         // A comment in the middle.
         "Fri, 16 Oct 2026 02:30:00 (UTC) +0000",
+        "Fri (at (last)), 16 Oct (October) 2026 09:30:00 +0700 (never closed",
     ] {
         assert_eq!(seconds(raw), Some(INSTANT), "{raw:?}");
     }

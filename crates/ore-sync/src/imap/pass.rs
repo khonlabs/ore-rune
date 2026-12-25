@@ -12,8 +12,9 @@ use super::link::{Choose, Dial, Link};
 use super::names::{Cursor, ModSeqs, Name};
 use super::reading::{BATCH, matching};
 
-/// How many of a mailbox's newest messages its first read lists: a list's worth several times
-/// over. Older ones are read back when asked for.
+/// How many of a mailbox's newest messages its first read lists, beyond as many as Ore had of it
+/// under names that no longer hold: a list's worth several times over. Older ones are read back when
+/// asked for.
 const FIRST_READ: usize = 200;
 
 /// A mailbox a pass reads.
@@ -34,19 +35,24 @@ pub(super) struct Pass {
 pub(super) struct Rechecked {
     /// What the server said of the messages Ore holds that may have changed.
     pub fetched: Vec<Fetch>,
+    /// All the mailbox has that Ore should have is here, or among what is listed: none the server
+    /// wouldn't say what it is.
+    pub is_through: bool,
     /// Nothing is left to read of the mailbox until something changes in it.
     pub is_settled: bool,
 }
 
 impl Pass {
     /// Begins a pass of `mailbox`, chosen as `selected`, of which Ore holds those of `known` it
-    /// names: on from `read`, how far it was read before, or where it wasn't, from its newest mail.
+    /// names: on from `read`, how far it was read before, or where it wasn't, from its newest mail, of
+    /// which it lists enough to find the `sought` messages that are there by other names.
     pub fn begin<D: Dial>(
         link: &mut Link<D>,
         mailbox: RemoteMailboxId,
         selected: Selected,
         read: Option<Cursor>,
         known: &Known,
+        sought: usize,
     ) -> Result<Self, ServerError> {
         let validity = selected.uid_validity;
         let held: HashSet<u32> = known
@@ -65,7 +71,7 @@ impl Pass {
             None => {
                 let present: HashSet<u32> =
                     link.run(|client| client.uid_search("UNDELETED"))?.uids.into_iter().collect();
-                (first(validity, &present), present)
+                (first(validity, &present, FIRST_READ + sought), present)
             }
         };
         Ok(Self { mailbox, selected, cursor, held, present })
@@ -84,8 +90,9 @@ impl Pass {
     /// Holds what the mailbox has against what Ore holds of it, into `changes`: the messages gone
     /// from it, and those it has that Ore should have and lacks, as `list` lists them. It was read
     /// past those when the server didn't show them yet, wouldn't say what they are, or had them
-    /// marked to be deleted; more than a batch of them waits for the passes after. Asks for `items`
-    /// of the rest, those changed since the cursor read them all where the server says.
+    /// marked to be deleted; more than a batch of them waits for the passes after, unless mail is
+    /// sought among them. Asks for `items` of the rest, those changed since the cursor read them all
+    /// where the server says.
     pub fn recheck<D: Dial>(
         &self,
         link: &mut Link<D>,
@@ -105,26 +112,36 @@ impl Pass {
         };
         let mut missing: Vec<u32> = self.present.iter().copied().filter(is_missing).collect();
         missing.sort_unstable();
-        let missing = missing.split_off(missing.len().saturating_sub(BATCH));
+        let waiting = if state.sought > 0 { 0 } else { missing.len().saturating_sub(BATCH) };
+        let missing = missing.split_off(waiting);
         let reread = Reread::of(&self.cursor, &self.selected);
         if missing.is_empty() && reread == Reread::Nothing {
             // A UID given past the newest mail found may be that of mail the server has yet to show.
             let is_settled = self.selected.uid_next.is_none_or(|next| next <= self.cursor.next);
-            return Ok(Rechecked { fetched: Vec::new(), is_settled });
+            return Ok(Rechecked { fetched: Vec::new(), is_through: true, is_settled });
         }
         // Another may have been chosen since the pass began.
         link.select(&self.mailbox, Choose::AsItWas)?;
         add_missing(changes, list(link, &missing), &state.progress)?;
-        Ok(Rechecked { fetched: reread.fetch(link, &UidSet::of(there), items)?, is_settled: false })
+        let fetched = reread.fetch(link, &UidSet::of(there), items)?;
+        let is_through = waiting == 0 && self.is_said(changes, &missing);
+        Ok(Rechecked { fetched, is_through, is_settled: false })
+    }
+
+    /// Whether `changes` lists each message of the mailbox that `uids` names. One the server won't say
+    /// what it is may be any that is sought there.
+    pub fn is_said(&self, changes: &ChangeSet, uids: &[u32]) -> bool {
+        let listed: HashSet<&RemoteRef> = changes.upserts.iter().map(|header| &header.reference).collect();
+        uids.iter().all(|&uid| listed.contains(&self.named(uid)))
     }
 }
 
 /// How far a mailbox numbered under `validity` that has `present` is read for the first time: its
-/// newest messages, to be listed, and how far back they go.
-fn first(validity: u32, present: &HashSet<u32>) -> Cursor {
+/// newest messages, `many` of them, to be listed, and how far back they go.
+fn first(validity: u32, present: &HashSet<u32>, many: usize) -> Cursor {
     let mut older: Vec<u32> = present.iter().copied().collect();
     older.sort_unstable();
-    let newest = older.split_off(older.len().saturating_sub(FIRST_READ));
+    let newest = older.split_off(older.len().saturating_sub(many));
     let oldest = match (older.is_empty(), newest.first()) {
         (false, Some(&oldest)) => oldest,
         _ => 1,
@@ -214,17 +231,16 @@ const PASSED_OVER: u32 = 11;
 
 impl Settled {
     /// Whether `mailbox`, `selected` now, is to be passed over: nothing is left to read of it past
-    /// where `state` has it read to, and all Ore holds of it goes by a name of its own there. One
-    /// Ore moved there without hearing its new name may be there under that, or not at all, as one
-    /// deleted elsewhere before it could be moved: only reading the mailbox tells.
+    /// where `state` has it read to, and no mail is sought there. One Ore moved there without hearing its
+    /// new name may be there under that, or not at all, as one deleted elsewhere before it could be moved:
+    /// only reading the mailbox tells.
     pub fn passes_over(&mut self, mailbox: &RemoteMailboxId, selected: &Selected, state: &SyncState) -> bool {
         let Some(left) = self.0.get_mut(mailbox) else { return false };
         left.passed_over += 1;
-        let is_named = |known| Name::of(known).is_some_and(|name| name.is_in(mailbox, selected.uid_validity));
         left.selected == *selected
             && Some(&left.cursor) == state.progress.cursor.as_ref()
             && left.passed_over <= PASSED_OVER
-            && state.known.iter().all(is_named)
+            && state.sought == 0
     }
 
     /// `pass` left nothing to read.

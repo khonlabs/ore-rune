@@ -22,8 +22,8 @@
 //!
 //! What is still to be asked of a message's server once it has left the outbox is asked as each
 //! request to a server is ([`Stage`]). A message that went from an account whose server keeps no copy
-//! of what it sends (SMTP) leaves a [`SentCopy`]: Ore files its copy in the server's Sent, until the
-//! server has it or never will. One withdrawn, or found to have gone another way, may leave a draft
+//! of what it sends (SMTP) leaves a [`SentCopy`]: Ore files its copy in the server's Sent, a moment
+//! later ([`COPY_WAIT`]), until the server has it or never will. One withdrawn, or found to have gone another way, may leave a draft
 //! among those its server keeps, a [`Leftover`]: Ore takes it away, so that it isn't sent from
 //! another device.
 
@@ -67,6 +67,10 @@ const LOOKS_AT_ONE_GOING: u32 = 29;
 /// How many looks in a row a server gives no answer to, unreachable or its account signed out, before the
 /// message is given back to the person: a day's worth. Nothing of it can be changed or saved until then.
 const LOOKS_UNANSWERED: u32 = 32;
+
+/// How long Ore leaves a server that took a message before it files the copy in Sent: some file one
+/// themselves a moment later, as Zoho's and Exchange's do, which is found there by then.
+pub const COPY_WAIT: SignedDuration = SignedDuration::from_secs(10);
 
 /// How long to wait before the next look for a message, after `looks` that didn't tell.
 fn look_after(looks: u32) -> SignedDuration {

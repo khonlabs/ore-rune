@@ -77,7 +77,7 @@ pub(super) fn sync<D: Dial>(
             }
         };
         let read = before.filter(|cursor| cursor.validity == selected.uid_validity).cloned();
-        passes.push((folder, Pass::begin(link, mailbox, selected, read, &state.known)?));
+        passes.push((folder, Pass::begin(link, mailbox, selected, read, &state.known, state.sought)?));
     }
     if !changes.reset {
         changes.vanished = stale(&passes, &closed, &state.known);

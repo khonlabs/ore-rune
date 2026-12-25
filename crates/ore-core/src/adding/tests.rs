@@ -156,6 +156,12 @@ fn another_server_needs_its_name_alone_and_a_port_that_is_one() {
             "Enter only the server’s name, such as imap.example.com.",
         ),
         ("imap.ploy.example:993", "", Field::Host(Protocol::Imap), "Enter the port in its own field."),
+        (
+            "ploy example.bücher",
+            "",
+            Field::Host(Protocol::Imap),
+            "Enter only the server’s name, such as imap.example.com.",
+        ),
         ("imap.ploy.example", "0", Field::Port(Protocol::Imap), "The IMAP port is a number from 1 to 65535."),
         ("imap.ploy.example", "99999", Field::Port(Protocol::Imap), "The IMAP port is a number from 1 to 65535."),
         ("imap.ploy.example", "nine", Field::Port(Protocol::Imap), "The IMAP port is a number from 1 to 65535."),
@@ -168,8 +174,16 @@ fn another_server_needs_its_name_alone_and_a_port_that_is_one() {
         problem(&unnamed_smtp),
         Problem::new(Field::Host(Protocol::Smtp), "Enter the SMTP server, such as smtp.example.com.")
     );
-    let bracketed = read(&entered("[2001:db8::1]", ""), &MailStore::new()).unwrap();
-    assert_eq!(bracketed.imap.each().next().unwrap().host, "[2001:db8::1]");
+    for (typed, host) in [
+        ("[2001:db8::1]", "2001:db8::1"),
+        ("2001:DB8::1", "2001:db8::1"),
+        ("192.0.2.7", "192.0.2.7"),
+        ("mail_1.ploy.example", "mail_1.ploy.example"),
+        ("imap.bücher.example", "imap.xn--bcher-kva.example"),
+    ] {
+        let read = read(&entered(typed, ""), &MailStore::new()).unwrap();
+        assert_eq!(read.imap.each().next().unwrap().host, host, "as it is looked up, and as a certificate names it");
+    }
 }
 
 #[test]

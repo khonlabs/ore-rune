@@ -18,8 +18,21 @@ pub fn decode_unlabeled(bytes: &[u8]) -> String {
     if reads_as_utf8(bytes) {
         return String::from_utf8_lossy(bytes).into_owned();
     }
-    let legacy = if looks_thai(bytes) { WINDOWS_874 } else { WINDOWS_1252 };
-    legacy.decode_without_bom_handling(bytes).0.into_owned()
+    decode_legacy(bytes, Thai::in_text(bytes).is_likely())
+}
+
+/// `bytes` said to be Latin-1 (or windows-1252), as mailers say of whatever they were given: as
+/// UTF-8 when it is, and as Thai when it can't be anything else, as mail from older Thai mailers is.
+pub fn decode_latin(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.to_owned(),
+        Err(_) => decode_legacy(bytes, Thai::in_text(bytes).is_certain()),
+    }
+}
+
+fn decode_legacy(bytes: &[u8], thai: bool) -> String {
+    let encoding = if thai { WINDOWS_874 } else { WINDOWS_1252 };
+    encoding.decode_without_bom_handling(bytes).0.into_owned()
 }
 
 /// Whether bytes that aren't valid UTF-8 are UTF-8 all the same, with a few bad bytes: U+FFFD
@@ -52,7 +65,7 @@ fn ends_in_cut_character(bytes: &[u8]) -> bool {
     false
 }
 
-/// Whether 8-bit text spells Thai in TIS-620. Every byte that tells it from Western text
+/// How 8-bit text spells Thai in TIS-620. Every byte that tells it from Western text
 /// ([`is_letter`]) has to be one TIS-620 assigns, and almost all of them have to sit where Thai
 /// writing puts them:
 /// - above and below vowels and tone marks follow a consonant or another mark ("กี้");
@@ -61,33 +74,59 @@ fn ends_in_cut_character(bytes: &[u8]) -> bool {
 ///
 /// Accented letters of Western text fall in the same range and break these: "ção" puts a mark (ç)
 /// after "a" and a leading vowel (ã) before "o", "Gemäß" has no consonant, and "INFORMAÇÃO" sets
-/// "ÇÃ", which read as two consonants, between Latin letters.
-fn looks_thai(bytes: &[u8]) -> bool {
-    let mut letters = 0;
-    let mut misplaced = 0;
-    let mut start = 0;
-    while start < bytes.len() {
-        if !is_letter(bytes[start]) {
-            start += 1;
-            continue;
+/// "ÇÃ", which read as two consonants, between Latin letters. Its signs ("©", "25°", "«") don't, but
+/// stand alone.
+#[derive(Default)]
+struct Thai {
+    letters: usize,
+    misplaced: usize,
+    /// The most letters in a row.
+    longest: usize,
+    /// How many of them are vowels and marks.
+    vowels: usize,
+}
+
+impl Thai {
+    /// What `bytes` spell: nothing, when TIS-620 doesn't assign one of them.
+    fn in_text(bytes: &[u8]) -> Self {
+        let mut thai = Self::default();
+        let mut start = 0;
+        while start < bytes.len() {
+            if !is_letter(bytes[start]) {
+                start += 1;
+                continue;
+            }
+            let end =
+                bytes[start..].iter().position(|&byte| !is_letter(byte)).map_or(bytes.len(), |length| start + length);
+            let Some(run) = bytes[start..end].iter().map(|&byte| ThaiByte::of(byte)).collect::<Option<Vec<_>>>() else {
+                return Self::default();
+            };
+            let touches_latin = (start > 0 && bytes[start - 1].is_ascii_alphabetic())
+                || bytes.get(end).is_some_and(u8::is_ascii_alphabetic);
+            let has_consonant = run.contains(&ThaiByte::Consonant);
+            let vowels = run.iter().filter(|class| !matches!(class, ThaiByte::Consonant | ThaiByte::Sign)).count();
+            thai.misplaced += if !has_consonant || (touches_latin && vowels == 0) {
+                run.len()
+            } else {
+                (0..run.len()).filter(|&index| !ThaiByte::is_placed(&run, index)).count()
+            };
+            thai.letters += run.len();
+            thai.longest = thai.longest.max(run.len());
+            thai.vowels += vowels;
+            start = end;
         }
-        let end = bytes[start..].iter().position(|&byte| !is_letter(byte)).map_or(bytes.len(), |length| start + length);
-        let Some(run) = bytes[start..end].iter().map(|&byte| ThaiByte::of(byte)).collect::<Option<Vec<_>>>() else {
-            return false;
-        };
-        letters += run.len();
-        let touches_latin = (start > 0 && bytes[start - 1].is_ascii_alphabetic())
-            || bytes.get(end).is_some_and(u8::is_ascii_alphabetic);
-        let has_consonant = run.contains(&ThaiByte::Consonant);
-        let has_vowel_or_mark = run.iter().any(|class| !matches!(class, ThaiByte::Consonant | ThaiByte::Sign));
-        if !has_consonant || (touches_latin && !has_vowel_or_mark) {
-            misplaced += run.len();
-        } else {
-            misplaced += (0..run.len()).filter(|&index| !ThaiByte::is_placed(&run, index)).count();
-        }
-        start = end;
+        thai
     }
-    letters > 0 && misplaced * 8 <= letters
+
+    /// Whether text nobody says the charset of is Thai.
+    fn is_likely(&self) -> bool {
+        self.longest > 1 && self.misplaced * 8 <= self.letters
+    }
+
+    /// Whether text said to be Western is Thai all the same: it has vowels where Thai puts them.
+    fn is_certain(&self) -> bool {
+        self.is_likely() && self.vowels > 1
+    }
 }
 
 /// Whether `byte` tells windows-874 from windows-1252. ASCII doesn't, nor the euro sign, "…", the

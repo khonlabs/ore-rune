@@ -58,6 +58,7 @@ const STEPS: &[Step] = &[
     |c| Ok(c.execute_batch(servers::V37)?),
     |c| Ok(c.execute_batch(servers::V38)?),
     |c| Ok(c.execute_batch(V39)?),
+    |c| Ok(c.execute_batch(servers::V40)?),
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each

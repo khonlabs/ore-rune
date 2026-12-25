@@ -24,7 +24,7 @@ pub struct Part<'a> {
     /// which no server knows.
     pub id: String,
     pub headers: Headers,
-    /// `Content-Type`, `text/plain; charset=us-ascii` when there is none (RFC 2045 §5.2).
+    /// `Content-Type`, `text/plain` when there is none, or none that says a type (RFC 2045 §5.2).
     pub content_type: Params,
     pub disposition: Option<Params>,
     /// The body, still transfer-encoded. Empty for a multipart, whose content is its children.
@@ -202,8 +202,7 @@ fn parse_part<'a>(bytes: &'a [u8], id: String, depth: usize, budget: &mut usize)
     *budget = budget.saturating_sub(1);
     let (header_end, body_start) = header_boundary(bytes);
     let headers = Headers::parse(&bytes[..header_end]);
-    let default_type = || Params::parse("text/plain; charset=us-ascii");
-    let content_type = headers.get("Content-Type").map_or_else(default_type, Params::parse);
+    let content_type = Params::content_type(headers.get("Content-Type"));
     let disposition = headers.get("Content-Disposition").map(Params::parse);
     let body = &bytes[body_start..];
     if !content_type.value.starts_with("multipart/") {
@@ -214,7 +213,14 @@ fn parse_part<'a>(bytes: &'a [u8], id: String, depth: usize, budget: &mut usize)
         let boundary = content_type.get("boundary").map(str::trim_end);
         let Some(boundary) = boundary.filter(|boundary| has_delimiter(body, boundary)) else {
             // Nothing says where its parts are: what it says is still there to read.
-            return Part { id, headers, content_type: default_type(), disposition, body: body.into(), children };
+            return Part {
+                id,
+                headers,
+                content_type: Params::content_type(None),
+                disposition,
+                body: body.into(),
+                children,
+            };
         };
         for (index, child) in split_multipart(body, boundary, *budget).into_iter().enumerate() {
             if *budget == 0 {

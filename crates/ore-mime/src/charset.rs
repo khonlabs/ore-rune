@@ -1,7 +1,9 @@
 //! Text in whatever charset a message labels it with — or none, or the wrong one.
 
-use encoding_rs::{Encoding, UTF_8, WINDOWS_874};
-use ore_core::charset::decode_unlabeled;
+use std::borrow::Cow;
+
+use encoding_rs::{Encoding, ISO_2022_JP, UTF_8, WINDOWS_874, WINDOWS_1252};
+use ore_core::charset::{decode_latin, decode_unlabeled};
 
 /// Labels for US-ASCII. Browsers read them as windows-1252, but in mail they mostly mean "nobody
 /// said": 8-bit text labeled ASCII is read as unlabeled text, so raw Thai stays Thai.
@@ -12,13 +14,55 @@ const THAI_LABELS: [&str; 6] = ["cp874", "ms874", "x-windows-874", "tis620", "x-
 
 /// `bytes` as text in the `charset` they are labeled with. Labels are read as browsers read them
 /// (WHATWG): every Thai label is windows-874, a superset of TIS-620, and Latin-1 is windows-1252,
-/// whose curly quotes and euro sign mail labeled Latin-1 uses. Bytes with no label, an ASCII or
-/// unknown one, a byte order mark, which says more than any label, or bytes not valid in their
-/// label's charset read as [`decode_unlabeled`] reads them. Never fails.
+/// whose curly quotes and euro sign mail labeled Latin-1 uses, unless the text is plainly something
+/// else ([`decode_latin`]). A few letters the label's charset doesn't have become U+FFFD. Bytes with
+/// no label, an ASCII or unknown one, a byte order mark, which says more than any label, or bytes
+/// that aren't text in their label's charset read as [`decode_unlabeled`] reads them. Never fails.
 pub fn decode(bytes: &[u8], charset: Option<&str>) -> String {
-    legacy_of(bytes, charset)
-        .and_then(|encoding| encoding.decode_without_bom_handling_and_without_replacement(bytes))
-        .map_or_else(|| decode_unlabeled(bytes), |text| text.into_owned())
+    let Some(encoding) = legacy_of(bytes, charset) else { return decode_unlabeled(bytes) };
+    if encoding == WINDOWS_1252 {
+        return decode_latin(bytes);
+    }
+    let written = without_idle_switches(encoding, bytes);
+    let (text, bad) = encoding.decode_without_bom_handling(&written);
+    let is_its_own = || {
+        if bytes.is_ascii() {
+            // Written in the bytes of ASCII, as which none of it reads.
+            return encoding == ISO_2022_JP;
+        }
+        // Nothing is UTF-8 by chance.
+        std::str::from_utf8(bytes).is_err() && is_mostly_read(&text)
+    };
+    if !bad || is_its_own() { text.into_owned() } else { decode_unlabeled(bytes) }
+}
+
+/// Whether U+FFFD stands for one letter in eight at most of those beyond ASCII, as in what
+/// [`decode_unlabeled`] takes for UTF-8.
+fn is_mostly_read(text: &str) -> bool {
+    let beyond_ascii = text.chars().filter(|c| !c.is_ascii()).count();
+    text.matches('\u{FFFD}').count() * 8 <= beyond_ascii
+}
+
+/// `bytes` in ISO-2022-JP without the switches to a set nothing is written in, as encoded words
+/// joined have between them, each ending in ASCII and starting anew: a browser's decoder takes one for
+/// an error. Any other charset's as they are.
+fn without_idle_switches<'b>(encoding: &'static Encoding, bytes: &'b [u8]) -> Cow<'b, [u8]> {
+    const ESCAPE: u8 = 0x1B;
+    if encoding != ISO_2022_JP {
+        return Cow::Borrowed(bytes);
+    }
+    let mut written = Vec::with_capacity(bytes.len());
+    let mut rest = bytes;
+    while let Some((&byte, after)) = rest.split_first() {
+        // A switch is three bytes long.
+        if byte == ESCAPE && rest.get(3) == Some(&ESCAPE) {
+            rest = &rest[3..];
+        } else {
+            written.push(byte);
+            rest = after;
+        }
+    }
+    Cow::Owned(written)
 }
 
 /// The start of a text cut short anywhere, in the `charset` it is labeled with, read as [`decode`]
@@ -26,9 +70,10 @@ pub fn decode(bytes: &[u8], charset: Option<&str>) -> String {
 /// or as mojibake. No charset Ore reads spends more than four bytes on a character, so a cut leaves
 /// three of one at most.
 pub fn decode_start(bytes: &[u8], charset: Option<&str>) -> String {
-    let encoding = legacy_of(bytes, charset);
+    // Text said to be Latin-1 may be UTF-8, and any byte of it is a letter of its own when it isn't.
+    let encoding = legacy_of(bytes, charset).filter(|encoding| *encoding != WINDOWS_1252);
     let reads_whole = |start: &[u8]| match encoding {
-        Some(encoding) => encoding.decode_without_bom_handling_and_without_replacement(start).is_some(),
+        Some(encoding) => !encoding.decode_without_bom_handling(&without_idle_switches(encoding, start)).1,
         None => std::str::from_utf8(start).is_ok(),
     };
     let start = (0..=bytes.len().min(3)).map(|cut| &bytes[..bytes.len() - cut]).find(|start| reads_whole(start));

@@ -120,7 +120,7 @@ fn once_its_server_has_it_the_copy_saved_is_the_drafts_copy_there() {
     assert_eq!(
         store.server_copy(id),
         Some(&ServerCopy {
-            reference: reference("D1"),
+            reference: Some(reference("D1")),
             mailboxes: [drafts].into(),
             flags,
             wording: None,
@@ -144,14 +144,14 @@ fn a_draft_saved_again_keeps_its_copy_until_the_new_one_is_kept_then_that_goes()
     let mut store = store();
     let id = uploaded(&mut store);
     assert_eq!(save(&mut store, "Friday at noon?", 20), id);
-    assert_eq!(store.server_copy(id).map(|copy| &copy.reference), Some(&reference("D1")));
+    assert_eq!(store.server_copy(id).and_then(|copy| copy.reference.as_ref()), Some(&reference("D1")));
     assert_eq!(store.pending_work(HOME).drafts, 1, "its latest save is here alone");
 
     let save = claim(&mut store, 25);
     assert_eq!(save.stamp, stamp(20));
     assert_eq!(store.claim(HOME, at(25)), [], "the only copy the server has is left to it");
     saved_as(&mut store, &save, "D2", 26);
-    assert_eq!(store.server_copy(id).map(|copy| &copy.reference), Some(&reference("D2")));
+    assert_eq!(store.server_copy(id).and_then(|copy| copy.reference.as_ref()), Some(&reference("D2")));
     assert_eq!(store.message_named(HOME, &reference("D1")), None);
 
     // The server fails to delete it: the draft is saved all the same, and it is asked again.
@@ -813,6 +813,23 @@ fn a_draft_thrown_away_and_gone_on_with_is_a_draft_on_its_server_again() {
     }
 }
 
+/// A copy that moves is named anew where it went: what the server says of the move is heard, though the
+/// draft was saved since, or the copy would stay in Trash.
+#[test]
+fn a_draft_gone_on_with_while_it_moves_to_trash_leaves_nothing_there() {
+    let mut store = store();
+    let id = uploaded(&mut store);
+    store.apply(&MailIntent::new(Action::Trash, [id]), at(10)).unwrap();
+    let moved = store.claim(HOME, at(20)).remove(0);
+    save(&mut store, "Saturday?", 21);
+    store.answer(&moved, Outcome::Done { renamed: vec![(reference("D1"), reference("T1"))] }, at(22));
+    assert!(store.is_draft(id), "it is as it was saved");
+    let again = claim(&mut store, 30);
+    saved_as(&mut store, &again, "D2", 31);
+    assert_eq!(store.claim(HOME, at(31)), [let_go(&["T1"])]);
+    assert!(store.is_draft(id));
+}
+
 /// Gmail keeps a draft in its Trash a draft of its kind: thrown away, one it refused is let go all
 /// the same.
 #[test]
@@ -850,7 +867,7 @@ fn a_draft_moved_while_its_upload_is_on_its_way_takes_only_its_new_servers_answe
     assert_eq!(store.server_copy(id), None, "the first server's name for it is no copy of the second's");
     assert_eq!(store.claim(HOME, at(12)), [let_go(&["D1"])]);
     saved_as(&mut store, &second, "E1", 13);
-    assert_eq!(store.server_copy(id).map(|copy| copy.reference.clone()), Some(reference("E1")));
+    assert_eq!(store.server_copy(id).and_then(|copy| copy.reference.clone()), Some(reference("E1")));
     assert!(open_from(saved(&store.take_changes())).is_ok());
 }
 

@@ -22,8 +22,13 @@ sources:
     เป็น `Header::size`: byte ที่ Exchange เก็บ ไฟล์ไม่ได้เป็น base64 จึงน้อยกว่า source ที่ดาวน์โหลดราวหนึ่งในสี่. draft ได้ `changeKey` เป็น mark ของ `Header::version`: Outlook แก้ draft ในที่ id เดิม และ
     [เปลี่ยน changeKey ทุกครั้งที่ item เปลี่ยน](https://learn.microsoft.com/en-us/graph/api/resources/outlookitem) (รวมแค่ flag)
   - draft อ่านทั้งฉบับ (`drafts`) — เมื่ออ่านตาม id (delta บอกว่า draft เปลี่ยน, อ่านกลับ), หลัง upload และก่อนปล่อยสำเนา: body กับชื่อและขนาดของไฟล์ใน batch เดียวกับเมล
+    (รายการไฟล์ก็[ตามไปจนครบ](outlook-api.md) ไม่อย่างนั้นไฟล์ที่เพิ่มจากที่อื่นอาจมองไม่เห็นและสำเนานั้นถูกลบ)
     แล้ว version พูดเพิ่มว่า draft *พูดอะไร* (hash ของผู้รับ หัวเรื่อง ข้อความที่ไม่นับรูปแบบและช่องว่าง และไฟล์). `changeKey` อย่างเดียวบอกไม่ได้ว่าใครแก้: flag, การย้าย
-    และ Exchange เองก็ขยับมัน. แก้เฉพาะรูปแบบตัวอักษรจึงมองไม่เห็น; ราคาคือหนึ่ง batch ต่อ upload และต่อ draft ที่เปลี่ยน
+    และ Exchange เองก็ขยับมัน. แก้เฉพาะรูปแบบตัวอักษรจึงมองไม่เห็น; ราคาคือหนึ่ง batch ต่อ upload และต่อ draft ที่เปลี่ยน. อ่านกลับหลัง upload ไม่ได้ → ใช้ draft ที่ Outlook ตอบตอนสร้าง
+    (`as_saved`) เพราะสำเนาที่ไม่รู้ว่าพูดอะไร ถูกเขียนต่อที่อื่นแล้วจะดูเหมือนของ Ore
+  - draft ถูกแก้หลังสร้างเสร็จไหม (`Header::revised`) — [`lastModifiedDateTime` เทียบกับ `createdDateTime`](https://learn.microsoft.com/en-us/graph/api/resources/message) สองเวลาของ Outlook เอง
+    จึงไม่ขึ้นกับนาฬิกาของเครื่อง. การสร้างนับว่าเสร็จในหนึ่งนาที (Exchange แตะ draft เองหลังสร้าง: ตัวอย่างในเอกสารห่างกัน 0–3 วินาที) บวกเวลาที่ไฟล์ของฉบับใหญ่ใช้ ที่ 32 KB ต่อวินาที.
+    ถามเมื่อไม่มีอะไรให้เทียบเท่านั้น: [สำเนาที่คำตอบหาย](draft-copies.md) และสำเนาที่รู้แค่ชื่อ เพราะการติดธงก็ขยับเวลานี้
   - folder, การอ่าน, watch, survey และการค้น: [อ่านเมลจาก Outlook](outlook-reading.md)
   - เปลี่ยน (`changing`) — flag (`isRead`, `flag`) เป็น PATCH ทีละ batch ก่อน แล้ว `move` ทีละ batch (id เปลี่ยน → ชื่อใหม่). ก่อนย้ายดูว่าเมลอยู่ที่ไหน *ทุกครั้ง*
     ไม่ใช่เฉพาะการลองซ้ำ: `move` ตาม id ดึงเมลมาจากที่ไหนก็ได้ รวมถึง Deleted Items ที่เพิ่งถูกทิ้งจากเครื่องอื่น ซึ่งจะกลับมาบนทุกเครื่องเงียบ ๆ ส่วนราคาคือ request เล็ก ๆ
@@ -36,6 +41,9 @@ sources:
     `DeleteForever` → `permanentDelete`; ซ้ำได้ไม่เกินครั้งเดียว. `LetGo` อ่านสำเนาทั้งฉบับก่อน: ไม่ใช่ draft แล้วหรือพูดอย่างอื่น → `Elsewhere` ไม่ลบ; ยังเป็นของ Ore → `DELETE`
     ธรรมดา ซึ่งยังกู้ได้จาก Recoverable Items เผื่อมีใครเขียนต่อระหว่างอ่านกับลบ. draft ที่เขียนที่นี่ = สร้างใน folder ของ draft จาก source (MIME เป็น base64; Outlook ทำ draft ให้อ่านแล้วและไม่ flag
     (`Provider::flags_kept`) flag จึงขอทีหลังแบบการเปลี่ยนอื่น); ไม่มีคำตอบ → `Unavailable` (ฉบับที่สร้างไปแล้ว sync เจอตาม [Message-ID ของครั้งนั้น](draft-copies.md))
+  - อ่านแล้วไม่บอกผู้ส่ง — Exchange [ส่ง read receipt เองเมื่อเมลที่ขอไว้ถูกทำเป็นอ่านแล้ว](https://learn.microsoft.com/en-us/exchange/client-developer/web-service-reference/isreadreceiptrequested)
+    โดยไม่ถาม ทั้งที่จะบอกหรือไม่[เป็นเรื่องของผู้ใช้](https://www.rfc-editor.org/rfc/rfc8098#section-2.1). PATCH ที่ทำเป็นอ่านแล้วจึงปิด `isReadReceiptRequested` ไปด้วย:
+    [ไม่มีคำขอก็ไม่ส่ง](https://learn.microsoft.com/en-us/office/client-developer/outlook/mapi/imessage-setreadflag). Outlook ไม่ยอมให้ปิด → ทำเป็นอ่านแล้วอย่างเดียว. account แบบอื่นไม่มีอะไรส่งให้เองอยู่แล้ว
   - ตอบแล้ว/ส่งต่อแล้ว — Outlook ไม่มี field ให้ แต่เก็บสิ่งที่ทำกับเมล *ล่าสุด* อย่างเดียวเป็น `Integer 0x1081`
     ([MS-OXOMSG](https://learn.microsoft.com/en-us/openspecs/exchange_server_protocols/ms-oxomsg/87a8b6b8-59a4-4859-9dcd-8b0f36e3d729): 102 ตอบ,
     103 ตอบทุกคน, 104 ส่งต่อ) กับ icon ที่ `0x1080` (261, 262). อ่านพร้อม property อื่นตอน list และอ่านตาม id; delta ขอไม่ได้ จึงไม่พูดถึง. ที่ไม่ได้บอกไม่ใช่ "ไม่ได้ตอบ"
@@ -46,4 +54,7 @@ sources:
   - `testing::Graph` (test เท่านั้น) — Outlook ใน memory หลัง `Http` ที่ **ไม่ใจดีกว่าของจริง**: delta ไม่บอกการเปลี่ยนของ field ที่ไม่ได้ขอ, อ่านแล้ว/ยังไม่อ่านมาแค่ `{id, isRead}`,
     เมลที่ออกแล้วกลับมามาแค่ `@removed`, เวลาเป็นวินาทีเต็ม, เมลที่ลบถาวรยังตอบตาม id อยู่ใน folder ที่ไม่มีรายการไหนบอก, batch ปัดส่วนที่เกิน. test ที่ผ่านกับของปลอมที่ใจดี
     เคยซ่อนบัคห้าตัว จึงอย่าทำให้มันช่วย. ทำให้ล้มด้วย `fail(Failure::…)`: ทั้ง request หรือเฉพาะฉบับใน batch (`at`), กี่ครั้ง (`times`), และทำไปแล้วแต่คำตอบหาย (`though_done`).
-    ที่ Microsoft ไม่บอกว่าเป็นอย่างไรทำได้ทั้งสองทาง (`drop_of_drafts`: header ของ draft ที่ Exchange อาจไม่เก็บ, `keep_properties_of_drafts_only`) และ Ore ต้องถูกทั้งสองทาง
+    ที่ Microsoft ไม่บอกว่าเป็นอย่างไรทำได้ทั้งสองทาง (`drop_of_drafts`: header ของ draft ที่ Exchange อาจไม่เก็บ, `keep_properties_of_drafts_only`) และ Ore ต้องถูกทั้งสองทาง. ที่ Microsoft บอกว่าอาจเกิดแต่นาน ๆ ครั้ง เปิดด้วย `answer_sparingly`: หน้าสั้นหรือว่างทั้งที่ยังมีต่อ,
+    delta ที่เอ่ยฉบับเดียวซ้ำและพูดรอบก่อนซ้ำ. การสุ่มใน `in_step` และการเดินทุกขั้นของการส่งใช้แบบนี้เสมอ.
+    request ทุกอันที่ test ใดก็ตามทำให้เกิด รวมที่อยู่ใน batch ถูกเทียบกับตาราง `testing/documented.rs` ที่ถอดจากหน้า reference: path, permission ที่ `SCOPES` มี, option ของ query,
+    ทุก property ที่ขอ, field ใน body และ `Prefer` ของ immutable id. ขออะไรที่ไม่มีหน้าไหนบอก test นั้นล้ม; ถามอย่างใหม่ = อ่านหน้านั้นแล้วเพิ่มแถว

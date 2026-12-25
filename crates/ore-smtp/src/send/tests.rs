@@ -1,4 +1,5 @@
 use super::{goes_in_a_command, size_of, write_data};
+use crate::reply::Wanted;
 use crate::testing::{client, sent};
 use crate::{Error, Reply};
 
@@ -21,6 +22,48 @@ fn a_message_goes_to_its_envelope() {
          DATA\r\n\
          Subject: Hi\r\n\r\nHello\r\n..hidden dot\r\n.\r\n"
     );
+}
+
+/// A server far away is asked about everyone in a round trip or two (PIPELINING, RFC 2920), and for
+/// the message once it took them all.
+#[test]
+fn an_envelope_goes_at_once_to_a_server_that_takes_it_so() {
+    let everyone: Vec<String> = (0..120).map(|nth| format!("p{nth}@example.com")).collect();
+    let script = |yes: usize| "250 OK\r\n".repeat(yes) + "354 Go\r\n250 OK\r\n";
+    let turns = |extensions: &[&str]| {
+        let mut client = client(extensions, &script(1 + everyone.len()));
+        client.send("me@example.com", &everyone, MESSAGE).unwrap();
+        assert_eq!(sent(&client).matches("RCPT TO:").count(), everyone.len());
+        client.connection().turns() - 1
+    };
+    assert_eq!(turns(&[]), 1 + 120 + 2, "a command waits for the reply to the one before");
+    assert_eq!(turns(&["PIPELINING"]), 3 + 2);
+}
+
+#[test]
+fn a_recipient_refused_among_many_asked_about_at_once_stops_the_message_for_everyone() {
+    let refused_by = |answers: &str| {
+        let mut client = client(&["PIPELINING"], &format!("{answers}250 Reset\r\n"));
+        let refused = client.send("me@example.com", &to(&["a@example.com", "b@example.com", "c@example.com"]), MESSAGE);
+        assert!(sent(&client).ends_with("RCPT TO:<c@example.com>\r\nRSET\r\n"), "{answers}");
+        assert!(matches!(client.expect(Wanted::Done), Err(Error::Closed(_))), "every answer was read");
+        refused.unwrap_err()
+    };
+    let no = "550 5.1.1 No such user\r\n";
+    let refused = refused_by(&format!("250 OK\r\n250 OK\r\n{no}{no}"));
+    assert!(matches!(refused, Error::RecipientRefused { recipient, .. } if recipient == "b@example.com"));
+    let refused = refused_by("250 OK\r\n250 OK\r\n250 OK\r\n452 4.5.3 Too many recipients\r\n");
+    assert_eq!(refused, Error::TooManyRecipients { most: 2 });
+    let refused = refused_by("553 5.7.1 Not your address\r\n503 Who from?\r\n503 Who from?\r\n503 Who from?\r\n");
+    assert!(matches!(refused, Error::Refused(Reply { code: 553, .. })), "what matters is why the sender was refused");
+}
+
+/// A server tires of being asked about people it doesn't have, and hangs up: it said no before.
+#[test]
+fn a_recipient_refused_before_the_server_hangs_up_is_refused() {
+    let mut client = client(&["PIPELINING"], "250 OK\r\n550 5.1.1 No such user\r\n421 4.7.0 Too many errors\r\n");
+    let refused = client.send("me@example.com", &to(&["a@example.com", "b@example.com", "c@example.com"]), MESSAGE);
+    assert!(matches!(refused, Err(Error::RecipientRefused { recipient, .. }) if recipient == "a@example.com"));
 }
 
 #[test]
@@ -140,6 +183,38 @@ fn a_message_refused_once_it_went_is_refused() {
     let refused = client.send("me@example.com", &to(&["a@example.com"]), MESSAGE);
     assert!(matches!(refused, Err(Error::Refused(Reply { code: 554, .. }))));
     assert!(sent(&client).ends_with(".\r\nRSET\r\n"));
+}
+
+/// A client goes by the first digit of a code it doesn't know (RFC 5321 §4.3.2).
+#[test]
+fn any_yes_after_the_whole_message_is_a_yes() {
+    let mut client = client(&[], "250 OK\r\n252 Will try\r\n354 Go\r\n251 Taken, and on its way\r\n");
+    assert_eq!(client.send("me@example.com", &to(&["a@example.com"]), MESSAGE), Ok(()), "never sent a second time");
+}
+
+#[test]
+fn an_answer_that_asks_for_more_after_the_whole_message_leaves_it_uncertain() {
+    let mut client = client(&[], "250 OK\r\n250 OK\r\n354 Go\r\n354 Go on\r\n");
+    let uncertain = client.send("me@example.com", &to(&["a@example.com"]), MESSAGE);
+    assert!(matches!(uncertain, Err(Error::Uncertain(why)) if why.contains("354 Go on")));
+}
+
+#[test]
+fn a_yes_where_the_message_is_to_be_asked_for_makes_no_sense() {
+    let mut client = client(&[], "250 OK\r\n250 OK\r\n250 OK\r\n");
+    let refused = client.send("me@example.com", &to(&["a@example.com"]), MESSAGE);
+    assert!(matches!(refused, Err(Error::Garbled(_))));
+    assert!(sent(&client).ends_with("DATA\r\n"), "the message never went");
+}
+
+/// RFC 5321 §4.5.3.2: five minutes for a sender or a recipient, ten for a message whole.
+#[test]
+fn a_server_has_the_time_the_standard_gives_it_to_answer() {
+    let mut client = client(&[], "250 OK\r\n250 OK\r\n354 Go\r\n250 OK\r\n");
+    client.send("me@example.com", &to(&["a@example.com"]), MESSAGE).unwrap();
+    let waits: Vec<_> =
+        client.connection().waits.lock().unwrap().iter().map(|wait| wait.map(|wait| wait.as_secs())).collect();
+    assert_eq!(waits, [Some(300), Some(600), None]);
 }
 
 #[test]

@@ -461,17 +461,17 @@ fn a_message_whose_server_keeps_no_copy_is_filed_in_its_sent_too() {
     assert_eq!(in_mailbox(&store, sent), [filed], "filed here at once");
     assert_eq!(store.outbox().count(), 0, "gone, as far as the person can tell");
     let copy = store.sent_copy(id).unwrap();
-    assert_eq!((&copy.draft, copy.stamp, copy.stage), (&queued.draft, queued.stamp, Stage::first(at(6))));
+    assert_eq!((&copy.draft, copy.stamp, copy.stage), (&queued.draft, queued.stamp, Stage::first(at(16))));
     assert_eq!(copy.account(), HOME);
     assert_eq!(store.sent_copies().map(|copy| copy.id).collect::<Vec<_>>(), [id]);
-    assert_eq!(store.outbox_due(), Some(at(6)), "due at once");
+    assert_eq!(store.outbox_due(), Some(at(16)), "once its server had the time to file one itself");
     let changes = store.take_changes();
     assert_eq!(changes.sent_copies().map(|c| c.id).collect::<Vec<_>>(), [id], "kept to file");
     assert_eq!((changes.queued().count(), changes.unqueued().count()), (0, 0));
 
-    assert!(store.file_due(at(5)).is_empty());
-    assert_eq!(store.file_due(at(6)), [id]);
-    assert_eq!(stage(&store, id), Stage::Asked { since: at(6), tries: 1 });
+    assert!(store.file_due(at(15)).is_empty());
+    assert_eq!(store.file_due(at(16)), [id]);
+    assert_eq!(stage(&store, id), Stage::Asked { since: at(16), tries: 1 });
     assert_eq!(store.outbox_due(), None, "on its way");
     assert!(store.file_due(at(99)).is_empty(), "handed over once");
     assert_eq!(store.take_changes().sent_copies().map(|c| c.stage).collect::<Vec<_>>(), [stage(&store, id)]);
@@ -488,24 +488,24 @@ fn a_copy_not_filed_for_now_is_tried_again_and_one_turned_down_is_given_up() {
     let mut store = filing();
     let id = sending_from(&mut store, HOME);
     store.delivered(id, &unnamed("abc@home.example"), at(6));
-    store.file_due(at(6));
+    store.file_due(at(16));
     store.take_changes();
 
     let busy = ServerError::Unavailable("No connection.".to_owned());
-    assert_eq!(store.copy_not_filed(id, &busy, at(7)), None);
-    assert_eq!(stage(&store, id), Stage::Due { at: at(22), tries: 1 }, "later, as requests are");
-    assert_eq!(store.outbox_due(), Some(at(22)));
+    assert_eq!(store.copy_not_filed(id, &busy, at(17)), None);
+    assert_eq!(stage(&store, id), Stage::Due { at: at(32), tries: 1 }, "later, as requests are");
+    assert_eq!(store.outbox_due(), Some(at(32)));
     assert_eq!(store.take_changes().sent_copies().count(), 1);
-    assert_eq!(store.copy_not_filed(id, &busy, at(8)), None);
+    assert_eq!(store.copy_not_filed(id, &busy, at(18)), None);
     assert!(store.take_changes().is_empty(), "not asked: nothing came back");
 
-    assert_eq!(store.file_due(at(22)), [id]);
+    assert_eq!(store.file_due(at(32)), [id]);
     let signed_out = ServerError::SignInRefused("Wrong password.".to_owned());
-    assert_eq!(store.copy_not_filed(id, &signed_out, at(23)), None, "once the person signs in again");
-    assert_eq!(stage(&store, id), Stage::Due { at: at(53), tries: 2 });
+    assert_eq!(store.copy_not_filed(id, &signed_out, at(33)), None, "once the person signs in again");
+    assert_eq!(stage(&store, id), Stage::Due { at: at(63), tries: 2 });
 
     let refused = ServerError::Refused("Mailbox full.".to_owned());
-    let mut now = at(53);
+    let mut now = at(63);
     for tries in 3..5 {
         assert_eq!(store.file_due(now), [id]);
         assert_eq!(store.copy_not_filed(id, &refused, now), None, "what stops it may pass");
@@ -547,23 +547,23 @@ fn an_accounts_waiting_mail_is_tried_again_at_once_when_its_server_is_reached() 
     let offline = || Failure::Later("No connection.".to_owned());
     let copy = sending_from(&mut store, HOME);
     store.delivered(copy, &unnamed("abc@home.example"), at(6));
-    store.file_due(at(6));
-    store.copy_not_filed(copy, &ServerError::Unavailable("No connection.".to_owned()), at(7));
+    store.file_due(at(16));
+    store.copy_not_filed(copy, &ServerError::Unavailable("No connection.".to_owned()), at(17));
     let [waiting, elsewhere] = [HOME, WORK].map(|account| sending_from(&mut store, account));
     for id in [waiting, elsewhere] {
-        assert!(store.not_delivered(id, offline(), at(7)));
+        assert!(store.not_delivered(id, offline(), at(17)));
     }
     store.take_changes();
 
-    store.hurry_outbox(HOME, at(9));
-    assert_eq!(phase(&store, waiting).due(), Some(at(9)));
-    assert_eq!(stage(&store, copy), Stage::Due { at: at(9), tries: 1 });
-    assert_eq!(phase(&store, elsewhere).due(), Some(at(22)), "another account's server may be out of reach still");
+    store.hurry_outbox(HOME, at(19));
+    assert_eq!(phase(&store, waiting).due(), Some(at(19)));
+    assert_eq!(stage(&store, copy), Stage::Due { at: at(19), tries: 1 });
+    assert_eq!(phase(&store, elsewhere).due(), Some(at(32)), "another account's server may be out of reach still");
     let changes = store.take_changes();
     assert_eq!(changes.queued().map(|queued| queued.id).collect::<Vec<_>>(), [waiting], "kept as it now waits");
     assert_eq!(changes.sent_copies().map(|copy| copy.id).collect::<Vec<_>>(), [copy]);
 
-    store.hurry_outbox(HOME, at(10));
+    store.hurry_outbox(HOME, at(20));
     assert!(store.take_changes().is_empty(), "due already");
 }
 
@@ -586,7 +586,7 @@ fn a_copy_to_file_is_saved_and_one_on_its_way_is_tried_again_when_ore_opens() {
     let mut store = filing();
     let id = sending_from(&mut store, HOME);
     store.delivered(id, &unnamed("abc@home.example"), at(6));
-    store.file_due(at(6));
+    store.file_due(at(16));
     let accounts = store.accounts().iter().map(|a| (a.clone(), store.mailboxes_of(a.id).cloned().collect()));
     let saved = Saved {
         accounts: accounts.collect(),
@@ -596,8 +596,8 @@ fn a_copy_to_file_is_saved_and_one_on_its_way_is_tried_again_when_ore_opens() {
 
     let mut restored = open_from(saved.clone()).unwrap();
     assert!(restored.take_changes().is_empty(), "nothing to save");
-    assert_eq!(stage(&restored, id), Stage::Due { at: at(6), tries: 1 }, "it may have been filed");
-    assert_eq!(restored.file_due(at(7)), [id]);
+    assert_eq!(stage(&restored, id), Stage::Due { at: at(16), tries: 1 }, "it may have been filed");
+    assert_eq!(restored.file_due(at(17)), [id]);
     let next = sending_from(&mut restored, HOME);
     assert!(next > id, "a new id");
 

@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 use ore_core::charset::decode_unlabeled;
+use ore_core::without_comments;
 
 use crate::transfer::hex_pair;
 use crate::{charset, encoded_word};
@@ -103,10 +104,31 @@ pub struct Params {
 
 impl Params {
     pub fn parse(raw: &str) -> Self {
-        let raw = raw.trim_start();
+        let (plain, comments) = without_comments(raw);
+        let plain = plain.trim_start();
         // The value is one word: what follows it is parameters, even where their `;` is left out.
-        let end = raw.find([';', ' ', '\t']).unwrap_or(raw.len());
-        Self::from_attributes(raw[..end].to_lowercase(), attributes(&raw[end..]))
+        let end = plain.find([';', ' ', '\t']).unwrap_or(plain.len());
+        let mut params = attributes(&plain[end..]);
+        // A file named without the quotes it needs keeps its parentheses: `filename=report (1).pdf`.
+        if !comments.is_empty() {
+            let named: Vec<_> = attributes(raw).into_iter().filter(|(name, _)| names_a_file(name)).collect();
+            if !named.is_empty() {
+                params.retain(|(name, _)| !names_a_file(name));
+                params.extend(named);
+            }
+        }
+        Self::from_attributes(plain[..end].to_lowercase(), params)
+    }
+
+    /// The Content-Type `raw`, `None` where a part has no such field. One that isn't there is
+    /// `text/plain`, and so is one that names no type or only half of one (RFC 2045 §5.2); its
+    /// parameters stay, so that what it names is still a file.
+    pub fn content_type(raw: Option<&str>) -> Self {
+        let mut content_type = Self::parse(raw.unwrap_or("text/plain; charset=us-ascii"));
+        if !content_type.value.split_once('/').is_some_and(|(kind, subtype)| !kind.is_empty() && !subtype.is_empty()) {
+            "text/plain".clone_into(&mut content_type.value);
+        }
+        content_type
     }
 
     /// Resolves already split, unquoted `name`/`value` pairs, as an IMAP BODYSTRUCTURE lists them.
@@ -168,6 +190,11 @@ impl Params {
     pub fn get(&self, name: &str) -> Option<&str> {
         self.params.get(&name.to_lowercase()).map(String::as_str)
     }
+}
+
+/// Whether the parameter `name` is a file's name as it is: one encoded has no parentheses.
+fn names_a_file(name: &str) -> bool {
+    name.eq_ignore_ascii_case("filename") || name.eq_ignore_ascii_case("name")
 }
 
 /// The `name=value` pairs of `raw`, separated by `;`. A quoted value ends at its closing quote,

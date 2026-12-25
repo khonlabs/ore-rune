@@ -4,10 +4,11 @@ use ore_core::{MailboxRole, RemoteMailboxId, RemoteRef, Secret, ServerError, Syn
 use ore_net::{FetchError, Http, Request, Response};
 use ore_oauth::Identity;
 
-use super::testing::{Graph, account, at, message, note};
+use super::testing::{Graph, account, at, documented, message, note};
 use super::{client, who};
 use crate::{Session, Transport};
 
+mod drafts;
 mod in_step;
 
 /// Graph answering `/me` with `status` and `body`, keeping what it was asked.
@@ -30,6 +31,7 @@ impl Me {
 
 impl Http for Me {
     fn send(&self, request: &Request) -> Result<Response, FetchError> {
+        documented::hold(request);
         self.asked.lock().unwrap().push(request.clone());
         Ok(self.answer.clone())
     }

@@ -13,8 +13,9 @@ use crate::{
 };
 
 use super::doubt::Doubt;
-use super::journal::{NameKey, ScopeKey};
+use super::journal::{NameKey, ScopeKey, SoughtKey};
 use super::renaming::Renamed;
+use super::sought::SoughtDeletion;
 use super::strays::Stray;
 
 #[derive(Clone, Debug, Default)]
@@ -35,6 +36,8 @@ pub(super) struct Servers {
     /// The messages deleted for good here, by their names on their servers, until each server
     /// has none of that name either.
     pub(super) doomed: BTreeMap<NameKey, Deletion>,
+    /// Those deleted for good here before Ore knew their names there.
+    pub(super) sought: BTreeMap<SoughtKey, SoughtDeletion>,
     /// The drafts written here whose latest save their servers lack, by the message each is
     /// filed as.
     pub(super) uploads: BTreeMap<MessageId, Upload>,
@@ -55,6 +58,8 @@ pub(super) struct Servers {
 /// An account's synced messages, by their names on its server.
 #[derive(Clone, Debug, Default)]
 struct Held {
+    /// Those whose names there Ore doesn't know, in none of the rest ([`sought`](super::sought)).
+    nameless: BTreeSet<MessageId>,
     all: Known,
     /// Those the server files in each mailbox, where mail lives in folders: such a server is read a
     /// mailbox at a time. One that has labels is read whole.
@@ -63,19 +68,27 @@ struct Held {
 
 impl Held {
     fn insert(&mut self, message: MessageId, copy: &ServerCopy) {
-        self.all.insert(copy.reference.clone(), message);
+        let Some(name) = &copy.reference else {
+            self.nameless.insert(message);
+            return;
+        };
+        self.all.insert(name.clone(), message);
         if let Some(folders) = &mut self.by_folder {
             for folder in &*copy.mailboxes {
-                folders.entry(*folder).or_default().insert(copy.reference.clone(), message);
+                folders.entry(*folder).or_default().insert(name.clone(), message);
             }
         }
     }
 
-    fn remove(&mut self, copy: &ServerCopy) {
-        self.all.remove(&copy.reference);
+    fn remove(&mut self, message: MessageId, copy: &ServerCopy) {
+        let Some(name) = &copy.reference else {
+            self.nameless.remove(&message);
+            return;
+        };
+        self.all.remove(name);
         if let Some(folders) = &mut self.by_folder {
             for folder in &*copy.mailboxes {
-                folders.entry(*folder).or_default().remove(&copy.reference);
+                folders.entry(*folder).or_default().remove(name);
             }
         }
     }
@@ -87,6 +100,8 @@ pub(super) struct Forgotten {
     pub scopes: Vec<ScopeKey>,
     /// The messages deleted for good.
     pub doomed: Vec<NameKey>,
+    /// Those of them whose names weren't known.
+    pub sought: Vec<SoughtKey>,
     /// The uploads that may have left a copy.
     pub strays: Vec<UploadTry>,
 }
@@ -111,7 +126,12 @@ impl Servers {
         known.cloned().unwrap_or_default()
     }
 
-    /// `account`'s synced messages, each with its copy on the server.
+    /// `account`'s synced messages whose names on its server Ore doesn't know.
+    pub fn nameless(&self, account: AccountId) -> impl Iterator<Item = MessageId> {
+        self.held.get(&account).into_iter().flat_map(|held| held.nameless.iter().copied())
+    }
+
+    /// `account`'s synced messages of names Ore knows, each with its copy on the server.
     pub fn of(&self, account: AccountId) -> impl Iterator<Item = (MessageId, &ServerCopy)> {
         let held = self.held.get(&account).into_iter().flat_map(|held| held.all.messages());
         held.filter_map(|id| Some((id, self.copies.get(&id)?)))
@@ -120,7 +140,7 @@ impl Servers {
     /// Of the messages `known`, the drafts and those yet to be described, each with its copy.
     pub fn unsettled_of(&self, known: &Known) -> impl Iterator<Item = (MessageId, &ServerCopy)> {
         let copies = self.unsettled.iter().filter_map(|id| Some((*id, self.copies.get(id)?)));
-        copies.filter(|(id, copy)| known.message(&copy.reference) == Some(*id))
+        copies.filter(|(id, copy)| copy.reference.as_ref().and_then(|name| known.message(name)) == Some(*id))
     }
 
     /// Has `account`'s mail held as its server is read.
@@ -132,7 +152,7 @@ impl Servers {
     /// Keeps `copy` as `message`'s, in place of any it had, and whether its server `described` the
     /// message. Whether anything of the copy changed.
     ///
-    /// The name must be `message`'s alone in `account`: the store forgets a message before
+    /// A name must be `message`'s alone in `account`: the store forgets a message before
     /// another takes its name.
     pub fn keep(&mut self, account: AccountId, message: MessageId, copy: ServerCopy, described: bool) -> bool {
         if described && !copy.flags.contains(Flags::DRAFT) {
@@ -146,7 +166,7 @@ impl Servers {
         let is_where_it_was = |old: &ServerCopy| old.reference == copy.reference && old.mailboxes == copy.mailboxes;
         let old = self.copies.get(&message);
         if let Some(held) = self.held.get_mut(&account).filter(|_| !old.is_some_and(is_where_it_was)) {
-            old.into_iter().for_each(|old| held.remove(old));
+            old.into_iter().for_each(|old| held.remove(message, old));
             held.insert(message, &copy);
         }
         self.copies.insert(message, copy);
@@ -167,7 +187,7 @@ impl Servers {
         self.unsettled.remove(&message);
         let copy = self.copies.remove(&message)?;
         if let Some(held) = self.held.get_mut(&account) {
-            held.remove(&copy);
+            held.remove(message, &copy);
         }
         Some(copy)
     }
@@ -188,6 +208,7 @@ impl Servers {
         Forgotten {
             scopes: self.forget_progress(|key| key.0 == account),
             doomed: self.doomed.extract_if(.., |key, _| key.0 == account).map(|(key, _)| key).collect(),
+            sought: self.sought.extract_if(.., |_, sought| sought.account == account).map(|(key, _)| key).collect(),
             strays: self.strays.extract_if(.., |key, _| key.account == account).map(|(key, _)| key).collect(),
         }
     }

@@ -16,7 +16,8 @@
 //!
 //! A failure of one thing (a scope the server won't read) lets the pass go on. One that stops
 //! everything (no connection, too many requests, a sign-in turned down) pauses the account, longer
-//! each time in a row. The way to the server opening again starts that count afresh
+//! each time in a row. A server found out of reach as it is asked for one scope, and there for the rest
+//! the time after, fails at that scope: it is passed over then, and keeps none after it from being read. The way to the server opening again starts that count afresh
 //! ([`Event::Reconnect`]), as does the person signing in again ([`Event::SignedIn`]).
 //!
 //! Handing over goes before reading, so that the server has what changed here before it says how
@@ -62,10 +63,6 @@ pub trait Task: Clone + Debug + PartialEq + Eq {
     type Call: Clone + Debug + PartialEq + Eq;
     /// How a task went, short of a failure.
     type Answer: Clone + Debug + PartialEq + Eq;
-
-    /// Whether a server out of reach only as one scope is read, time after time, is taken to fail at
-    /// that scope: passed over then, it no longer keeps those after it from being read.
-    const PASSES_OVER_OUTAGES: bool;
 
     /// Reading `scope` in its turn, as a full pass does each scope listed.
     fn read(scope: Self::Scope) -> Self;

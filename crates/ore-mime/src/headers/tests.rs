@@ -55,6 +55,17 @@ fn reads_values_with_parameters() {
 }
 
 #[test]
+fn a_content_type_that_names_no_type_is_plain_text() {
+    for raw in
+        [None, Some(""), Some(";;; what"), Some("text"), Some("text/"), Some("/plain"), Some("plain; charset=utf-8")]
+    {
+        assert_eq!(Params::content_type(raw).value, "text/plain", "{raw:?}");
+    }
+    assert_eq!(Params::content_type(Some("Text/HTML")).value, "text/html");
+    assert_eq!(Params::content_type(Some("; name=a.pdf")).get("name"), Some("a.pdf"), "what it names is still a file");
+}
+
+#[test]
 fn reads_rfc2231_values() {
     let extended = Params::parse(&format!("attachment; filename*=UTF-8''{THAI_PERCENT}"));
     assert_eq!(extended.value, "attachment");
@@ -101,6 +112,22 @@ fn encoded_words_split_into_continuations_decode() {
     }
 }
 
+/// RFC 2045 §5.1: a comment may stand between any two of them (`charset=us-ascii (Plain text)`).
+#[test]
+fn comments_are_no_part_of_a_value() {
+    let params = Params::parse(
+        "multipart/mixed(Mail; two=2); (the line; between=) boundary=\"a (b)\" (c;d); charset=us-ascii (Plain text)",
+    );
+    assert_eq!(params.value, "multipart/mixed");
+    assert_eq!((params.get("boundary"), params.get("charset")), (Some("a (b)"), Some("us-ascii")));
+    assert_eq!(params.params.len(), 2, "{params:?}");
+    // A file is often named so by a sender who forgot the quotes.
+    let params = Params::parse("attachment; filename=report (1).pdf; size=3");
+    assert_eq!((params.get("filename"), params.get("size")), (Some("report (1).pdf"), Some("3")));
+    assert_eq!(Params::parse("attachment; filename*=utf-8''a.pdf (x)").get("filename"), Some("a.pdf"));
+    assert_eq!(Params::parse("attachment; filename=report (final)").get("filename"), Some("report (final)"));
+}
+
 /// Senders on Windows write a path unescaped, its separators taken for quoting.
 #[test]
 fn a_windows_path_in_quotes_keeps_its_separators() {
@@ -136,7 +163,7 @@ fn sloppy_quotes_leave_the_name_alone() {
 
 #[test]
 fn hostile_parameters_are_read_in_one_pass() {
-    for raw in ["; a=\"", "; a=\"\\\"", "=", "; a*1=\"b", "; a=\"=?a?q?"] {
+    for raw in ["; a=\"", "; a=\"\\\"", "=", "; a*1=\"b", "; a=\"=?a?q?", ";(", "(x);", "; a=(", "; a=b (c)"] {
         Params::parse(&format!("attachment{}", raw.repeat(200_000)));
     }
 }

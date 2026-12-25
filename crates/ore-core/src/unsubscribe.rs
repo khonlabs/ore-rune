@@ -19,19 +19,20 @@ impl Unsubscribe {
     /// `one_click` is its `List-Unsubscribe-Post` field, which makes an `https:` way one click.
     /// `None` where it names no `https:` or `mailto:` address: an `http:` one goes unseen to anyone
     /// on the way.
+    ///
+    /// Addresses stand in angle brackets, where spaces are none of theirs: one too long for its line
+    /// was broken on the way (RFC 2369 §2). What stands outside is for people.
     pub fn read(list_unsubscribe: &str, one_click: Option<&str>) -> Option<Self> {
-        let links: Vec<&str> = list_unsubscribe
-            .split(',')
-            .filter_map(|entry| entry.trim().strip_prefix('<')?.split_once('>').map(|(link, _)| link.trim()))
-            .collect();
+        let bracketed = list_unsubscribe.split('<').skip(1).filter_map(|rest| rest.split_once('>'));
+        let links: Vec<String> = bracketed.map(|(link, _)| link.split_whitespace().collect()).collect();
         let has = |scheme: &str| {
             links.iter().find(|link| link.get(..scheme.len()).is_some_and(|s| s.eq_ignore_ascii_case(scheme)))
         };
         let posts = one_click.is_some_and(|post| post.trim().eq_ignore_ascii_case("List-Unsubscribe=One-Click"));
-        let web = has("https://").map(|link| (*link).to_owned());
+        let web = has("https://").cloned();
         match (web, has("mailto:")) {
             (Some(web), _) if posts => Some(Self::OneClick(web)),
-            (_, Some(mail)) => Some(Self::Mail((*mail).to_owned())),
+            (_, Some(mail)) => Some(Self::Mail(mail.clone())),
             (Some(web), None) => Some(Self::Page(web)),
             (None, None) => None,
         }

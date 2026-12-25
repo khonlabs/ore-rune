@@ -14,10 +14,10 @@ use ore_mime::address::message_ids;
 use ore_mime::builder::Built;
 use serde::Deserialize;
 
-use super::api::{Api, Page, literal, query, read, segment};
+use super::api::{Api, literal, query, read, segment};
 use super::attaching::{self, MOST_INLINE, Part};
 use super::changing::Made;
-use super::messages::Property;
+use super::messages::{Message, Property};
 use crate::{SendError, Unfinished};
 
 /// Where a message stands, as bits (PidTagMessageFlags).
@@ -49,22 +49,32 @@ pub(super) fn fit(mut message: Built) -> Result<Fitted, ServerError> {
     Ok(Fitted { message, parts })
 }
 
-/// Makes `fitted` a draft in `folder`, then adds its parts to it: the name Outlook keeps it under.
+/// A draft Outlook made.
+pub(super) struct MadeDraft {
+    /// The name Outlook keeps it under.
+    pub name: RemoteRef,
+    /// The draft as Outlook answered that it made it, where that is all of it: none where Ore had more to
+    /// add to it, or couldn't read it.
+    pub answered: Option<Message>,
+}
+
+/// Makes `fitted` a draft in `folder`, then adds its parts to it.
 /// Failed, it says what may be left of it there. One whose answer never came may be there whole.
-pub(super) fn make(api: &Api, folder: &RemoteMailboxId, fitted: &Fitted) -> Result<RemoteRef, Unfinished> {
+pub(super) fn make(api: &Api, folder: &RemoteMailboxId, fitted: &Fitted) -> Result<MadeDraft, Unfinished> {
     let path = format!("/me/mailFolders/{}/messages", segment(folder.as_str()));
     let source = STANDARD.encode(fitted.message.bytes()).into_bytes();
-    let made = api
-        .create(&path, "text/plain", source)
-        .and_then(|answer| read::<Made>(&answer).map_err(|error| SendError::Uncertain(error.to_string())));
+    let made = api.create(&path, "text/plain", source).and_then(|answer| {
+        let Made { id } = read(&answer).map_err(|error| SendError::Uncertain(error.to_string()))?;
+        let answered = read(&answer).ok().filter(|_| fitted.parts.is_empty());
+        Ok(MadeDraft { name: RemoteRef::new(id), answered })
+    });
     let made = made.map_err(|why| {
         let left = if matches!(why, SendError::Uncertain(_)) { Left::Unnamed } else { Left::Nothing };
         Unfinished { why, left: Some(left) }
     })?;
-    let draft = RemoteRef::new(made.id);
-    match fitted.parts.iter().try_for_each(|part| attaching::attach(api, &draft, part)) {
-        Ok(()) => Ok(draft),
-        Err(error) => Err(Unfinished { why: SendError::TurnedBack(error), left: Some(discard(api, draft)) }),
+    match fitted.parts.iter().try_for_each(|part| attaching::attach(api, &made.name, part)) {
+        Ok(()) => Ok(made),
+        Err(error) => Err(Unfinished { why: SendError::TurnedBack(error), left: Some(discard(api, made.name)) }),
     }
 }
 
@@ -129,8 +139,8 @@ pub(super) fn discard(api: &Api, draft: RemoteRef) -> Left {
 pub(super) fn identified(api: &Api, folder: &str, message_id: &str) -> Result<Vec<RemoteRef>, ServerError> {
     let filter = format!("internetMessageId eq {}", literal(&format!("<{message_id}>")));
     let path = format!("/me/mailFolders/{folder}/messages{}", query(&[("$filter", &filter), ("$select", "id")]));
-    let found: Option<Page<Made>> = api.get(&path)?;
-    Ok(found.map_or_else(Vec::new, |page| page.value.into_iter().map(|found| RemoteRef::new(found.id)).collect()))
+    let found: Vec<Made> = api.list(&path, usize::MAX)?.unwrap_or_default();
+    Ok(found.into_iter().map(|found| RemoteRef::new(found.id)).collect())
 }
 
 fn path(message: &RemoteRef) -> String {

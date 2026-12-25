@@ -12,7 +12,7 @@ fn sign_in_for(purpose: Purpose) -> Authorization {
     Authorization::with(&client(), "http://127.0.0.1:5000", purpose, "the-state".to_owned(), pkce)
 }
 
-fn answer(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+fn query(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
     pairs.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect()
 }
 
@@ -50,21 +50,29 @@ fn each_sign_in_has_its_own_state_and_proof() {
 
 #[test]
 fn the_code_comes_back_with_the_state_the_page_was_given() {
-    assert_eq!(sign_in().code(&answer(&[("state", "the-state"), ("code", "4/0Ab")])), Ok("4/0Ab".to_owned()));
+    let answered = sign_in().answer(&query(&[("state", "the-state"), ("code", "4/0Ab")]));
+    assert_eq!(answered, Some(Ok("4/0Ab".to_owned())));
+    let codeless = sign_in().answer(&query(&[("state", "the-state")]));
+    assert!(matches!(codeless, Some(Err(SignInError::Refused(_)))));
 }
 
 #[test]
-fn an_answer_to_another_sign_in_or_none_is_turned_away() {
-    assert_eq!(sign_in().code(&answer(&[("state", "other"), ("code", "4/0Ab")])), Err(SignInError::Mismatched));
-    assert_eq!(sign_in().code(&answer(&[("code", "4/0Ab")])), Err(SignInError::Mismatched));
-    assert!(matches!(sign_in().code(&answer(&[("state", "the-state")])), Err(SignInError::Refused(_))));
+fn an_answer_to_another_sign_in_or_none_isnt_this_ones() {
+    for another in [
+        &[("state", "other"), ("code", "4/0Ab")][..],
+        &[("state", "other"), ("error", "access_denied")],
+        &[("code", "4/0Ab")],
+        &[],
+    ] {
+        assert_eq!(sign_in().answer(&query(another)), None, "{another:?}");
+    }
 }
 
 #[test]
 fn a_person_who_says_no_declines_and_a_service_that_says_no_is_told_in_ores_own_words() {
     assert_eq!(
-        sign_in().code(&answer(&[("error", "access_denied"), ("state", "the-state")])),
-        Err(SignInError::Declined)
+        sign_in().answer(&query(&[("error", "access_denied"), ("state", "the-state")])),
+        Some(Err(SignInError::Declined))
     );
     let written = "AADSTS65005: The app needs access to a service.\r\nTrace ID: 0000aaaa";
     for (error, told) in [
@@ -74,7 +82,7 @@ fn a_person_who_says_no_declines_and_a_service_that_says_no_is_told_in_ores_own_
         ("server_error", "Example can’t sign you in right now."),
         ("invalid_scope", "Example didn’t take the way Ore asked to sign in."),
     ] {
-        let refused = sign_in().code(&answer(&[("error", error), ("error_description", written)])).unwrap_err();
-        assert_eq!(refused.to_string(), told);
+        let refused = sign_in().answer(&query(&[("error", error), ("error_description", written)]));
+        assert_eq!(refused.unwrap().unwrap_err().to_string(), told);
     }
 }
