@@ -3,11 +3,17 @@
 //! and two end the header block. The line-level rules ([`single_line`](ore_core::single_line),
 //! [`addr_spec`](ore_core::addr_spec)) are the domain's, shared with what a person edits.
 
-/// A msg-id without its brackets: visible ASCII only, and short enough that a folded References
-/// line stays under 998 octets. `None` when nothing usable is left.
-pub(crate) fn message_id(id: &str) -> Option<String> {
-    let cleaned: String = id.chars().filter(|&c| c.is_ascii_graphic() && c != '<' && c != '>').collect();
-    (!cleaned.is_empty() && cleaned.len() <= 250).then_some(cleaned)
+/// Longest msg-id a header line holds behind the longest name of a field that has one, `In-Reply-To: <…>`
+/// (RFC 5322 §2.1.1).
+const MAX_MESSAGE_ID: usize = 998 - "In-Reply-To: <>".len();
+
+/// `id`, a msg-id without its brackets, where a header can hold it: as it was written, however odd, spaces
+/// in it too, since what it names is found by it letter for letter. `None` for one that would break the
+/// line or its brackets, that no line holds, or that is beyond ASCII, which many servers would refuse the
+/// whole message for.
+pub(crate) fn message_id(id: &str) -> Option<&str> {
+    let holds = |byte: u8| (b' '..=b'~').contains(&byte) && byte != b'<' && byte != b'>';
+    (!id.trim().is_empty() && id.len() <= MAX_MESSAGE_ID && id.bytes().all(holds)).then_some(id)
 }
 
 /// `type/subtype` made of RFC 2045 token characters, in lowercase; anything else goes out as

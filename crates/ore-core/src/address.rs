@@ -6,6 +6,7 @@ mod list;
 mod typing;
 
 pub use idna::ascii_domain;
+pub(crate) use idna::is_domain;
 pub use list::{Typed, parse_typed, typed_entries, unescape_quoted_pairs};
 pub use typing::{choosing_entry, finished_entries, is_complete_address, typing_entry};
 
@@ -168,13 +169,13 @@ pub fn same_email(a: &str, b: &str) -> bool {
 const MAX_EMAIL_LEN: usize = 254;
 
 /// Whether `email` is an address mail can go to, as far as can be told before a server is asked: a
-/// mailbox's name, an `@` and a domain ([`is_local_part`], [`idna::is_domain`]), no longer than a server
+/// mailbox's name, an `@` and a domain ([`is_local_part`], [`is_domain`]), no longer than a server
 /// reads. It goes as it is into an SMTP forward- or reverse-path (`<email>`) and a header: it holds
 /// nothing that would end the command or the brackets early, and turn what follows into parameters such
 /// as `NOTIFY=`.
 pub fn is_envelope_path(email: &str) -> bool {
     let Some((local, domain)) = email.rsplit_once('@') else { return false };
-    is_local_part(local) && idna::is_domain(domain) && ascii_domain(email).len() <= MAX_EMAIL_LEN
+    is_local_part(local) && is_domain(domain) && ascii_domain(email).len() <= MAX_EMAIL_LEN
 }
 
 /// Whether `local` can name a mailbox: in quotes, or without a character only quotes may hold (RFC 5321

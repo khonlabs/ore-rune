@@ -1,7 +1,7 @@
 //! The parts of a message being built: what each is, said by its header fields, and what it
 //! carries, lent as it is and encoded only as it is written, straight into the message.
 
-use ore_core::{InlineImage, OutgoingAttachment};
+use ore_core::{InlineImage, OutgoingAttachment, file_risk};
 
 use super::names;
 use crate::safety;
@@ -59,13 +59,16 @@ impl Entity {
         }
     }
 
-    /// `image` as a part the HTML beside it shows, by its Content-ID.
-    pub fn picture(image: &InlineImage) -> Self {
+    /// `image` as a part the HTML beside it shows, by its Content-ID, named `name`, or for what it is: an
+    /// app that lists it among the files calls one without a name “noname” or “ATT00001”.
+    pub fn picture(image: &InlineImage, name: Option<&str>) -> Self {
         let image = InlineImage { mime_type: safety::mime_type(&image.mime_type), ..image.clone() };
+        let name = name.filter(|name| !name.trim().is_empty()).unwrap_or("image");
+        let name = names::cleaned(&file_risk::with_extension(name, &image.mime_type));
         Self {
             fields: vec![
-                format!("Content-Type: {}", image.mime_type),
-                "Content-Disposition: inline".to_owned(),
+                field(format!("Content-Type: {}", image.mime_type), [names::name(&name)]),
+                field("Content-Disposition: inline".to_owned(), [names::filename(&name)]),
                 format!("Content-ID: <{}>", image.content_id),
             ],
             content: Content::Picture(image),
@@ -100,16 +103,6 @@ impl Entity {
         Self {
             fields: vec![format!("Content-Type: multipart/{subtype}; boundary=\"{boundary}\"")],
             content: Content::Multipart { boundary, parts },
-        }
-    }
-
-    /// Ends words that are the whole of a message with a line break, as every message ends.
-    pub fn end_line(&mut self) {
-        if let Content::Text(text) = &mut self.content
-            && !text.is_empty()
-            && !text.ends_with("\r\n")
-        {
-            text.push_str("\r\n");
         }
     }
 

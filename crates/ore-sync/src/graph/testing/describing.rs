@@ -3,7 +3,7 @@
 
 use ore_core::{Address, Timestamp};
 use ore_mime::headers::Headers;
-use ore_mime::message::HeaderSummary;
+use ore_mime::message::{HeaderSummary, ParsedMessage};
 use ore_mime::part::header_boundary;
 use serde_json::{Map, Value, json};
 
@@ -64,7 +64,7 @@ impl State {
         let recipient =
             |address: &Address| json!({ "emailAddress": { "name": address.name, "address": address.email } });
         let recipients = |addresses: &[Address]| addresses.iter().map(recipient).collect::<Vec<_>>();
-        let content = String::from_utf8_lossy(&kept.source[header_boundary(&kept.source).1..]).trim().to_owned();
+        let content = ParsedMessage::parse(&kept.source).body().text.as_deref().unwrap_or_default().trim().to_owned();
         let version = self.version(id);
         let fields = json!({
             "parentFolderId": kept.folder,

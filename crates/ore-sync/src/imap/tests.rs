@@ -159,7 +159,7 @@ fn a_message_goes_through_smtp_and_its_copy_is_filed_in_sent_once_bcc_and_all() 
     assert_eq!(server.flags("Sent", 1), ["\\Seen"]);
     let copy = server.source("Sent", 1).unwrap();
     assert!(copy.contains("Bcc: anan@example.org"), "the sender's copy names Bcc:\n{copy}");
-    assert!(copy.ends_with("Noon at the usual place?\r\n"), "the message whole");
+    assert!(copy.contains("Noon at the usual place?\r\n") && copy.ends_with("--\r\n"), "the message whole");
 
     transport.file_sent(&message, &mailbox("Sent")).unwrap();
     assert_eq!(server.uids("Sent"), [1], "a try made again files nothing more");

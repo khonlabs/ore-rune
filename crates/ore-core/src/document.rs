@@ -39,7 +39,7 @@ pub use phone::phone_numbers;
 pub use reading::{Canvas, Document, Window, Windows};
 pub use table::{Cell, MAX_SPAN, Placed, Table};
 pub use text::{LinkSpan, Stretch, Styled, Text, TextAtom, TextBox};
-pub use web::web_addresses;
+pub use web::{typed_links, web_addresses};
 
 /// A picture's place in its document's [`sources`](Document::sources).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]

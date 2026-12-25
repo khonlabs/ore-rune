@@ -31,14 +31,26 @@ grapheme ที่มี combining mark นับแสน) — test ของ�
     ที่รู้ขนาดก่อน (`size()`), Gmail เขียนลง body ของ request เลย, Outlook หยิบไฟล์และรูปออกก่อน (`take_files`, `take_pictures`)
     จึงไม่เคย encode มัน. ไฟล์ 100 MB ส่งทาง SMTP ใช้ memory เพิ่ม 137 MB (ตัวข้อความ) ทาง Outlook 4 MB. สำเนาของผู้ส่ง (Sent, และที่
     ให้ Gmail กับ Outlook ซึ่งเอา Bcc ออกเองตอนส่ง) คือ `senders_copy()` ที่มี `Bcc:` พร้อมชื่อ
+  - **คำไปสองแบบเสมอ** (`multipart/alternative`: plain text แล้ว HTML) แม้ผู้ใช้ไม่ได้จัดรูปแบบ อย่าง Gmail เพราะ plain text อย่างเดียวถูกอ่านเพี้ยน: Outlook
+    [ต่อบรรทัดที่มันคิดว่าเกินเข้าด้วยกัน](https://learn.microsoft.com/en-us/outlook/troubleshoot/message-body/line-breaks-are-removed-in-posts-made-in-plain-text),
+    Thunderbird แสดงเป็นตัวพิมพ์ดีด. HTML ไม่มีใครทำลิงก์ให้ builder จึงทำเอง. ส่วน plain text ไม่ตัดบรรทัด (Gmail ตัดที่ 78): ย่อหน้าหนึ่งเป็นบรรทัดเดียวใน
+    quoted-printable จึงไม่ต้องมี `format=flowed` และไม่มีบรรทัดไหนบนสายเกิน 76. ราคา: คำหนักสองเท่า และ list ที่ไม่รับ HTML (เช่น LKML) ไม่รับเมลจาก Ore เหมือนที่ไม่รับจาก
+    Gmail ตามที่ตั้งมา
+  - **ไปแต่ Bcc** → `To: undisclosed-recipients:;` ในฉบับที่ออกทาง SMTP: header ที่ไม่บอกใครเลย บาง server เติมผู้รับจาก envelope ให้ทุกคนเห็น (sendmail
+    [`NoRecipientAction`](https://www.oreilly.com/library/view/sendmail-4th-edition/9780596510299/ch24s09s81.html)). `senders_copy()` และ draft บอก `Bcc`
+    อยู่แล้ว จึงไม่มีมัน
+  - **Message-ID ของเมลที่ตอบ** ใน `In-Reply-To` และ `References` ไปตรงทุกตัวอักษรแม้หน้าตาแปลก (`safety::message_id`): โปรแกรมอื่นหา conversation ด้วยการเทียบทั้งตัว. ที่ทำ
+    header พัง ยาวเกินบรรทัด หรือนอก ASCII (ทั้งเมลจะต้องใช้ SMTPUTF8) ไม่ไปเลย ดีกว่าไปผิดตัว. `References` ที่ยาวถูกตัดตั้งแต่ตอนอ่าน เหลือตัวแรกและตัวล่าสุด
+    (`trim_references`)
   - **ชื่อไฟล์** (`builder/names.rs`) เขียนสองที่ เพราะแต่ละ client อ่านคนละที่: `filename*=UTF-8''…` (RFC 2231) ใน
     `Content-Disposition` ให้ client ปัจจุบัน และ encoded word ใน `name="…"` ของ `Content-Type` ให้ Outlook กับ client เก่า
     (ผิดมาตรฐานแต่ทุกตัวอ่านออก; Thunderbird เขียนคู่นี้, Exchange อ่าน `filename` ก่อนแล้วจึง `name`:
     [MS-OXCMAIL](https://learn.microsoft.com/openspecs/exchange_server_protocols/ms-oxcmail)). **ไม่ตัดชื่อเป็น `filename*0*`** จนกว่าจะเกิน
     900 octets: Outlook แสดงชื่อที่ถูกตัดเป็น "Untitled attachment 00001". ชื่อที่มี `"` หรือ `\` หรือหน้าตาเหมือน encoded word ไปแบบ
     encode ด้วย เพราะแต่ละ client แกะ escape ไม่เหมือนกัน. ชื่อเป็น NFC (macOS แยกสระและวรรณยุกต์ออกจากกัน Windows แสดงมันแยกอย่างนั้น)
+    และ `/` กับ `\` เป็น `-` เพราะคือตัวคั่น folder ของระบบอื่น. รูปในเนื้อความก็มีชื่อ (ชื่อไฟล์ที่ผู้ใช้วาง หรือ `image.png`) ไม่อย่างนั้นบาง client แสดงเป็น "noname"
   - **ไฟล์** เป็น base64 เสมอ แม้เป็นข้อความ (`.csv` ที่ขึ้นบรรทัดด้วย LF ถึงปลายทางตรงทุก byte); ไฟล์ข้อความที่เป็น UTF-8 นอก ASCII บอก
-    `charset=utf-8` เพราะที่ไม่บอกถูกอ่านเป็น ASCII (RFC 2046 §4.1.2)
+    `charset=utf-8` เพราะที่ไม่บอกถูกอ่านเป็น ASCII (RFC 2046 §4.1.2). แบบอื่นไม่บอก: ไฟล์ที่ส่งต่อรู้แค่ชนิดของมัน เพราะ parameter ของต้นทางไม่ถูกเก็บ
   - **เมลที่แนบมา** (`message/rfc822`) ห้าม encode (RFC 2046 §5.2.1; client ที่เจอ base64 แสดงเมลว่างหรือไม่แสดงเลย) จึงไปตามที่เป็น
     ด้วย 7bit หรือ 8bit, LF เดี่ยวเป็น CRLF. ที่ไปอย่างนั้นไม่ได้ — มี NUL, CR เดี่ยว, บรรทัดเกิน 998 octets, 8-bit ใน `message/*` ชนิดอื่น — และ
     `multipart/*` ไปเป็น `application/octet-stream` ตรงทุก byte ชื่อเดิม: เปิดได้ แต่ไม่แสดงในเมล. server ที่ไม่รับ 8-bit ได้

@@ -12,9 +12,10 @@ fn with(file: OutgoingAttachment) -> OutgoingMessage {
 
 /// The header block and the content of the one file attached to `message`, from the bytes.
 fn attached(bytes: &[u8]) -> (String, Vec<u8>) {
-    let parts = |bytes: &[u8]| memchr::memmem::find(bytes, b"_1\r\nContent-Type: ").map(|at| at + 4);
-    let start = parts(bytes).expect("the words");
-    let start = start + parts(&bytes[start..]).expect("the file");
+    // The words are between the first of its boundaries, the file after them between the second.
+    let part = |bytes: &[u8]| memchr::memmem::find(bytes, b"_2\r\nContent-Type: ").map(|at| at + 4);
+    let start = part(bytes).expect("the words");
+    let start = start + part(&bytes[start..]).expect("the file");
     let head = memchr::memmem::find(&bytes[start..], b"\r\n\r\n").expect("the end of its header");
     let content = &bytes[start + head + 4..];
     let end = memchr::memmem::rfind(content, b"\r\n--=_Ore").expect("the end of the file");
@@ -168,15 +169,25 @@ fn files_are_taken_out_of_the_message_they_were_built_into() {
 }
 
 #[test]
-fn words_left_alone_are_the_whole_message() {
-    let without_files = outgoing("you@example.com");
-    let mut message = sent(&with(file("a.bin", "application/octet-stream", b"\x01\x02")));
-    message.envelope = sent(&without_files).envelope;
-    message.take_files();
-    let bytes = message.bytes();
-    let lines = header_lines(&bytes);
-    assert_eq!(lines.iter().filter(|line| line.starts_with("Content-Type:")).count(), 1, "{lines:?}");
-    assert!(bytes.ends_with(b"\r\n\r\nBody\r\n"));
+fn a_picture_is_named_by_whoever_set_it_there_and_otherwise_for_what_it_is() {
+    let named = |name: Option<&str>, mime_type: &str| {
+        let image =
+            InlineImage { content_id: "one@ore".to_owned(), mime_type: mime_type.to_owned(), data: vec![1].into() };
+        let mut header = Vec::new();
+        Entity::picture(&image, name).write_header(&mut header);
+        String::from_utf8(header).unwrap_or_default()
+    };
+    assert_eq!(
+        named(Some("cat.png"), "image/png"),
+        "Content-Type: image/png; name=\"cat.png\"\r\n\
+         Content-Disposition: inline; filename=\"cat.png\"\r\n\
+         Content-ID: <one@ore>\r\n\
+         Content-Transfer-Encoding: base64\r\n\r\n"
+    );
+    assert!(named(Some("แมว"), "image/jpeg").contains("filename*=UTF-8''%E0%B9%81%E0%B8%A1%E0%B8%A7.jpg\r\n"));
+    for nameless in [None, Some(""), Some(" ")] {
+        assert!(named(nameless, "image/gif").contains("filename=\"image.gif\"\r\n"), "{nameless:?}");
+    }
 }
 
 #[test]

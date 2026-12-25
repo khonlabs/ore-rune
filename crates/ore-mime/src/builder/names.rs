@@ -13,9 +13,10 @@ use ore_core::single_line;
 use crate::encoded_word::{self, MAX_UNENCODED_LEN};
 
 /// `name` as a file is sent under it: on one line, its letters composed (NFC: macOS takes them
-/// apart, and Windows shows them so), and never empty.
+/// apart, and Windows shows them so), and never empty. A slash or a backslash, which one system has in
+/// names and another between folders, becomes `-`: what is before it would be cut off there.
 pub(super) fn cleaned(name: &str) -> String {
-    let single = single_line(name);
+    let single = single_line(name).replace(['/', '\\'], "-");
     let composed = ComposingNormalizerBorrowed::new_nfc().normalize(&single);
     match composed.trim() {
         "" => "attachment".to_owned(),

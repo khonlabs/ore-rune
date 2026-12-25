@@ -1,11 +1,17 @@
 use super::*;
 
+/// The one it answers is found by its id letter for letter.
 #[test]
-fn message_ids_are_visible_ascii() {
-    assert_eq!(message_id("<id@x>").as_deref(), Some("id@x"));
-    assert_eq!(message_id("id@x\r\nBcc: spy@evil.com").as_deref(), Some("id@xBcc:spy@evil.com"));
-    assert_eq!(message_id(" \r\n"), None);
-    assert_eq!(message_id(&"i".repeat(251)), None);
+fn a_message_id_goes_as_it_was_written_or_not_at_all() {
+    let long = format!("{}@x.com", "i".repeat(970));
+    for odd in ["id@x", "no at sign", " 12 34@x ", "\"a b\"@[1.2.3.4]", "a,b;c:d(e)@@x..y", &long] {
+        assert_eq!(message_id(odd), Some(odd));
+    }
+    let too_long = "i".repeat(984);
+    for bad in ["id@x\r\nBcc: spy@evil.com", "id@x\0", "id\t@x", "id>@x", "<id@x", "พลอย@x", "", "  ", &too_long]
+    {
+        assert_eq!(message_id(bad), None, "{bad:?}");
+    }
 }
 
 #[test]

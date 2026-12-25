@@ -5,6 +5,7 @@ use ore_core::{DraftId, Enclosure};
 
 use super::*;
 use crate::message::{HeaderSummary, ParsedMessage};
+use crate::part::header_boundary;
 
 pub(super) const STAMP: Stamp =
     Stamp { date: Timestamp::constant(1_792_117_800, 0), unique: 0x0123_4567_89ab_cdef_0011_2233_4455_6677 };
@@ -277,7 +278,7 @@ fn a_forward_goes_with_the_original_as_it_was_written_and_the_pictures_it_shows(
         ),
     );
     let html = body.html.as_deref().unwrap_or_default();
-    assert!(html.starts_with("<div dir=\"auto\">Have a look</div>"), "{html}");
+    assert!(html.starts_with("<div dir=\"auto\"><div>Have a look</div></div>"), "{html}");
     assert!(html.contains("<img src=\"cid:logo@shop.example\">Coupons inside</td>"), "the original as written");
     assert_eq!(pictures_sent(&parsed), ["logo@shop.example"], "the picture it shows, and no other");
     assert_eq!(parsed.content().body.images, [logo]);
@@ -306,9 +307,72 @@ fn text_the_person_formatted_goes_as_html_with_its_plain_text_marking_lists() {
         body.html.as_deref(),
         Some("<div dir=\"auto\"><div><b>Before</b> Friday:</div><ul><li>the colours</li><li>the type</li></ul></div>")
     );
+}
 
-    let plain = OutgoingMessage { text: "Before Friday".to_owned(), ..outgoing("jane@x.com") };
-    assert_eq!(ParsedMessage::parse(&sent(&plain).bytes()).body().html, None, "text formatted in no way goes plain");
+/// An app that shows plain text joins its lines, or sets it in typewriter letters; one that shows HTML makes
+/// no links of its own.
+#[test]
+fn text_formatted_in_no_way_goes_as_html_too_with_its_addresses_as_links() {
+    let long = "word ".repeat(300);
+    let text = format!("Hi  Ann,\n\nSee www.x.example or ask bob@x.example.\n{long}");
+    let bytes = sent(&OutgoingMessage { text: text.clone(), ..outgoing("jane@x.com") }).bytes();
+    let parsed = ParsedMessage::parse(&bytes);
+    assert_eq!(parsed.body().text.as_deref(), Some(text.replace('\n', "\r\n").as_str()), "a paragraph in one line");
+    let html = parsed.body().html.as_deref().unwrap_or_default();
+    let expected = "<div dir=\"auto\"><div>Hi&nbsp; Ann,</div><div><br></div>\
+                    <div>See <a href=\"http://www.x.example\">www.x.example</a> or ask \
+                    <a href=\"mailto:bob@x.example\">bob@x.example</a>.</div><div>word word ";
+    assert!(html.starts_with(expected), "{html}");
+    let (_, body) = header_boundary(&bytes);
+    assert!(bytes[body..].split(|&byte| byte == b'\n').all(|line| line.len() <= 77), "no line a relay would cut");
+}
+
+/// The composer says how much a message is before any of it is built, and asks past what a service takes.
+#[test]
+fn a_message_comes_to_about_what_it_was_reckoned_to() {
+    let text = "สวัสดีครับ all of you, this is a line of some length.\n".repeat(4_000);
+    let said = OutgoingMessage { text, ..outgoing("jane@x.com") };
+    let attachments = vec![file("a.pdf", "application/pdf", &[7; 200_000])];
+    for message in [said.clone(), OutgoingMessage { attachments, ..said }] {
+        let (built, reckoned) = (sent(&message).size() as f64, message.sent_size() as f64);
+        assert!((built / reckoned - 1.0).abs() < 0.1, "{built} built, {reckoned} reckoned");
+    }
+}
+
+/// Each of those it goes to would otherwise be left to wonder, and a server may name them all to all.
+#[test]
+fn a_message_that_goes_to_everyone_unseen_names_no_one() {
+    let bcc = vec![Address::email("a@x.com"), Address::email("b@x.com")];
+    let message = OutgoingMessage { to: Vec::new(), bcc: bcc.clone(), ..outgoing("unused@x.com") };
+    let built = sent(&message);
+    let lines = |bytes: Vec<u8>| header_lines(&bytes).iter().map(|line| (*line).to_owned()).collect::<Vec<_>>();
+    let to = |bytes| lines(bytes).into_iter().filter(|line| line.starts_with("To:")).collect::<Vec<_>>();
+    assert_eq!(to(built.bytes()), ["To: undisclosed-recipients:;"]);
+    assert_eq!(HeaderSummary::of_message(&built.bytes()).to, []);
+    assert_eq!(built.envelope.recipients, ["a@x.com", "b@x.com"]);
+    // The copies that name them say so in no other words.
+    for copy in [built.senders_copy(), build(&message, Purpose::Draft, STAMP)] {
+        assert_eq!(to(copy.bytes()), <[&str; 0]>::default());
+        assert_eq!(HeaderSummary::of_message(&copy.header()).bcc, bcc);
+    }
+    let seen = OutgoingMessage { cc: vec![Address::email("c@x.com")], ..message };
+    assert_eq!(to(sent(&seen).bytes()), <[&str; 0]>::default());
+}
+
+/// Whoever it answers finds the conversation by these, letter for letter.
+#[test]
+fn the_messages_it_answers_are_named_as_they_were_written() {
+    let long = format!("{}@mail.example", "x".repeat(600));
+    let message = OutgoingMessage {
+        in_reply_to: Some("odd one@x".to_owned()),
+        references: vec![long.clone(), "bad\nid@x".to_owned(), "odd one@x".to_owned()],
+        ..outgoing("jane@x.com")
+    };
+    let bytes = sent(&message).bytes();
+    assert_lines_within_998(&bytes);
+    let summary = HeaderSummary::of_message(&bytes);
+    assert_eq!(summary.in_reply_to.as_deref(), Some("odd one@x"));
+    assert_eq!(summary.references, [long.as_str(), "odd one@x"]);
 }
 
 #[test]
@@ -335,6 +399,7 @@ fn pictures_the_person_set_go_with_its_html_and_those_taken_out_dont() {
     assert!(
         parsed.body().html.as_deref().is_some_and(|html| html.contains("<img src=\"cid:ore_1_d1\" alt=\"cat.png\""))
     );
+    assert!(text(&built).contains("Content-Disposition: inline; filename=\"cat.png\"\r\nContent-ID: <ore_1_d1>"));
     assert_eq!(pictures_sent(&parsed), ["ore_1_d1"], "one deleted from the text stays behind");
     assert!(text(&built).contains("multipart/related"));
 }
@@ -362,11 +427,9 @@ fn the_senders_copy_names_those_it_goes_to_unseen() {
 
 #[test]
 fn every_message_ends_with_a_line_break() {
-    assert!(sent(&outgoing("to@x.com")).bytes().ends_with(b"\r\n\r\nBody\r\n"));
-    let message = OutgoingMessage { text: "Body\n".to_owned(), ..outgoing("to@x.com") };
-    assert!(sent(&message).bytes().ends_with(b"\r\n\r\nBody\r\n"));
-    let message = OutgoingMessage { text: String::new(), ..outgoing("to@x.com") };
-    assert!(sent(&message).bytes().ends_with(b"quoted-printable\r\n\r\n"));
+    for text in ["Body", "Body\n", ""] {
+        assert!(sent(&OutgoingMessage { text: text.to_owned(), ..outgoing("to@x.com") }).bytes().ends_with(b"--\r\n"));
+    }
 }
 
 /// A message is written into one buffer made for it: a large file is held twice while it goes, as

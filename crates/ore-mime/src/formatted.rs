@@ -3,14 +3,15 @@
 //! a nested list inside the one it nests in, a line break in an item a `<br>`; a quote's lines in
 //! a `<blockquote>` set apart by a grey line, as Gmail sets one; and each run of text in the marks
 //! over it, a link outermost, then its colour, then bold, italic, underline and strikethrough; a
-//! picture as an `<img>` of its Content-ID, in place of the words that name it. Web addresses typed
-//! outside a link are links, each whole however it is formatted, and spaces stay as typed, as in
-//! text sent plain ([`linkify`](crate::linkify)).
+//! picture as an `<img>` of its Content-ID, in place of the words that name it. Web and mail
+//! addresses typed outside a link are links, each whole however it is formatted, and spaces stay as
+//! typed ([`linkify`](crate::linkify)).
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 use ore_core::Formatting;
-use ore_core::document::web_addresses;
+use ore_core::document::{LinkSpan, typed_links};
 use ore_core::formatting::{Line, Mark, Marked};
 
 use crate::enclosing::QUOTE_STYLE;
@@ -93,10 +94,10 @@ fn close(list: Option<&str>, html: &mut String) {
 /// The run `range` of `text`, one line, in the marks over each part of it.
 fn inline(text: &str, range: Range<usize>, formatting: &Formatting, html: &mut String) {
     let Some(line) = text.get(range.clone()) else { return };
-    let addresses = addresses(line, range.start, formatting);
+    let typed = typed(line, range.start, formatting);
     let mut cuts = vec![range.start, range.end];
     let marked = formatting.marks_over(range.clone()).map(|marked| &marked.range);
-    for over in marked.chain(&addresses) {
+    for over in marked.chain(typed.iter().map(|link| &link.range)) {
         cuts.extend([over.start, over.end].into_iter().filter(|at| range.contains(at) && text.is_char_boundary(*at)));
     }
     cuts.sort_unstable();
@@ -105,8 +106,7 @@ fn inline(text: &str, range: Range<usize>, formatting: &Formatting, html: &mut S
         let run = run[0]..run[1];
         let over: Vec<&Marked> = formatting.marks_over(run.clone()).collect();
         let marks: Vec<&Mark> = over.iter().map(|marked| &marked.mark).collect();
-        let typed =
-            || addresses.iter().find(|address| address.contains(&run.start)).map(|address| &text[address.clone()]);
+        let typed = || typed.iter().find(|link| link.range.contains(&run.start)).map(|link| link.href.as_str());
         let link = marks
             .iter()
             .find_map(|mark| match mark {
@@ -155,13 +155,14 @@ fn inline(text: &str, range: Range<usize>, formatting: &Formatting, html: &mut S
     }
 }
 
-/// Where in the text `line`, which starts at `start`, has web addresses typed out, none of them
+/// The links `line`, which starts at `start` of the text, has typed out ([`typed_links`]), none of them
 /// under a link the person set, which goes where they said.
-fn addresses(line: &str, start: usize, formatting: &Formatting) -> Vec<Range<usize>> {
+fn typed(line: &str, start: usize, formatting: &Formatting) -> Vec<LinkSpan> {
     let is_link = |marked: &Marked| matches!(marked.mark, Mark::Link(_));
-    web_addresses(line)
-        .map(|address| start + address.start..start + address.end)
-        .filter(|address| !formatting.marks_over(address.clone()).any(is_link))
+    typed_links(line)
+        .into_iter()
+        .map(|link| LinkSpan { range: start + link.range.start..start + link.range.end, ..link })
+        .filter(|link| !formatting.marks_over(link.range.clone()).any(is_link))
         .collect()
 }
 
@@ -174,15 +175,28 @@ fn link_into(link: Option<&str>, html: &mut String) {
     }
 }
 
-/// The picture `id` as an `<img>` naming its file, from `named`, the `[image: name]` it is set over:
+/// The name of the file of each picture `formatting` sets in `text`, by Content-ID.
+pub fn picture_names<'t>(text: &'t str, formatting: &'t Formatting) -> HashMap<&'t str, &'t str> {
+    let named = formatting.marks.iter().filter_map(|marked| match &marked.mark {
+        Mark::Picture { id, .. } => Some((id.as_str(), picture_name(text.get(marked.range.clone())?))),
+        _ => None,
+    });
+    named.collect()
+}
+
+/// The file `named`, the words `[image: name]` a picture is set over, names: nothing where they are others.
+fn picture_name(named: &str) -> &str {
+    named.strip_prefix("[image: ").and_then(|rest| rest.strip_suffix(']')).unwrap_or_default()
+}
+
+/// The picture `id` as an `<img>` naming its file, from the words `named` it is set over ([`picture_name`]):
 /// `width` points wide where the person made it so, and never wider than what it is read in. The width is
 /// an attribute, which Outlook goes by and styles don't reach.
 fn picture_into(id: &str, width: Option<u32>, named: &str, html: &mut String) {
-    let name = named.strip_prefix("[image: ").and_then(|rest| rest.strip_suffix(']')).unwrap_or_default();
     html.push_str("<img src=\"cid:");
     escape_into(id, html);
     html.push_str("\" alt=\"");
-    escape_into(name, html);
+    escape_into(picture_name(named), html);
     html.push('"');
     if let Some(width) = width {
         html.push_str(&format!(" width=\"{width}\""));
