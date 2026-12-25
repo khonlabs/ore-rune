@@ -43,6 +43,9 @@ grapheme ที่มี combining mark นับแสน) — test ของ�
     ด้วย 7bit หรือ 8bit, LF เดี่ยวเป็น CRLF. ที่ไปอย่างนั้นไม่ได้ — มี NUL, CR เดี่ยว, บรรทัดเกิน 998 octets, 8-bit ใน `message/*` ชนิดอื่น — และ
     `multipart/*` ไปเป็น `application/octet-stream` ตรงทุก byte ชื่อเดิม: เปิดได้ แต่ไม่แสดงในเมล. server ที่ไม่รับ 8-bit ได้
     `in_seven_bits()` ซึ่งทำอย่างเดียวกันกับเมลแนบที่เป็น 8-bit
+  - **สิ่งที่เป็นของเจ้าของเมลเท่านั้น** — ที่ส่งออกไปไม่มี `Bcc` และ `X-Ore-*` เลย: `Bcc` อยู่แค่ใน `senders_copy()` และ `X-Ore-Draft-ID` แค่ใน `Purpose::Draft`.
+    source ของเมลที่ส่งไปแล้วหรือของ draft จึงมีสองอย่างนี้ Forward as Attachment ให้คนอื่นอ่าน source นั้น จึงผ่าน `passing_on::for_others` ก่อน: ตัด
+    field พวกนี้ (และ `Resent-Bcc`) ทั้ง field ออกจาก header บนสุด ที่เหลือตรงทุก byte. Download Message เป็นไฟล์ของผู้ใช้เอง ได้ตามที่เป็น
   - address ใน header และ envelope ผ่าน `address::mailbox` = `addr_spec` + `ore_core::ascii_domain`: โดเมนนอก ASCII
     เป็น A-label (`ploy@ตัวอย่าง.ไทย` → `ploy@xn--72c1a1bt4awk9o.xn--o3cw4h`) จึงส่งได้แม้ server ไม่มี SMTPUTF8 —
     เหลือแค่ local part นอก ASCII ที่ต้องใช้ SMTPUTF8. `ore-core/src/address/idna.rs` ทำ UTS #46 ToASCII แบบที่ browser ทำ
