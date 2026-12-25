@@ -7,7 +7,7 @@ use jiff::Timestamp;
 
 use crate::{
     Account, AccountId, Discarded, Draft, DraftId, Leftover, Mailbox, MailboxId, MailboxRole, Message, MessageId,
-    NewMessage, OutboxId, Placement, Queued, RemoteMailboxId, RemoteRef, Scope, SentCopy, ThreadId, Unsendable,
+    NewMessage, OutboxId, Placement, Queued, RemoteMailboxId, RemoteRef, Scope, SentCopy, ThreadId, Unsendable, Went,
 };
 
 mod accounts;
@@ -188,6 +188,8 @@ pub struct MailStore {
     sent_kept: HashMap<DraftId, Kept>,
     /// Those of them that were there as Ore opened.
     reopened: HashSet<OutboxId>,
+    /// The messages that went since the window last took them, in the order they did.
+    went: Vec<Went>,
     /// The messages gone whose copy for Sent Ore is yet to file on their server, oldest first.
     sent_copies: BTreeMap<OutboxId, SentCopy>,
     /// What messages gone from the outbox may have left among the drafts on their servers, oldest

@@ -54,6 +54,7 @@ impl App {
         self.history.clear();
         self.tell_all(calendars_unread.into_iter().chain(chats_unread));
         self.notifications.look_back();
+        self.tell_left_unsent();
         // Where the person was in it as Ore closed.
         self.arrive(self.workspace.tab().left().clone());
         self.step_mail(MailEvent::Loaded);

@@ -14,7 +14,7 @@ use ore_ui::format;
 
 use super::{scene_outlook_account, scene_reading};
 use crate::app::sync::demo;
-use crate::app::{App, Quitting, stamp};
+use crate::app::{App, Notice, Quitting, stamp};
 
 /// A draft open in its composer that has left Drafts since, sent from the person's phone say: the
 /// composer asks whether to go on with it.
@@ -115,6 +115,26 @@ fn draft_from(s: &mut App, account: AccountId, subject: &str, to: &str) -> Optio
     draft.subject = subject.to_owned();
     draft.text.insert_str(0, "Here it is, as we said.");
     Some(draft)
+}
+
+/// A reply just sent.
+pub(super) fn sending(s: &mut App) {
+    scene_reading(s, fixture::WORK_INBOX);
+    if let Some(draft) = scene_draft(s, "Re: ร่างดีไซน์หน้า Reader รอบสอง", "Ploy Srisuk <ploy@ore.example>") {
+        s.send(draft);
+    }
+}
+
+/// Everything said of messages sent, at once: one can't go, one hasn't gone yet, one went, and one is on
+/// its way.
+pub(super) fn told_of(s: &mut App) {
+    sending(s);
+    let why = "Couldn’t send “Quarterly plan”. 550 5.1.1 pim@ore.example: no such user here.";
+    s.notices.say(Notice::Unsent(why.to_owned()));
+    let why = "“สัญญาเช่าออฟฟิศ” hasn’t been sent yet. No connection. Ore keeps trying while it’s open.";
+    s.notices.say(Notice::Late { message: OutboxId(8), why: why.to_owned() });
+    let what = "Message sent".to_owned();
+    s.notices.say(Notice::Sent { message: OutboxId(9), what, account: fixture::WORK, copy: None });
 }
 
 /// Ore quitting as a message is on its way, and saying so.

@@ -56,6 +56,8 @@ impl Question {
 pub enum Event<'a> {
     /// Its button was pressed.
     Toggle,
+    /// The person is brought to it from elsewhere.
+    Show,
     /// Escape, or a press outside the list.
     Dismiss,
     /// A row's button that asks first.
@@ -91,7 +93,7 @@ pub fn step(outbox: &mut Outbox, event: Event<'_>) -> Effect {
         {
             (Outbox::Open, Effect::None)
         }
-        (Outbox::Closed, Event::Toggle) => (Outbox::Open, Effect::None),
+        (Outbox::Closed, Event::Toggle | Event::Show) => (Outbox::Open, Effect::None),
         (Outbox::Open, Event::Toggle | Event::Dismiss | Event::Leave) => (Outbox::Closed, Effect::None),
         (Outbox::Open, Event::Ask(question)) => (Outbox::Asking(question), Effect::None),
         (Outbox::Asking(question), Event::Confirm) => (

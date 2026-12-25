@@ -13,11 +13,14 @@
 //! again later while what stops it passes, and given up, with a word to the person, when the server
 //! won't take it. One that sends the drafts it keeps has those that aren't to go taken away.
 
+mod departures;
+
 use std::panic::{self, AssertUnwindSafe};
 
 use ore_core::selection::Cause;
-use ore_core::{AccountId, Draft, MailboxRole, OutboxId, Phase, Scope, ServerError, Stage, Timestamp, display_subject};
+use ore_core::{AccountId, Draft, MailboxRole, MessageId, OutboxId, Scope, ServerError, Timestamp};
 use ore_feature_composer as composer;
+use ore_feature_outbox as outbox;
 use ore_sync::{Errand, Report, Transport, Upshot};
 use ore_ui::format;
 use rune::Tx;
@@ -27,7 +30,8 @@ use super::history::{Change, ChangeId};
 use super::wake::Wake;
 use super::workers::Workers;
 use super::{Notice, stamp};
-use crate::App;
+use crate::{App, shell};
+pub(crate) use departures::Departures;
 
 /// What a server is to be asked, through `transport`, its account's.
 struct Job {
@@ -76,11 +80,10 @@ impl App {
         let stood = self.stood();
         let hold = self.choices.undo_send;
         match self.store.queue(draft.clone(), stamp, now + hold) {
-            Ok(id) if !hold.is_zero() => {
-                let change = self.history.record(Change::Send(id));
-                self.notices.say(Notice::Sending { change });
+            Ok(id) => {
+                let undo = (!hold.is_zero()).then(|| self.history.record(Change::Send(id)));
+                self.tell_sending(id, undo);
             }
-            Ok(_) => {}
             Err(err) => {
                 self.tell(format!("Couldn’t send your message: {err}."));
                 composer::go_on(self, draft, None);
@@ -177,8 +180,8 @@ impl App {
         started
     }
 
-    /// Lets go of the sending of each message past taking back, its notice closing: on its way, by
-    /// the clock or sent now, or out of the outbox. `now` is the window's clock.
+    /// Lets go of the sending of each message past taking back, its notice offering that no more: on its
+    /// way, by the clock or sent now, or out of the outbox. `now` is the window's clock.
     fn forget_sent(&mut self, now: f64) {
         let store = &self.store;
         let past = self.history.forget(|change| match change {
@@ -186,7 +189,7 @@ impl App {
             Change::Mail(_) | Change::Calendar(_) => false,
         });
         for change in past {
-            self.notices.withdraw(change, now);
+            self.notices.past_undo(change, now);
         }
     }
 
@@ -197,8 +200,9 @@ impl App {
         match report.keep(&mut self.store, at) {
             Upshot::Settled => {}
             Upshot::Goes => self.start_on_their_way(vec![id]),
-            Upshot::Waits => self.tell_if_unsent(id),
+            Upshot::Waits => self.tell_failed(id),
             Upshot::Uncopied(subject) => {
+                self.tell_no_more(id);
                 self.tell(format!("“{subject}” was sent. Its account has no Sent mailbox, so no copy of it was kept."))
             }
             Upshot::Unfiled(subject, error) => {
@@ -212,6 +216,7 @@ impl App {
     /// Outbox's Send Again or Try Now, its tries having failed, or Send Now, scheduled for later.
     pub(crate) fn send_now(&mut self, id: OutboxId) {
         if self.store.send_now(id, format::now()) {
+            self.tell_sending(id, None);
             self.ask_due();
         }
     }
@@ -238,7 +243,26 @@ impl App {
     /// Files message `id`, which its server never said it took, in Sent as one that went: the Outbox's
     /// Mark as Sent.
     pub(crate) fn mark_sent(&mut self, id: OutboxId) {
+        self.tell_no_more(id);
         self.store.arrived(id);
+    }
+
+    /// Opens the Outbox, in the sidebar's foot, wherever the person is.
+    pub(crate) fn show_outbox(&mut self) {
+        self.show_mail();
+        shell::show_sidebar(self);
+        outbox::open(self);
+    }
+
+    /// Opens `copy`, the message sent from `account` as it is in Sent now: that mailbox, when it is
+    /// nowhere to be found.
+    pub(crate) fn show_sent_copy(&mut self, account: AccountId, copy: Option<MessageId>) {
+        self.show_mail();
+        let copy = copy.map(|copy| self.store.goes_on_as(copy)).filter(|copy| self.store.message(*copy).is_some());
+        match copy {
+            Some(copy) => self.go_to(copy),
+            None => self.show_sent(account),
+        }
     }
 
     /// Shows `account`'s Sent, where a message that may have gone would be.
@@ -287,32 +311,6 @@ impl App {
             Err(report) => report,
         };
         self.take_in(report, at);
-    }
-
-    /// Tells the person that message `id`, a try of which came to nothing, waits for them, when it
-    /// does.
-    fn tell_if_unsent(&mut self, id: OutboxId) {
-        let Some(queued) = self.store.queued(id) else { return };
-        let subject = display_subject(&queued.draft.subject);
-        match queued.phase {
-            Phase::Unsent { maybe_sent: true, .. } => {
-                self.tell(format!("“{subject}” may not have been sent. It waits in the Outbox."))
-            }
-            Phase::Unsent { .. } => self.tell(format!("Couldn’t send “{subject}”. It waits in the Outbox.")),
-            // Quitting waited for it, and would go on as if it had gone. One tried before was in the
-            // Outbox as the person quit.
-            Phase::Retrying { tries: 1, ref error, .. } if self.quitting.is_waiting() => {
-                self.tell(format!("“{subject}” hasn’t been sent yet. {error} Ore tries again while it’s open."));
-            }
-            // As much a thing to know before leaving: no one finds out while Ore is closed.
-            Phase::Settling { tries: 1, looks: 0, stage: Stage::Due { tries: 0, .. }, ref error, .. }
-                if self.quitting.is_waiting() =>
-            {
-                self.tell(format!("“{subject}” may not have been sent yet. {error} Ore finds out while it’s open."));
-            }
-            // Tried again, or asked after, on its own; the Outbox shows it waiting.
-            _ => {}
-        }
     }
 }
 

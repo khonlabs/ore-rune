@@ -6,7 +6,7 @@ use crate::store::sync::tests::{HOME, WORK, header, named, upserts};
 use crate::store::tests::open_from;
 use crate::{
     AccountId, Action, Address, ChangeSet, DraftId, Flags, Header, MailIntent, OutgoingAttachment, Phase, Prefill,
-    RemoteMailbox, Saved, Scope, SyncScope, Unsendable, outbox::Failure,
+    RemoteMailbox, Saved, Scope, SyncScope, Unsendable, Went, outbox::Failure,
 };
 
 pub(in crate::store) mod by_draft;
@@ -290,7 +290,22 @@ fn a_message_that_may_have_gone_went_once_its_server_lists_its_copy() {
         assert!(store.message(asked).unwrap().flags.contains(Flags::ANSWERED));
         assert_eq!(store.outbox_due(), None, "nothing is left to send or to file");
         assert_eq!(store.take_changes().unqueued().collect::<Vec<_>>(), [id], "nor kept on the disk");
+        assert_eq!(store.take_went().iter().map(|went| went.id).collect::<Vec<_>>(), [id], "the person is told");
     }
+}
+
+#[test]
+fn a_message_that_went_is_told_of_once_and_one_thrown_away_never() {
+    let (mut store, id, _) = sending();
+    let queued = store.queued(id).unwrap().clone();
+    let thrown = store.queue(Draft { id: DraftId::new("D-2"), ..queued.draft.clone() }, stamp(), at(5)).unwrap();
+    store.take_back(thrown).unwrap();
+    let ours = message_id(&store, id);
+    store.delivered(id, &unnamed("abc@ore.example"), at(6));
+
+    let subject = queued.draft.subject;
+    assert_eq!(store.take_went(), [Went { id, account: PERSONAL, subject, message_id: ours }]);
+    assert!(store.take_went().is_empty());
 }
 
 #[test]

@@ -142,14 +142,15 @@ fn a_message_is_put_together_then_sent_once_the_disk_has_its_name() {
 }
 
 #[test]
-fn a_message_whose_answer_never_came_is_asked_after_with_no_word_to_the_person() {
+fn a_message_whose_answer_never_came_is_asked_after() {
     let outlook = Outlook::default();
     outlook.said().unsent.push_back(SendError::Uncertain("The connection dropped.".to_owned()));
     let (mut rt, woken) = window_on(&outlook, Duration::ZERO);
     send(&mut rt, "Lunch");
     settle(&mut rt, &woken);
     assert!(matches!(only_queued(&rt.state).1, Phase::Settling { .. }), "{:?}", only_queued(&rt.state).1);
-    assert!(told(&rt).is_empty(), "nothing for the person to do");
+    let asked = "“Lunch” may not have been sent yet. The connection dropped. Ore finds out while it’s open.";
+    assert_eq!(said(&rt), [asked]);
     assert!(shows(&rt, "1 Message Being Checked"), "the Outbox shows it");
     assert!(rt.state.unfinished().sending.is_empty(), "nothing quitting would cut short");
 
@@ -160,7 +161,7 @@ fn a_message_whose_answer_never_came_is_asked_after_with_no_word_to_the_person()
     settle(&mut rt, &woken);
     assert_eq!(outlook.asked(), ["put it together", "send D1", "what became of D1"]);
     assert_eq!(rt.state.store.outbox().count(), 0, "it went");
-    assert!(told(&rt).is_empty());
+    assert_eq!(said(&rt), ["“Lunch” was sent"]);
 }
 
 #[test]
@@ -175,8 +176,10 @@ fn quitting_is_called_off_for_a_message_that_may_not_have_gone() {
     assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Defer);
     let_go.send(()).unwrap();
     settle(&mut rt, &woken);
-    let told: Vec<String> = told(&rt).into_iter().map(|(_, said)| said).collect();
-    assert_eq!(told, ["“Lunch” may not have been sent yet. The connection dropped. Ore finds out while it’s open."]);
+    assert_eq!(
+        said(&rt),
+        ["“Lunch” may not have been sent yet. The connection dropped. Ore finds out while it’s open."]
+    );
     assert!(!rt.state.quitting.is_waiting(), "it stays open to find out");
 }
 

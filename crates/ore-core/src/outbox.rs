@@ -101,6 +101,17 @@ impl Queued {
     }
 }
 
+/// A message that went, for the person to be told so and shown its copy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Went {
+    /// The id it had in the outbox.
+    pub id: OutboxId,
+    pub account: AccountId,
+    pub subject: String,
+    /// The Message-ID it was handed over with.
+    pub message_id: String,
+}
+
 /// A message that went, whose copy Ore is to file in its account's Sent on the server.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SentCopy {

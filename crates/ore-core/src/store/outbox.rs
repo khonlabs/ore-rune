@@ -15,7 +15,7 @@
 
 use jiff::Timestamp;
 
-use crate::outbox::{self, COPY_WAIT, Effect, Event, Failed, Look, Phase, Queued, Receipt, SentCopy};
+use crate::outbox::{self, COPY_WAIT, Effect, Event, Failed, Look, Phase, Queued, Receipt, SentCopy, Went};
 use crate::request::{self, Stage};
 use crate::retry::LONGEST_WAIT;
 use crate::{
@@ -284,6 +284,12 @@ impl MailStore {
         next
     }
 
+    /// The messages that went since this was last asked, in the order they did: however Ore came to know,
+    /// from the server's answer, its copy in Sent, or the person.
+    pub fn take_went(&mut self) -> Vec<Went> {
+        std::mem::take(&mut self.went)
+    }
+
     /// The copies for Sent yet to be filed on their servers, oldest first.
     pub fn sent_copies(&self) -> impl Iterator<Item = &SentCopy> {
         self.sent_copies.values()
@@ -467,6 +473,12 @@ impl MailStore {
         self.revision += 1;
         if let (Effect::Delivered, Some(queued)) = (effect, &left) {
             self.sent_kept.remove(&queued.draft.id);
+            self.went.extend(self.account(queued.account()).map(|account| Went {
+                id,
+                account: account.id,
+                subject: queued.draft.subject.clone(),
+                message_id: queued.message_id(account),
+            }));
         }
         if let Some(queued) = left.as_ref().filter(|_| !is_answered_for) {
             self.leave(queued);

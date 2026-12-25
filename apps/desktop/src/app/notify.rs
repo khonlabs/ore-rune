@@ -2,7 +2,8 @@
 //! becomes one summary, is decided in the domain ([`ore_core::new_mail`]); this posts it, offers
 //! what can be done from each notification, and takes a notification back once its mail has been
 //! dealt with: read, filed, trashed or deleted, here or on another device, one an earlier run of Ore
-//! left showing as well. The alerts before events go through it too ([`super::alerts`]), and their clicks are handed back to them.
+//! left showing as well. The alerts before events go through it too ([`super::alerts`]), and their clicks are handed back to them;
+//! so does what tells of messages that can't be sent ([`super::outbox`]).
 //!
 //! The system is reached on a worker of its own: on Linux the first call connects, for up to a few
 //! seconds. New mail stays quiet while Ore's window has focus (the list shows it, and the icon
@@ -22,7 +23,9 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use ore_core::new_mail::{self, Announcement, Notice, Posted, Rule, Told};
-use ore_core::{AccountId, Action, Answer, MailIntent, MailStore, MailboxRole, MessageId, Platform, Scope, Timestamp};
+use ore_core::{
+    AccountId, Action, Answer, MailIntent, MailStore, MailboxRole, MessageId, Phase, Platform, Queued, Scope, Timestamp,
+};
 use ore_feature_composer::{self as composer, Request};
 use ore_feature_settings::NotificationAccess;
 use rune::Tx;
@@ -169,6 +172,18 @@ impl Notifications {
         self.show(Telling { notifications: vec![notification], mail: None });
     }
 
+    /// Tells of the messages that can't go, or haven't for long, as `said`: in place of what told of them
+    /// before.
+    pub(super) fn tell_unsent(&mut self, said: &str) {
+        self.want();
+        self.alert(content::unsent(said));
+    }
+
+    /// No message is in trouble any more: what told of one is taken back.
+    pub(super) fn unsent_gone(&self) {
+        self.remove(vec![content::UNSENT.to_owned()]);
+    }
+
     /// Posts `telling` where the system lets Ore; where it last said no, holds it while that is
     /// read again.
     fn show(&mut self, telling: Telling) {
@@ -240,6 +255,10 @@ impl Notifications {
                 Heard::Showing(names) => {
                     for notice in names.iter().filter_map(|name| content::notice(name)) {
                         self.posted.take_up(notice, store);
+                    }
+                    let is_unsent = |queued: &Queued| matches!(queued.phase, Phase::Unsent { .. });
+                    if names.iter().any(|name| name == content::UNSENT) && !store.outbox().any(is_unsent) {
+                        self.unsent_gone();
                     }
                     self.checked = None;
                 }
@@ -328,6 +347,10 @@ impl App {
         if let Some(occurrence) = alerts::alert_of(&click.id) {
             return self.answer_alert(occurrence, click.action().and_then(AlertAct::of), tx);
         }
+        if click.id == content::UNSENT {
+            self.show_outbox();
+            return self.notifications.bring_to_front();
+        }
         let Some(notice) = content::notice(&click.id) else { return };
         match (notice, click.action().and_then(Act::of)) {
             (Notice::Summary(account), _) => self.show_inbox(account),
@@ -341,7 +364,7 @@ impl App {
 
     /// Shows the mail, for what a notification opens not to sit behind Settings, which covers the
     /// window, or behind the calendar.
-    fn show_mail(&mut self) {
+    pub(super) fn show_mail(&mut self) {
         self.close_settings();
         self.show_half(Half::Mail);
     }

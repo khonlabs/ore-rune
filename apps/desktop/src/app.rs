@@ -93,7 +93,7 @@ pub(crate) use mail_app::LaunchServices;
 use mail_app::{DefaultMailApp, DemoLinks};
 pub(crate) use notices::{Notice, Notices};
 use notify::Notifications;
-use outbox::Mailer;
+use outbox::{Departures, Mailer};
 pub(crate) use outside::Outside;
 use phone::Phone;
 use prefs::{Preference, Preferences};
@@ -199,6 +199,8 @@ pub struct App {
     pasting: Pasting,
     /// What hands the messages sent to their servers.
     mailer: Mailer,
+    /// What the person was told of the messages on their way.
+    departures: Departures,
     /// What keeps each account up to date with its server.
     syncs: Syncs,
     /// What forgets the passwords of the accounts removed, and of those never added.
@@ -365,6 +367,7 @@ impl App {
             attaching: Attaching::new(wake.clone()),
             pasting: Pasting::new(web, wake.clone()),
             mailer: Mailer::new(wake.clone()),
+            departures: Departures::default(),
             syncs: Syncs::new(servers, wake.clone()),
             sign_ins: SignIns::new(sign_in, on_web, keychain.clone(), wake.clone()),
             keys: Keys::start(keychain, wake.clone()),

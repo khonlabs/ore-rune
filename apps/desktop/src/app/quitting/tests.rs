@@ -15,7 +15,7 @@ use crate::app::disk::HeldUp;
 use crate::app::fake_web::FakeWeb;
 use crate::app::outbox::{OneQuiet, Server, note_from};
 use crate::app::{APP_ID, Folders};
-use crate::testing::{settle, shows, told, window};
+use crate::testing::{said, settle, shows, told, window};
 
 const SAYS: &str = "quit-waits-dialog";
 
@@ -108,7 +108,9 @@ fn quitting_waits_for_a_message_on_its_way_and_then_quits() {
     assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Defer);
     rt.frame(1.0 / 60.0);
     assert!(rt.find(SAYS).is_none(), "most are done in a moment: nothing flashes by");
-    assert!(told(&rt).is_empty(), "nothing offers to take it back any more: {:?}", told(&rt));
+    let [(notice, said)] = &told(&rt)[..] else { panic!("one notice: {:?}", told(&rt)) };
+    assert_eq!(said, "Sending…");
+    assert!(rt.find(&format!("notice-{notice}-undo")).is_none(), "nothing offers to take it back any more");
 
     let_go.send(()).unwrap();
     until(&mut rt, &woken, |rt| rt.state.quitting == Quitting::No);
@@ -165,8 +167,10 @@ fn a_message_that_cant_go_yet_keeps_ore_open_and_says_so() {
     rt.frame(1.0 / 60.0);
     let_go.send(()).unwrap();
     settle(&mut rt, &woken);
-    let told: Vec<String> = told(&rt).into_iter().map(|(_, said)| said).collect();
-    assert_eq!(told, ["“Plans for Friday” hasn’t been sent yet. No connection. Ore tries again while it’s open."]);
+    assert_eq!(
+        said(&rt),
+        ["“Plans for Friday” hasn’t been sent yet. No connection. Ore keeps trying while it’s open."]
+    );
     assert!(!quits(&mut rt), "read, not gone with the window");
     assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Quit, "told, the person goes when they like");
 }

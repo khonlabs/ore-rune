@@ -197,6 +197,11 @@ pub fn view<H: OutboxHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> Op
     Some(popover.build(k, layer).w_full())
 }
 
+/// Opens the list, where anything waits: the person is brought to it from elsewhere.
+pub fn open<H: OutboxHost>(host: &mut H) {
+    act(host, Event::Show);
+}
+
 /// The question over the list, while one is asked.
 pub fn overlays<H: OutboxHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
     if let Outbox::Asking(asked) = *host.outbox() {
