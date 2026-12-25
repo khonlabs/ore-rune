@@ -15,8 +15,8 @@ use ore_calendar::{InstanceStart, Recurrence, Window};
 use ore_net::Response;
 use serde_json::{Map, Value, json};
 
-use super::{GoogleCalendar, Kept, State, checks, done, not_found};
-use crate::google::testing::{answer, refusing};
+use super::{GoogleCalendar, Kept, State, checks, not_found};
+use crate::google::testing::{answer, nothing, refusing};
 use crate::web::testing::Query;
 
 impl GoogleCalendar {
@@ -201,7 +201,7 @@ impl State {
         // An instance its series makes gets a row of its own, to keep the series from making it.
         self.keep(calendar, event, None);
         self.cancel(calendar, id);
-        done()
+        nothing(204)
     }
 
     /// Cancels the event `id` on `calendar`, which keeps what it was; a series lets its instances go.

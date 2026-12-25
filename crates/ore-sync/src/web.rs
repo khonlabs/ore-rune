@@ -55,9 +55,10 @@ pub(crate) fn answered(service: &str, response: Response) -> Result<Response, Se
 /// Whether `response` is a page for a person to look at, which no API answers with: a proxy's, or
 /// one of a network that wants signing in to. The pages a service's own servers put before its APIs
 /// do give, down, busy, or given more than they take (5xx, 429, 413), mean what they say. What says
-/// it is JSON is the API's, whether or not Ore can read it.
+/// it is JSON is the API's, whether or not Ore can read it. An answer with nothing to say (204) holds
+/// no page, though Google's servers call it one.
 fn is_page(response: &Response) -> bool {
-    if matches!(response.status, 413 | 429 | 500..) {
+    if matches!(response.status, 204 | 413 | 429 | 500..) {
         return false;
     }
     match &response.content_type {

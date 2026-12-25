@@ -3,7 +3,7 @@ use std::time::Duration;
 use ore_net::{FetchError, Method};
 use serde::Deserialize;
 
-use super::testing::{Kept, Scripted, answer, authorization, kept_tokens, refusing, tokens};
+use super::testing::{Kept, Scripted, answer, authorization, kept_tokens, nothing, refusing, tokens};
 use super::*;
 use crate::quota::TRIES;
 use crate::quota::testing::Stopwatch;
@@ -262,14 +262,14 @@ fn a_page_in_the_apis_place_is_no_answer_of_its() {
         assert_eq!((api.asked().len(), api.trades()), (2, 1), "and nothing was said of the token: {page:?}");
     }
 
-    let api = Scripted::answering(vec![page(200), page(502), answer(204, "")]);
+    let api = Scripted::answering(vec![page(200), page(502), nothing(204)]);
     let google = google(&api);
     assert!(
         matches!(google.upload(get(), 1), Err(SendError::TurnedBack(ServerError::Unavailable(_)))),
         "it never got there"
     );
     assert_eq!(google.upload(get(), 1).unwrap().response.status, 502, "Google's own pages say it is down");
-    assert_eq!(google.upload(get(), 1).unwrap().response.status, 204, "nothing to say is an answer");
+    assert_eq!(google.upload(get(), 1).unwrap().response.status, 204, "nothing to say is an answer, whatever its kind");
 }
 
 #[test]

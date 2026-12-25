@@ -12,6 +12,7 @@ use super::finding::finds;
 use super::spec::Asked;
 use super::{JSON, Kept, Kind, Record, State};
 use crate::gmail::labels::{DRAFT, SENT, SPAM, TRASH};
+use crate::google::testing::nothing;
 use crate::web::testing::Query;
 
 pub(super) const HOST: &str = "https://gmail.googleapis.com";
@@ -30,7 +31,8 @@ pub(super) struct Reply {
 
 impl From<Reply> for Response {
     fn from(reply: Reply) -> Self {
-        let body = reply.json.map(|json| json.to_string().into_bytes()).unwrap_or_default();
+        let Some(json) = reply.json else { return nothing(reply.status) };
+        let body = json.to_string().into_bytes();
         Self { status: reply.status, content_type: Some(JSON.to_owned()), retry_after: None, body }
     }
 }
