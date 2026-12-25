@@ -2,7 +2,7 @@
 //! searches and joins its conversation as any message does, and the draft itself is kept beside
 //! that message for the composer to take up again. Saving it again files it again as it now
 //! stands, under the same message, and what the person did to that ([`Kept`]) stays: its flag, its
-//! labels, its snooze and its muting.
+//! labels, its snooze and its muting. So does it for one that was sent, and taken back.
 //!
 //! A draft written elsewhere (on another device, in another app) is a message in Drafts with no
 //! draft kept beside it. The composer takes one up as a draft of its own, and that draft's first
@@ -17,8 +17,8 @@ use std::sync::Arc;
 use jiff::Timestamp;
 
 use crate::{
-    Account, Attachment, Attachments, Body, Draft, DraftId, Flags, InlineImage, MailStore, MailboxId, MailboxRole,
-    MessageId, NewMessage, Organization, OutgoingAttachment, Stamp, StoreError, filename,
+    Account, Attachment, Attachments, Body, Draft, DraftId, DraftVersion, Flags, InlineImage, MailStore, MailboxId,
+    MailboxRole, MessageId, NewMessage, Organization, OutgoingAttachment, Stamp, StoreError, filename,
 };
 
 impl MailStore {
@@ -42,7 +42,10 @@ impl MailStore {
             .ok_or(StoreError::NoMailboxWithRole { account: account.id, role })?;
         let own = self.draft_message(&draft.id);
         let earlier = own.or(taken_from.filter(|&message| self.is_written_elsewhere(message)));
-        let kept = earlier.map_or_else(Kept::default, |earlier| self.kept_of(earlier, account));
+        let kept = match earlier {
+            Some(earlier) => self.kept_of(earlier, account),
+            None => self.sent_kept.get(&draft.id).cloned().unwrap_or_default(),
+        };
         let new = NewMessage {
             account: account.id,
             mailboxes: [vec![drafts.id], kept.labels].concat(),
@@ -75,6 +78,7 @@ impl MailStore {
         self.insert(id, new)?;
         self.set_snooze(id, kept.snooze);
         self.set_muted(id, kept.muted);
+        self.sent_kept.remove(&draft.id);
         if let Some(copy) = copy {
             self.keep_copy(account_id, id, copy);
         }
@@ -99,7 +103,7 @@ impl MailStore {
     }
 
     /// What stays of the message `earlier` as the draft it is filed for is filed again, in `account`.
-    fn kept_of(&self, earlier: MessageId, account: &Account) -> Kept {
+    pub(super) fn kept_of(&self, earlier: MessageId, account: &Account) -> Kept {
         let Some(message) = self.messages.get(&earlier) else { return Kept::default() };
         let flagged = message.is_flagged();
         if message.account != account.id {
@@ -148,6 +152,15 @@ impl MailStore {
         self.drafts.iter().find(|(_, draft)| draft.id == *id).map(|(message, _)| *message)
     }
 
+    /// The copy in Sent of `draft` as it was before the person took it out of the outbox to change, where one
+    /// is there: it went after all, though its server never said so ([`Draft::maybe_sent_as`]).
+    pub fn sent_before(&self, draft: &Draft) -> Option<MessageId> {
+        let sent_as = self.named_anew(draft.clone()).maybe_sent_as;
+        let accounts = || self.accounts.iter().map(|account| account.id);
+        let copies = sent_as.iter().flat_map(|id| accounts().flat_map(move |account| self.identified(account, id)));
+        copies.into_iter().find(|copy| self.is_sent(copy)).map(|copy| copy.id)
+    }
+
     /// Throws draft `id` away at `now`, sent or discarded: the message it is filed as goes for
     /// good, with its body and files, or, never saved, `taken_from`, the draft written elsewhere it
     /// was taken up from. Nothing happens for a draft never saved and taken from nothing.
@@ -175,6 +188,13 @@ impl MailStore {
         drafts.is_some_and(|drafts| found.is_filed_in(drafts.id)) && !self.is_discarded(found)
     }
 
+    /// Which version of `message`, a draft, its server has, where a draft written on elsewhere keeps its
+    /// name there ([`Provider::changes_drafts_in_place`](crate::Provider::changes_drafts_in_place)): none
+    /// of any other server's, whose name for it is another then.
+    pub fn draft_version(&self, message: MessageId) -> Option<&DraftVersion> {
+        self.servers.copy(message)?.version.as_ref()
+    }
+
     /// Whether `message` is a draft written elsewhere: filed in its account's Drafts, with no
     /// draft of Ore's kept beside it.
     fn is_written_elsewhere(&self, message: MessageId) -> bool {
@@ -183,13 +203,13 @@ impl MailStore {
 }
 
 /// What the person did to a draft since they wrote it, beyond what it says: filing it again keeps it.
-#[derive(Debug, Default)]
-struct Kept {
+#[derive(Clone, Debug, Default)]
+pub(super) struct Kept {
     flagged: bool,
     /// Where else than in Drafts it is filed, where mail wears labels.
     labels: Vec<MailboxId>,
     snooze: Option<Timestamp>,
-    muted: bool,
+    pub(super) muted: bool,
 }
 
 /// The part a draft's file at `index` is filed under: its place, counting from one.

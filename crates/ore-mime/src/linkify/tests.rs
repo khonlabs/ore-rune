@@ -26,6 +26,9 @@ fn a_line_keeps_the_spaces_html_would_show_as_one_or_none() {
     assert_eq!(line("   three"), "&nbsp;&nbsp; three");
     assert_eq!(line("\tif a < b"), "&nbsp; &nbsp; if a &lt; b", "a tab is four");
     assert_eq!(line("ก\tข"), "ก&nbsp; &nbsp; ข");
+    assert_eq!(line("-- "), "--&nbsp;", "nor its last, which sets a signature apart");
+    assert_eq!(line("so   "), "so&nbsp; &nbsp;");
+    assert_eq!(line("  "), "&nbsp;&nbsp;");
 }
 
 #[test]

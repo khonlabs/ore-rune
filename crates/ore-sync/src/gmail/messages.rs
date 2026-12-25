@@ -18,7 +18,7 @@ use serde::Deserialize;
 use super::api::{Api, MAILBOX, cost, query, read};
 use super::batch::Item;
 use super::categories;
-use super::labels::{self, CHAT, Labels, Places};
+use super::labels::{self, CHAT, Labels, Places, SENT};
 
 /// How deep a message's MIME tree is read for its list: deeper than mail nests its text and files.
 /// A part nested deeper still is read once the message is read whole.
@@ -98,6 +98,11 @@ pub(super) fn chats(api: &Api, words: Option<&str>) -> Result<HashSet<String>, S
 /// and Trash included.
 pub(super) fn since(api: &Api, second: i64) -> Result<Vec<String>, ServerError> {
     every(api, &[("q", &format!("after:{second}"))])
+}
+
+/// The id of every message in Sent that went at `second` since 1970 or after, newest first.
+pub(super) fn sent_since(api: &Api, second: i64) -> Result<Vec<String>, ServerError> {
+    every(api, &[("labelIds", SENT), ("q", &format!("after:{second}"))])
 }
 
 /// The id of every message the query `picks`, page after page.

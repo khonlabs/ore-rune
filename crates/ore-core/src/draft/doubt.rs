@@ -1,11 +1,12 @@
-//! What to ask before a message goes: whether to send one larger than the account's service takes,
-//! one that says nothing, and, as Gmail asks, one whose text speaks of a file attached when none is.
+//! What to ask before a message goes: whether to send one that may have gone already, one that lacks some
+//! of what it was to have, one larger than the account's service takes, one that says nothing, and, as
+//! Gmail asks, one whose text speaks of a file attached when none is.
 
 use std::borrow::Cow;
 
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::Draft;
+use super::{Draft, LeftOut, Missing};
 use crate::Account;
 use crate::formatting::Line;
 use crate::weight::MessageLimit;
@@ -13,6 +14,13 @@ use crate::weight::MessageLimit;
 /// Why a message that could go might not be what the person meant to send.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Doubt {
+    /// It may have gone already, as it was before the person took it out of the outbox to change
+    /// ([`Draft::maybe_sent_as`]): whoever it is to could get both. Whether that one did go,
+    /// [`MailStore::sent_before`](crate::MailStore::sent_before) says.
+    MaybeSent,
+    /// It lacks this of what it was to have, a file of the message it forwards say, which whoever gets it
+    /// can't tell.
+    Incomplete(LeftOut),
     /// It is larger than the account's service takes in one message, as far as Ore knows, and would
     /// come back. A doubt and not a refusal, as an administrator may let their accounts send more.
     TooLarge(MessageLimit),
@@ -54,21 +62,33 @@ const THAI_FILE: [&str; 2] = ["ไฟล์", "เอกสาร"];
 const THAI_ENCLOSED: &str = "สิ่งที่ส่งมาด้วย";
 
 impl Draft {
-    /// What to ask before it goes from `account`, if anything: more than its service takes, nothing
-    /// to say, or files spoken of but not attached. A picture set among the words is a file as well.
-    /// Lines the person quoted don't count: they speak of another message's files.
-    pub fn doubt(&self, account: &Account) -> Option<Doubt> {
-        if let Some(limit) = self.past_limit(account) {
-            return Some(Doubt::TooLarge(limit));
-        }
+    /// What to ask before it goes from `account`, in the order to ask it: that it may have gone already,
+    /// that it lacks some of what it was to have, that it is more than its service takes, that it has
+    /// nothing to say, or that it speaks of files but has none.
+    pub fn doubts(&self, account: &Account) -> impl Iterator<Item = Doubt> {
+        let maybe_sent = (!self.maybe_sent_as.is_empty()).then_some(Doubt::MaybeSent);
+        let lacks = self.lacks();
+        let no_files = if lacks.files == Missing::Nothing { self.speaks_of_no_file() } else { None };
+        let incomplete = (!lacks.is_nothing()).then_some(Doubt::Incomplete(lacks));
+        let too_large = self.past_limit(account).map(Doubt::TooLarge);
+        [maybe_sent, incomplete, too_large, self.says_nothing(), no_files].into_iter().flatten()
+    }
+
+    /// Whether it has neither a subject nor text of the person's own, nor a message it carries.
+    fn says_nothing(&self) -> Option<Doubt> {
         let own = &self.text[..self.own_text_end()];
-        if self.subject.trim().is_empty() && own.trim().is_empty() && self.enclosure.is_none() {
-            return Some(Doubt::Empty);
-        }
+        let is_empty = self.subject.trim().is_empty() && own.trim().is_empty() && self.enclosure.is_none();
+        is_empty.then_some(Doubt::Empty)
+    }
+
+    /// Whether it speaks of a file attached though none is. A picture set among the words is a file as well.
+    /// Lines the person quoted don't count: they speak of another message's files.
+    fn speaks_of_no_file(&self) -> Option<Doubt> {
         if !self.files.is_empty() || self.pictures_set() > 0 {
             return None;
         }
-        own.split('\n')
+        self.text[..self.own_text_end()]
+            .split('\n')
             .enumerate()
             .filter(|(index, line)| self.formatting.line(*index) != Line::Quote && !line.trim_start().starts_with('>'))
             .find_map(|(_, line)| speaks_of_a_file(line))

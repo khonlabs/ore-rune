@@ -56,7 +56,7 @@ impl Filings {
         let before = self.0.get(message_id).copied();
         let mut kept = match before {
             Some(filing) => newest_since(link, all_mail, filing.since(), message_id)?,
-            None if again => filed(link, all_mail, message)?,
+            None if again => filed(link, all_mail, &message.message_id)?,
             None => None,
         };
         if kept.is_none() && !matches!(before, Some(Filing::Taken { .. })) {

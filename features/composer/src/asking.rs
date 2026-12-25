@@ -1,9 +1,9 @@
 //! What a composer asks of the person, one thing at a time, over the window while it is in front:
 //! what it offers in a menu built with the button that opens it ([`InMenu`]), any time to come to
 //! send it at, where a link goes, whether to throw the draft away, close a message kept nowhere or
-//! before its files have come, whether to go on with one whose draft was dealt with elsewhere,
-//! whether to send one that might not be what they meant, whether to open a file that could harm
-//! them, and what they have to know. A minimized composer's question waits until it is in front
+//! before its files have come, whether to go on waiting for what one sent needs to go, whether to go on
+//! with one whose draft was dealt with elsewhere, whether to send one that might not be what they meant,
+//! whether to open a file that could harm them, and what they have to know. A minimized composer's question waits until it is in front
 //! again, and what there is to tell the person waits for what they are being asked ([`Questions`]).
 
 use std::borrow::Cow;
@@ -19,9 +19,11 @@ use rune_kit::{Button, ButtonVariant, DateTimeFieldState, Dialog};
 use crate::dock::ComposerId;
 use crate::files::opening;
 use crate::following::go_on_anyway;
-use crate::leaving::{Asked, Going, close_as_is, go, let_go};
+use crate::leaving::{Going, close_as_is, go_anyway, let_go};
 use crate::writing::Field;
-use crate::{ComposerHost, discard, link, scheduling};
+use crate::{ComposerHost, discard, left_out, link, scheduling};
+
+mod waiting;
 
 #[derive(Clone, Debug)]
 pub(crate) enum Asking {
@@ -31,9 +33,13 @@ pub(crate) enum Asking {
     Link(Box<TextEdit>),
     /// When to send it, any time to come: as far as the field holding it reads.
     PickTime(DateTimeFieldState),
-    /// Whether to send a message that might not be what the person meant to send, as `going`
-    /// says.
-    SendAnyway { doubt: Doubt, going: Going },
+    /// Whether to send a message that might not be what the person meant to send, as `going` says: for
+    /// `doubt`, after what they were asked of it and `accepted` as they sent it.
+    SendAnyway { doubt: Doubt, accepted: Vec<Doubt>, going: Going },
+    /// Whether to go on waiting for what is still on its way, files or the message it replies to, before it
+    /// goes as `going` says: it does once that has come
+    /// ([`go_on_leaving`](crate::leaving::go_on_leaving)), unless the person calls it off.
+    OnceReady { going: Going },
     /// Whether to throw the draft away.
     Discard,
     /// Whether to close a message kept nowhere: its account has no Drafts, or is gone with no other
@@ -156,7 +162,8 @@ pub(crate) fn overlays<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut V
             confirm::<H>(id, &opening::question(file, *risk), opening::go_ahead, stop_asking, scheme, layer);
         }
         Some(Asking::Alert(said)) => alert::<H>(id, said, scheme, layer),
-        Some(Asking::SendAnyway { doubt, going }) => send_anyway(host, id, doubt, *going, scheme, layer),
+        Some(Asking::SendAnyway { doubt, going, .. }) => send_anyway(host, id, doubt, *going, scheme, layer),
+        Some(Asking::OnceReady { going }) => waiting::once_ready(host, id, *going, scheme, layer),
         Some(Asking::PickTime(when)) => scheduling::dialog::<H>(id, when, &scheme.kit, layer),
         Some(Asking::Link(address)) => {
             if let Some(writing) = host.dock().writing(id) {
@@ -247,8 +254,9 @@ fn confirm<H: ComposerHost>(
 }
 
 /// Whether to send a message that might not be what the person meant, as Gmail asks: going ahead
-/// sends it as `going` says, Cancel goes back to it. Going ahead is the default, but for a message
-/// that would come back.
+/// sends it as `going` says, Cancel goes back to it. Going ahead is the default where what may be missing is
+/// the person's own to leave out; and Cancel for a message that would come back, lack what it was to have,
+/// or go twice.
 fn send_anyway<H: ComposerHost>(
     host: &H,
     id: ComposerId,
@@ -258,11 +266,11 @@ fn send_anyway<H: ComposerHost>(
     layer: &mut Vec<El>,
 ) {
     let k = &scheme.kit;
+    let Some(draft) = host.dock().writing(id).map(|writing| &writing.draft) else { return };
     let (title, message) = match doubt {
-        Doubt::TooLarge(limit) => {
-            let said = host.dock().writing(id).map(|writing| too_large(host, &writing.draft, limit));
-            ("Send a message this large?", said.unwrap_or_default())
-        }
+        Doubt::MaybeSent => ("Send this message again?", maybe_sent(host, draft).to_owned()),
+        Doubt::Incomplete(left_out) => left_out::question(draft, left_out),
+        Doubt::TooLarge(limit) => ("Send a message this large?", too_large(host, draft, limit)),
         Doubt::Empty => {
             ("Send without a subject or text?", "This message has no subject and nothing written in it.".to_owned())
         }
@@ -271,23 +279,17 @@ fn send_anyway<H: ComposerHost>(
             format!("You wrote “{said}” in your message, but there are no files attached."),
         ),
     };
-    let act = match going {
-        Going::Now => "Send Anyway",
-        Going::At(_) => "Schedule Anyway",
-    };
-    let go_ahead = Button::new(act).on_press(move |host: &mut H| {
-        stop_asking(host, id);
-        go(host, id, going, Asked::Anyway);
-    });
+    let go_ahead = Button::new(going.as_of(format::now()).anyway()).on_press(move |host: &mut H| go_anyway(host, id));
     let cancel = Button::new("Cancel").on_press(move |host: &mut H| stop_asking(host, id));
     let (go_ahead_key, cancel_key) = (id.key("send-anyway-confirm"), id.key("send-anyway-cancel"));
     let by_default = |button: Button, key: String| {
         button.variant(ButtonVariant::Submit).build(k).key(key).default_button().autofocus()
     };
-    let (go_ahead, cancel) = if matches!(doubt, Doubt::TooLarge(_)) {
-        (go_ahead.build(k).key(go_ahead_key), by_default(cancel, cancel_key))
-    } else {
-        (by_default(go_ahead, go_ahead_key), cancel.build(k).key(cancel_key))
+    let (go_ahead, cancel) = match doubt {
+        Doubt::MaybeSent | Doubt::Incomplete(_) | Doubt::TooLarge(_) => {
+            (go_ahead.build(k).key(go_ahead_key), by_default(cancel, cancel_key))
+        }
+        Doubt::Empty | Doubt::NoFiles { .. } => (by_default(go_ahead, go_ahead_key), cancel.build(k).key(cancel_key)),
     };
     Dialog::new(id.key("send-anyway"), title)
         .child(widgets::dialog_text(k, message))
@@ -296,6 +298,16 @@ fn send_anyway<H: ComposerHost>(
         .open(true)
         .on_close(move |host: &mut H| stop_asking(host, id))
         .build(k, layer);
+}
+
+/// What is known of whether `draft` went before the person took it out of the Outbox to change it.
+fn maybe_sent<H: ComposerHost>(host: &H, draft: &Draft) -> &'static str {
+    if host.store().sent_before(draft).is_some() {
+        "It was sent already, as it was before you edited it: that copy is in Sent. Whoever it’s to would get both."
+    } else {
+        "It may have been sent already, as it was before you edited it: its server never answered, and no copy has \
+         turned up in Sent. Whoever it’s to could get both."
+    }
 }
 
 /// Why `draft`, past `limit`, may come back, and what to do instead.

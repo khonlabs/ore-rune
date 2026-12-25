@@ -306,5 +306,6 @@ fn only_outlooks_own_word_says_that_it_took_a_message_on() {
         let taken_on = api.entrust(&format!("/me/messages/{draft}/send"));
         assert!(matches!(taken_on, Err(SendError::Uncertain(_))), "{status}: {taken_on:?}");
     }
-    assert_eq!(api.entrust(&format!("/me/messages/{draft}/send")), Ok(()));
+    assert_eq!(api.entrust(&format!("/me/messages/{draft}/send")), Ok(true));
+    assert_eq!(api.entrust("/me/messages/nowhere/send"), Ok(false));
 }

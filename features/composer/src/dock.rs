@@ -4,16 +4,23 @@
 //! conversation it answers instead, as Gmail writes one ([`Seat`]). One composer at a time is in
 //! front: the one being written, which the keys and the menu bar act on ([`Dock::front`]).
 
-use ore_core::{Answer, Enclosure, InlineImage, MessageId};
+use ore_core::{Answer, DraftId, Enclosure, InlineImage, MessageId};
 use rune::TextEdit;
 use rune_kit::DateTimeFieldState;
 
 use crate::answering::Carrying;
 use crate::asking::{Asking, InMenu, Questions};
+use crate::autosave::{Effect, Event, Saving};
 use crate::dropping::Held;
 use crate::files::FileBatch;
 use crate::preparing::Preparing;
+use crate::quitting::Quitting;
+use crate::ready::NotYet;
 use crate::writing::{Field, Writing};
+
+mod sent;
+
+use sent::Sent;
 
 /// One composer in the dock, for as long as it is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -26,8 +33,8 @@ impl ComposerId {
     }
 }
 
-/// What a composer was opened for. An answer to a message, or a draft, opens one composer at
-/// most: asking again brings that one forward.
+/// What a composer was opened for. An answer to a message, or a draft, opens one composer: asking again
+/// brings that one forward.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Opened {
     /// A new message.
@@ -97,6 +104,69 @@ impl Composer {
         }
     }
 
+    /// The draft it writes.
+    pub(crate) fn draft(&self) -> &DraftId {
+        match &self.stage {
+            Stage::Writing(writing) => &writing.draft.id,
+            Stage::Preparing(preparing) => &preparing.draft,
+        }
+    }
+
+    /// The message that is filed as in Drafts, while it is in one.
+    pub(crate) fn filed(&self) -> Option<MessageId> {
+        match &self.stage {
+            Stage::Writing(writing) => writing.filed,
+            Stage::Preparing(preparing) => preparing.filed,
+        }
+    }
+
+    /// What it holds is kept, filed as `filed` in Drafts.
+    pub(crate) fn kept_as(&mut self, filed: Option<MessageId>) {
+        match &mut self.stage {
+            Stage::Writing(writing) => (writing.filed, writing.elsewhere) = (filed, None),
+            Stage::Preparing(preparing) => preparing.filed = filed,
+        }
+    }
+
+    /// Whether what it holds is kept.
+    pub(crate) fn saving(&self) -> &Saving {
+        match &self.stage {
+            Stage::Writing(writing) => &writing.saving,
+            Stage::Preparing(preparing) => &preparing.saving,
+        }
+    }
+
+    pub(crate) fn saving_mut(&mut self) -> &mut Saving {
+        match &mut self.stage {
+            Stage::Writing(writing) => &mut writing.saving,
+            Stage::Preparing(preparing) => &mut preparing.saving,
+        }
+    }
+
+    /// The clock reached `now`: whether to keep what it holds, as the person paused.
+    pub(crate) fn tick(&mut self, now: f64) -> Effect {
+        match &mut self.stage {
+            Stage::Writing(writing) => writing.tick(now),
+            Stage::Preparing(preparing) => preparing.saving.step(Event::Tick { now }),
+        }
+    }
+
+    /// It closes, or the window quits: whether to keep what it holds first.
+    pub(crate) fn leave(&mut self) -> Effect {
+        match &mut self.stage {
+            Stage::Writing(writing) => writing.leave(),
+            Stage::Preparing(preparing) => preparing.set_down(),
+        }
+    }
+
+    /// The person may leave it any moment, as the app is to quit: whether to keep what it holds now.
+    pub(crate) fn set_down(&mut self) -> Effect {
+        match &mut self.stage {
+            Stage::Writing(writing) => writing.set_down(),
+            Stage::Preparing(preparing) => preparing.set_down(),
+        }
+    }
+
     /// The message it answers, if it answers one.
     pub(crate) fn answers(&self) -> Option<MessageId> {
         match self.opened_for {
@@ -108,13 +178,16 @@ impl Composer {
     /// Whether files are on their way into it: ones the person attached, or those of the message
     /// they made it a forward of.
     pub(crate) fn awaits_files(&self) -> bool {
-        self.carrying == Carrying::Asked || self.writing().is_some_and(Writing::awaits_files)
+        let given = match &self.stage {
+            Stage::Writing(writing) => writing.awaits_files(),
+            Stage::Preparing(preparing) => !preparing.given.is_empty(),
+        };
+        given || self.carrying == Carrying::Asked
     }
 
-    /// Whether it asks whether to close, something of its message being lost by it
-    /// ([`loses`](crate::leaving::loses)).
-    pub(crate) fn is_closing(&self) -> bool {
-        matches!(self.questions.asked(), Some(Asking::Close | Asking::CloseWithoutFiles))
+    /// Whether the person sent its message, which goes once what it waits for has come.
+    pub(crate) fn is_going(&self) -> bool {
+        matches!(self.questions.asked(), Some(Asking::OnceReady { .. }))
     }
 
     /// Whether it tells the person something they are yet to read: a file that couldn't be attached,
@@ -123,10 +196,9 @@ impl Composer {
         self.questions.is_telling()
     }
 
-    /// Whether Send is offered: someone is typed to send it to, and all it is to carry has come.
-    /// Sending says what is wrong with what is typed rather than staying off without a reason.
-    pub(crate) fn can_send(&self) -> bool {
-        self.writing().is_some_and(Writing::names_anyone) && !self.awaits_files()
+    /// Whether another version of the draft it took up is being read ([`elsewhere`](crate::elsewhere)).
+    pub(crate) fn awaits_version(&self) -> bool {
+        self.writing().is_some_and(Writing::awaits_version)
     }
 
     /// Whether it holds anything of the person's own, that closing or leaving it would lose. An
@@ -198,13 +270,15 @@ pub(crate) enum Shown {
 pub struct Dock {
     /// Oldest first: a new one opens at the trailing end.
     composers: Vec<Composer>,
+    /// Those whose messages were sent and may yet come back.
+    sent: Vec<Sent>,
     shown: Shown,
     /// How wide the corner is, in points, as it was last laid out: none before it first was.
     pub(crate) room: Option<f32>,
     /// Whether the menu of the minimized composers that don't fit in the corner is open.
     pub(crate) listing_more: bool,
-    /// The composer whose answer quitting waits for, while it does.
-    pub(crate) quit_waits_on: Option<ComposerId>,
+    /// What of the composers quitting waits for.
+    pub(crate) quitting: Quitting,
     next: u64,
     /// A time picked for a composer that has just closed, or stopped asking for it, lands here,
     /// and goes no further: the kit's field always has one to edit.
@@ -219,13 +293,15 @@ impl Dock {
 
     /// When the next draft is due to be kept, for the window to wake then.
     pub fn next_due(&self) -> Option<f64> {
-        self.composers.iter().filter_map(|c| c.writing()?.saving.due()).reduce(f64::min)
+        self.composers.iter().filter_map(|composer| composer.saving().due()).reduce(f64::min)
     }
 
     /// Whether no composer waits for what the host reads for it: a message to start from, or files
     /// to attach.
     pub fn is_settled(&self) -> bool {
-        let settled = |composer: &Composer| composer.writing().is_some() && !composer.awaits_files();
+        let settled = |composer: &Composer| {
+            composer.writing().is_some() && !composer.awaits_files() && !composer.awaits_version()
+        };
         self.composers.iter().all(settled)
     }
 
@@ -242,10 +318,13 @@ impl Dock {
     }
 
     /// Whether composer `id` is open and waits for what the host reads of a message for it: the
-    /// message it answers, a draft written elsewhere, or the files of the one it now forwards.
+    /// message it answers, a draft written elsewhere or another version of it, or the files of the one
+    /// it now forwards.
     pub fn is_preparing(&self, id: ComposerId) -> bool {
         self.composer(id).is_some_and(|composer| {
-            matches!(composer.stage, Stage::Preparing(_)) || composer.carrying == Carrying::Asked
+            matches!(composer.stage, Stage::Preparing(_))
+                || composer.carrying == Carrying::Asked
+                || composer.awaits_version()
         })
     }
 
@@ -278,7 +357,8 @@ impl Dock {
     /// Calls the message each composer was opened for as `now` calls it: one that gave way to another
     /// is that one from then on (`MailStore::goes_on_as`), and its answer is written under it still.
     pub fn rename(&mut self, now: impl Fn(MessageId) -> MessageId) {
-        for composer in &mut self.composers {
+        let sent = self.sent.iter_mut().map(|sent| &mut sent.composer);
+        for composer in self.composers.iter_mut().chain(sent) {
             composer.opened_for = match composer.opened_for {
                 Opened::New => Opened::New,
                 Opened::Answer(message, answer) => Opened::Answer(now(message), answer),
@@ -319,9 +399,9 @@ impl Dock {
         self.composer_mut(id)?.writing_mut()
     }
 
-    /// Whether composer `id`'s message can be sent as far as it has come ([`Composer::can_send`]).
-    pub(crate) fn can_send(&self, id: ComposerId) -> bool {
-        self.composer(id).is_some_and(Composer::can_send)
+    /// Whether composer `id`'s message can go, and why where it can't yet ([`Composer::ready`]).
+    pub(crate) fn ready(&self, id: ComposerId) -> Result<(), NotYet> {
+        self.composer(id).map_or(Err(NotYet::Opening), Composer::ready)
     }
 
     /// The composer opened for `opened_for`, if one is.
@@ -330,8 +410,8 @@ impl Dock {
     }
 
     /// The composer writing the draft `id`, if one is.
-    pub(crate) fn writing_draft(&self, id: &ore_core::DraftId) -> Option<ComposerId> {
-        self.composers.iter().find(|c| c.writing().is_some_and(|w| w.draft.id == *id)).map(|c| c.id)
+    pub(crate) fn writing_draft(&self, id: &DraftId) -> Option<ComposerId> {
+        self.composers.iter().find(|composer| composer.draft() == id).map(|composer| composer.id)
     }
 
     /// Opens a composer for `opened_for` at `stage`, written at `seat`, in front.
@@ -398,11 +478,13 @@ impl Dock {
         }
     }
 
-    /// Composer `id`, ready, starts writing `writing`: with the keyboard, if it waited with it. The
-    /// person may have gone on elsewhere meanwhile, to search say, and types there.
+    /// Composer `id`, ready, starts writing `writing`: with the keyboard, if it waited with it, or what it
+    /// asks over the window has it meanwhile. The person may have gone on elsewhere, to search say, and
+    /// types there.
     pub(crate) fn start(&mut self, id: ComposerId, mut writing: Writing) {
+        let is_asking = self.front() == Some(id) && self.is_asking();
         let Some(composer) = self.composer_mut(id) else { return };
-        if composer.is_typed_ahead_in() {
+        if composer.is_typed_ahead_in() || is_asking {
             writing.refocus();
         }
         writing.comes_up = composer.seat == Seat::Inline;
@@ -466,6 +548,14 @@ impl Dock {
         match &mut self.composer_mut(id)?.stage {
             Stage::Preparing(preparing) => Some(&mut preparing.ahead),
             Stage::Writing(_) => None,
+        }
+    }
+
+    /// The person typed in composer `id` ahead of its start, at `now`.
+    pub(crate) fn typed_ahead(&mut self, id: ComposerId, now: f64) {
+        if let Some(composer) = self.composer_mut(id).filter(|composer| composer.writing().is_none()) {
+            let effect = composer.saving_mut().step(Event::Edited { now });
+            debug_assert_eq!(effect, Effect::None, "an edit is kept once typing pauses, never at once");
         }
     }
 

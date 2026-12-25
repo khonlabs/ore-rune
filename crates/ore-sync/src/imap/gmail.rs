@@ -26,15 +26,15 @@ mod surveying;
 mod watching;
 
 use ore_core::{
-    Call, ChangeSet, DraftSave, RemoteMailbox, RemoteMailboxId, RemoteRef, SavedCopy, SearchHits, SearchPage,
-    ServerError, ServerSearch, Survey, SyncScope, SyncState, ThreadSearch,
+    Call, ChangeSet, DraftSave, Receipt, RemoteMailbox, RemoteRef, SavedCopy, SearchHits, SearchPage, ServerError,
+    ServerSearch, Survey, SyncScope, SyncState, ThreadSearch,
 };
 use ore_mime::builder::Built;
 
 use super::link::{Dial, Link};
 use super::reading::source;
 use crate::smtp::{self, Submission};
-use crate::{Answered, SendError, Session, Transport};
+use crate::{Answered, SendError, Session, Sought, Transport};
 use moving::Underway;
 use places::Places;
 pub use watching::GmailImapWatch;
@@ -144,27 +144,29 @@ impl<D: Dial> Session for GmailImapSession<D> {
 }
 
 /// What sends a Gmail account's mail over SMTP, reached through `S`: Gmail files the copy its
-/// sender keeps in Sent as it sends it.
-pub struct GmailImapTransport<S: Submission> {
+/// sender keeps in Sent as it sends it, where it is looked for on its IMAP server, reached through `D`.
+/// The IMAP connection is made when a message is first looked for.
+pub struct GmailImapTransport<S: Submission, D: Dial> {
     submission: S,
+    session: GmailImapSession<D>,
 }
 
-impl<S: Submission> GmailImapTransport<S> {
+impl<S: Submission, D: Dial> GmailImapTransport<S, D> {
     /// A transport that connects with its first message.
-    pub fn new(submission: S) -> Self {
-        Self { submission }
+    pub fn new(submission: S, dial: D) -> Self {
+        Self { submission, session: GmailImapSession::new(dial) }
     }
 }
 
-impl<S: Submission> Transport for GmailImapTransport<S> {
+impl<S: Submission, D: Dial> Transport for GmailImapTransport<S, D> {
+    fn find_sent(&mut self, sought: &Sought) -> Result<Option<Receipt>, ServerError> {
+        let copy = self.session.call(|link, places, _| searching::find_sent(link, places, &sought.message_id))?;
+        Ok(copy.map(|copy| sought.receipt(copy)))
+    }
+
     fn send(&mut self, message: &Built) -> Result<Option<RemoteRef>, SendError> {
         // SMTP has no word for what Gmail calls the copy it keeps.
         smtp::submit(&mut self.submission, message).map(|()| None)
-    }
-
-    fn file_sent(&mut self, _: &Built, _: &RemoteMailboxId) -> Result<(), ServerError> {
-        // Gmail filed the copy in Sent as it sent the message: there is nothing left to file.
-        Ok(())
     }
 }
 

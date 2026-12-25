@@ -1,7 +1,7 @@
 //! The Outbox's list: what it says about what is in it, then a row for each message or draft
 //! saying why it hasn't gone and offering what can be done with it.
 
-use ore_core::{Draft, MailStore, MailboxRole, Phase, Queued, RefusedDraft, display_subject};
+use ore_core::{Draft, Earlier, MailStore, MailboxRole, Phase, Queued, RefusedDraft, display_subject};
 use ore_ui::{format, icons, space};
 use rune::{Color, El, Icon, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, popover};
@@ -41,27 +41,33 @@ fn about(waiting: &[Entry<'_>], k: &Kit) -> El {
 /// servers refused, messages scheduled.
 pub(crate) fn summary(waiting: &[Entry<'_>]) -> String {
     let has = |kind: Kind| waiting.iter().any(|entry| entry.kind() == kind);
-    let messages = match (has(Kind::Unsent), has(Kind::Trying)) {
-        (true, true) => Some(
-            "Messages that weren’t sent wait here until you send them again, change them or discard them. \
-             Ore keeps trying to send the others.",
-        ),
-        (true, false) => {
-            Some("These messages weren’t sent. They wait here until you send them again, change them or discard them.")
-        }
-        (false, true) => Some("These messages haven’t gone yet. Ore keeps trying to send them."),
+    let trying = has(Kind::Trying);
+    let left = match (has(Kind::Unsent), has(Kind::Doubtful)) {
+        (true, false) if trying => Some("Messages that weren’t sent"),
+        (true, false) => Some("These messages weren’t sent. They"),
+        (false, true) if trying => Some("Messages that may not have been sent"),
+        (false, true) => Some("Ore can’t find out whether these messages were sent. They"),
+        (true, true) => Some("Messages that weren’t sent, or may not have been,"),
         (false, false) => None,
+    };
+    let messages = match (left, trying) {
+        (Some(left), _) => {
+            let others = if trying { " Ore keeps trying to send the others." } else { "" };
+            Some(format!("{left} wait here until you send them again, change them or discard them.{others}"))
+        }
+        (None, true) => Some("These messages haven’t gone yet. Ore keeps trying to send them.".to_owned()),
+        (None, false) => None,
     };
     let checking = has(Kind::Checking).then_some(
         "When a server doesn’t say whether it took a message, Ore finds out, and sends it again only if it didn’t go.",
     );
-    let drafts = has(Kind::Unsaved).then_some(match messages.or(checking) {
+    let drafts = has(Kind::Unsaved).then_some(match messages.as_deref().or(checking) {
         Some(_) => "Drafts that couldn’t be saved on the server are kept on this computer until you open or discard them.",
         None => "These drafts couldn’t be saved on the server. They’re kept on this computer until you open or discard them.",
     });
     let scheduled = has(Kind::Scheduled)
         .then_some("Scheduled messages go at their time if Ore is open then, or as soon as it opens after.");
-    messages.into_iter().chain(checking).chain(drafts).chain(scheduled).collect::<Vec<_>>().join(" ")
+    messages.as_deref().into_iter().chain(checking).chain(drafts).chain(scheduled).collect::<Vec<_>>().join(" ")
 }
 
 /// One message: what it is, why it hasn't gone, and its buttons.
@@ -71,10 +77,13 @@ fn message<H: OutboxHost>(store: &MailStore, queued: &Queued, k: &Kit) -> El {
         Phase::Unsent { maybe_sent: true, .. } => (&icons::QUESTION, k.c.warning.icon, "May have been sent"),
         Phase::Unsent { .. } => (&icons::WARNING, k.c.warning.icon, "Not sent"),
         Phase::Scheduled { .. } => (&icons::CLOCK, k.c.icon_muted, "Scheduled"),
-        Phase::Settling { .. } => (&icons::CLOCK, k.c.icon_muted, "Checking whether it was sent"),
-        Phase::Held { .. } | Phase::Preparing { .. } | Phase::Sending { .. } | Phase::Retrying { .. } => {
-            (&icons::CLOCK, k.c.icon_muted, "Waiting to send")
+        Phase::Settling { .. }
+        | Phase::Preparing { earlier: Earlier::Untold(_), .. }
+        | Phase::Retrying { earlier: Earlier::Untold(_), .. } => {
+            (&icons::CLOCK, k.c.icon_muted, "Checking whether it was sent")
         }
+        Phase::Preparing { .. } | Phase::Sending { .. } => (&icons::CLOCK, k.c.icon_muted, "Sending"),
+        Phase::Held { .. } | Phase::Retrying { .. } => (&icons::CLOCK, k.c.icon_muted, "Waiting to send"),
     };
     let buttons = message_buttons::<H>(store, queued, &key, k);
     entry(store, &queued.draft, &key, state, why(store, queued, k), buttons, k)
@@ -166,12 +175,20 @@ fn why(store: &MailStore, queued: &Queued, k: &Kit) -> Vec<El> {
     });
     let stands = match &queued.phase {
         Phase::Unsent { error, .. } => vec![quiet(error.clone(), k)],
-        Phase::Retrying { at, error, .. } => {
-            vec![quiet(error.clone(), k), quiet(format!("Trying again at {}.", format::time_of_day(*at)), k)]
+        // Due, and not on its way: its account's mail goes one message at a time.
+        phase if store.is_going(queued.id, format::now()) && !phase.is_under_way() => {
+            vec![quiet("Goes after the message before it.".to_owned(), k)]
+        }
+        Phase::Retrying { at, error, earlier, .. } => {
+            let does = if matches!(earlier, Earlier::Untold(_)) { "Checking" } else { "Trying" };
+            vec![quiet(error.clone(), k), quiet(format!("{does} again at {}.", format::time_of_day(*at)), k)]
         }
         Phase::Scheduled { at } => vec![quiet(format!("Sends {}.", format::coming(*at, format::now())), k)],
         Phase::Settling { error, .. } => {
             vec![quiet(error.clone(), k), quiet("Checking whether it was sent…".to_owned(), k)]
+        }
+        Phase::Preparing { earlier: Earlier::Untold(_), .. } => {
+            vec![quiet("Checking whether it was sent…".to_owned(), k)]
         }
         Phase::Held { .. } | Phase::Preparing { .. } | Phase::Sending { .. } => {
             vec![quiet("Sending…".to_owned(), k)]
@@ -199,8 +216,12 @@ fn line() -> El {
 fn message_buttons<H: OutboxHost>(store: &MailStore, queued: &Queued, key: &str, k: &Kit) -> Option<El> {
     let id = queued.id;
     let maybe_sent = queued.phase.maybe_sent();
+    let goes_next = store.is_going(id, format::now());
     let (again, asks) = match queued.phase {
-        Phase::Unsent { .. } => (if maybe_sent { "Send Again…" } else { "Send Again" }, maybe_sent),
+        Phase::Unsent { maybe_sent: true, .. } | Phase::Retrying { earlier: Earlier::Untold(_), .. } => {
+            ("Send Again…", true)
+        }
+        Phase::Unsent { .. } => ("Send Again", false),
         Phase::Retrying { .. } => ("Try Now", false),
         Phase::Scheduled { .. } => ("Send Now", false),
         Phase::Held { .. } | Phase::Preparing { .. } | Phase::Sending { .. } | Phase::Settling { .. } => return None,
@@ -241,7 +262,7 @@ fn message_buttons<H: OutboxHost>(store: &MailStore, queued: &Queued, key: &str,
             .child(el().grow(1.0))
             .child(discard::<H>(Listed::Message(id), key, k))
             .child(edit.build(k).key(format!("{key}-edit")))
-            .child(send.build(k).key(format!("{key}-send"))),
+            .children((!goes_next).then(|| send.build(k).key(format!("{key}-send")))),
     )
 }
 

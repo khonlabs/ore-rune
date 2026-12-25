@@ -1,11 +1,12 @@
 //! Mail of an Outlook account, whose server sends the drafts it keeps: a step at a time, each once the
 //! disk has the message as the step is for, and asked after when no answer comes.
 
-use ore_core::{Directory, Left};
-use ore_sync::{Prepared, Settled, Unfinished};
+use ore_core::{Directory, Earlier, Left};
+use ore_sync::{Prepared, ReadyMessage, Settled, Unfinished};
 use rune::{QuitReason, QuitResponse};
 
 use super::*;
+use crate::app::Quitting;
 
 const OUTLOOK: AccountId = AccountId(90);
 
@@ -36,30 +37,27 @@ impl Outlook {
 }
 
 impl Transport for Outlook {
-    fn send(&mut self, _: &Built) -> Result<Option<RemoteRef>, SendError> {
-        unreachable!("it is never handed mail whole")
+    fn find_sent(&mut self, _: &Sought) -> Result<Option<Receipt>, ServerError> {
+        Ok(None)
     }
 
-    fn file_sent(&mut self, _: &Built, _: &RemoteMailboxId) -> Result<(), ServerError> {
-        unreachable!("it keeps what it sends")
-    }
-
-    fn prepare(&mut self, _: &Built, _: &Left) -> Result<Prepared, Unfinished> {
+    fn prepare(&mut self, _: &Built, _: &Left, _: &Sought) -> Result<Prepared, Unfinished> {
         self.said().asked.push("put it together".to_owned());
         let held = self.said().held.take();
         held.map(|held| held.recv());
-        Ok(Prepared::Draft(RemoteRef::new("D1")))
+        Ok(Prepared::Ready(RemoteRef::new("D1")))
     }
 
-    fn send_draft(&mut self, draft: &RemoteRef) -> Result<(), Unfinished> {
+    fn send_ready(&mut self, message: &ReadyMessage<'_>) -> Result<Receipt, Unfinished> {
         let mut said = self.said();
-        said.asked.push(format!("send {draft}"));
-        said.unsent.pop_front().map_or(Ok(()), |error| Err(error.into()))
+        said.asked.push(format!("send {}", message.name));
+        let went = Receipt { message_id: message.message_id.to_owned(), kept_as: Some(message.name.clone()) };
+        said.unsent.pop_front().map_or(Ok(went), |error| Err(error.into()))
     }
 
-    fn settle(&mut self, draft: &RemoteRef, message_id: &str) -> Result<Settled, ServerError> {
+    fn settle(&mut self, draft: &RemoteRef, sought: &Sought) -> Result<Settled, ServerError> {
         self.said().asked.push(format!("what became of {draft}"));
-        Ok(Settled::Went(Receipt { message_id: message_id.to_owned(), kept_as: Some(draft.clone()) }))
+        Ok(Settled::Went(Receipt { message_id: sought.message_id.clone(), kept_as: Some(draft.clone()) }))
     }
 
     fn clear(&mut self, left: &Left, _: &str) -> Result<(), ServerError> {
@@ -126,13 +124,13 @@ fn a_message_is_put_together_then_sent_once_the_disk_has_its_name() {
     let (mut rt, woken) = window_on(&outlook, Duration::ZERO);
     send(&mut rt, "Lunch");
     wait_until(&mut rt, &woken, |app| !app.disk.is_noting());
-    assert_eq!(only_queued(&rt.state).1, Phase::Preparing { tries: 1, maybe_sent: false, left: Left::Nothing });
+    assert_eq!(only_queued(&rt.state).1, Phase::Preparing { tries: 1, earlier: Earlier::Unsent, left: Left::Nothing });
 
     let mut busy = None;
     rt.update(|app, _| busy = Some(app.disk.hold_up()));
     let_go.send(()).unwrap();
     wait_until(&mut rt, &woken, |app| matches!(only_queued(app).1, Phase::Sending { .. }));
-    let sending = Phase::Sending { tries: 1, maybe_sent: false, draft: Some(RemoteRef::new("D1")) };
+    let sending = Phase::Sending { tries: 1, maybe_sent: false, name: Some(RemoteRef::new("D1")) };
     assert_eq!(only_queued(&rt.state).1, sending);
     assert!(rt.state.mailer.is_idle(), "cut off here, its server would tell that it hadn't gone");
 
@@ -145,29 +143,30 @@ fn a_message_is_put_together_then_sent_once_the_disk_has_its_name() {
 }
 
 #[test]
-fn a_message_whose_answer_never_came_is_asked_after_with_no_word_to_the_person() {
+fn a_message_whose_answer_never_came_is_asked_after() {
     let outlook = Outlook::default();
     outlook.said().unsent.push_back(SendError::Uncertain("The connection dropped.".to_owned()));
     let (mut rt, woken) = window_on(&outlook, Duration::ZERO);
     send(&mut rt, "Lunch");
     settle(&mut rt, &woken);
     assert!(matches!(only_queued(&rt.state).1, Phase::Settling { .. }), "{:?}", only_queued(&rt.state).1);
-    assert!(told(&rt).is_empty(), "nothing for the person to do");
+    let asked = "“Lunch” may not have been sent yet. The connection dropped. Ore finds out while it’s open.";
+    assert_eq!(said(&rt), [asked]);
     assert!(shows(&rt, "1 Message Being Checked"), "the Outbox shows it");
     assert!(rt.state.unfinished().sending.is_empty(), "nothing quitting would cut short");
 
     rt.update(|app, _| {
-        let due = app.store.send_due(format::now() + Duration::from_secs(10));
+        let due = app.store.ask_due(format::now() + Duration::from_secs(10));
         app.hand_over(due);
     });
     settle(&mut rt, &woken);
     assert_eq!(outlook.asked(), ["put it together", "send D1", "what became of D1"]);
     assert_eq!(rt.state.store.outbox().count(), 0, "it went");
-    assert!(told(&rt).is_empty());
+    assert_eq!(said(&rt), ["Sent “Lunch”"]);
 }
 
 #[test]
-fn quitting_is_called_off_for_a_message_that_may_not_have_gone() {
+fn ore_asks_before_it_quits_over_a_message_that_may_not_have_gone() {
     let outlook = Outlook::default();
     outlook.said().unsent.push_back(SendError::Uncertain("The connection dropped.".to_owned()));
     let (let_go, held) = mpsc::channel();
@@ -178,9 +177,11 @@ fn quitting_is_called_off_for_a_message_that_may_not_have_gone() {
     assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Defer);
     let_go.send(()).unwrap();
     settle(&mut rt, &woken);
-    let told: Vec<String> = told(&rt).into_iter().map(|(_, said)| said).collect();
-    assert_eq!(told, ["“Lunch” may not have been sent yet. The connection dropped. Ore finds out while it’s open."]);
-    assert!(!rt.state.quitting.is_waiting(), "it stays open to find out");
+    assert_eq!(
+        said(&rt),
+        ["“Lunch” may not have been sent yet. The connection dropped. Ore finds out while it’s open."]
+    );
+    assert_eq!(rt.state.quitting, Quitting::Asking);
 }
 
 #[test]

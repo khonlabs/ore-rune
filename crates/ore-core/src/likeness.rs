@@ -1,10 +1,11 @@
 //! What a message is known again by under another name. What may change while it stays itself is left
 //! out: its filing, flags and preview, and its size, which one server says and another doesn't. So are
-//! its files, which are what Ore made of what it was told.
+//! its files, which are what Ore made of what it was told, and whom it went to unseen, which a server that
+//! keeps what it sends as it was delivered doesn't say.
 
 use jiff::Timestamp;
 
-use crate::{Address, DraftId, Header, Message, normalize_message_id};
+use crate::{Address, DraftId, Flags, Header, Message, normalize_message_id};
 
 /// What a message says that is no other's, and stays the same wherever its server files it and
 /// whatever it calls it there: when it came, whom it is from and to, what about, and what it goes by and
@@ -25,7 +26,7 @@ impl Likeness {
     pub(crate) fn of(message: &Message) -> Self {
         Self::written(
             &message.from,
-            [&message.to, &message.cc, &message.bcc, &message.reply_to],
+            [&message.to, &message.cc, unseen(&message.bcc, message.flags), &message.reply_to],
             &message.subject,
             message.received,
             [&message.message_id, &message.in_reply_to].map(|id| id.as_deref()),
@@ -44,7 +45,7 @@ impl Likeness {
     pub(crate) fn of_header(header: &Header) -> Self {
         Self::written(
             &header.from,
-            [&header.to, &header.cc, &header.bcc, &header.reply_to],
+            [&header.to, &header.cc, unseen(&header.bcc, header.flags), &header.reply_to],
             &header.subject,
             header.received,
             [&header.message_id, &header.in_reply_to].map(|id| id.as_deref()),
@@ -70,6 +71,11 @@ impl Likeness {
         lines.extend(thread_hint.map(str::to_owned));
         Self(lines.join("\n"))
     }
+}
+
+/// `bcc`, of a message with `flags`, where it tells it from others: a draft names everyone it is to go to.
+fn unseen(bcc: &[Address], flags: Flags) -> &[Address] {
+    if flags.contains(Flags::DRAFT) { bcc } else { &[] }
 }
 
 #[cfg(test)]

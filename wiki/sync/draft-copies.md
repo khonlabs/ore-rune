@@ -8,7 +8,7 @@ sources:
 
 # สำเนาของ draft บน server (`store/drafts.rs`, `store/strays.rs`)
 
-เกี่ยวข้อง: [สิ่งที่ server มี](server-copy.md), [สิ่งที่ขอ server](requests.md) (upload และการปล่อยสำเนา), [เขียนเมล: เนื้อหาและ draft](../writing/drafts.md)
+เกี่ยวข้อง: [Draft ที่เขียนที่อื่น](../writing/drafts-elsewhere.md), [สิ่งที่ server มี](server-copy.md), [สิ่งที่ขอ server](requests.md) (upload และการปล่อยสำเนา), [เขียนเมล: เนื้อหาและ draft](../writing/drafts.md)
 
 draft ที่เขียนที่นี่ถูก upload เป็นสำเนาบน server และ draft บน server ถูกเขียนต่อหรือส่งจากเครื่องอื่นได้. กฎที่ต้องจริงเสมอ: ไม่มีฝั่งไหนของงานที่ผู้ใช้เขียนถูกทิ้งเงียบ ๆ และเมลที่ส่งแล้วไม่กลับมาเป็น draft
 

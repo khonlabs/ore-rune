@@ -1,6 +1,7 @@
 //! The disk thread's side: the file while it is open, what a failed save left to write, and each
 //! [`Job`] done in turn.
 
+use std::collections::HashMap;
 use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,12 +13,12 @@ use ore_ai::ChatChange;
 use ore_calendar::store::CalendarChanges;
 use ore_core::avatar::Kept;
 use ore_core::search::{BodyHits, excerpt};
-use ore_core::{Body, Changes, InlineImage, MessageId, OutgoingAttachment};
-use ore_feature_composer::Original;
+use ore_core::{Body, Changes, InlineImage, MessageId, Missing, OutgoingAttachment};
+use ore_feature_composer::{Enclosing, Original, Reads, Says};
 use ore_feature_message_list::{BodySearch, ExcerptRequest};
-use ore_mime::content_id;
-use ore_mime::enclosing::enclosable;
+use ore_mime::document::taken_up;
 use ore_mime::text::quotable_text;
+use ore_mime::{content_id, enclosing};
 use ore_store::Database;
 
 use super::opening::{Unloaded, load};
@@ -31,6 +32,8 @@ pub(super) struct Keeper {
     pub(super) database: Option<Database>,
     pub(super) unsaved: Changes,
     unsaved_calendars: CalendarChanges,
+    /// Why the last save failed, while anything is left to write.
+    failing: Option<String>,
     again: SaveAgain,
     answers: Sender<Done>,
     wake: Wake,
@@ -75,6 +78,7 @@ impl Keeper {
             database: None,
             unsaved: Changes::default(),
             unsaved_calendars: CalendarChanges::default(),
+            failing: None,
             again,
             answers,
             wake,
@@ -92,7 +96,14 @@ impl Keeper {
                 self.again.is_set = false;
                 self.save_unsaved();
             }
-            Job::Note(going) => self.answer(Done::Noted(going)),
+            Job::Ask => {
+                self.save_unsaved();
+                self.answer(Done::Asked { has_all: self.failing.is_none() });
+            }
+            Job::Note(going) => self.answer(match &self.failing {
+                Some(why) if !self.unsaved.is_empty() => Done::Unnoted(going, why.clone()),
+                _ => Done::Noted(going),
+            }),
             Job::Body(message) => {
                 let body = self.body(message);
                 self.answer(Done::Body(message, body));
@@ -147,6 +158,8 @@ impl Keeper {
                 self.answer(Done::Closed);
                 return ControlFlow::Break(());
             }
+            #[cfg(test)]
+            Job::Trip => panic!("as the test has it"),
         }
         ControlFlow::Continue(())
     }
@@ -189,7 +202,6 @@ impl Keeper {
     /// database (it couldn't be opened, which the window was told) there is nowhere to write them.
     fn save(&mut self, mail: Changes, calendars: CalendarChanges) {
         let Some(database) = &mut self.database else { return };
-        let failing = !self.unsaved.is_empty() || !self.unsaved_calendars.is_empty();
         self.unsaved.merge(mail);
         self.unsaved_calendars.merge(calendars);
         let removing = self.unsaved.removed_accounts().next().is_some();
@@ -206,13 +218,18 @@ impl Keeper {
                 Err(err) => failed = failed.or(Some(err)),
             }
         }
-        match failed {
+        let was_failing = self.failing.is_some();
+        self.failing = failed.map(|err| err.to_string());
+        if was_failing && self.failing.is_none() {
+            self.answer(Done::SavedAgain);
+        }
+        match &self.failing {
             None if removing => self.scrub(),
             None => {}
-            Some(err) => {
+            Some(why) => {
                 self.again.set();
-                if !failing {
-                    self.answer(Done::SaveFailed(err.to_string()));
+                if !was_failing {
+                    self.answer(Done::SaveFailed(why.clone()));
                 }
             }
         }
@@ -251,31 +268,42 @@ impl Keeper {
         database.without_bodies(&unsaved).map_err(|err| err.to_string())
     }
 
-    /// What a composer starts from, as `wanted` asks: a message's text, plain with its quotes
-    /// marked, its HTML with the pictures that shows, and its files. A body or a file that isn't
-    /// here, or can't be read, is left out.
+    /// What a composer starts from, as `wanted` asks: what a message says, to enclose or to go on
+    /// with, and its files. A body or a file that isn't here, or can't be read, is left out.
     fn original(&self, wanted: OriginalWanted) -> Original {
-        let OriginalWanted { message, listed, files } = wanted;
-        let body = self.body(message).ok().flatten();
+        let OriginalWanted { message, reads, listed, files, unlisted, pictures } = wanted;
         let mut original = Original::default();
-        if let Some(body) = body {
-            original.text = Some(quotable_text(body.text.as_deref(), body.html.as_deref()).into_owned());
-            original.html = body.html.as_deref().and_then(|html| enclosable(html, &listed));
-            let shown = original.html.as_deref().map(content_id::referenced).unwrap_or_default();
-            let named = body
-                .images
-                .into_iter()
-                .map(|image| InlineImage { content_id: content_id::plain(&image.content_id).into_owned(), ..image });
-            original.images = named.filter(|image| shown.contains(&image.content_id)).collect();
-        }
+        let mut missing = Vec::new();
         for file in files {
             match self.file(message, &file.part) {
                 Ok(Some(data)) => {
                     original.files.push(OutgoingAttachment { name: file.name, mime_type: file.mime_type, data });
                 }
-                Ok(None) | Err(_) => original.missing.push(file.name),
+                Ok(None) | Err(_) => missing.push(file.name),
             }
         }
+        original.missing = match missing.is_empty() {
+            _ if unlisted => Missing::Unnamed,
+            true => Missing::Nothing,
+            false => Missing::Named(missing),
+        };
+        let Some(body) = self.body(message).ok().flatten() else { return original };
+        let says = match reads {
+            Reads::Draft => Says::Draft(Box::new(taken_up(&body, &listed))),
+            Reads::Quoted | Reads::Forwarded => {
+                let html = body.html.as_deref().and_then(|html| enclosing::enclosable(html, &listed));
+                let images = html.as_deref().map(|html| enclosing::shown(html, &body.images)).unwrap_or_default();
+                let text = quotable_text(body.text.as_deref(), body.html.as_deref()).into_owned();
+                Says::Enclosed(Enclosing { text, html, images })
+            }
+        };
+        if reads != Reads::Quoted {
+            // A picture shown nowhere in what goes on is lost with the page: it goes as a file.
+            let left = body.images.into_iter().filter(|image| !listed.contains(&image.content_id));
+            let left = left.filter(|image| !says.shows(&content_id::plain(&image.content_id)));
+            original.files.extend(left.map(|image| as_file(image, &pictures)));
+        }
+        original.says = Some(says);
         original
     }
 
@@ -345,4 +373,25 @@ impl Keeper {
             self.wake.wake();
         }
     }
+}
+
+/// The thread goes by a problem of Ore's, not as the file is closed: the window hears at once.
+impl Drop for Keeper {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.answer(Done::Failed("Ore’s thread that keeps your mail stopped unexpectedly.".to_owned()));
+        }
+    }
+}
+
+/// `image`, which a page shows, as a file of its own: under what `names` calls it by its Content-ID, or
+/// failing that its type.
+fn as_file(image: InlineImage, names: &HashMap<String, String>) -> OutgoingAttachment {
+    let InlineImage { content_id, mime_type, data } = image;
+    let named = names.get(&content_id).map(|name| name.trim()).filter(|name| !name.is_empty());
+    let name = named.map_or_else(
+        || mime_type.split_once('/').map_or_else(|| "image".to_owned(), |(_, kind)| format!("image.{kind}")),
+        str::to_owned,
+    );
+    OutgoingAttachment { name, mime_type, data }
 }

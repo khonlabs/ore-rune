@@ -11,7 +11,7 @@
 //! A page the person copied words out of is read for its pictures alone ([`copied_pictures`]).
 //!
 //! The page itself, as its sender laid it out, is made safe for another message to enclose
-//! ([`enclosed`]).
+//! ([`enclosed`]). A draft's is read back into what the composer writes one from ([`taken_up`]).
 
 mod copied;
 mod css;
@@ -19,12 +19,14 @@ mod enclosed;
 mod flow;
 mod html;
 mod plain;
+mod taken_up;
 mod tree;
 
 use ore_core::{Body, Content, Document};
 
 pub use copied::{copied_pictures, picture_source};
-pub(crate) use enclosed::enclosed;
+pub(crate) use enclosed::{Enclosed, enclosed};
+pub use taken_up::taken_up;
 
 /// The deepest boxes, rows, quotes, lists and tables nest; deeper ones are read as lines of their
 /// parent. Mail laid out in tables nests a dozen deep.

@@ -30,6 +30,7 @@ mod assist;
 mod autosave;
 mod dock;
 mod dropping;
+mod elsewhere;
 mod enclosed;
 mod fields;
 mod files;
@@ -38,12 +39,14 @@ mod formatting;
 mod inline;
 mod keys;
 mod leaving;
+mod left_out;
 mod link;
 mod panel;
 mod picked;
 mod pictures;
 mod preparing;
 mod quitting;
+mod ready;
 mod recipients;
 mod scheduling;
 mod sheet;
@@ -61,8 +64,8 @@ use ore_ui::keys::{Keyboard, Keymap, ShortcutGroup};
 use rune::{El, Tx};
 
 use autosave::{Effect, Event};
+use dock::Stage;
 use leaving::discard;
-use writing::Writing;
 
 pub use assist::assisted;
 pub use dock::{ComposerId, Dock, Seat};
@@ -70,7 +73,7 @@ pub use files::{FileBatch, Unattached};
 pub use formatting::Format;
 pub use keys::{ASSIST, Command, offers, run};
 pub use quitting::Quit;
-pub use start::{Original, Request};
+pub use start::{Enclosing, Original, Reads, Request, Says};
 pub use writing::Field;
 
 /// What the composer needs from the app that embeds it.
@@ -82,9 +85,9 @@ pub trait ComposerHost: 'static {
     fn keyboard(&self) -> Keyboard<'_>;
     /// A draft id no draft has had, here or on any other device.
     fn new_draft_id(&mut self) -> DraftId;
-    /// Reads `message`'s text, and its files when `files`, off the UI thread, for composer
-    /// `composer` to start from; hands them back with [`read`].
-    fn read_message(&mut self, composer: ComposerId, message: MessageId, files: bool);
+    /// Reads what `reads` says of `message` off the UI thread, for composer `composer` to start from;
+    /// hands it back with [`read`].
+    fn read_message(&mut self, composer: ComposerId, message: MessageId, reads: Reads);
     /// Reads the files at `paths` off the UI thread, one after the other, for a composer to
     /// attach; hands each back with [`attach`] as it is read. Each is read no further than
     /// [`Dock::takes`] says as its turn comes, and one no longer waited for gives its turn to the next:
@@ -150,11 +153,12 @@ pub fn open<H: ComposerHost>(host: &mut H, request: Request) -> bool {
     start::open(host, request)
 }
 
-/// Opens a composer going on with `draft`, which left Drafts to be sent and didn't go, as it stands,
-/// and puts it back there at once. With no Drafts to put it in, the composer holds it until there is
-/// one, and asks before it closes.
-pub fn go_on<H: ComposerHost>(host: &mut H, draft: Draft) {
-    start::go_on(host, draft);
+/// Goes on with `draft`, which left Drafts to be sent and is to be written on: taken back, or it couldn't go.
+/// The composer that sent it opens as it was, or another does where none here did, and puts it back in Drafts
+/// at once. With no Drafts to put it in, the composer holds it until there is one, and asks before it
+/// closes. `was_for` is the time it waited for, which the composer offers to schedule it for again.
+pub fn go_on<H: ComposerHost>(host: &mut H, draft: Draft, was_for: Option<Timestamp>) {
+    start::go_on(host, draft, was_for);
 }
 
 /// Opens a composer for a new message as `prefill` fills it in, carrying `files`, as Gmail's
@@ -168,20 +172,10 @@ pub fn open_with_files<H: ComposerHost>(
     start::open_with_files(host, prefill, files)
 }
 
-/// Starts a message from `text`, an email the assistant wrote for the person to read over and
-/// send, at `now`: an answer to a message, as `answering` says, or a new one from the first
-/// account. An answer to that message already being written comes forward and takes the text
-/// where the person is in it. False when there is nothing to write from.
-pub fn open_drafted<H: ComposerHost>(
-    host: &mut H,
-    answering: Option<(MessageId, ore_core::Answer)>,
-    text: String,
-    now: f64,
-) -> bool {
-    let request = match answering {
-        Some((message, answer)) => Request::Answer(message, answer),
-        None => Request::New(Box::default()),
-    };
+/// Opens a composer for `request` as [`open`] does, its message saying `text`, an email the assistant
+/// wrote for the person to read over and send, at `now`. An answer already being written comes
+/// forward and takes the text where the person is in it. False when there is nothing to write from.
+pub fn open_drafted<H: ComposerHost>(host: &mut H, request: Request, text: String, now: f64) -> bool {
     start::open_saying(host, request, text, now)
 }
 
@@ -191,6 +185,14 @@ pub fn open_drafted<H: ComposerHost>(
 pub fn insert<H: ComposerHost>(host: &mut H, text: &str, now: f64) -> bool {
     let Some(writing) = host.dock().front().and_then(|id| host.dock_mut().writing_mut(id)) else { return false };
     writing.insert(text, now);
+    true
+}
+
+/// Sends the message the composer in front writes, as ⌘Return does, or has it say why it can't go as it is.
+/// False when none is in front.
+pub fn send<H: ComposerHost>(host: &mut H) -> bool {
+    let Some(id) = host.dock().front() else { return false };
+    leaving::send(host, id);
     true
 }
 
@@ -230,8 +232,15 @@ pub fn assist<H: ComposerHost>(host: &mut H) -> bool {
 
 /// Puts the files that have come where they can go now, and keeps each draft due to be kept at `now`, but
 /// for one that left Drafts by other hands ([`follow_drafts`]). True when one was kept, a file went in, or
-/// a composer began to ask: what shows changed.
+/// a composer began to ask: what shows changed. Lets go of the composers whose messages left the outbox: none
+/// of those can come back.
 pub fn poll<H: ComposerHost>(host: &mut H, now: f64) -> bool {
+    let store = host.store();
+    let waits = |draft: &DraftId| store.outbox().any(|queued| queued.draft.id == *draft);
+    let gone: Vec<DraftId> = host.dock().sent().filter(|draft| !waits(draft)).cloned().collect();
+    for draft in &gone {
+        host.dock_mut().forget_sent(draft);
+    }
     let asked = follow_drafts(host);
     let open: Vec<ComposerId> = host.dock().composers().iter().map(|composer| composer.id).collect();
     let mut took = false;
@@ -242,10 +251,7 @@ pub fn poll<H: ComposerHost>(host: &mut H, now: f64) -> bool {
     let due: Vec<ComposerId> = host
         .dock_mut()
         .composers_mut()
-        .filter_map(|composer| {
-            let writing = composer.writing_mut()?;
-            (writing.tick(now) == Effect::Save).then_some(composer.id)
-        })
+        .filter_map(|composer| (composer.tick(now) == Effect::Save).then_some(composer.id))
         .collect();
     let mut kept = false;
     for id in due {
@@ -254,15 +260,16 @@ pub fn poll<H: ComposerHost>(host: &mut H, now: f64) -> bool {
     kept || asked || took
 }
 
-/// Whether the app may quit with nothing of what is being written lost: a message kept nowhere, or
-/// files still on their way into one. Where something would be, its composer asks about it in front
-/// of the others, and what the person answers comes from [`quit_answered`].
+/// Whether the app may quit with nothing of what is being written lost, a message kept nowhere or files still
+/// on their way into one say, and no message sent that waits for its files to go: each draft is then kept as
+/// it stands. Where one would be, its composer asks about it in front of the others, or says that it is waited
+/// for; what comes of it comes from [`quit_answered`].
 pub fn may_quit<H: ComposerHost>(host: &mut H) -> bool {
     quitting::may_quit(host)
 }
 
-/// What came of the question quitting waits on, once ([`may_quit`]): none while the composer still
-/// asks it. Gone on with, quitting asks again, for the next composer to ask about its own.
+/// What came of what quitting waits on, once ([`may_quit`]): none while the composer still asks, or its
+/// message is yet to go. Gone on with, quitting asks again, for the next composer to ask about its own.
 pub fn quit_answered<H: ComposerHost>(host: &mut H) -> Option<Quit> {
     quitting::answered(host)
 }
@@ -284,11 +291,9 @@ pub fn account_removed<H: ComposerHost>(host: &mut H, account: AccountId) {
     following::account_removed(host, account);
 }
 
-/// Moves each composer on from what the accounts no longer offer: ask it once an account is added
-/// or edited, or its server lists its mailboxes or the addresses it sends from. An address its
-/// account no longer sends from gives way to the account's own, saying so; a message kept nowhere is
-/// kept in its account's Drafts once there is one, or goes to the first account that has one, its
-/// own gone. True when a composer changed.
+/// Keeps each message kept nowhere, once an account can: in its account's Drafts, or, its own gone,
+/// in those of the first account that has one. Ask it once an account is added, or its server lists
+/// its mailboxes. True when a composer changed.
 pub fn follow_accounts<H: ComposerHost>(host: &mut H) -> bool {
     following::follow_accounts(host)
 }
@@ -325,9 +330,8 @@ pub fn inline<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -
 /// its conversation to show again. What the draft says is there, as the person writes it, and in
 /// the message only as it was last kept.
 pub fn written_in<H: ComposerHost>(host: &H, message: MessageId) -> Option<Seat> {
-    let writes = |writing: &Writing| writing.filed == Some(message);
-    let writing = host.dock().composers().iter().find(|composer| composer.writing().is_some_and(writes))?;
-    inline::shown_at(host, writing)
+    let composer = host.dock().composers().iter().find(|composer| composer.filed() == Some(message))?;
+    inline::shown_at(host, composer)
 }
 
 /// Moves each answer written under a conversation on from what the reader shows now: ask it
@@ -351,7 +355,8 @@ pub fn footprint(dock: &Dock) -> f32 {
     panel::footprint(dock)
 }
 
-/// What the composer in front asks, laid over the window above everything else.
+/// What the composer in front asks. It lies over all that may be open as it asks: quitting asks from over
+/// whatever covers the window.
 pub fn overlays<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
     asking::overlays(host, scheme, layer);
 }
@@ -362,21 +367,24 @@ pub fn shortcuts(keymap: &Keymap) -> ShortcutGroup {
 }
 
 /// Keeps composer `id`'s draft as it stands, unless there is nothing in it: what was kept before
-/// stays until the composer closes. With nowhere to keep it, it waits for somewhere
-/// ([`follow_accounts`]). True when it was kept.
+/// stays until the composer closes. One yet to start keeps what is typed ahead of that ([`start::ahead`]).
+/// With nowhere to keep it, it waits for somewhere ([`follow_accounts`]). True when it was kept.
 pub(crate) fn save<H: ComposerHost>(host: &mut H, id: ComposerId) -> bool {
     let somewhere = following::is_kept_somewhere(host, id);
-    let Some(writing) = host.dock_mut().writing_mut(id).filter(|writing| writing.draft.has_content()) else {
-        return false;
+    elsewhere::part_if_moved_on(host, id);
+    let Some(composer) = host.dock().composer(id) else { return false };
+    let draft = match &composer.stage {
+        Stage::Writing(writing) => Some(writing.to_keep()),
+        Stage::Preparing(preparing) => start::ahead(host.store(), composer.opened_for, preparing),
     };
+    let filed = composer.filed();
+    let Some(draft) = draft.filter(Draft::has_content) else { return false };
+    let filed = if somewhere { host.save_draft(draft, filed).or(filed) } else { filed };
+    let Some(composer) = host.dock_mut().composer_mut(id) else { return false };
     if somewhere {
-        let (draft, filed) = (writing.draft.clone(), writing.filed);
-        let filed = host.save_draft(draft, filed).or(filed);
-        if let Some(writing) = host.dock_mut().writing_mut(id) {
-            writing.filed = filed;
-        }
+        composer.kept_as(filed);
     } else {
-        let waits = writing.saving.step(Event::NowhereToKeep);
+        let waits = composer.saving_mut().step(Event::NowhereToKeep);
         debug_assert_eq!(waits, Effect::None, "there is nothing to do until there is somewhere");
     }
     somewhere

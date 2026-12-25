@@ -59,6 +59,7 @@ const STEPS: &[Step] = &[
     |c| Ok(c.execute_batch(servers::V38)?),
     |c| Ok(c.execute_batch(V39)?),
     |c| Ok(c.execute_batch(servers::V40)?),
+    |c| Ok(c.execute_batch(V41)?),
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -500,6 +501,19 @@ const V34: &str = "ALTER TABLE message ADD COLUMN files_read INTEGER NOT NULL DE
 /// No address is looked for by itself here: search finds people in the store in memory. An index of
 /// them only had to be written with each message.
 const V39: &str = "DROP INDEX address_email;";
+
+/// What the person has to know of a draft before it goes, in Drafts and in the outbox alike: what it goes
+/// without, as a list (codec::list, left_out::column), NULL for nothing; and the Message-IDs it may have gone
+/// under already, as a list. And since when the server of a message in the outbox can't say whether an
+/// earlier try sent it, NULL where it isn't asked that, `looks` counting how often it couldn't; from then on
+/// `maybe_sent` in one to be made ready again says that the person had it go knowing that it may have gone.
+const V41: &str = "
+ALTER TABLE draft ADD COLUMN left_out TEXT;
+ALTER TABLE draft ADD COLUMN maybe_sent_as TEXT NOT NULL DEFAULT '';
+ALTER TABLE outbox ADD COLUMN left_out TEXT;
+ALTER TABLE outbox ADD COLUMN maybe_sent_as TEXT NOT NULL DEFAULT '';
+ALTER TABLE outbox ADD COLUMN untold_since INTEGER;
+";
 
 /// The indexes search finds bodies' words in, filled from the mail already there.
 fn v2(connection: &Connection) -> Result<(), Error> {

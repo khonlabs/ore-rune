@@ -1,11 +1,12 @@
-use ore_core::{MailboxRole, RemoteMailboxId, ServerError, SyncScope, SyncState};
+use ore_core::{MailboxRole, Receipt, RemoteMailboxId, ServerError, SyncScope, SyncState};
 use ore_mime::builder::{self, Purpose};
 
 use super::GmailImapTransport;
 use crate::demo::tests::draft_save;
+use crate::imap::testing::gmail::{ALL_MAIL, in_all_mail};
 use crate::imap::testing::{PASSWORD, TestServer, keeping};
 use crate::smtp::testing::TestSmtp;
-use crate::{Session, Transport};
+use crate::{Session, Sought, Transport};
 
 #[test]
 fn the_mailboxes_are_gmails_folders_each_label_one() {
@@ -69,11 +70,40 @@ fn the_account_is_read_whole_not_a_mailbox_at_a_time() {
 }
 
 #[test]
-fn gmail_files_what_it_sends_itself() {
-    let smtp = TestSmtp::new(PASSWORD);
-    let mut transport = GmailImapTransport::new(smtp.submission(keeping(Some(PASSWORD))));
+fn what_gmail_sent_is_found_in_its_sent_by_the_message_id_it_came_with() {
+    let (smtp, server) = (TestSmtp::new(PASSWORD), TestServer::gmail());
+    let submission = smtp.submission(keeping(Some(PASSWORD)));
+    let mut transport = GmailImapTransport::new(submission, server.dial(keeping(Some(PASSWORD))));
     let built = builder::build(&draft_save().copy, Purpose::Transmission, draft_save().stamp);
-    transport.send(&built).unwrap();
-    assert_eq!(smtp.taken().len(), 1);
-    assert_eq!(transport.file_sent(&built, &RemoteMailboxId::new("[Gmail]/Sent Mail")), Ok(()));
+    assert_eq!(transport.send(&built), Ok(None));
+    assert_eq!(server.connections(), 0, "it isn't looked for unless its answer never comes");
+
+    let sought = Sought {
+        message_id: built.message_id.clone(),
+        since: draft_save().stamp.date,
+        sent: Some(RemoteMailboxId::new("[Gmail]/Sent Mail")),
+        goes_in_doubt: false,
+    };
+    let source = String::from_utf8(built.senders_copy().bytes()).unwrap();
+    // In All Mail, but a draft, or one that speaks of it, isn't it.
+    server.deliver_labelled(ALL_MAIL, &source, &[], &["\\Draft"]);
+    let speaks_of_it = source.replacen("Message-ID: <", "Message-ID: <re-", 1);
+    server.deliver_labelled(ALL_MAIL, &speaks_of_it, &[], &["\\Sent"]);
+    assert_eq!(transport.find_sent(&sought), Ok(None));
+
+    let renamed = "Message-ID: <CA1@mail.gmail.com>\r\nX-Google-Original-Message-ID: ";
+    let uid = server.deliver_labelled(ALL_MAIL, &source.replacen("Message-ID: ", renamed, 1), &[], &["\\Sent"]);
+    let went = Receipt { message_id: "CA1@mail.gmail.com".to_owned(), kept_as: Some(in_all_mail(uid)) };
+    assert_eq!(transport.find_sent(&sought), Ok(Some(went.clone())));
+    let unshown = Sought { sent: None, ..sought };
+
+    // Hidden from IMAP, Sent has it all the same; without All Mail, nothing tells.
+    server.hide("[Gmail]/Sent Mail");
+    let reaching = || {
+        let submission = smtp.submission(keeping(Some(PASSWORD)));
+        GmailImapTransport::new(submission, server.dial(keeping(Some(PASSWORD)))).find_sent(&unshown)
+    };
+    assert_eq!(reaching(), Ok(Some(went)));
+    server.hide(ALL_MAIL);
+    assert!(matches!(reaching(), Err(ServerError::Refused(why)) if why.contains("Show in IMAP")));
 }

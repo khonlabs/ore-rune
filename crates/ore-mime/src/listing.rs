@@ -49,6 +49,11 @@ pub(crate) fn header_of(
     reference: RemoteRef,
     received: Timestamp,
 ) -> Header {
+    // It is shown as from the first of those who wrote it, and answered to all of them (RFC 5322 §3.6.2).
+    let reply_to = match (&summary.reply_to[..], &summary.from[..]) {
+        ([], [_, _, ..]) => summary.from.clone(),
+        _ => summary.reply_to,
+    };
     let from = summary.from.into_iter().next().unwrap_or_default();
     let category = Category::guess(&from, &summary.subject, summary.traits);
     Header {
@@ -58,7 +63,7 @@ pub(crate) fn header_of(
         to: summary.to,
         cc: summary.cc,
         bcc: summary.bcc,
-        reply_to: summary.reply_to,
+        reply_to,
         subject: summary.subject,
         preview,
         received,

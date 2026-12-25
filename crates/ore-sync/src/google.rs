@@ -324,11 +324,15 @@ impl Google {
     }
 }
 
-/// Whether `answer` says where an upload is taken, or how much of it the API has: in its header, with
-/// nothing after it that Google's servers may all the same call a page.
+/// Whether `answer` says where an upload is taken, how much of it the API has, or that it is taken there no
+/// more: by its status and header, with nothing after them that Google's servers may all the same call a page.
 fn is_of_an_upload(answer: &Progress) -> bool {
-    answer.response.body.is_empty()
-        && (answer.response.status == 308 || answer.response.is_success() && answer.place.is_some())
+    let is_told = match answer.response.status {
+        308 | 404 | 410 => true,
+        200..=299 => answer.place.is_some(),
+        _ => false,
+    };
+    is_told && answer.response.body.is_empty()
 }
 
 /// `body`, JSON `service` answered, read as `T`.

@@ -4,7 +4,7 @@ use rune::Runtime;
 
 use super::risk;
 use crate::start::Original;
-use crate::tests::{Host, attached, click, file, message, says, settle, window, writing_new};
+use crate::tests::{Host, attached, click, file, message, quoting, says, settle, window, writing_new};
 use crate::{Request, open, read};
 
 /// The names of the files opened.
@@ -19,7 +19,7 @@ fn forwarding(files: Vec<OutgoingAttachment>) -> Runtime<Host> {
     rt.update(|host, _| assert!(open(host, Request::Answer(lunch, Answer::Forward))));
     settle(&mut rt);
     let composer = rt.state.reads[0].0;
-    rt.update(|host, _| read(host, composer, Original { text: Some("Lunch?".into()), files, ..Original::default() }));
+    rt.update(|host, _| read(host, composer, Original { files, ..quoting("Lunch?") }));
     settle(&mut rt);
     rt
 }

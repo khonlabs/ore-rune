@@ -9,7 +9,7 @@ use std::io::{Read, Write};
 use std::thread;
 use std::time::Duration;
 
-use ore_core::{MailboxRole, Provider, Security, Server, ServerError, Servers, Timestamp};
+use ore_core::{MailboxRole, Provider, Secret, Security, Server, ServerError, Servers, Timestamp};
 use ore_imap::{Client, Private, Store, UidSet, Wait};
 use ore_mime::headers::Headers;
 use ore_mime::message::HeaderSummary;
@@ -18,7 +18,7 @@ use super::flaky::{Flaky, Fuse};
 use super::{Deed, Elsewhere, Held, ROLES, Standing, Weather, ends_in_step, name_of};
 use crate::Session;
 use crate::imap::testing::{Connection, PASSWORD, TestServer, USERNAME};
-use crate::imap::{Dial, ImapSession, Way};
+use crate::imap::{Dial, ImapSession, Way, sign_in};
 
 /// What the name of the person's own folder ends in, each other time it is renamed.
 const ANEW: &str = " anew";
@@ -119,11 +119,9 @@ pub(crate) fn flaky_dial(server: &TestServer, fuse: &Fuse) -> impl Dial + use<> 
 
 /// A client signed in to `server`, over a connection that breaks as `fuse` says.
 fn signed_in<R: Reach>(server: &R, fuse: &Fuse) -> Result<Client<Flaky<R::Connection>>, ServerError> {
-    let unavailable = |error: ore_imap::Error| ServerError::Unavailable(error.to_string());
-    let mut client = Client::greet(Flaky::new(server.connect(), fuse)).map_err(unavailable)?;
-    client.sign_in(server.username(), server.password()).map_err(unavailable)?;
-    client.capabilities().map_err(unavailable)?;
-    Ok(client)
+    let greeted = Client::greet(Flaky::new(server.connect(), fuse));
+    let client = greeted.map_err(|error| ServerError::Unavailable(error.to_string()))?;
+    sign_in(client, server.username(), &Secret::new(server.password()))
 }
 
 /// An account on an IMAP server, as another device has it.

@@ -106,7 +106,8 @@ fn card<H: ComposerHost>(host: &H, composer: &Composer, scheme: &Scheme, layer: 
         .role("group")
         .label(composer.title().to_owned())
         .preserve_focus_on_press(true)
-        .on_press(move |host: &mut H| host.dock_mut().bring_forward(id));
+        .on_press(move |host: &mut H| host.dock_mut().bring_forward(id))
+        .on_key_preview(move |host: &mut H, ev: &KeyEvent, tx: &mut Tx| keys::on_key(host, id, ev, tx));
     frame = match &composer.stage {
         Stage::Writing(writing) => {
             let head = head::<H>(host, composer, writing, scheme, layer);
@@ -118,9 +119,7 @@ fn card<H: ComposerHost>(host: &H, composer: &Composer, scheme: &Scheme, layer: 
                 .child(sheet::message(host, id, writing, head, BODY_ROWS, scheme))
                 .children(sheet::foot(host, id, writing, scheme, layer))
                 .transition(Transition::opacity());
-            frame
-                .on_key_preview(move |host: &mut H, ev: &KeyEvent, tx: &mut Tx| keys::on_key(host, id, ev, tx))
-                .child(written)
+            frame.child(written)
         }
         Stage::Preparing(preparing) => {
             let waits = preparing::view::<H>(id, composer.opened_for, preparing, BODY_ROWS, k).min_h(PREPARING_HEIGHT);
@@ -177,6 +176,8 @@ pub(crate) fn comes_up<H: ComposerHost>(host: &H) -> bool {
 fn head<H: ComposerHost>(host: &H, composer: &Composer, writing: &Writing, scheme: &Scheme, layer: &mut Vec<El>) -> El {
     let k = &scheme.kit;
     let id = composer.id;
+    // From has to be chosen anew: its row shows, whoever the answer goes to.
+    let shows_fields = writing.shows_recipients || fields::is_from_unavailable(host, &writing.draft);
     let top = row()
         .key(id.key("head"))
         .w_full()
@@ -185,7 +186,7 @@ fn head<H: ComposerHost>(host: &H, composer: &Composer, writing: &Writing, schem
         .center_y()
         .children(sender_face(&writing.draft, scheme))
         .child(ways::<H>(host, composer, k, layer))
-        .child(if writing.shows_recipients { el().grow(1.0) } else { names::<H>(id, writing, k) })
+        .child(if shows_fields { el().grow(1.0) } else { names::<H>(id, writing, k) })
         .child(
             widgets::quiet_button(&icons::OPEN_OUTSIDE, "Pop Out to Write in the Corner")
                 .control_size(ControlSize::Small)
@@ -195,7 +196,7 @@ fn head<H: ComposerHost>(host: &H, composer: &Composer, writing: &Writing, schem
                 .key(id.key("pop-out")),
         );
     let head = col().w_full().child(top);
-    if writing.shows_recipients { head.child(fields::recipients(host, id, writing, scheme, layer)) } else { head }
+    if shows_fields { head.child(fields::recipients(host, id, writing, scheme, layer)) } else { head }
 }
 
 /// The face of who the answer goes from, in their own colour.

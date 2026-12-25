@@ -2,26 +2,37 @@
 //! read from this device or, a while later, from its server. The person needn't wait to answer: the
 //! field the keyboard goes to once the answer starts shows at once ([`Opened::ahead_field`]), and
 //! what they type there is taken up as it starts ([`Writing::take_up`](crate::writing::Writing::take_up)).
+//! What a reply says is kept in Drafts meanwhile as anything written is, as the draft it goes on as, but
+//! without what it quotes ([`start::ahead`](crate::start::ahead)): the server it is read from may take a
+//! while, or never answer.
 //! A draft has no such field, its own words not being there to write among: the place they come to
 //! has the keyboard meanwhile, so that what is typed acts on none of the mail behind it. Files dropped on
 //! any of them, and pictures pasted, wait with it, and go in as it starts.
 
 use std::path::PathBuf;
 
-use ore_core::{OutgoingAttachment, filename};
+use ore_core::{DraftId, DraftVersion, MessageId, OutgoingAttachment, filename};
 use ore_ui::space;
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, row};
 use rune_kit::{Kit, Loader};
 
+use crate::autosave::{Effect, Event, Saving};
 use crate::dock::{ComposerId, Opened};
 use crate::files::Place;
 use crate::{ComposerHost, fields};
 
 /// What a composer that waits has so far.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Preparing {
+    /// The draft it will write, which what is typed ahead is kept as already.
+    pub(crate) draft: DraftId,
+    /// The message that is filed as in Drafts, once it was kept.
+    pub(crate) filed: Option<MessageId>,
+    pub(crate) saving: Saving,
     /// What its message starts out saying, written for the person: nothing, mostly.
     pub(crate) saying: String,
+    /// Which version of the draft it takes up its server had when it was asked for, where a server says.
+    pub(crate) version: Option<DraftVersion>,
     /// What the person types ahead.
     pub(crate) ahead: TextEdit,
     /// What the person attached ahead, in the order they did.
@@ -54,8 +65,22 @@ impl Given {
 }
 
 impl Preparing {
-    pub(crate) fn saying(saying: String) -> Self {
-        Self { saying, ..Self::default() }
+    pub(crate) fn new(draft: DraftId) -> Self {
+        Self {
+            draft,
+            filed: None,
+            saving: Saving::Saved,
+            saying: String::new(),
+            version: None,
+            ahead: TextEdit::default(),
+            given: Vec::new(),
+        }
+    }
+
+    /// The person leaves it, its composer closing or the app to quit: whether to keep what it holds now.
+    pub(crate) fn set_down(&mut self) -> Effect {
+        let finished = self.ahead.finish_composition();
+        self.saving.step(if finished { Event::Changed } else { Event::Leave })
     }
 
     /// Whether it holds anything of the person's own: written in it, by them or for them, or attached.

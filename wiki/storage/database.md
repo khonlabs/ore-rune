@@ -14,8 +14,8 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
   `take_changes()` อ่านแต่ละ record ตามที่เป็น *ตอนนี้* เป็น `Changes` (เมลที่ read, flag แล้ว archive ใน frame เดียว
   เขียนครั้งเดียว); store ไม่เก็บ body หรือ bytes ของไฟล์เอง
 - **`ore_store::Database`** — SQLite ไฟล์เดียว (WAL, `synchronous=normal`, foreign keys, `secure_delete`: แถวที่ลบและ page
-  ที่ว่างถูกเขียนทับด้วยศูนย์; `normal` ไม่รอ disk ทุก commit ไฟดับจึงเสีย commit ท้าย ๆ ได้ แต่ save ที่มีเมลกำลังออกเดินทาง (`Phase::Sending`) ใช้
-  `full` และ `fullfsync`: หายไปแล้วเมลจะถูกส่งซ้ำ): `save(&Changes)` ใน
+  ที่ว่างถูกเขียนทับด้วยศูนย์; `normal` ไม่รอ disk ทุก commit ไฟดับจึงเสีย commit ท้าย ๆ ได้ แต่ save ที่มีอะไรของ outbox (ฉบับที่กำลังไป เพิ่งไป หรือยังมีของต้องทำบน server) ใช้
+  `full` และ `fullfsync`: ที่หายไปทำให้[เมลที่ไปแล้วถูกส่งซ้ำหรือถูกสงสัย](../writing/outbox-phases.md)): `save(&Changes)` ใน
   transaction เดียว (record update ที่เดิม ไม่ลบแล้วสร้างใหม่ — body และการ file ไม่หาย; เมลที่ถูกลบออกก่อน เมลที่ใหม่เข้าทีหลัง:
   draft ที่ถูก file ใหม่ใน save เดียวกันจึงไม่ชนกับแถวเดิมของมัน; account ที่ถูกลบออกหลังสุด: draft ที่ย้ายออกจากมันแล้วไม่ไปกับมัน),
   `load()` ให้ `MailStore` เลย: `MailStore::restore` รับทีละฉบับขณะที่อ่านจากไฟล์ (ตารางที่เป็นของเมล เช่น `filed`, `address`, อ่านคู่ไปตามลำดับ id เดียวกัน; แถวที่ไม่มีเมลเป็นเจ้าของ = ไฟล์เสีย)
@@ -46,14 +46,16 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
     เดียว (`Save(Changes, CalendarChanges)`, ไม่ส่งถ้าว่างทั้งคู่; เขียนคนละ transaction) → ค่อยขอ body (หลัง save ใน queue)
   - save ที่ fail (disk เต็ม) ถูกเก็บไว้ใน thread แล้ว merge กับ save ถัดไป (record ที่ใหม่กว่าทับ: `Changes::merge`,
     `CalendarChanges::merge`), ลองอีกทุก `SAVE_AGAIN` (30 s) แม้ไม่มีอะไรเปลี่ยน และอีกครั้งตอน `Close`; ระหว่างนั้น body อ่านจากที่
-    ยังไม่ได้เขียน; บอกผู้ใช้ครั้งเดียวตอนเริ่ม fail (`notice`)
+    ยังไม่ได้เขียน; บอกผู้ใช้ครั้งเดียวตอนเริ่ม fail (`notice`). เมลที่กำลังจะส่ง[รอจนเขียนได้](../writing/sending.md).
+    เขียนได้อีกครั้งเมื่อไร thread ตอบ `Done::SavedAgain`: หน้าต่างจึงรู้เสมอว่ามีของที่ disk ยังไม่มี (`Disk::keeps`). [ก่อนออก](../app/quitting.md)หน้าต่างถามตรง ๆ (`Disk::ask`): thread ลองเขียนที่ค้างอีกครั้งแล้วตอบว่ามีครบทุกอย่างที่ส่งมาก่อนคำถามไหม
+  - thread ที่หยุดเพราะ bug ของ Ore ตอบ `Done::Failed` ก่อนไป หน้าต่างจึงรู้ทันที ไม่ใช่ตอนส่ง job ถัดไป
   - save ที่ลบ account → `Database::scrub` หลัง save ทั้งสองสำเร็จ; ไฟล์บอกว่ายังค้าง (`scrub_due`) จึงลองอีกครั้งตอน `Close`
     และหลังเปิดไฟล์ครั้งหน้า (หลังส่งเมลให้หน้าต่างแล้ว) — ไม่ได้ก็เงียบ: account และเมลของมันหายจากหน้าต่างแล้ว ที่เหลือคือร่องรอย
     ที่ครั้งถัดไปล้าง
   - เปิดไฟล์โหลดปฏิทินต่อจากเมล (`Done::Loaded(Loaded { mail, calendars, calendars_unread })`): แถวปฏิทินที่อ่านไม่ได้ถูกทิ้งเฉพาะแถวนั้น
     (ดู [Schema](schema.md)), เมลเปิดตามปกติ และผู้ใช้ได้ notice ซึ่งบอกว่าการแก้ event ที่ยังไม่ได้ส่งหายไปกี่อัน ถ้าหาย
   - `on_quit` / `on_close` → `App::close`: ส่ง draft ที่เปิดอยู่ไป save ก่อนรอ server ใด ๆ (ถูกบังคับปิดระหว่างรอก็ไม่เสียสิ่งที่พิมพ์)
-    แล้ว save สิ่งที่ server ตอบและรอไฟล์ปิดไม่เกิน 5 s — ครั้งเดียวที่ UI thread รอ disk. ก่อนหน้านั้น
+    แล้ว save สิ่งที่ server ตอบและรอไฟล์ปิดไม่เกิน 5 s — UI thread รอ disk แค่ตรงนี้และตอน[ถามก่อนออก](../app/quitting.md)ชั่วครู่. ก่อนหน้านั้น
     `on_quit_request` → `App::may_quit` ถามและรอสิ่งที่ยังไม่เสร็จ (ดู [ออกจาก Ore](../app/quitting.md))
 - **เปิดเมล** — หน้าต่างเปิดด้วย `Mail::Opening` (store ว่าง, หน้าต่างว่างไว้แทนที่จะบอกว่าไม่มีเมล); disk thread เปิดไฟล์
   `AppDirs::new("com.khonlabs.ore").data()/Mail.sqlite`, โหลดแล้วส่ง store มา → `Mail::Open`;

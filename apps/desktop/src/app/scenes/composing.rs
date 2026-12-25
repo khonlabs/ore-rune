@@ -2,17 +2,19 @@
 
 use jiff::SignedDuration;
 use ore_core::formatting::{Mark, Marked};
+use ore_core::later::SendLater;
 use ore_core::outbox::Failure;
 use ore_core::{
-    Address, Draft, InlineImage, OutboxId, OutgoingAttachment, Phase, Prefill, RemoteRef, SaveOutcome, fixture,
-    picture_label,
+    AccountId, Address, Answer, Attachment, Draft, InlineImage, OutboxId, OutgoingAttachment, Phase, Prefill,
+    RemoteRef, SaveOutcome, fixture, picture_label,
 };
 use ore_feature_composer::{self as composer, Request};
+use ore_feature_reader as reader;
 use ore_ui::format;
 
 use super::{scene_outlook_account, scene_reading};
 use crate::app::sync::demo;
-use crate::app::{App, Quitting, stamp};
+use crate::app::{App, Notice, Quitting, stamp};
 
 /// A draft open in its composer that has left Drafts since, sent from the person's phone say: the
 /// composer asks whether to go on with it.
@@ -23,6 +25,47 @@ pub(super) fn draft_left(s: &mut App) {
     let Some(kept) = s.save_draft(draft, None) else { return };
     composer::open(s, Request::Edit(kept));
     s.store.discard_draft(&id, None, format::now());
+}
+
+/// A message being written from an alias its account sends from no more.
+pub(super) fn from_gone(s: &mut App) {
+    scene_reading(s, fixture::WORK_INBOX);
+    let Some(mut draft) = scene_draft(s, "Quarterly plan", "Pim <pim@ore.example>") else { return };
+    draft.from = "sales@ore.example".to_owned();
+    composer::go_on(s, draft, None);
+}
+
+/// A message that was scheduled, taken back to be changed.
+pub(super) fn taken_back(s: &mut App) {
+    scene_reading(s, fixture::WORK_INBOX);
+    let Some(draft) = scene_draft(s, "Quarterly plan", "Pim <pim@ore.example>") else { return };
+    composer::go_on(s, draft, Some(SendLater::MondayMorning.at(format::now(), &format::zone())));
+}
+
+/// A message that may have gone, taken out of the Outbox to be changed and sent again: the composer asks first.
+pub(super) fn sent_again(s: &mut App) {
+    scene_reading(s, fixture::WORK_INBOX);
+    let Some(mut draft) = scene_draft(s, "Quarterly plan", "Pim <pim@ore.example>") else { return };
+    draft.maybe_sent_as.push("quarterly-plan@ore.example".to_owned());
+    composer::go_on(s, draft, None);
+    composer::send(s);
+}
+
+/// A forward of a message with a file that is neither here nor to be had from its server.
+pub(super) fn forward_incomplete(s: &mut App) {
+    scene_reading(s, fixture::WORK_INBOX);
+    let Some(open) = s.selection.open() else { return };
+    let contract = Attachment {
+        part: "9".to_owned(),
+        name: "สัญญาเช่า 2570.pdf".to_owned(),
+        mime_type: "application/pdf".to_owned(),
+        size: 2_360_000,
+        ..Attachment::default()
+    };
+    if let Err(err) = s.store.read_files(open, vec![contract]) {
+        return s.report(err);
+    }
+    reader::answer(s, Answer::Forward);
 }
 
 /// A message being written with `count` files attached, the first of `step` bytes and each larger by that
@@ -64,13 +107,18 @@ pub(super) fn with_picture(s: &mut App) {
     let picture = Mark::Picture { id: content_id.clone(), width: Some(400) };
     draft.formatting.marks = vec![Marked { range: says.len()..says.len() + label.len(), mark: picture }];
     draft.pictures = vec![InlineImage { content_id, mime_type, data }];
-    composer::go_on(s, draft);
+    composer::go_on(s, draft, None);
 }
 
 /// A message from the work account to `to` about `subject`, for a scene.
 pub(super) fn scene_draft(s: &mut App, subject: &str, to: &str) -> Option<Draft> {
+    draft_from(s, fixture::WORK, subject, to)
+}
+
+/// A draft to `to` from `account`.
+fn draft_from(s: &mut App, account: AccountId, subject: &str, to: &str) -> Option<Draft> {
     let id = s.new_draft_id();
-    let account = s.store.account(fixture::WORK)?;
+    let account = s.store.account(account)?;
     let mut draft = Draft::start(id, &Prefill::default(), account);
     draft.to = to.to_owned();
     draft.subject = subject.to_owned();
@@ -78,16 +126,55 @@ pub(super) fn scene_draft(s: &mut App, subject: &str, to: &str) -> Option<Draft>
     Some(draft)
 }
 
+/// A reply just sent.
+pub(super) fn sending(s: &mut App) {
+    scene_reading(s, fixture::WORK_INBOX);
+    if let Some(draft) = scene_draft(s, "Re: ร่างดีไซน์หน้า Reader รอบสอง", "Ploy Srisuk <ploy@ore.example>")
+    {
+        s.send(draft);
+    }
+}
+
+/// Everything said of messages sent, at once: one can't go, one hasn't gone yet, one went, and one is on
+/// its way.
+pub(super) fn told_of(s: &mut App) {
+    sending(s);
+    let why = "Couldn’t send “Quarterly plan”. 550 5.1.1 pim@ore.example: no such user here.";
+    s.notices.say(Notice::Unsent { said: why.to_owned(), reconnects: None });
+    let why = "“สัญญาเช่าออฟฟิศ” hasn’t been sent yet. No connection. Ore keeps trying while it’s open.";
+    s.notices.say(Notice::Late { message: OutboxId(8), why: why.to_owned() });
+    let what = "Sent “Minutes of Monday’s stand-up, with what each team is to bring to the next one”".to_owned();
+    s.notices.say(Notice::Sent { message: OutboxId(9), what, account: fixture::WORK, copy: None });
+}
+
 /// Ore quitting as a message is on its way, and saying so.
 pub(super) fn quitting(s: &mut App) {
     scene_reading(s, fixture::WORK_INBOX);
     let Some(draft) = scene_draft(s, "Site photos, all 214", "Ploy Srisuk <ploy@ore.example>") else { return };
     let now = format::now();
-    // Held longer than anyone looks at the scene.
-    if let Err(err) = s.store.queue(draft, stamp(now), now + SignedDuration::from_hours(1)) {
+    if let Err(err) = s.store.queue(draft, stamp(now), now) {
         return s.report(err);
     }
+    // Its server is never asked, and so never answers.
+    s.store.ask_due(now);
     s.quitting = Quitting::Saying;
+}
+
+/// Ore quitting with messages that can't go yet, and asking whether to.
+pub(super) fn quitting_unsent(s: &mut App) {
+    scene_reading(s, fixture::WORK_INBOX);
+    let now = format::now();
+    for subject in ["Contract, signed", "Site photos, all 214"] {
+        let Some(draft) = scene_draft(s, subject, "Ploy Srisuk <ploy@ore.example>") else { return };
+        let queued = s.store.queue(draft, stamp(now), now);
+        s.store.ask_due(now);
+        let offline = Failure::Later("The Internet connection appears to be offline.".to_owned());
+        match queued {
+            Ok(id) => drop(s.store.not_delivered(id, offline, now + SignedDuration::from_hours(1))),
+            Err(err) => return s.report(err),
+        }
+    }
+    s.quitting = Quitting::Asking;
 }
 
 /// A file `name` of `size` bytes, holding nothing.
@@ -105,27 +192,36 @@ pub(super) fn scene_outbox(s: &mut App) -> Vec<(bool, OutboxId)> {
     let now = format::now();
     let tries = [
         (
+            fixture::WORK,
             "Quarterly plan",
             "pim@ore.example",
             Vec::new(),
             Failure::Refused("550 5.1.1 pim@ore.example: no such user here.".to_owned()),
         ),
         (
+            // Its server can't be asked what came of it.
+            fixture::PERSONAL,
             "สัญญาเช่าออฟฟิศ",
             "Ploy Srisuk <ploy@ore.example>, anan@example.org",
             vec![scene_file("สัญญาเช่า 2570.pdf", 2_360_000)],
             Failure::Uncertain("The connection closed before the server answered.".to_owned()),
         ),
-        ("Release notes 0.4", "team@ore.example", Vec::new(), Failure::Later("The server didn’t answer.".to_owned())),
+        (
+            fixture::WORK,
+            "Release notes 0.4",
+            "team@ore.example",
+            Vec::new(),
+            Failure::Later("The server didn’t answer.".to_owned()),
+        ),
     ];
     let mut sent = Vec::new();
-    for (subject, to, files, failure) in tries {
-        let Some(mut draft) = scene_draft(s, subject, to) else { continue };
+    for (account, subject, to, files, failure) in tries {
+        let Some(mut draft) = draft_from(s, account, subject, to) else { continue };
         draft.files = files;
         let stamp = stamp(now);
         match s.store.queue(draft, stamp, now) {
             Ok(id) => {
-                s.store.send_due(now);
+                s.store.ask_due(now);
                 s.store.not_delivered(id, failure, now);
                 let maybe_sent =
                     matches!(s.store.queued(id).map(|q| &q.phase), Some(Phase::Unsent { maybe_sent: true, .. }));
@@ -147,7 +243,7 @@ pub(super) fn scene_unsettled(s: &mut App) {
     draft.subject = "Offsite agenda".to_owned();
     match s.store.queue(draft, stamp(now), now) {
         Ok(id) => {
-            s.store.send_due(now);
+            s.store.ask_due(now);
             s.store.prepared(id, RemoteRef::new("offsite-agenda"), now);
             let lost = Failure::Uncertain("The connection closed before Outlook answered.".to_owned());
             s.store.not_delivered(id, lost, now);

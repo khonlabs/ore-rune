@@ -75,6 +75,7 @@ impl App {
         let set = self.follow_mail_app() | self.poll_updates(tx);
         shell::settle_sidebar(self);
         shell::follow_menu_bar(self);
+        self.tell_departed();
         let told = self.notices.poll(now, tx.window_visible());
         let faces = self.refresh_faces() | self.mark.settle();
         let ticked = self.poll_calendar();

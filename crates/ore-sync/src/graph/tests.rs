@@ -4,9 +4,9 @@ use ore_core::{MailboxRole, RemoteMailboxId, RemoteRef, Secret, ServerError, Syn
 use ore_net::{FetchError, Http, Request, Response};
 use ore_oauth::Identity;
 
-use super::testing::{Graph, account, at, documented, message, note};
+use super::testing::{Graph, account, at, documented, message};
 use super::{client, who};
-use crate::{Session, Transport};
+use crate::Session;
 
 mod drafts;
 mod in_step;
@@ -108,16 +108,4 @@ fn an_accounts_sessions_go_by_one_listing_of_its_folders() {
 
     assert_eq!(read[0].upserts[0].reference.as_str(), id);
     assert_eq!(listings(), 1);
-}
-
-#[test]
-fn mail_outlook_sent_is_in_sent_already() {
-    let graph = Graph::new();
-    let mut transport = account(&graph).transport();
-    let built = note(Vec::new());
-
-    transport.send(&built).unwrap();
-    transport.file_sent(&built, &RemoteMailboxId::new("f-sentitems")).unwrap();
-
-    assert_eq!(graph.ids_in("f-sentitems").len(), 1, "filed once, by Outlook");
 }

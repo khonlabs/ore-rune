@@ -1,5 +1,5 @@
 use ore_core::outbox::Failure;
-use ore_core::{Address, OutgoingAttachment, OutgoingMessage, ServerError, Stamp, Timestamp};
+use ore_core::{Address, OutgoingAttachment, OutgoingMessage, ServerError, Stamp, Timestamp, TurnedDown};
 use ore_mime::builder::{self, Built, Purpose};
 use ore_mime::message::ParsedMessage;
 use ore_net::stream::ConnectError;
@@ -98,20 +98,74 @@ fn credentials_turned_down_or_missing_want_the_person_to_sign_in() {
     assert_eq!(server.connections(), connections, "no password, no connection");
 }
 
+/// A server that refuses Ore before it is told of a message refuses no message.
 #[test]
-fn a_server_that_may_take_it_later_is_tried_again_later() {
+fn a_server_that_wont_serve_anyone_is_tried_again_later() {
     for (command, reply) in [
+        ("", "554 5.3.2 No service here"),
+        ("", "421 4.3.2 Too many connections"),
+        ("", "SSH-2.0-OpenSSH_9.9"),
+        ("EHLO", "502 5.5.1 Unknown command"),
+        ("EHLO", "250-smtp.example.com\r\n250 AUTH GSSAPI"),
         ("AUTH", "454 4.7.0 Temporary authentication failure"),
+        ("AUTH", "what?"),
         ("MAIL", "421 4.3.2 Too busy, try later"),
-        ("RCPT", "450 4.2.0 Greylisted, come back soon"),
+        ("MAIL", "what?"),
+        ("RCPT", "421 4.7.0 Too many errors"),
+        ("DATA", "451 4.3.0 Local error"),
+        ("DATA", "what?"),
         (".", "451 4.3.0 Local error"),
     ] {
         let server = TestSmtp::new(PASSWORD);
         server.answer(command, reply);
-        let Failure::Later(why) = failure(send(&server)) else { panic!("{command}: later") };
-        assert!(why.contains(&reply[..3]), "{command}: says why: {why}");
+        let failed = send(&server);
+        assert!(matches!(failed, Err(SendError::TurnedBack(ServerError::Unavailable(_)))), "{command}: {failed:?}");
         assert!(server.taken().is_empty(), "{command}");
     }
+}
+
+#[test]
+fn whatever_code_turns_a_password_down_wants_the_person_to_sign_in() {
+    for reply in ["535 5.7.8 Wrong password", "534 5.7.9 App password required", "550 5.7.1 Access denied", "500 No"] {
+        let server = TestSmtp::new(PASSWORD);
+        server.answer("AUTH", reply);
+        assert!(send(&server).unwrap_err().wants_sign_in(), "{reply}");
+    }
+}
+
+#[test]
+fn a_recipient_put_off_or_refused_is_named_and_the_message_goes_to_no_one() {
+    let down = |address: &str, said: &str| TurnedDown { address: address.to_owned(), said: said.to_owned() };
+    let (grey, ghost) = ("450 4.2.0 Greylisted, come back soon", "550 5.1.1 No such user");
+    let of = |replies: &[&str]| {
+        let server = TestSmtp::new(PASSWORD);
+        for reply in replies {
+            server.answer("RCPT", reply);
+        }
+        let Err(SendError::TurnedBack(error)) = send(&server) else { panic!("{replies:?}: turned back") };
+        assert!(server.taken().is_empty(), "{replies:?}");
+        assert_eq!(server.commands().last().map(String::as_str), Some("QUIT"), "{replies:?}: still talking");
+        error
+    };
+    let put_off = of(&[grey]);
+    assert_eq!(put_off, ServerError::RecipientsPutOff(vec![down("ploy@example.com", grey)]));
+    assert!(!put_off.stops_all(), "the rest of the account's mail goes");
+    assert!(
+        matches!(SendError::TurnedBack(put_off).failure(), Failure::Later(why) if why.contains("ploy@example.com"))
+    );
+
+    let refused = of(&[ghost]);
+    assert_eq!(refused, ServerError::RecipientsRefused(vec![down("ploy@example.com", ghost)]));
+    assert!(
+        matches!(SendError::TurnedBack(refused).failure(), Failure::Refused(why) if why.contains("ploy@example.com"))
+    );
+
+    let both = of(&[ghost, ghost]);
+    let each = vec![down("ploy@example.com", ghost), down("anan@example.org", ghost)];
+    assert_eq!(both, ServerError::RecipientsRefused(each));
+    let mixed = of(&[grey, ghost]);
+    let never = "one never to go keeps it from going, whoever is put off";
+    assert_eq!(mixed, ServerError::RecipientsRefused(vec![down("anan@example.org", ghost)]), "{never}");
 }
 
 #[test]
@@ -123,22 +177,13 @@ fn a_server_that_never_finishes_making_the_connection_private_is_tried_again_lat
 
 #[test]
 fn a_server_that_wont_take_it_turns_it_back_for_good() {
-    for (command, reply) in [
-        ("MAIL", "553 5.7.1 Sender not allowed"),
-        ("RCPT", "550 5.1.1 No such user"),
-        (".", "554 5.7.1 Looks like spam"),
-    ] {
+    for (command, reply) in [("MAIL", "553 5.7.1 Sender not allowed"), (".", "554 5.7.1 Looks like spam")] {
         let server = TestSmtp::new(PASSWORD);
         server.answer(command, reply);
         let Failure::Refused(why) = failure(send(&server)) else { panic!("{command}: for good") };
-        assert!(why.contains(&reply[..3]), "{command}: says why: {why}");
+        assert!(why.contains(reply), "{command}: says why: {why}");
         assert_eq!(server.commands().last().map(String::as_str), Some("QUIT"), "{command}: still talking");
     }
-
-    let server = TestSmtp::new(PASSWORD);
-    server.answer("RCPT", "550 5.1.1 No such user");
-    let Err(SendError::TurnedBack(ServerError::Refused(why))) = send(&server) else { panic!("refused") };
-    assert!(why.contains("ploy@example.com"), "names whom: {why}");
 }
 
 #[test]

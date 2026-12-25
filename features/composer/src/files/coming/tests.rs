@@ -17,7 +17,7 @@ fn taken(coming: &mut Coming, still: bool) -> Vec<(String, Spot)> {
 
 /// Whether the message waits for anything, all its pictures being among its words still.
 fn waits(coming: &Coming) -> bool {
-    coming.is_awaited(|_| true)
+    coming.awaited(|_| true).next().is_some()
 }
 
 #[test]
@@ -106,8 +106,9 @@ fn a_picture_that_stands_for_one_still_to_come_is_no_file_on_its_way() {
     let mut coming = Coming::default();
     let attempt = coming.expect_standing(vec![stand("a"), stand("b")]);
     assert_eq!((coming.files().count(), coming.to_attach()), (0, 0), "nothing for the shelf to show");
-    assert!(coming.is_awaited(|content_id| content_id == "b"));
-    assert!(!coming.is_awaited(|_| false), "none of them is among the words any more");
+    let awaited = |stands: fn(&str) -> bool| coming.awaited(stands).collect::<Vec<_>>();
+    assert_eq!(awaited(|content_id| content_id == "b"), ["cat.png"]);
+    assert!(awaited(|_| false).is_empty(), "none of them is among the words any more");
     assert_eq!(coming.standing("a"), Some(&stand("a")));
 
     coming.came(attempt, 0, Ok(file("", "image/png")));

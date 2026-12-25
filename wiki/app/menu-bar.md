@@ -13,7 +13,7 @@ sources:
   Update (`Action::Updates` ไม่มีคีย์), sidebar, New Message, Search,
   Choose All, Bigger/Smaller Text เมื่อยังมีขั้นให้ไป, Actual Size เมื่อไม่ได้อยู่ที่ 100 %)
   — ชื่อตามสิ่งที่จะทำ (Unflag เมื่อทุกข้อความติดธงแล้ว, Not Junk ใน Junk, Delete Forever… ใน Trash, Show/Hide Sidebar) และเปิด
-  เฉพาะเมื่อจะทำอะไรจริง (Mark as Read เมื่อมีข้อความที่ยังไม่อ่าน, Move to… เมื่อมีที่ให้ย้าย, Send เมื่อปุ่มส่งกดได้)
+  เฉพาะเมื่อจะทำอะไรจริง (Mark as Read เมื่อมีข้อความที่ยังไม่อ่าน, Move to… เมื่อมีที่ให้ย้าย). Send เป็นข้อยกเว้น: เปิดเมื่อมี composer อยู่ข้างหน้า แล้ว[บอกว่าทำไมยังส่งไม่ได้](../writing/leaving.md)
 - **`menus::bar(s) -> Vec<Menu>`** — function ละเมนู หยิบรายการจาก `Offered` (สิ่งที่ทำได้ตอนนี้ แยกตามเจ้าของ) จัดเป็นเมนูตามลำดับของ Mac และตามครึ่งที่แสดง (แบบ `WindowCommands` ของ Swift) คีย์ที่
   มีความหมายต่างกันในสองครึ่ง (⌘+, ⌘R, ⌘N) จึงมีรายการเดียวให้สั่ง: เมนู Ore (ต่อจาก About: Check for Updates… หรือ
   Restart to Update เมื่อมีตัวใหม่ที่ดาวน์โหลดแล้ว เฉพาะ copy ที่อัปเดตตัวเอง, ─, Settings…), File (ครึ่งปฏิทิน:

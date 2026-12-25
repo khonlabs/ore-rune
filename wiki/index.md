@@ -48,9 +48,10 @@
 - [สิ่งที่ยังต้องถาม Outlook จริง](sync/outlook-unknowns.md) — ที่เอกสารของ Microsoft ไม่ได้บอก Ore ถือว่าอย่างไร และลองกับกล่องจริงอย่างไร
 - [IMAP](sync/imap.md) — session ของ IMAP: connection, error แปลว่าอะไร และ mailbox ไหนเป็นอะไร
 - [อ่านเมลจาก IMAP](sync/imap-reading.md) — cursor, CONDSTORE, mailbox ที่ข้ามได้, `\Deleted` และการ list โดยไม่อ่านทั้งฉบับ
-- [เปลี่ยน เก็บ และส่งเมลบน IMAP](sync/imap-changing.md) — flag, ย้าย, ลบ, draft และสำเนาใน Sent ที่ทำซ้ำได้โดยไม่เกิดสองครั้ง
+- [เปลี่ยนและเก็บเมลบน IMAP](sync/imap-changing.md) — flag, ย้าย, ลบ และ draft ที่ทำซ้ำได้โดยไม่เกิดสองครั้ง
 - [ค้นบน IMAP](sync/imap-search.md) — คำค้นของ Ore เป็น key ของ IMAP อย่างไร วัน charset และไฟล์
 - [เฝ้าดู IMAP](sync/imap-watching.md) — IDLE ที่ Inbox และ STATUS ที่อื่น
+- [ส่งผ่าน SMTP](sync/smtp-sending.md) — เมื่อไรเมลไปแล้วแน่ ไม่ได้ไปแน่ หรือไม่มีใครรู้, คำตอบของ server แปลว่าอะไร และสำเนาใน Sent
 - [Gmail ผ่าน IMAP](sync/gmail-imap.md) — Gmail ด้วย app password: label, ย้ายเข้าออก Trash/Spam, draft และ watch
 - [สิ่งที่ยังต้องถาม Gmail จริง](sync/gmail-unknowns.md) — ที่เอกสารของ Google ไม่บอก Ore ถือว่าอย่างไร และตรวจได้อย่างไร
 - [Sync ในหน้าต่าง](sync/in-the-app.md) — worker และ timer ใน app, provider ต่อ account, watch, demo และเครื่องหมายใน sidebar
@@ -75,11 +76,17 @@
 
 ## Writing
 
-- [เขียนเมล: เนื้อหาและ draft](writing/drafts.md) — คำตอบเริ่มจากอะไร รูปแบบข้อความ คำถามก่อนส่ง `mailto:` Drafts ใน store และการ upload
+- [ตอบและส่งต่อ](writing/answers.md) — คำตอบไปหาใคร จาก address ไหน หัวเรื่อง quote และ forward
+- [เขียนเมล: เนื้อหาและ draft](writing/drafts.md) — รูปแบบข้อความ คำถามก่อนส่ง `mailto:` Drafts ใน store และการ upload
+- [Draft ที่เขียนที่อื่น](writing/drafts-elsewhere.md) — เริ่มจาก Gmail หรือโทรศัพท์แล้วเขียนต่อที่นี่: อะไรไปต่อ อะไรไม่ได้ และเมื่อไรแทนต้นทาง
 - [ไฟล์ในข้อความ](writing/files.md) — แนบอย่างไร ข้อความหนักเท่าไร และแต่ละบริการรับได้เท่าไร
 - [รูปในเนื้อความ](writing/pictures.md) — วางรูปจากที่ไหนได้ คลิกเพื่อเปลี่ยนขนาด และรูปแบบไหนเอามาไม่ได้
-- [Composer](writing/composer.md) — dock และที่ของ composer, autosave, การปิดและออกจาก Ore
-- [ส่งเมล](writing/sending.md) — `Phase` ของ outbox, Undo Send, การลองใหม่ และสำเนาใน Sent
+- [Composer](writing/composer.md) — dock และที่ของ composer, คำตอบใต้ conversation, สิ่งที่ถาม, คีย์ และช่องผู้รับ
+- [เก็บ ส่ง ปิด และเอากลับ](writing/leaving.md) — autosave, อะไรทำให้ยังส่งไม่ได้, การปิดและออกจาก Ore, Undo Send กลับมาที่เดิม
+- [ส่งเมล](writing/sending.md) — server แต่ละแบบรับเมลอย่างไร, account ละอย่างเดียว, disk ก่อน server, การลองใหม่ และ test ที่พิสูจน์ว่าไปครั้งเดียว
+- [เมลที่อาจไปแล้ว](writing/outbox-phases.md) — `Phase` ของ outbox, คำตอบที่ไม่มา และ Ore ถูกปิดหรือไฟดับตรงไหนแล้วเปิดใหม่เป็นอย่างไร
+- [สำเนาใน Sent](writing/sent-copies.md) — ตัวแทนที่นี่ สำเนาบน server ใครเก็บ และ draft ที่ฉบับซึ่งไม่ส่งแล้วทิ้งไว้
+- [บอกผู้ใช้ว่าเมลไปถึงไหน](writing/departures.md) — บอกอะไรเมื่อไรจนเมลไป และเมื่อไรที่ค้างไว้หรือเงียบ
 - [Outbox](writing/outbox.md) — รายการของเมลที่ยังไม่ไปและ draft ที่ไม่ได้ save: แต่ละแถวบอกอะไรและให้ทำอะไร
 - [ตั้งเวลาส่ง](writing/scheduling.md) — ตั้งใน Ore และเมลที่ตั้งไว้บน Gmail
 

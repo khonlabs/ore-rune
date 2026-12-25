@@ -3,8 +3,8 @@ use rune::Runtime;
 
 use crate::start::Original;
 use crate::tests::{
-    Host, attached, click, command, drop_on, file, holding_keys, message, offering, only, press_space, rect, rest,
-    says, settle, type_text, window, writing_new,
+    Host, attached, click, command, drop_on, file, holding_keys, message, offering, only, press_space, quoting, rect,
+    rest, says, settle, type_text, window, writing_new,
 };
 use crate::writing::Field;
 use crate::{Request, attach, open, read};
@@ -119,7 +119,7 @@ fn made_a_forward() -> Runtime<Host> {
     rt.update(|host, _| assert!(open(host, Request::Answer(lunch, Answer::Reply))));
     settle(&mut rt);
     let composer = rt.state.reads[0].0;
-    rt.update(|host, _| read(host, composer, Original { text: Some("Lunch?".into()), ..Original::default() }));
+    rt.update(|host, _| read(host, composer, quoting("Lunch?")));
     settle(&mut rt);
     click(&mut rt, "composer-1-kind");
     click(&mut rt, "composer-1-answer-forward");
@@ -131,7 +131,7 @@ fn made_a_forward() -> Runtime<Host> {
 fn a_forward_waiting_for_its_messages_files_says_so_until_they_come() {
     let mut rt = made_a_forward();
     assert!(says(&rt, "Original message’s files"), "why Send waits");
-    assert!(!rt.state.dock.can_send(only_id(&rt)));
+    assert!(rt.state.dock.ready(only_id(&rt)).is_err());
     let composer = only_id(&rt);
     let original = Original { files: vec![file("menu.pdf", "application/pdf")], ..Original::default() };
     rt.update(|host, _| read(host, composer, original));
@@ -145,7 +145,7 @@ fn a_forward_goes_without_its_messages_files_when_the_person_wont_wait() {
     let mut rt = made_a_forward();
     click(&mut rt, "composer-1-file-0-remove");
     assert!(!says(&rt, "Original message’s files"));
-    assert!(rt.state.dock.can_send(only_id(&rt)));
+    assert!(rt.state.dock.ready(only_id(&rt)).is_ok());
     let composer = only_id(&rt);
     let original = Original { files: vec![file("menu.pdf", "application/pdf")], ..Original::default() };
     rt.update(|host, _| read(host, composer, original));

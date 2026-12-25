@@ -33,7 +33,7 @@ sources:
   conversation important ถ้ามีฉบับไหน important), reader มีตัวบอกข้างหัวเรื่อง (`reader-important`), คีย์ `+` / `-`, เมนูของแถวและ
   เมนูบาร์. Server รู้เป็น label เปิดปิด; Undo / ⌘Z คืนได้. Demo: Work มี `[Gmail]/Important`
 - **Mute (`Action::Mute`, `store/muting`, `triage::Command::Mute`)** — แบบ Gmail: Mute = Archive บน server + mute ในเครื่อง
-  ที่เมลแต่ละฉบับ (conversation mute อยู่ถ้ามีฉบับไหน mute: `MailStore::is_muted`; ฉบับที่หายไปส่ง mute ต่อให้ฉบับที่เหลือ: `pass_mute_on`. ที่ยังหายได้: conversation ที่มีฉบับเดียวที่นี่
+  ที่เมลแต่ละฉบับ (conversation mute อยู่ถ้ามีฉบับไหน mute: `MailStore::is_muted`; ฉบับที่หายไปส่ง mute ต่อให้ฉบับที่เหลือ: `pass_mute_on` และ draft ที่ส่งแล้วเอาคืนจึงไม่จำ mute ของ conversation ที่มีฉบับอื่น: ผู้ใช้อาจ Unmute ไปแล้วระหว่างนั้น. ที่ยังหายได้: conversation ที่มีฉบับเดียวที่นี่
   และเครื่องอื่นย้ายมันบน IMAP ซึ่งให้ชื่อใหม่ มันมาอย่างเมลใหม่หลังฉบับเดิมหาย); Unmute ล้างทั้ง conversation และไม่ย้ายเมล;
   Undo / ⌘Z คืนทั้งที่และ mute รวมฉบับที่ถูกกันออกจาก Inbox ระหว่างนั้น (`let_muted_in`: ไม่มีฉบับไหนค้าง mute). เมลใหม่ของ conversation ที่ mute ใน Inbox (`ore_sync` เรียก `MailStore::keep_muted_out` หลัง
   `apply_filters`: filter และการ block ทำกับมันก่อนอย่างเมลอื่น) ถูก mute และ archive ทันที ไม่นับเป็นเมลใหม่ (`Applied::arrived`) — ยกเว้นเมลที่ส่งถึงผู้ใช้คนเดียว (To เป็น

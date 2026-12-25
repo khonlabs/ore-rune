@@ -39,14 +39,16 @@
 //!
 //! A save that fails (a disk full or failing) is kept, and tried again with the next save, the
 //! later records standing over its own, or before it by the clock ([`SAVE_AGAIN`]), and once more
-//! as the file closes; until then, a body it holds is read from it. A save that
+//! as the file closes; until then, a body it holds is read from it. As Ore is to quit it asks whether the
+//! disk has it all ([`Disk::ask`], [`Keeps`]): what it doesn't have by then is lost. A save that
 //! removes an account is followed by a scrub of the file ([`Database::scrub`](ore_store::Database::scrub)), so nothing of its
 //! mail can be read back from it. The file says while one is owed: one that fails, or that a quit
 //! cuts off, is tried again when the file closes and when it next opens. Closing
-//! ([`Disk::close`]) saves the last changes and waits for the file to close, the one time the
-//! window waits on the disk: the app is going, and what isn't written then is lost.
+//! ([`Disk::close`]) saves the last changes and waits for the file to close: the app is going, and what
+//! isn't written then is lost. That and the disk's word before it, for a moment, are all the window ever
+//! waits on the disk for.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -58,7 +60,7 @@ use ore_calendar::store::CalendarChanges;
 use ore_core::avatar::Kept;
 use ore_core::search::BodyHits;
 use ore_core::{Body, Changes, MessageId, OutboxId};
-use ore_feature_composer::{ComposerId, Original};
+use ore_feature_composer::{ComposerId, Original, Reads};
 use ore_feature_message_list::{BodySearch, ExcerptRequest};
 use ore_mime::printout::Printout;
 
@@ -96,14 +98,20 @@ pub(crate) enum Done {
     Unopened(Unopened),
     /// Another Ore has the mail file at this path open.
     InUse(PathBuf),
-    /// Mail can't be kept at all: why, as a sentence.
+    /// Mail can't be kept, or no longer, its thread having stopped: why, as a sentence.
     Failed(String),
     /// A save failed, why; it's tried again with the next one, and by the clock. Said once, when
     /// saving starts to fail, not again for every save that fails after it.
     SaveFailed(String),
-    /// These messages may go to their servers: all sent before is dealt with, that they are on their
-    /// way too.
+    /// What failed saves left is written: saving works again.
+    SavedAgain,
+    /// Whether all that was given to the disk before it was asked ([`Disk::ask`]) is written.
+    Asked { has_all: bool },
+    /// These messages may go to their servers: that they are on their way is written.
     Noted(Vec<OutboxId>),
+    /// These messages may not go yet: that they are on their way couldn't be written, for this reason.
+    /// Were Ore cut off, it wouldn't know that they went, and would send them again.
+    Unnoted(Vec<OutboxId>, String),
     /// A message's body: `None` where none was saved.
     Body(MessageId, Result<Option<Body>, String>),
     /// Of the messages asked about, those with no body here, in the order asked.
@@ -130,16 +138,27 @@ pub(crate) enum Done {
     Closed,
 }
 
+/// Whether the disk has all that it was given, as far as the window has heard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Keeps {
+    /// It has, or writes the last of it in a moment: no save has failed.
+    #[default]
+    All,
+    /// It was asked, and is yet to say.
+    Asked,
+    /// What changed last isn't written, and can't be for now, or at all: it is lost should Ore quit.
+    Not,
+}
+
 /// The window's side of the disk thread.
 pub(crate) struct Disk {
-    /// Where jobs go, until the disk is closed or its thread is found stopped.
+    /// Where jobs go, until the disk is closed.
     jobs: Option<Arc<Sender<Job>>>,
-    /// The thread's answers come in here; the disk also answers itself through `answers` when
-    /// the thread can't.
-    answers: Sender<Done>,
+    /// The thread's answers come in here.
     finished: Receiver<Done>,
     /// The messages that wait to go to their servers for the disk to have them on their way.
     noting: Vec<OutboxId>,
+    keeps: Keeps,
     /// How many finds have been asked for, shared with the thread: a find that is no longer the
     /// last by its turn is skipped.
     finds: Arc<AtomicU64>,
@@ -155,6 +174,8 @@ enum Job {
     Save(Box<Changes>, CalendarChanges),
     /// Write what failed saves left: it is time to try again.
     SaveAgain,
+    /// Write what failed saves left, and say whether all that was given before is written.
+    Ask,
     /// Say that these messages, on their way in what was saved before, may go.
     Note(Vec<OutboxId>),
     Body(MessageId),
@@ -207,16 +228,25 @@ enum Job {
     /// Keep the chats with the assistant that changed, and forget those that are gone.
     Chats(Vec<ChatChange>),
     Close,
+    /// Run into a problem of Ore's.
+    #[cfg(test)]
+    Trip,
 }
 
 /// A message to read for a composer to start from.
 pub(crate) struct OriginalWanted {
     pub(crate) message: MessageId,
+    pub(crate) reads: Reads,
     /// The Content-IDs, normalized, of the files it lists: those Ore shows in its page go with the
     /// files or not at all.
     pub(crate) listed: HashSet<String>,
     /// The files to read with it.
     pub(crate) files: Vec<FileWanted>,
+    /// Whether it carries files its server lists only with the message whole, which isn't here yet.
+    pub(crate) unlisted: bool,
+    /// What each picture its page shows is called, by its Content-ID, normalized: one whose page goes
+    /// no further goes as a file.
+    pub(crate) pictures: HashMap<String, String>,
 }
 
 /// A file of a message to read whole for a composer: its part, and the name and type it goes out
@@ -242,14 +272,13 @@ impl Disk {
         let finds = Arc::new(AtomicU64::new(0));
         let again = SaveAgain::through(&jobs, again);
         let mut keeper = Keeper::new(again, answers.clone(), wake, finds.clone());
-        let mut disk = Self { jobs: Some(jobs), answers, finished, noting: Vec::new(), finds };
-        match rune::task::serve("ore-disk", inbox, move |job| keeper.run(job)) {
-            // Should the thread stop before it opens the mail, sending says so.
-            Ok(()) => {
-                disk.send(Job::Open(source));
-            }
-            Err(err) => disk.stopped(format!("Ore couldn’t start the thread that keeps your mail: {err}.")),
+        let disk = Self { jobs: Some(jobs), finished, noting: Vec::new(), keeps: Keeps::All, finds };
+        if let Err(err) = rune::task::serve("ore-disk", inbox, move |job| keeper.run(job)) {
+            let why = format!("Ore couldn’t start the thread that keeps your mail: {err}.");
+            // The receiving end is this disk's own, so it is there to take it.
+            answers.send(Done::Failed(why)).ok();
         }
+        disk.send(Job::Open(source));
         disk
     }
 
@@ -272,11 +301,24 @@ impl Disk {
         }
     }
 
+    /// Asks the disk whether it has all that it was given so far: it tries once more to write what failed
+    /// saves left, for room may have been made since. It [`keeps`](Self::keeps) what it then says.
+    pub(crate) fn ask(&mut self) {
+        // A thread that stopped says nothing more: what is known of it stands.
+        if self.send(Job::Ask) {
+            self.keeps = Keeps::Asked;
+        }
+    }
+
+    /// Whether the disk has all that it was given, as far as the window has heard.
+    pub(crate) fn keeps(&self) -> Keeps {
+        self.keeps
+    }
+
     /// Says when `going`, messages whose servers are to have them, may go to them: once what was
-    /// saved before, that they are on their way, is written. It comes as [`Done::Noted`], and does
-    /// where that couldn't be written too: the person is told of it ([`Done::SaveFailed`]), and a
-    /// full disk keeps no one from sending mail. False when the disk can't take it: it is closed, or
-    /// its thread stopped.
+    /// saved before, that they are on their way, is written. It comes as [`Done::Noted`], or as
+    /// [`Done::Unnoted`] where that couldn't be written. False when the disk can't take it: it is
+    /// closed, or its thread stopped.
     pub(crate) fn note(&mut self, going: Vec<OutboxId>) -> bool {
         let sent = self.send(Job::Note(going.clone()));
         if sent {
@@ -288,6 +330,12 @@ impl Disk {
     /// Whether messages wait for the disk to have them on their way.
     pub(crate) fn is_noting(&self) -> bool {
         !self.noting.is_empty()
+    }
+
+    /// The messages that wait for the disk to have them on their way, which it won't answer for any
+    /// more: its thread stopped, or Ore closes sooner.
+    pub(crate) fn take_noting(&mut self) -> Vec<OutboxId> {
+        std::mem::take(&mut self.noting)
     }
 
     /// Reads `message`'s body; it comes as [`Done::Body`].
@@ -358,17 +406,36 @@ impl Disk {
     }
 
     /// What the disk finished since the last look.
-    pub(crate) fn finished(&mut self) -> impl Iterator<Item = Done> {
-        let Self { finished, noting, .. } = self;
-        finished.try_iter().inspect(|done| let_go_of_noted(noting, done))
+    pub(crate) fn finished(&mut self) -> Vec<Done> {
+        let finished: Vec<Done> = self.finished.try_iter().collect();
+        finished.iter().for_each(|done| self.heed(done));
+        finished
     }
 
     /// The next thing the disk finishes, waited for until `deadline`: Ore is closing.
     pub(crate) fn finished_by(&mut self, deadline: Instant) -> Option<Done> {
         let left = deadline.checked_duration_since(rune::time::now())?;
         let done = self.finished.recv_timeout(left).ok()?;
-        let_go_of_noted(&mut self.noting, &done);
+        self.heed(&done);
         Some(done)
+    }
+
+    /// Keeps up with what `done` says of the messages that wait for the disk, and of whether it writes.
+    fn heed(&mut self, done: &Done) {
+        match done {
+            Done::Noted(going) | Done::Unnoted(going, _) => self.noting.retain(|id| !going.contains(id)),
+            // Asked, it says so for itself, and after what else it was given.
+            Done::SaveFailed(_) if self.keeps != Keeps::Asked => self.keeps = Keeps::Not,
+            Done::SavedAgain if self.keeps != Keeps::Asked => self.keeps = Keeps::All,
+            Done::Asked { has_all } => self.keeps = if *has_all { Keeps::All } else { Keeps::Not },
+            Done::Failed(_) => self.keeps = Keeps::Not,
+            _ => {}
+        }
+    }
+
+    /// Whether [`close`](Self::close) was asked for: nothing is kept any more.
+    pub(crate) fn is_closed(&self) -> bool {
+        self.jobs.is_none()
     }
 
     /// Writes the stores' final changes and closes the file, waiting up to [`CLOSE_WAIT`] for
@@ -376,10 +443,11 @@ impl Disk {
     /// again does nothing.
     pub(crate) fn close(&mut self, mail: Changes, calendars: CalendarChanges) {
         self.save(mail, calendars);
-        if !self.send(Job::Close) {
+        let closes = self.send(Job::Close);
+        self.jobs = None;
+        if !closes {
             return;
         }
-        self.jobs = None;
         let deadline = rune::time::now() + CLOSE_WAIT;
         while let Some(left) = deadline.checked_duration_since(rune::time::now()) {
             match self.finished.recv_timeout(left) {
@@ -390,33 +458,10 @@ impl Disk {
         }
     }
 
-    /// Hands `job` to the thread. False when it can't be: the disk is closed, or its thread
-    /// stopped, which the window then hears as [`Done::Failed`].
-    fn send(&mut self, job: Job) -> bool {
-        let Some(jobs) = &self.jobs else { return false };
-        if jobs.send(job).is_ok() {
-            return true;
-        }
-        self.stopped("Ore's thread that keeps your mail stopped unexpectedly.".to_owned());
-        false
-    }
-
-    /// The thread is gone: nothing more can be sent, and the window hears `why`. No message waits
-    /// for it any more.
-    fn stopped(&mut self, why: String) {
-        self.jobs = None;
-        // The receiving end is this disk's own, so it is there to take them.
-        self.answers.send(Done::Failed(why)).ok();
-        if self.is_noting() {
-            self.answers.send(Done::Noted(self.noting.clone())).ok();
-        }
-    }
-}
-
-/// The messages `done` says may go wait for the disk no more.
-fn let_go_of_noted(noting: &mut Vec<OutboxId>, done: &Done) {
-    if let Done::Noted(going) = done {
-        noting.retain(|id| !going.contains(id));
+    /// Hands `job` to the thread. False when it can't be: the disk is closed, or its thread stopped,
+    /// of which the window hears as [`Done::Failed`].
+    fn send(&self, job: Job) -> bool {
+        self.jobs.as_ref().is_some_and(|jobs| jobs.send(job).is_ok())
     }
 }
 

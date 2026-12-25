@@ -48,6 +48,14 @@ impl Act {
 const MESSAGE: &str = "mail.";
 const SUMMARY: &str = "summary.";
 
+/// The name what tells of the messages that can't be sent is posted under: one for all of them.
+pub(crate) const UNSENT: &str = "unsent";
+
+/// What tells of the messages that can't be sent, as `said`.
+pub(crate) fn unsent(said: &str) -> Notification {
+    Notification::new(UNSENT, "Mail Not Sent").body(said).sound(true)
+}
+
 /// The name `notice` is posted under.
 pub(crate) fn name(notice: Notice) -> String {
     match notice {

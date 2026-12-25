@@ -2,7 +2,7 @@
 //! its name, and settled by it, with every sync that lists the draft or its copy on the way.
 
 use super::{at, lost, message_id, phase, sending_from};
-use crate::outbox::{Failed, Failure, Left, Look};
+use crate::outbox::{Earlier, Failed, Failure, Left, Look, Unclear};
 use crate::store::sync::tests::{HOME, header, home_listing, mailbox, name, named, reference, upserts};
 use crate::{
     Account, AccountId, ChangeSet, Directory, DraftId, Flags, Header, MailStore, MailboxRole, MessageId, OutboxId,
@@ -66,10 +66,10 @@ fn reopened(store: &MailStore) -> MailStore {
 fn a_message_is_put_together_before_it_is_on_its_way_by_its_servers_name() {
     let mut store = outlook();
     let id = sending_from(&mut store, HOME);
-    assert_eq!(phase(&store, id), Phase::Preparing { tries: 1, maybe_sent: false, left: Left::Nothing });
+    assert_eq!(phase(&store, id), Phase::Preparing { tries: 1, earlier: Earlier::Unsent, left: Left::Nothing });
     assert!(store.prepared(id, reference("D1"), at(5)));
-    assert_eq!(phase(&store, id), Phase::Sending { tries: 1, maybe_sent: false, draft: Some(reference("D1")) });
-    let kept: Vec<_> = store.take_changes().queued().map(|queued| queued.phase.draft().cloned()).collect();
+    assert_eq!(phase(&store, id), Phase::Sending { tries: 1, maybe_sent: false, name: Some(reference("D1")) });
+    let kept: Vec<_> = store.take_changes().queued().map(|queued| queued.phase.name().cloned()).collect();
     assert_eq!(kept, [Some(reference("D1"))], "for the disk, before its server is asked to send it");
     assert!(!store.prepared(id, reference("D2"), at(6)), "sent once");
 }
@@ -179,18 +179,21 @@ fn a_message_found_to_have_gone_as_another_is_put_together_isnt_sent_twice() {
     let id = sending_draft(&mut store);
     lost(&mut store, id);
     for now in [11, 26, 71, 206, 611] {
-        assert_eq!(store.send_due(at(now)), [id]);
-        assert!(store.not_settled(id, Look::Nothing, at(now)));
+        assert_eq!(store.ask_due(at(now)), [id]);
+        assert!(store.not_settled(id, Look::Unclear(Unclear::Nothing), at(now)));
     }
     assert!(matches!(phase(&store, id), Phase::Unsent { maybe_sent: true, .. }), "{:?}", phase(&store, id));
     let copy = listed_as(&store, id, "D1", "Sent");
     assert!(store.send_now(id, at(700)), "the person sends it again");
+    assert_eq!(store.ask_due(at(700)), [id]);
 
     lists(&mut store, "Sent", vec![copy]);
     assert_eq!(store.outbox().count(), 0, "it had gone");
+    assert_eq!((store.awaited_from(id), store.outbox_due()), (Some(HOME), None), "its server has yet to answer");
+    assert_eq!(store.ask_due(at(701)), []);
     assert!(!store.prepared(id, reference("D2"), at(701)), "the other doesn’t go");
     assert_eq!(store.leftover(id).unwrap().left, Left::Spoiled(reference("D2")), "and is taken away");
-    assert_eq!(store.clear_due(at(701)), [id]);
+    assert_eq!(store.ask_due(at(701)), [id]);
     store.cleared(id);
     assert_eq!((store.leftovers().count(), store.outbox_due()), (0, None));
 }
@@ -200,12 +203,12 @@ fn what_was_under_way_as_ore_closed_goes_on_by_itself() {
     let mut store = outlook();
     let id = sending_from(&mut store, HOME);
     let mut half_made = reopened(&store);
-    assert_eq!(half_made.send_due(at(100)), [id], "it hadn’t gone");
-    assert_eq!(phase(&half_made, id), Phase::Preparing { tries: 2, maybe_sent: false, left: Left::Unnamed });
+    assert_eq!(half_made.ask_due(at(100)), [id], "it hadn’t gone");
+    assert_eq!(phase(&half_made, id), Phase::Preparing { tries: 2, earlier: Earlier::Unsent, left: Left::Unnamed });
 
     assert!(store.prepared(id, reference("D1"), at(5)));
     let mut sent = reopened(&store);
-    assert_eq!(sent.send_due(at(100)), [id], "its server is asked what became of it");
+    assert_eq!(sent.ask_due(at(100)), [id], "its server is asked what became of it");
     assert!(matches!(phase(&sent, id), Phase::Settling { .. }));
     let sent = reopened(&sent);
     assert_eq!(phase(&sent, id).due(), Some(at(100)), "and again should Ore close before it says");
@@ -234,8 +237,8 @@ fn a_try_that_failed_says_what_it_left() {
         left: Some(Left::Spoiled(reference("D1"))),
     };
     assert!(store.not_delivered(id, half_made, at(6)));
-    assert_eq!(phase(&store, id).draft(), Some(&reference("D1")));
-    assert_eq!(store.send_due(at(21)), [id]);
-    let again = Phase::Preparing { tries: 2, maybe_sent: false, left: Left::Spoiled(reference("D1")) };
+    assert_eq!(phase(&store, id).name(), Some(&reference("D1")));
+    assert_eq!(store.ask_due(at(21)), [id]);
+    let again = Phase::Preparing { tries: 2, earlier: Earlier::Unsent, left: Left::Spoiled(reference("D1")) };
     assert_eq!(phase(&store, id), again, "that goes first");
 }

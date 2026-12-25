@@ -250,17 +250,18 @@ pub struct HeaderSummary {
 
 impl HeaderSummary {
     pub fn new(headers: &Headers) -> Self {
-        let list = |name: &str| headers.get(name).map(address::parse_list).unwrap_or_default();
-        // A message with several is to all they name (RFC 5322 §4.5.3).
+        // One field each is all RFC 5322 allows (§3.6), but some mailers write one for each recipient: the
+        // message is to all they name (§4.5.3).
         let everyone = |name: &str| headers.all(name).flat_map(address::parse_list).collect();
-        let ids = |name: &str| headers.get(name).map(address::message_ids).unwrap_or_default();
+        let ids = |name: &str| headers.all(name).flat_map(address::message_ids).collect::<Vec<_>>();
         Self {
             subject: headers.decoded("Subject").map(|subject| single_line(&subject)).unwrap_or_default(),
-            from: list("From"),
+            // The first is the one a server checks, and the one others show.
+            from: headers.get("From").map(address::parse_list).unwrap_or_default(),
             to: everyone("To"),
             cc: everyone("Cc"),
             bcc: everyone("Bcc"),
-            reply_to: list("Reply-To"),
+            reply_to: everyone("Reply-To"),
             date: headers.get("Date").and_then(date::parse),
             message_id: ids("Message-ID").into_iter().next(),
             original_message_id: ids("X-Google-Original-Message-ID").into_iter().next(),

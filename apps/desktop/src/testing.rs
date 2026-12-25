@@ -259,6 +259,11 @@ pub(crate) fn told(rt: &Runtime<App>) -> Vec<(u64, String)> {
     rt.state.notices.showing().map(|(id, notice)| (id, notice.text().to_owned())).collect()
 }
 
+/// What the notices showing say, oldest first.
+pub(crate) fn said(rt: &Runtime<App>) -> Vec<String> {
+    told(rt).into_iter().map(|(_, said)| said).collect()
+}
+
 /// The messages the list shows, in its order.
 pub(crate) fn rows(app: &App) -> Vec<MessageId> {
     message_list::rows(app).to_vec()

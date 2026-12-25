@@ -2,6 +2,7 @@
 sources:
   - crates/ore-store/src/schema.rs
   - crates/ore-store/src/codec.rs
+  - crates/ore-store/src/left_out.rs
   - crates/ore-store/src/requests.rs
   - crates/ore-store/src/calendar.rs
 ---
@@ -15,9 +16,13 @@ sources:
 - kind เก็บเป็น tag คงที่ (`codec::Tagged`, match ครบทุก variant) ไม่ใช้ชื่อที่แสดงผู้ใช้ ไม่ใช้ตัวเลข
 - draft ที่เขียนที่นี่: ตาราง `draft` (V4) ข้างเมลที่มัน file ไว้ใน Drafts (field ตามที่พิมพ์, signature ที่ Ore วาง) — body ของเมล
   คือ text ของมัน ไฟล์คือไฟล์ของเมล; `Changes::draft(id)` มากับเมลนั้น
-- เมลที่ส่งแล้วยังไม่ไป: ตาราง `outbox` (V5) — ดู [ส่งเมล](../writing/sending.md). ของ server ที่ส่ง draft (V36): `left_as` + `left_name` (สิ่งที่อาจมีของฉบับนั้นใน Drafts ของ server:
-  `unnamed` / `spoiled` / `ready` และชื่อของมัน; `Left`), `looks` + `asked` (ถามแล้วกี่ครั้งว่าไปหรือยัง). ฉบับ Outlook ที่ค้างมาจาก Ore ก่อน V36 เริ่มเป็น `unnamed`: รุ่นนั้นอาจทิ้ง draft ของ
-  เมลใหญ่ไว้โดยไม่ได้จดชื่อ
+- เมลที่ส่งแล้วยังไม่ไป: ตาราง `outbox` (V5) — ดู [ส่งเมล](../writing/sending.md). แถวมีสำเนาของสิ่งที่เขียนและไฟล์ของมันเอง (ออกจาก Drafts แล้ว) เขียนครั้งเดียว ต่อจากนั้นเปลี่ยนแค่
+  [`Phase`](../writing/outbox-phases.md) (`stage` กับ column ที่ phase นั้นถือ) และชื่อของเมลที่มันตอบ. ฉบับที่ไปแล้วแต่[สำเนายังต้อง file](../writing/sent-copies.md) อยู่ต่อในแถวเดิม (`copy-due` / `copy-asked`)
+  - `sent` + `stamp` — วันที่ของเมล และเลขที่ทำ Message-ID ของมัน ตามด้วย `@` กับเวลาที่[ผู้ใช้ให้เมลกับ Ore](../writing/sending.md) เมื่อไม่ใช่เวลาเดียวกัน (ฉบับที่ลงวันที่ใหม่ตอนเริ่มไป)
+  - `left_as` + `left_name` (V36) — สิ่งที่มีของฉบับนั้นบน server และชื่อของมัน (`Left`): draft ของ Outlook หรือที่ของ upload ของ Gmail (JSON). `ready` ในแถวที่กำลังส่งหรือกำลังถูกถามคือชื่อที่ใช้ส่ง;
+    ว่าง = server นั้นไม่ตั้งชื่อ หรือยังไม่มีอะไร
+  - `looks` + `asked` (V36) — server ตอบเหมือนเดิมติดกันกี่ครั้งโดยยังไม่รู้ และถามไปกี่ครั้งตั้งแต่คำตอบล่าสุด. ตอบว่าอะไรอยู่ท้าย `stage` (`settling-due-going`); แถวที่ไม่มีท้ายมาจาก Ore ที่ไม่ได้จดไว้ จึงเริ่มนับใหม่
+  - ฉบับ Outlook ที่ค้างมาจาก Ore ก่อน V36 เริ่มเป็น `unnamed`: รุ่นนั้นอาจทิ้ง draft ของเมลใหญ่ไว้โดยไม่ได้จดชื่อ
 - draft ที่ฉบับซึ่งออกจาก outbox แล้วอาจทิ้งไว้บน server: ตาราง `leftover` (V36: Message-ID, `left_as`/`left_name` และ `stage` ของการขอลบ; ไม่มีเนื้อหา) ห้อยกับ account; id คือ id ที่มันมีใน
   outbox จึงไม่ถูกใช้ซ้ำตราบที่ยังอยู่
 - `MessageId` ไม่ถูกใช้ซ้ำแม้เมลถูกลบถาวรแล้ว: ตาราง `last_message` (V28) เก็บ id ล่าสุดที่เคยให้ (`Changes::last_message` → `Saved::last_message`) เพราะแชต,
@@ -30,6 +35,9 @@ sources:
   เขียนไว้ใน column ชื่อเดียวกัน อ่านและเขียนที่เดียว (`drafts.rs`)
 - รูปแบบข้อความของ draft และ Outbox: column `formatting` (V21, `formattings.rs`: บรรทัดเป็น token `p b0 n1 c q` แล้ว mark
   ทีละตัว รูปมีช่องที่ห้าเป็นความกว้างเมื่อไม่ใช่ขนาดของมันเอง) — ไม่มีรูปแบบคือ NULL
+- สิ่งที่[ต้องถามก่อนส่ง](../writing/drafts.md)ของ draft และ Outbox (V41): `left_out` (list ของที่ขาด: `text`, `files` เมื่อไม่รู้ชื่อ, `file:ชื่อ`; NULL = ไม่ขาด)
+  และ `maybe_sent_as` (list ของ Message-ID; '' = ยังไม่เคยไป). ที่เก็บก่อน V41 ไม่ได้จดไว้ จึงอ่านเป็นไม่ขาดและยังไม่เคยไป.
+  Outbox มี `untold_since` ด้วย (NULL = ไม่มี): server [บอกไม่ได้](../writing/outbox-phases.md)ตั้งแต่เมื่อไรว่าครั้งก่อนไปหรือยัง โดย `looks` คือกี่ครั้งแล้ว; `maybe_sent` ของฉบับที่จะลองใหม่จึงเหลือความหมายเดียวคือผู้ใช้ยอมเสี่ยง ซึ่งเป็นอย่างนั้นในไฟล์เก่าอยู่แล้ว
 - ขนาดของเมลบน server: column `message.size` (V23, bytes; NULL = server ไม่บอก หรือเมลที่เก็บก่อน V23 จนกว่า server
   จะ list มันอีกครั้ง) — IMAP `RFC822.SIZE`, Gmail `sizeEstimate`, demo ความยาว source, Outlook ขนาดที่ Exchange
   เก็บ (`PidTagMessageSize`)

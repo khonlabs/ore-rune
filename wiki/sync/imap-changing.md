@@ -4,9 +4,9 @@ sources:
   - crates/ore-sync/src/imap/changing.rs
 ---
 
-# เปลี่ยน เก็บ และส่งเมลบน IMAP (`imap::changing`, `ImapTransport`)
+# เปลี่ยนและเก็บเมลบน IMAP (`imap::changing`)
 
-เกี่ยวข้อง: [Session IMAP](imap.md), [อ่านเมลจาก IMAP](imap-reading.md), [สิ่งที่ขอ server](requests.md), [สำเนาของ draft บน server](draft-copies.md)
+เกี่ยวข้อง: [Session IMAP](imap.md), [อ่านเมลจาก IMAP](imap-reading.md), [สิ่งที่ขอ server](requests.md), [สำเนาของ draft บน server](draft-copies.md), [ส่งผ่าน SMTP](smtp-sending.md)
 
 สิ่งที่ผู้ใช้ทำกับเมลไปถึง server ทีละ call ซึ่งทำซ้ำได้โดยไม่เกิดสองครั้ง: connection หลุดก่อนได้คำตอบเมื่อไรก็ได้
 
@@ -29,13 +29,3 @@ APPEND ลง Drafts (ไม่มีก็สร้าง) พร้อม flag
 ลองซ้ำ (connection หลุดหลัง APPEND หรือ `tries > 1`) → หาด้วย Message-ID ใน Drafts ก่อน: เก็บไว้แล้วก็ไม่ APPEND อีก; สำเนาที่มันแทนถูกลบทีหลังด้วย `perform`
 ของมันเอง ไม่ได้ลบในการเก็บ ลบไม่ได้จึงไม่ทำให้การเก็บล้ม; ใหญ่กว่าที่ server รับ (APPENDLIMIT, ดู
 [คุยกับ mail server](../accounts/connections.md)) → `Refused` ก่อน upload เหมือนสำเนาใน Sent
-
-## ส่งเมล (`ImapTransport<S: Submission, D: Dial>`)
-
-`send` ผ่าน SMTP (`smtp::submit`): connection ใหม่ต่อฉบับ (Ore ส่งไม่
-บ่อย, connection ที่เก็บไว้มีแต่จะเจอ server ที่ตัดทิ้ง) TLS หรือ STARTTLS ตาม `Servers.smtp` (`SmtpServer`), sign in ด้วย
-`Credentials`, QUIT เมื่อ connection ยังคุยกันรู้เรื่อง (server ตอบรับ/ปฏิเสธ, ตรวจไม่ผ่านก่อนพูด); คำตอบ → `ServerError`:
-หลุด → `Unavailable`, 530/534/535 → `SignInRefused`, 4xx (MAIL/RCPT/หลังข้อความ/AUTH 454) → `Unavailable`, 5xx/
-Unsupported/Unsendable/TooLarge → `Refused`, อ่านไม่ออก → `Garbled`, ไม่มีคำตอบหลังข้อความ → `SendError::Uncertain`;
-`file_sent` ผ่าน IMAP `Link` ของตัวเอง (ทำเมื่อ file ครั้งแรกแล้วเก็บไว้, หลุดทำใหม่ครั้งเดียว): SELECT Sent → หา Message-ID
-(ตรวจ id ทั้งตัว) → ไม่มีจึง APPEND (ไม่มี Sent ก็สร้าง) สำเนาของผู้ส่ง (`Built::senders_copy`: มี Bcc) พร้อม `\Seen` ลงวันที่จาก Date

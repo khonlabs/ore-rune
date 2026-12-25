@@ -9,9 +9,10 @@ use ore_core::search::BodyIndex;
 use ore_core::{
     Account, AccountEdit, AccountId, Action, Address, Attachment, Attachments, Body, Category, ChangeSet, Changes,
     Directory, Discarded, Draft, DraftId, DraftVersion, Enclosed, Enclosure, Flags, Formatting, Header, InlineImage,
-    MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, MessageId, NewMessage, OutgoingAttachment, Prefill,
-    Progress, Provider, Reading, RemoteMailbox, RemoteMailboxId, RemoteRef, SaveOutcome, Saved, SavedMessage,
-    SearchQuery, Security, Server, ServerCopy, Servers, Stamp, SyncCursor, SyncScope, Unsubscribe, fixture,
+    LeftOut, MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, MessageId, Missing, NewMessage,
+    OutgoingAttachment, Prefill, Progress, Provider, Reading, RemoteMailbox, RemoteMailboxId, RemoteRef, SaveOutcome,
+    Saved, SavedMessage, SearchQuery, Security, Server, ServerCopy, Servers, Stamp, SyncCursor, SyncScope, Unsubscribe,
+    fixture,
 };
 use rusqlite::{Connection, StatementStatus};
 
@@ -74,6 +75,9 @@ const UNDO: &[&str] = &[
     "ALTER TABLE mailbox DROP COLUMN within;",
     "CREATE INDEX address_email ON address (email);",
     "DROP TABLE sought;",
+    "ALTER TABLE outbox DROP COLUMN untold_since; \
+     ALTER TABLE outbox DROP COLUMN maybe_sent_as; ALTER TABLE outbox DROP COLUMN left_out; \
+     ALTER TABLE draft DROP COLUMN maybe_sent_as; ALTER TABLE draft DROP COLUMN left_out;",
 ];
 
 /// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step
@@ -757,6 +761,8 @@ pub(crate) fn drafting(files: &[(&str, &[u8])]) -> (MailStore, Draft) {
         data: Arc::from(*data),
     };
     draft.files = files.iter().map(file).collect();
+    draft.left_out = LeftOut { text: true, files: Missing::Named(vec!["menu.pdf".to_owned()]) };
+    draft.maybe_sent_as = vec!["sent@x".to_owned()];
     (store, draft)
 }
 
@@ -938,6 +944,28 @@ fn a_draft_gone_and_back_between_two_saves_is_written() {
     let id = store.save_draft(draft.clone(), None, stamp).unwrap();
     db.save(&store.take_changes()).unwrap();
     assert_eq!(db.kept().unwrap().drafts, [(id, draft)]);
+}
+
+#[test]
+fn drafts_kept_before_they_said_what_they_lack_lack_nothing_until_saved_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let (mut store, mut draft) = drafting(&[("plan.txt", b"plan")]);
+    draft.to = "Ploy <ploy@x.com>".to_owned();
+    let filed = store.save_draft(draft.clone(), None, fixture::stamp(Timestamp::UNIX_EPOCH)).unwrap();
+    let sent = Draft { id: DraftId::new("D-2"), ..draft.clone() };
+    store.queue(sent.clone(), fixture::stamp(Timestamp::UNIX_EPOCH), Timestamp::UNIX_EPOCH).unwrap();
+    Database::open(&path).unwrap().save(&store.take_changes()).unwrap();
+    as_left_by(&path, 40);
+
+    let was = |draft: &Draft| Draft { left_out: LeftOut::default(), maybe_sent_as: Vec::new(), ..draft.clone() };
+    let mut db = Database::open(&path).unwrap();
+    let kept = db.kept().unwrap();
+    assert_eq!(kept.drafts, [(filed, was(&draft))]);
+    assert_eq!(kept.outbox.iter().map(|queued| &queued.draft).collect::<Vec<_>>(), [&was(&sent)]);
+    store.save_draft(draft.clone(), None, fixture::stamp(Timestamp::UNIX_EPOCH)).unwrap();
+    db.save(&store.take_changes()).unwrap();
+    assert_eq!(db.kept().unwrap().drafts, [(filed, draft)]);
 }
 
 #[test]

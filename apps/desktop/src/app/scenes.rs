@@ -370,6 +370,12 @@ const ALL: &[Scene] = &[
     ("compose-picture", composing::with_picture),
     // …going on with a draft that has left Drafts since, sent from the person's phone say.
     ("compose-draft-left", composing::draft_left),
+    // …from an address its account sends from no more.
+    ("compose-from-gone", composing::from_gone),
+    // …scheduled, and taken back to be changed.
+    ("compose-taken-back", composing::taken_back),
+    // …sent again though it may have gone already.
+    ("compose-sent-again", composing::sent_again),
     // A reply to everyone the open message went to, quoting it, beside a new message minimized,
     // with a notice keeping clear of them.
     ("reply", |s: &mut App| {
@@ -383,16 +389,16 @@ const ALL: &[Scene] = &[
         scene_reading(s, fixture::WORK_INBOX);
         reader::answer(s, Answer::Forward);
     }),
+    // …and one whose file can't be had, saying so.
+    ("forward-incomplete", composing::forward_incomplete),
     // A reply just sent, held a moment beside the notice that takes it back.
-    ("sending", |s: &mut App| {
-        scene_reading(s, fixture::WORK_INBOX);
-        if let Some(draft) = scene_draft(s, "Re: ร่างดีไซน์หน้า Reader รอบสอง", "Ploy Srisuk <ploy@ore.example>")
-        {
-            s.send(draft);
-        }
-    }),
+    ("sending", composing::sending),
+    // …and what is said of those that went, haven't gone yet, and can't.
+    ("sent", composing::told_of),
     // …and Ore quitting, which waits until it has gone.
     ("quit-waits", composing::quitting),
+    // …and Ore quitting with messages that can't go yet, asking whether to.
+    ("quit-asks", composing::quitting_unsent),
     // The Outbox open at the sidebar's foot: a message refused, one that may have arrived, a draft
     // the demo account's server refused to keep, a message Ore is finding out about, and one waiting
     // for its next try.

@@ -1,11 +1,17 @@
 use std::sync::Arc;
 
-use ore_core::{Answer, DraftId, Enclosed, MessageId, OutgoingAttachment};
+use ore_core::{
+    AccountEdit, Answer, Doubt, DraftId, Enclosed, LeftOut, MessageId, Missing, OutgoingAttachment, SenderAlias,
+    fixture,
+};
 use rune::{Key, Runtime};
 
+use super::switch;
 use crate::dock::{ComposerId, Opened};
 use crate::start::Original;
-use crate::tests::{Host, can_send, click, command, focused, message, only, read_original, settle, type_text, window};
+use crate::tests::{
+    Host, can_send, click, command, focused, message, only, quoting, read_original, settle, type_text, window,
+};
 use crate::writing::Field;
 use crate::{Request, follow_reader, open, read};
 
@@ -25,7 +31,7 @@ fn answering(answer: Answer, original: Original) -> (Runtime<Host>, MessageId, C
 
 /// What the host reads of a message that says `text`, and carries `files`.
 fn read_as(text: &str, files: Vec<OutgoingAttachment>) -> Original {
-    Original { text: Some(text.to_owned()), files, ..Original::default() }
+    Original { files, ..quoting(text) }
 }
 
 fn file(name: &str) -> OutgoingAttachment {
@@ -67,7 +73,11 @@ fn a_reply_made_a_forward_goes_to_whom_the_person_picks_and_carries_the_files_of
     assert_eq!(writing.draft.enclosure.as_ref().map(|enclosure| enclosure.kind), Some(Enclosed::Forward));
     assert!(writing.draft.text.starts_with("Friday works."));
     assert_eq!(focused(writing), Some(Field::To), "the keyboard goes to whom it goes to");
-    assert_eq!(rt.state.reads.last(), Some(&(composer, lunch, true)), "it asks for the message's files");
+    assert_eq!(
+        rt.state.reads.last(),
+        Some(&(composer, lunch, crate::Reads::Forwarded)),
+        "it asks for the message's files"
+    );
     assert!(!rt.state.dock.is_settled(), "and waits for them");
 
     let menu = file("menu.txt");
@@ -87,15 +97,12 @@ fn a_forward_goes_only_once_the_files_of_its_message_have_come() {
     switch_to(&mut rt, "forward");
     type_text(&mut rt, "nok@ore.example");
     command(&mut rt, Key::Enter, false, false);
-    click(&mut rt, "composer-1-send");
     assert!(rt.state.sent.is_empty() && !rt.state.dock.is_empty(), "it would go without them");
-    assert!(!can_send(&rt), "nor does the menu bar offer to send it");
+    assert!(!can_send(&rt));
 
     let menu = file("menu.txt");
     rt.update(|host, _| read(host, composer, read_as("Lunch? Khao soi!", vec![menu.clone()])));
     settle(&mut rt);
-    assert!(can_send(&rt));
-    command(&mut rt, Key::Enter, false, false);
     let [sent] = &rt.state.sent[..] else { panic!("one message sent: {:?}", rt.state.sent) };
     assert_eq!(sent.files, [menu]);
 }
@@ -127,6 +134,32 @@ fn closing_before_the_files_have_come_asks_and_closes_with_them_if_they_come_mea
     settle(&mut rt);
     assert!(rt.state.dock.is_empty(), "nothing is left to ask about");
     assert_eq!(kept(&rt), [menu]);
+}
+
+#[test]
+fn a_forward_closed_before_the_files_of_its_message_came_says_which_it_lacks() {
+    let mut rt = window();
+    let with_files = {
+        let store = &rt.state.store;
+        let inbox = store.messages_in(ore_core::Scope::Mailbox(fixture::WORK_INBOX));
+        inbox.into_iter().find(|&id| store.message(id).unwrap().has_files()).expect("one with files")
+    };
+    rt.update(|host, _| {
+        assert!(open(host, Request::Answer(with_files, Answer::Reply)));
+        read_original(host, host.reads[0].0, "The plan.".to_owned());
+    });
+    settle(&mut rt);
+    rt.update(|host, tx| switch(host, host.dock.composers()[0].id, Answer::Forward, tx.clock()));
+    settle(&mut rt);
+    type_text(&mut rt, "nok@ore.example");
+    click(&mut rt, "composer-1-close");
+    click(&mut rt, "composer-1-close-without-files-confirm");
+
+    let store = &rt.state.store;
+    let kept = store.draft(store.draft_message(&DraftId::new("D-1")).unwrap()).unwrap();
+    let files = store.message(with_files).unwrap().attachments.listed().iter().filter(|file| !file.inline);
+    let names = files.map(|file| file.name.clone()).collect();
+    assert_eq!(kept.left_out, LeftOut { text: false, files: Missing::Named(names) });
 }
 
 #[test]
@@ -299,4 +332,75 @@ fn an_answer_emptied_again_is_not_kept_as_it_closes() {
     rt.update(|host, _| crate::leaving::close(host, composer));
     assert!(rt.state.dock.is_empty());
     assert!(rt.state.store.draft_message(&DraftId::new("D-1")).is_none(), "it says nothing of the person's");
+}
+
+#[test]
+fn switching_leaves_it_going_from_the_address_its_message_came_to_unless_the_person_chose_another() {
+    let (mut rt, _, composer) = answering(Answer::Reply, read_as("Lunch?", Vec::new()));
+    // Mail to them comes to hello@, and new mail goes from sales@.
+    let aliases = ["sales@example.com", "hello@example.com"].map(SenderAlias::new);
+    rt.update(|host, _| {
+        let own = SenderAlias::new("nok@example.com");
+        let listed = [&aliases[..], &[own]].concat();
+        host.store.edit_account(fixture::PERSONAL, AccountEdit::Aliases(listed)).unwrap();
+    });
+    let from = |rt: &Runtime<Host>| only(rt).draft.from.clone();
+    let came_to = from(&rt);
+    assert_eq!(came_to, "nok@example.com");
+    for way in ["forward", "reply"] {
+        switch_to(&mut rt, way);
+        assert_eq!(from(&rt), came_to, "every answer goes from the address the message came to: {way}");
+    }
+
+    rt.update(|host, tx| {
+        let account = host.store.account(fixture::PERSONAL).unwrap().clone();
+        host.dock.writing_mut(composer).unwrap().send_from(&account, "sales@example.com", tx.clock());
+    });
+    switch_to(&mut rt, "forward");
+    switch_to(&mut rt, "reply-all");
+    assert_eq!(from(&rt), "sales@example.com", "the one the person chose");
+}
+
+#[test]
+fn switching_keeps_a_subject_the_person_wrote() {
+    let (mut rt, _, composer) = answering(Answer::Reply, read_as("Lunch?", Vec::new()));
+    rt.update(|host, tx| {
+        let writing = host.dock.writing_mut(composer).unwrap();
+        writing.edit_mut(Field::Subject).replace_text("Khao soi on Friday".to_owned());
+        writing.typed(Field::Subject, tx.clock());
+    });
+    for way in ["forward", "reply-all", "reply"] {
+        switch_to(&mut rt, way);
+        assert_eq!(only(&rt).draft.subject, "Khao soi on Friday", "{way}");
+        assert_eq!(only(&rt).edit(Field::Subject).text, "Khao soi on Friday", "{way}");
+    }
+}
+
+/// What the draft written is asked about before it goes.
+fn lacks_text(rt: &Runtime<Host>) -> bool {
+    let draft = &only(rt).draft;
+    let account = rt.state.store.account(draft.account).unwrap();
+    draft.doubts(account).any(|doubt| matches!(doubt, Doubt::Incomplete(LeftOut { text: true, .. })))
+}
+
+#[test]
+fn a_reply_that_quotes_a_preview_made_a_forward_lacks_the_rest_until_that_is_read() {
+    let forwarded = |then: Original| {
+        let (mut rt, _, composer) = answering(Answer::Reply, Original::default());
+        click(&mut rt, "composer-1-alert-ok");
+        assert!(!lacks_text(&rt), "whoever a reply goes to has the message");
+        switch_to(&mut rt, "forward");
+        assert!(lacks_text(&rt), "whoever a forward goes to has not");
+        rt.update(|host, _| read(host, composer, then));
+        settle(&mut rt);
+        rt
+    };
+    assert!(!lacks_text(&forwarded(read_as("Lunch? Khao soi!", Vec::new()))));
+    let mut rt = forwarded(Original::default());
+    assert!(lacks_text(&rt));
+    click(&mut rt, "composer-1-alert-ok");
+    switch_to(&mut rt, "reply");
+    assert!(!lacks_text(&rt), "a reply again");
+    switch_to(&mut rt, "forward");
+    assert!(lacks_text(&rt), "it still has but the preview");
 }

@@ -1,11 +1,13 @@
+use std::time::Duration;
+
 use ore_core::selection::Event;
 use ore_core::sync::Status;
-use ore_core::{Account, Scope, Timestamp};
+use ore_core::{Account, Draft, Prefill, Scope, Timestamp, fixture};
 use ore_feature_calendar::Kind;
 use ore_feature_settings::{Page, Spot};
 use ore_feature_workspace::Shows;
 use ore_ui::panes::GAP;
-use ore_ui::space;
+use ore_ui::{format, space};
 use rune::{Key, Mods, Runtime};
 
 use crate::App;
@@ -320,4 +322,35 @@ fn get_mail_and_refresh_calendars_stand_in_one_place_whichever_half_shows() {
     assert!(rt.presented("get-mail").is_none(), "the mail's button goes with the mail");
     assert_eq!(rect(&rt, "calendar-refresh"), get_mail, "the calendar's own where it stood");
     assert!(on(&rt, "calendar-refresh"));
+}
+
+#[test]
+fn a_message_that_waits_shows_in_the_top_bar_where_no_sidebar_does() {
+    let (mut rt, woken) = window(scene("outbox"));
+    settle(&mut rt, &woken);
+    rt.update(|app, _| app.outbox = Default::default());
+    settle(&mut rt, &woken);
+    assert!(rt.find("outbox-button").is_some() && rt.find("outbox-stand-in").is_none(), "the sidebar's foot has it");
+
+    rt.update(|app, _| app.sidebar.set_open(false));
+    settle(&mut rt, &woken);
+    let says = |rt: &Runtime<App>, key: &str| {
+        rt.elements().into_iter().find(|element| element.key.as_deref() == Some(key)).and_then(|element| element.label)
+    };
+    let said = says(&rt, "outbox-stand-in").expect("in the bar instead");
+    assert!(said.contains("Unsent Message"), "{said}");
+    click(&mut rt, &woken, "outbox-stand-in");
+    assert!(rt.state.outbox.is_open() && rt.state.sidebar.is_open(), "it brings the person to the list");
+    assert!(rt.find("outbox-stand-in").is_none());
+
+    let (mut rt, woken) = window(demo());
+    rt.update(|app, _| {
+        let account = app.store.account(fixture::WORK).unwrap().clone();
+        let mut draft = Draft::start(app.new_draft_id(), &Prefill::default(), &account);
+        draft.to = "ploy@ore.example".to_owned();
+        app.schedule(draft, format::now() + Duration::from_secs(3600));
+        app.sidebar.set_open(false);
+    });
+    settle(&mut rt, &woken);
+    assert!(rt.find("outbox-stand-in").is_none(), "what the person scheduled is as they left it");
 }

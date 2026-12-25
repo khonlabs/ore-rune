@@ -283,6 +283,7 @@ fn what_an_api_says_of_an_upload_is_no_page_though_it_calls_itself_one() {
     let at = |place: &str, response| Progress { response, place: Some(place.to_owned()), taken: None };
     assert!(is_of_an_upload(&at("https://tasks.googleapis.com/upload/1", page(200, b""))));
     assert!(is_of_an_upload(&Progress { taken: Some(5), ..page(308, b"").into() }));
+    assert!(is_of_an_upload(&page(410, b"").into()), "taken there no more");
     assert!(!is_of_an_upload(&page(200, b"").into()), "said by no one Ore asked");
     assert!(!is_of_an_upload(&at("https://wifi.example/", page(302, b""))), "a network's own sign-in");
     assert!(!is_of_an_upload(&at("https://wifi.example/", page(200, b"<html>"))));

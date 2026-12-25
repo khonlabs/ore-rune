@@ -116,7 +116,10 @@ fn a_picture_under_a_link_opens_it() {
 #[test]
 fn spaces_stay_as_typed_across_what_is_formatted_and_a_line_of_them_alone_stays_a_line() {
     let formatting = Formatting { marks: vec![marked(4..6, Mark::Bold)], lines: Vec::new() };
-    assert_eq!(html("  a  b\n  \nc", &formatting), "<div>&nbsp; a&nbsp;<b> b</b></div><div>&nbsp; </div><div>c</div>");
+    assert_eq!(
+        html("  a  b\n  \nc", &formatting),
+        "<div>&nbsp; a&nbsp;<b> b</b></div><div>&nbsp;&nbsp;</div><div>c</div>"
+    );
 }
 
 #[test]

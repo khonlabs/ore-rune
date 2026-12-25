@@ -11,7 +11,7 @@ use rusqlite::{Connection, Row, Transaction, params};
 use crate::codec::{id, items, list};
 use crate::load::{place, places};
 use crate::rows::{self, Cell, put, put_list, remove};
-use crate::{Error, enclosures, formattings};
+use crate::{Error, enclosures, formattings, left_out};
 
 /// Whose drafts: those filed in Drafts, or those sent and not yet gone.
 #[derive(Clone, Copy, Debug)]
@@ -22,7 +22,7 @@ pub(crate) enum Holder {
 
 /// The columns of either's row that say what its draft does, in the order [`draft`] reads them.
 const SAID: &str = "sender, recipients_to, recipients_cc, recipients_bcc, subject, text, in_reply_to, refs, signature,
-    signature_after, enclosure, formatting";
+    signature_after, enclosure, formatting, left_out, maybe_sent_as";
 
 impl Holder {
     /// Its table, and the column that names a row of it.
@@ -88,7 +88,9 @@ pub(crate) fn save(
     let (block, after) = draft.signature.as_ref().map(|signature| (&signature.block, signature.after as i64)).unzip();
     let enclosure = enclosures::column(draft.enclosure.as_ref());
     let formatting = formattings::column(&draft.formatting);
-    let said: [Cell<'_>; 12] = [
+    let left_out = left_out::column(&draft.left_out);
+    let maybe_sent_as = list(&draft.maybe_sent_as);
+    let said: [Cell<'_>; 14] = [
         ("sender", &draft.from),
         ("recipients_to", &draft.to),
         ("recipients_cc", &draft.cc),
@@ -101,6 +103,8 @@ pub(crate) fn save(
         ("signature_after", &after),
         ("enclosure", &enclosure),
         ("formatting", &formatting),
+        ("left_out", &left_out),
+        ("maybe_sent_as", &maybe_sent_as),
     ];
     put(tx, table, &[(named, &key)], &[&said, rest].concat())?;
     save_enclosed(tx, holder.enclosed(), key, draft)?;
@@ -163,6 +167,8 @@ fn draft(row: &Row<'_>) -> Result<Draft, Error> {
         formatting: formattings::read(row.get(14)?)?,
         pictures: Vec::new(),
         files: Vec::new(),
+        left_out: left_out::read(row.get(15)?)?,
+        maybe_sent_as: items(rows::text(row, 16)?)?,
     })
 }
 

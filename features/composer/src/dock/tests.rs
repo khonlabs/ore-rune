@@ -10,6 +10,10 @@ fn writing(id: &str) -> Stage {
     Stage::Writing(Box::new(Writing::new(draft, None)))
 }
 
+fn preparing(id: &str) -> Stage {
+    Stage::Preparing(Box::new(Preparing::new(DraftId::new(id))))
+}
+
 fn focused(dock: &Dock, id: ComposerId) -> Vec<Field> {
     let writing = dock.writing(id).unwrap();
     Field::ALL.into_iter().filter(|&field| writing.edit(field).focused).collect()
@@ -51,20 +55,19 @@ fn a_composer_expands_with_the_keyboard_where_it_was() {
 fn sending_waits_for_someone_to_send_to_and_for_every_file_on_its_way() {
     let mut dock = Dock::default();
     let id = dock.add(Opened::New, Seat::Corner, writing("D-1"));
-    assert!(!dock.can_send(id));
-    let written = dock.writing_mut(id).unwrap();
-    written.draft.cc = "ploy@ore.example".to_owned();
-    assert!(dock.can_send(id), "anyone in To, Cc or Bcc");
+    assert_eq!(dock.ready(id), Err(NotYet::NoRecipients));
+    *dock.edit_mut(id, Field::Cc).unwrap() = TextEdit::new("ploy@ore.example".to_owned());
+    assert!(dock.ready(id).is_ok(), "anyone in To, Cc or Bcc");
 
     let attempt = dock.writing_mut(id).unwrap().expect(vec!["film.mov".to_owned()], Place::Files);
-    assert!(!dock.can_send(id), "one the person attached");
+    assert_eq!(dock.ready(id), Err(NotYet::FilesComing), "one the person attached");
     dock.writing_mut(id).unwrap().stop(attempt, 0, 1.0);
-    assert!(dock.can_send(id));
+    assert!(dock.ready(id).is_ok());
 
     dock.composer_mut(id).unwrap().carrying = Carrying::Asked;
-    assert!(!dock.can_send(id), "those of the message it forwards");
+    assert_eq!(dock.ready(id), Err(NotYet::FilesComing), "those of the message it forwards");
     dock.composer_mut(id).unwrap().carrying = Carrying::Carried(Vec::new());
-    assert!(dock.can_send(id));
+    assert!(dock.ready(id).is_ok());
 }
 
 #[test]
@@ -103,7 +106,7 @@ fn closing_the_expanded_composer_leaves_the_rest_minimized() {
 #[test]
 fn a_composer_that_starts_minimized_waits_for_the_keyboard() {
     let mut dock = Dock::default();
-    let reply = dock.add(Opened::New, Seat::Corner, Stage::Preparing(Box::default()));
+    let reply = dock.add(Opened::New, Seat::Corner, preparing("D-9"));
     let other = dock.add(Opened::New, Seat::Corner, writing("D-2"));
     let Stage::Writing(started) = writing("D-1") else { unreachable!() };
     dock.start(reply, *started);
@@ -146,8 +149,7 @@ fn typing_that_reaches_a_closed_composer_edits_nothing() {
 fn an_answer_or_a_draft_has_one_composer() {
     let mut dock = Dock::default();
     let message = ore_core::MessageId(7);
-    let reply =
-        dock.add(Opened::Answer(message, ore_core::Answer::Reply), Seat::Corner, Stage::Preparing(Box::default()));
+    let reply = dock.add(Opened::Answer(message, ore_core::Answer::Reply), Seat::Corner, preparing("D-9"));
     let _new = dock.add(Opened::New, Seat::Corner, writing("D-1"));
     assert_eq!(dock.opened_for(Opened::Answer(message, ore_core::Answer::Reply)), Some(reply));
     assert_eq!(dock.opened_for(Opened::Answer(message, ore_core::Answer::Forward)), None);
@@ -159,11 +161,8 @@ fn an_answer_or_a_draft_has_one_composer() {
 fn the_dock_settles_once_nothing_it_waits_for_is_on_its_way() {
     let mut dock = Dock::default();
     assert!(dock.is_settled(), "nothing open, nothing awaited");
-    let answer = dock.add(
-        Opened::Answer(ore_core::MessageId(1), ore_core::Answer::Reply),
-        Seat::Corner,
-        Stage::Preparing(Box::default()),
-    );
+    let answer =
+        dock.add(Opened::Answer(ore_core::MessageId(1), ore_core::Answer::Reply), Seat::Corner, preparing("D-9"));
     assert!(!dock.is_settled(), "the message it answers is being read");
 
     let Stage::Writing(started) = writing("D-1") else { unreachable!() };
@@ -180,16 +179,10 @@ fn the_dock_settles_once_nothing_it_waits_for_is_on_its_way() {
 #[test]
 fn a_composer_prepares_from_opening_until_it_starts_or_closes() {
     let mut dock = Dock::default();
-    let reply = dock.add(
-        Opened::Answer(ore_core::MessageId(1), ore_core::Answer::Reply),
-        Seat::Corner,
-        Stage::Preparing(Box::default()),
-    );
-    let forward = dock.add(
-        Opened::Answer(ore_core::MessageId(1), ore_core::Answer::Forward),
-        Seat::Corner,
-        Stage::Preparing(Box::default()),
-    );
+    let reply =
+        dock.add(Opened::Answer(ore_core::MessageId(1), ore_core::Answer::Reply), Seat::Corner, preparing("D-9"));
+    let forward =
+        dock.add(Opened::Answer(ore_core::MessageId(1), ore_core::Answer::Forward), Seat::Corner, preparing("D-9"));
     assert!(dock.is_preparing(reply) && dock.is_preparing(forward));
 
     let Stage::Writing(started) = writing("D-1") else { unreachable!() };

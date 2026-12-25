@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use ore_core::{Address, InlineImage, OutgoingAttachment, OutgoingMessage};
+use ore_core::{Address, InlineImage, OutgoingAttachment, OutgoingMessage, Timestamp};
 use ore_mime::message::{HeaderSummary, ParsedMessage};
 use ore_net::FetchError;
 
@@ -31,10 +31,15 @@ fn offline() -> Failure {
     Failure::cut_off(FetchError::Unreachable("offline".to_owned()))
 }
 
+/// `message` as it is looked for.
+fn sought(message: &Built) -> Sought {
+    Sought { message_id: message.message_id.clone(), since: Timestamp::UNIX_EPOCH, sent: None, goes_in_doubt: false }
+}
+
 /// The draft `message` is put together as on `graph`, with nothing of it there before.
 fn prepared(graph: &Arc<Graph>, message: &Built) -> RemoteRef {
-    match prepare(&account(graph).api, message, &Left::Nothing) {
-        Ok(Prepared::Draft(draft)) => draft,
+    match prepare(&account(graph).api, message, &Left::Nothing, &sought(message)) {
+        Ok(Prepared::Ready(draft)) => draft,
         other => panic!("put together: {other:?}"),
     }
 }
@@ -42,7 +47,7 @@ fn prepared(graph: &Arc<Graph>, message: &Built) -> RemoteRef {
 /// `message` put together on `graph` and sent: the name of its copy.
 fn sent(graph: &Arc<Graph>, message: &Built) -> RemoteRef {
     let draft = prepared(graph, message);
-    send(&account(graph).api, &draft).unwrap();
+    send(&account(graph).api, &draft, false).unwrap();
     draft
 }
 
@@ -60,7 +65,7 @@ fn mail_is_put_together_as_a_draft_naming_its_bcc_recipients_and_sent_by_its_nam
     assert_eq!(graph.asked().len(), 1);
     assert!(graph.sent().is_empty(), "nothing goes yet");
 
-    send(&account(&graph).api, &draft).unwrap();
+    send(&account(&graph).api, &draft, false).unwrap();
     assert_eq!(graph.asked().len(), 2);
     let sent = graph.sent();
     assert_eq!(sent.len(), 1);
@@ -124,9 +129,9 @@ fn mail_too_large_for_its_files_alone_goes_with_its_pictures_in_it() {
 #[test]
 fn a_message_too_large_without_its_files_is_refused_before_outlook_is_asked() {
     let graph = Graph::new();
-    let long = OutgoingMessage { text: "a".repeat(MOST_INLINE), ..note_showing(Vec::new(), Vec::new()) };
+    let long = built(OutgoingMessage { text: "a".repeat(MOST_INLINE), ..note_showing(Vec::new(), Vec::new()) });
 
-    let unfinished = prepare(&account(&graph).api, &built(long), &Left::Nothing).unwrap_err();
+    let unfinished = prepare(&account(&graph).api, &long, &Left::Nothing, &sought(&long)).unwrap_err();
 
     assert!(matches!(&unfinished.why, SendError::TurnedBack(ServerError::Refused(why)) if why.contains("larger")));
     assert!(graph.asked().is_empty());
@@ -141,7 +146,7 @@ fn a_message_that_couldnt_be_put_together_says_what_is_left_of_it() {
     let graph = Graph::new();
     let fails = |failure: Failure| {
         graph.fail(failure);
-        let unfinished = prepare(&account(&graph).api, &large, &Left::Nothing).unwrap_err();
+        let unfinished = prepare(&account(&graph).api, &large, &Left::Nothing, &sought(&large)).unwrap_err();
         graph.heal();
         unfinished
     };
@@ -175,10 +180,10 @@ fn what_an_earlier_try_left_is_taken_away_before_another_is_made() {
         // Ore closed as another was made, too, whose name it never heard.
         prepared(&graph, &note);
 
-        let again = prepare(&account(&graph).api, &note, &left(before.clone())).unwrap();
+        let again = prepare(&account(&graph).api, &note, &left(before.clone()), &sought(&note)).unwrap();
 
         let [draft] = &graph.ids_in("f-drafts")[..] else { panic!("one draft: {:?}", graph.ids_in("f-drafts")) };
-        assert_eq!(again, Prepared::Draft(RemoteRef::new(draft.as_str())));
+        assert_eq!(again, Prepared::Ready(RemoteRef::new(draft.as_str())));
         assert_ne!(draft, before.as_str());
     }
 }
@@ -191,7 +196,7 @@ fn a_message_that_turns_out_to_have_gone_isnt_put_together_again() {
         graph.file_copies(copy);
         let draft = sent(&graph, &note);
 
-        let again = prepare(&account(&graph).api, &note, &Left::Spoiled(draft));
+        let again = prepare(&account(&graph).api, &note, &Left::Spoiled(draft), &sought(&note));
 
         let copy_id = RemoteRef::new(graph.ids_in("f-sentitems")[0].as_str());
         let message_id = if copy == Copy::Renamed { ITS_OWN } else { &note.message_id };
@@ -207,14 +212,20 @@ fn a_message_isnt_put_together_again_while_outlook_is_still_sending_it_or_cant_s
     let note = note(Vec::new());
     let left = Left::Spoiled(sent(&graph, &note));
 
-    for failure in [None, Some(offline()), Some(Failure::refusing(500, "InternalServerError").at("/me/messages/"))] {
-        failure.into_iter().for_each(|failure| graph.fail(failure));
-        let unfinished = prepare(&account(&graph).api, &note, &left).unwrap_err();
+    let untold = Ok(Prepared::Untold("Outlook is still sending it.".to_owned()));
+    assert_eq!(prepare(&account(&graph).api, &note, &left, &sought(&note)), untold);
+    for failure in [offline(), Failure::refusing(500, "InternalServerError").at("/me/messages/")] {
+        graph.fail(failure);
+        let unfinished = prepare(&account(&graph).api, &note, &left, &sought(&note)).unwrap_err();
         graph.heal();
         assert!(matches!(unfinished.why, SendError::TurnedBack(ServerError::Unavailable(_))), "{unfinished:?}");
         assert_eq!(unfinished.left, None, "as it was");
     }
     assert_eq!(graph.ids_in("f-drafts").len(), 1);
+
+    let in_doubt = Sought { goes_in_doubt: true, ..sought(&note) };
+    let another = prepare(&account(&graph).api, &note, &left, &in_doubt);
+    assert!(matches!(another, Ok(Prepared::Ready(_))), "the person has it go all the same: {another:?}");
 }
 
 #[test]
@@ -227,11 +238,11 @@ fn a_draft_outlook_wont_send_is_deleted_and_says_why() {
     graph.fail(Failure::refusing(500, "InternalServerError").at(&format!("messages/{draft}")));
     graph.fail(refusal());
     // It can't even be looked at: whether an earlier try sent it isn't known.
-    assert!(matches!(send(&account(&graph).api, &draft).unwrap_err().why, SendError::Uncertain(_)));
+    assert!(matches!(send(&account(&graph).api, &draft, true).unwrap_err().why, SendError::Uncertain(_)));
     graph.heal();
 
     graph.fail(refusal());
-    let refused = send(&account(&graph).api, &draft).unwrap_err();
+    let refused = send(&account(&graph).api, &draft, true).unwrap_err();
     assert_eq!(refused, Unfinished { why: why(), left: Some(Left::Nothing) });
     assert!(graph.ids_in("f-drafts").is_empty());
     assert!(graph.sent().is_empty());
@@ -243,13 +254,13 @@ fn a_draft_turned_back_for_now_stays_to_be_sent_by_its_name() {
     let draft = prepared(&graph, &note(Vec::new()));
     for failure in [offline(), Failure::refusing(429, "ApplicationThrottled").retry_after(1)] {
         graph.fail(failure.at("/send"));
-        let unfinished = send(&account(&graph).api, &draft).unwrap_err();
+        let unfinished = send(&account(&graph).api, &draft, true).unwrap_err();
         graph.heal();
         assert!(matches!(&unfinished.why, SendError::TurnedBack(error) if error.stops_all()), "{unfinished:?}");
         assert_eq!(unfinished.left, None);
         assert_eq!(graph.ids_in("f-drafts"), [draft.as_str()]);
     }
-    assert_eq!(send(&account(&graph).api, &draft), Ok(()));
+    assert_eq!(send(&account(&graph).api, &draft, true), Ok(()));
 }
 
 #[test]
@@ -266,7 +277,7 @@ fn a_draft_whose_sending_went_unanswered_or_found_nothing_may_have_gone() {
     ];
     for failure in unsure {
         graph.fail(failure.at(&format!("/me/messages/{draft}")));
-        let unfinished = send(&account(&graph).api, &draft).unwrap_err();
+        let unfinished = send(&account(&graph).api, &draft, true).unwrap_err();
         graph.heal();
         assert!(matches!(unfinished.why, SendError::Uncertain(_)), "{unfinished:?}");
         assert_eq!(unfinished.left, None);
@@ -275,13 +286,38 @@ fn a_draft_whose_sending_went_unanswered_or_found_nothing_may_have_gone() {
 }
 
 #[test]
+fn a_draft_outlook_never_was_asked_to_send_and_no_longer_has_is_made_anew() {
+    let graph = Graph::new();
+    let draft = prepared(&graph, &note(Vec::new()));
+    graph.purge(draft.as_str());
+
+    let unfinished = send(&account(&graph).api, &draft, false).unwrap_err();
+    assert!(matches!(unfinished.why, SendError::TurnedBack(ServerError::Unavailable(_))), "{unfinished:?}");
+    assert_eq!(unfinished.left, Some(Left::Spoiled(draft.clone())));
+
+    let maybe_gone = send(&account(&graph).api, &draft, true).unwrap_err();
+    assert!(matches!(maybe_gone.why, SendError::Uncertain(_)), "asked before: {maybe_gone:?}");
+}
+
+#[test]
+fn a_draft_outlook_doesnt_find_to_send_and_still_has_is_no_fault_of_the_message() {
+    let graph = Graph::new();
+    let draft = prepared(&graph, &note(Vec::new()));
+    graph.fail(Failure::refusing(404, "ErrorItemNotFound").at("/send"));
+    let unfinished = send(&account(&graph).api, &draft, true).unwrap_err();
+    assert!(matches!(unfinished.why, SendError::TurnedBack(ServerError::Unavailable(_))), "{unfinished:?}");
+    assert_eq!(unfinished.left, Some(Left::Nothing));
+    assert!(graph.ids_in("f-drafts").is_empty(), "to be made anew");
+}
+
+#[test]
 fn a_draft_sent_already_isnt_sent_twice_where_outlook_refuses_it() {
     let graph = Graph::new();
     let draft = prepared(&graph, &note(Vec::new()));
     graph.fail(cut_off().at("/send").times(1).though_done());
-    assert!(matches!(send(&account(&graph).api, &draft).unwrap_err().why, SendError::Uncertain(_)));
+    assert!(matches!(send(&account(&graph).api, &draft, true).unwrap_err().why, SendError::Uncertain(_)));
 
-    assert_eq!(send(&account(&graph).api, &draft), Ok(()), "it went");
+    assert_eq!(send(&account(&graph).api, &draft, true), Ok(()), "it went");
 
     assert_eq!(graph.sent().len(), 1);
 }
@@ -328,14 +364,13 @@ fn what_a_message_left_is_taken_away_unless_it_is_mail_or_being_sent() {
     let note = note(Vec::new());
     let api = account(&graph).api;
     let draft = prepared(&graph, &note);
-    assert_eq!(clear(&api, &Left::Unnamed, &note.message_id), Ok(None));
-    assert_eq!(clear(&api, &Left::Ready(draft), &note.message_id), Ok(None), "gone already");
+    assert_eq!(clear(&api, &Left::Unnamed, &note.message_id), Ok(()));
+    assert_eq!(clear(&api, &Left::Ready(draft), &note.message_id), Ok(()), "gone already");
     assert!(graph.ids_in("f-drafts").is_empty());
 
     let draft = prepared(&graph, &note);
     graph.send_elsewhere(draft.as_str());
-    let gone = clear(&api, &Left::Ready(draft.clone()), &note.message_id);
-    assert_eq!(gone, Ok(Some(went(&note.message_id, &draft))));
+    assert_eq!(clear(&api, &Left::Ready(draft.clone()), &note.message_id), Ok(()));
     assert_eq!(graph.ids_in("f-sentitems"), [draft.as_str()]);
 
     graph.send_at(Pace::Later { marked: true });

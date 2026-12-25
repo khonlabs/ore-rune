@@ -1,7 +1,7 @@
 //! The keys of the composer in front, while the keyboard is anywhere in it, before its fields see
 //! them: ⌘Return (as in Gmail) or ⇧⌘D (as in Apple Mail) sends, ⇧⌘A attaches files, ⇧⌘⌫ discards the
-//! draft, ⌘J opens or closes the writing assistant, and ⌥⌘1 to ⌥⌘4 go to To, Cc, Bcc and
-//! Subject. In the message, Gmail's formatting keys format it ([`Format`]): ⌘B, ⌘I and ⌘U,
+//! draft, ⌘J opens or closes the writing assistant, whose own field takes the key that sends, and ⌥⌘1 to
+//! ⌥⌘4 go to To, Cc, Bcc and Subject. In the message, Gmail's formatting keys format it ([`Format`]): ⌘B, ⌘I and ⌘U,
 //! ⇧⌘X strikethrough, ⇧⌘7 and ⇧⌘8 numbered and bulleted lists, ⌘[ and ⌘] indent less and more,
 //! ⇧⌘9 quote, ⌘\ remove formatting, and ⌘K a link; elsewhere they are the field's. ⌘Z gives back a
 //! file taken off, when that was done last, and ⇧⌘Z takes it off again. Its fields keep every other
@@ -116,8 +116,8 @@ pub(crate) fn shortcuts(keymap: &Keymap) -> Vec<Shortcut> {
 /// The commands the menu bar offers, with whether each would do anything now: Send, Attach Files…,
 /// Discard Draft and Write with AI…, then going to each field, named as its label names it. All act
 /// on the composer in front, once it is written in: none is while none is in front, or
-/// the one in front is still getting ready. Send waits, as its button does, for someone to send to
-/// and for the files on their way; Write with AI… for the person to choose a provider.
+/// the one in front is still getting ready. Send is there all the same, to say why the message can't go
+/// yet ([`NotYet`](crate::ready::NotYet)); Write with AI… waits for the person to choose a provider.
 pub fn offers<H: ComposerHost>(host: &H) -> Vec<Offer<Command>> {
     let front = host.dock().front();
     let writing = front.and_then(|id| host.dock().writing(id));
@@ -126,7 +126,7 @@ pub fn offers<H: ComposerHost>(host: &H) -> Vec<Offer<Command>> {
         .map(|binding| {
             let command = binding.command;
             let (title, enabled) = match command {
-                Command::Send => (command.title(), front.is_some_and(|id| host.dock().can_send(id))),
+                Command::Send => (command.title(), front.is_some()),
                 Command::Assist => {
                     (command.title(), writing.is_some() && host.assistant().offer() != ore_ai::Offer::Off)
                 }
@@ -146,7 +146,9 @@ pub fn run<H: ComposerHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool
 }
 
 /// Runs what `ev` asks of composer `id`. True when the key is one of its own, even held down: it
-/// acts once, and the field the keyboard is in never sees the key.
+/// acts once, and the field the keyboard is in never sees the key. The key that sends, pressed as the
+/// person tells the assistant what to write, has it write that. A composer yet to start takes that key
+/// alone, to say so.
 pub(crate) fn on_key<H: ComposerHost>(host: &mut H, id: ComposerId, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let press = Press::new(ev, None);
     if UNDO.matches(press, tx) {
@@ -156,14 +158,17 @@ pub(crate) fn on_key<H: ComposerHost>(host: &mut H, id: ComposerId, ev: &KeyEven
         return files::redo_removal(host, id, tx.clock());
     }
     let Some(command) = host.keyboard().keymap.find(&KEYS, press, tx) else { return false };
-    let in_message = host.dock().writing(id).is_some_and(|writing| writing.edit(Field::Body).focused);
-    if matches!(command, Command::Format(_) | Command::Link) && !in_message {
-        return false;
+    let writing = host.dock().writing(id);
+    let takes = match command {
+        Command::Send => true,
+        Command::Format(_) | Command::Link => writing.is_some_and(|writing| writing.edit(Field::Body).focused),
+        _ => writing.is_some(),
+    };
+    let tells_assistant = command == Command::Send && writing.is_some_and(|writing| writing.assist.is_told());
+    if takes && !tx.key_repeat() {
+        if tells_assistant { assist::write(host, id) } else { run_on(host, id, command, tx) }
     }
-    if !tx.key_repeat() {
-        run_on(host, id, command, tx);
-    }
-    true
+    takes
 }
 
 fn run_on<H: ComposerHost>(host: &mut H, id: ComposerId, command: Command, tx: &mut Tx) {

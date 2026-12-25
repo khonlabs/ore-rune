@@ -26,6 +26,7 @@ pub mod mailto;
 pub mod message;
 mod packed;
 pub mod part;
+pub mod passing_on;
 pub mod printout;
 mod safety;
 pub mod text;

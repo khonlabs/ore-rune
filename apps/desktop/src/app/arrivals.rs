@@ -7,7 +7,7 @@ use ore_ui::format;
 use rune::Tx;
 
 use super::disk::{Done, Loaded};
-use super::{App, MailEvent, files};
+use super::{App, MailEvent, Notice, files};
 
 impl App {
     /// Sends what changed in the mail and the calendars since the last save to the disk, for whatever it
@@ -30,8 +30,7 @@ impl App {
 
     /// Takes in what the disk finished. True when what the window shows changed.
     pub(super) fn take_disk(&mut self, tx: &mut Tx) -> bool {
-        let finished: Vec<Done> = self.disk.finished().collect();
-        finished.into_iter().fold(false, |changed, done| self.take_done(done, tx) | changed)
+        self.disk.finished().into_iter().fold(false, |changed, done| self.take_done(done, tx) | changed)
     }
 
     /// Puts what the mail file held in place of the empty stores the window opened with, and the
@@ -54,6 +53,7 @@ impl App {
         self.history.clear();
         self.tell_all(calendars_unread.into_iter().chain(chats_unread));
         self.notifications.look_back();
+        self.tell_left_unsent();
         // Where the person was in it as Ore closed.
         self.arrive(self.workspace.tab().left().clone());
         self.step_mail(MailEvent::Loaded);
@@ -75,16 +75,22 @@ impl App {
                 true
             }
             Done::Failed(why) => {
+                let unnoted = self.disk.take_noting();
+                self.hold_back(unnoted, &why);
                 self.step_mail(MailEvent::Failed(why));
                 true
             }
+            // Quitting looks at these by itself, and asks about what isn't saved.
             Done::SaveFailed(why) => {
-                self.tell(format!("Couldn’t save your changes: {why}. Ore keeps them and tries again."));
+                let problem = format!("Couldn’t save your changes: {why}. Ore keeps them and tries again.");
+                self.notices.say(Notice::Problem(problem));
                 false
             }
-            Done::Noted(going) => {
-                self.hand_over(going);
-                false
+            Done::SavedAgain | Done::Asked { .. } => false,
+            Done::Noted(going) => self.hand_over(going),
+            Done::Unnoted(going, why) => {
+                self.hold_back(going, &format!("Ore couldn’t save it on this computer first: {why}."));
+                true
             }
             Done::Body(message, Ok(Some(body))) => self.body_here(message, body),
             Done::Body(message, Ok(None)) => self.body_missing(message),

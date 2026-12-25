@@ -254,7 +254,7 @@ impl Servers for Providers {
         let transport: Box<dyn Transport> = match self.reach(account)? {
             Reached::Demo(server) => Box::new(server.transport()),
             Reached::Imap(servers) => Box::new(ImapTransport::new(servers.smtp, servers.imap)),
-            Reached::GmailImap(servers) => Box::new(GmailImapTransport::new(servers.smtp)),
+            Reached::GmailImap(servers) => Box::new(GmailImapTransport::new(servers.smtp, servers.imap)),
             Reached::Gmail(account) => Box::new(account.transport()),
             Reached::Outlook(account) => Box::new(account.transport()),
         };

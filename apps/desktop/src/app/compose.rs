@@ -7,13 +7,13 @@
 //! sent goes to the outbox (`outbox.rs`). A `mailto:` link, from a message or from the system,
 //! opens a composer filled in as it asks.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 
 use ore_core::selection::Cause;
-use ore_core::{AccountId, Answer, Draft, DraftId, Message, MessageId, Platform, Prefill, Scope};
+use ore_core::{AccountId, Answer, Attachments, Draft, DraftId, MessageId, Prefill, Scope};
 use ore_feature_assistant::Drafted;
-use ore_feature_composer::{self as composer, ComposerId, FileBatch, Original, Request};
+use ore_feature_composer::{self as composer, ComposerId, FileBatch, Original, Reads, Request};
 use ore_feature_workspace::Shows;
 use ore_mime::{content_id, mailto};
 use ore_ui::format;
@@ -52,8 +52,14 @@ impl App {
     /// Opens a composer for a new message, from the account of the mailbox the window shows, or
     /// the first. False when there is none.
     pub(crate) fn new_message(&mut self) -> bool {
-        let prefill = Prefill { account: self.shown_account(), ..Prefill::default() };
-        composer::open(self, Request::New(Box::new(prefill)))
+        let request = self.new_here(Prefill::default());
+        composer::open(self, request)
+    }
+
+    /// A new message as `prefill` fills it in, from the account of the mailbox the window shows, or the
+    /// first.
+    fn new_here(&self, prefill: Prefill) -> Request {
+        Request::New(Box::new(Prefill { account: self.shown_account(), ..prefill }))
     }
 
     /// The account of the mailbox the window shows; `None` while it shows several accounts' mail.
@@ -79,9 +85,9 @@ impl App {
     /// the mailbox the window shows, or the first. Settings closes first, not to cover them.
     pub(crate) fn write_links(&mut self, messages: Vec<Prefill>) {
         self.close_settings();
-        let account = self.shown_account();
         for prefill in messages {
-            if !composer::open(self, Request::New(Box::new(Prefill { account, ..prefill }))) {
+            let request = self.new_here(prefill);
+            if !composer::open(self, request) {
                 self.tell("Add an account first, then open the email link again.".to_owned());
                 return;
             }
@@ -105,11 +111,15 @@ impl App {
     /// Has a composer take `text`, an email the assistant wrote in its chat, as `how` says, at
     /// `now` on the window's clock: the person reads it over there, and sends it themselves.
     pub(crate) fn write_drafted(&mut self, how: Drafted, text: String, now: f64) {
-        let written = match how {
-            Drafted::Insert => composer::insert(self, &text, now),
-            Drafted::Reply(message) => composer::open_drafted(self, Some((message, Answer::Reply)), text, now),
-            Drafted::ReplyAll(message) => composer::open_drafted(self, Some((message, Answer::ReplyAll)), text, now),
-            Drafted::New => composer::open_drafted(self, None, text, now),
+        let request = match how {
+            Drafted::Insert => None,
+            Drafted::Reply(message) => Some(Request::Answer(message, Answer::Reply)),
+            Drafted::ReplyAll(message) => Some(Request::Answer(message, Answer::ReplyAll)),
+            Drafted::New => Some(self.new_here(Prefill::default())),
+        };
+        let written = match request {
+            Some(request) => composer::open_drafted(self, request, text, now),
+            None => composer::insert(self, &text, now),
         };
         if !written {
             self.tell("Ore can’t write the message: there’s no account to send it from.".to_owned());
@@ -121,10 +131,10 @@ impl App {
         DraftId::random(random_bytes())
     }
 
-    /// Reads `message`'s text, and its files when `files`, for composer `composer` to start from:
-    /// from the disk, or from its server when its body isn't on this computer.
-    pub(crate) fn read_original(&mut self, composer: ComposerId, message: MessageId, files: bool) {
-        self.step_originals(originals::Event::Open { composer, message, files });
+    /// Reads what `reads` says of `message` for composer `composer` to start from: from the disk, or
+    /// from its server when its body isn't on this computer.
+    pub(crate) fn read_original(&mut self, composer: ComposerId, message: MessageId, reads: Reads) {
+        self.step_originals(originals::Event::Open { composer, message, reads });
     }
 
     /// The disk read composer `composer`'s original as `original`.
@@ -153,8 +163,8 @@ impl App {
         while let Some(event) = events.pop_front() {
             for effect in self.originals.step(event) {
                 match effect {
-                    Effect::Read { composer, message, files } => {
-                        if !self.read_from_disk(composer, message, files) {
+                    Effect::Read { composer, message, reads } => {
+                        if !self.read_from_disk(composer, message, reads) {
                             events.push_back(originals::Event::Unreadable(composer));
                         }
                     }
@@ -173,17 +183,30 @@ impl App {
         started
     }
 
-    /// Has the disk read `message` for composer `composer`, with its files when `files`, once what
-    /// changed is written: what came from its server among it. False when the disk is gone, which
-    /// the window hears.
-    fn read_from_disk(&mut self, composer: ComposerId, message: MessageId, files: bool) -> bool {
-        let mut wanted = OriginalWanted { message, listed: HashSet::new(), files: Vec::new() };
-        for file in self.store.message(message).into_iter().flat_map(Message::files) {
-            wanted.listed.extend(file.content_id.as_deref().map(content_id::normalized));
-            if files {
+    /// Has the disk read what `reads` says of `message` for composer `composer`, once what changed is
+    /// written: what came from its server among it. False when the disk is gone, which the window
+    /// hears.
+    fn read_from_disk(&mut self, composer: ComposerId, message: MessageId, reads: Reads) -> bool {
+        let known = self.store.message(message).map(|message| &message.attachments);
+        let mut wanted = OriginalWanted {
+            message,
+            reads,
+            listed: HashSet::new(),
+            files: Vec::new(),
+            unlisted: matches!(known, Some(Attachments::Unlisted { files: true })) && reads != Reads::Quoted,
+            pictures: HashMap::new(),
+        };
+        for file in known.into_iter().flat_map(Attachments::listed) {
+            let content_id = file.content_id.as_deref().map(content_id::normalized);
+            if file.inline {
+                wanted.pictures.extend(content_id.map(|id| (id, file.name.clone())));
+                continue;
+            }
+            wanted.listed.extend(content_id);
+            if reads != Reads::Quoted {
                 wanted.files.push(FileWanted {
                     part: file.part.clone(),
-                    name: file.file_name(Platform::current()),
+                    name: file.sent_name(),
                     mime_type: file.mime_type.clone(),
                 });
             }

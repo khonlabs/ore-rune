@@ -19,14 +19,43 @@ pub enum ServerError {
     NoCredentials,
     /// The server won't do what was asked, ever. Only that fails.
     Refused(String),
+    /// The server won't take a message for these of its recipients, never none, however often it is
+    /// asked: it went to no one. Only that message fails.
+    RecipientsRefused(Vec<TurnedDown>),
+    /// The server won't take a message for these of its recipients, never none, for now, as one that has
+    /// a stranger's mail wait does: it went to no one. Only that message waits, and may go later.
+    RecipientsPutOff(Vec<TurnedDown>),
     /// The server answered in a way Ore couldn't make sense of. Only what was asked fails.
     Garbled(String),
+}
+
+/// A recipient a server won't take a message for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TurnedDown {
+    /// The address, as the server was told it: a domain beyond ASCII as its A-labels.
+    pub address: String,
+    /// What the server said: `550 5.1.1 No such user`.
+    pub said: String,
 }
 
 impl ServerError {
     /// Whether it stops everything asked of the server, not only what failed.
     pub fn stops_all(&self) -> bool {
-        !matches!(self, Self::Refused(_) | Self::Garbled(_))
+        match self {
+            Self::Unavailable(_) | Self::RateLimited(_) | Self::SignInRefused(_) | Self::NoCredentials => true,
+            Self::Refused(_) | Self::RecipientsRefused(_) | Self::RecipientsPutOff(_) | Self::Garbled(_) => false,
+        }
+    }
+
+    /// Whether it is the server's own answer to what was asked, and to nothing else: it was reached, and
+    /// won't, or can't. What makes no sense came from something on the way, more likely than not.
+    pub fn is_an_answer(&self) -> bool {
+        !self.stops_all() && !matches!(self, Self::Garbled(_))
+    }
+
+    /// Whether the same thing asked again later may be done, with nothing of it changed.
+    pub fn may_pass(&self) -> bool {
+        self.stops_all() || matches!(self, Self::RecipientsPutOff(_))
     }
 
     /// Whether the server didn't let Ore in: the account's credentials were turned down, or there
@@ -68,8 +97,19 @@ impl fmt::Display for ServerError {
             | Self::Refused(why)
             | Self::Garbled(why) => f.write_str(why),
             Self::NoCredentials => f.write_str("Ore isn’t signed in to this account."),
+            Self::RecipientsRefused(refused) => write!(f, "The server won’t take mail for {}", each(refused)),
+            Self::RecipientsPutOff(put_off) => write!(f, "The server put off mail for {}", each(put_off)),
         }
     }
 }
 
+/// Each of `recipients` with what the server said to it.
+fn each(recipients: &[TurnedDown]) -> String {
+    let each = recipients.iter().map(|TurnedDown { address, said }| format!("{address}: {said}"));
+    each.collect::<Vec<_>>().join("; ")
+}
+
 impl std::error::Error for ServerError {}
+
+#[cfg(test)]
+mod tests;

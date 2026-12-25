@@ -27,6 +27,16 @@ fn post_large(url: String, size: usize) -> Result<u16, FetchError> {
     answered.recv_timeout(Duration::from_secs(20)).expect("no one waits for an answer that is here")
 }
 
+/// Reads the request [`post`] makes, to its end.
+fn read_whole(stream: &mut TcpStream) {
+    let mut read = Vec::new();
+    while !read.ends_with(b"hello") {
+        let mut byte = [0];
+        stream.read_exact(&mut byte).unwrap();
+        read.extend(byte);
+    }
+}
+
 /// Reads the start of a request, a megabyte of it.
 fn read_some(stream: &mut TcpStream) {
     stream.read_exact(&mut vec![0; 1_000_000]).unwrap();
@@ -53,9 +63,7 @@ fn a_server_that_proves_itself_to_no_one_was_never_asked() {
 
 #[test]
 fn a_server_that_hangs_up_once_asked_may_have_done_it() {
-    let (at, serving) = server(|mut stream| {
-        stream.read_exact(&mut [0; 5]).unwrap();
-    });
+    let (at, serving) = server(|mut stream| read_whole(&mut stream));
     let asked = post(format!("http://{at}/send"));
     assert!(matches!(asked, Err(FetchError::Unanswered(_))), "{asked:?}");
     serving.join().unwrap();

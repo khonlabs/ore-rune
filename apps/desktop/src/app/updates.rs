@@ -18,7 +18,7 @@ use ore_update::{
 };
 use rune::{AppHandle, QuitReason, Tx};
 
-use super::{App, Notice, Notices};
+use super::App;
 
 /// This copy's version, as its app says it: the workspace's.
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -83,6 +83,14 @@ fn failure(why: &str) -> String {
     format!("Couldn’t update Ore: {why}")
 }
 
+/// What a look at the updates found.
+struct Moved {
+    /// Whether where they stand changed, as Settings, the sidebar and Ore's menu show it.
+    shows: bool,
+    /// Why the update the person took won't go in, as they are to read it: Ore stays.
+    refused: Option<String>,
+}
+
 /// This copy's updates, kept moving by Rune's updater, and the record Settings draws of them.
 pub(crate) struct Updating {
     service: UpdaterService,
@@ -133,10 +141,8 @@ impl Updating {
         }
     }
 
-    /// Takes in what the updater did: the answers to what the person asked, Restart to Update's
-    /// quit, an update that wouldn't go in (told in `notices`). True when where the updates stand
-    /// changed.
-    fn poll(&mut self, tx: &mut Tx, notices: &mut Notices) -> bool {
+    /// Takes in what the updater did: the answers to what the person asked, and Restart to Update's quit.
+    fn poll(&mut self, tx: &mut Tx) -> Moved {
         self.service.poll();
         if let Some(asked) = self.asked
             && let Some(answer) = self.service.take_answer(asked)
@@ -148,14 +154,13 @@ impl Updating {
                 Answer::Checked(_) | Answer::Installed(_) => {}
             }
         }
+        let mut refused = None;
         if let Some(taking) = self.taking
             && let Some(answer) = self.service.take_answer(taking)
         {
             self.taking = None;
             if let Answer::Installed(Err(why)) = answer {
-                // Ore stays: the quit the update asked for is off.
-                tx.cancel_quit();
-                notices.say(Notice::Problem(failure(&why)));
+                refused = Some(failure(&why));
                 self.last = Last::Failed(why);
             }
         }
@@ -168,9 +173,17 @@ impl Updating {
             self.last = Last::Latest;
         }
         let record = self.project();
-        let changed = record != self.record;
+        let shows = record != self.record;
         self.record = record;
-        changed
+        Moved { shows, refused }
+    }
+
+    /// The person has Ore stay, which was to quit for the update they took: that it doesn't go in is theirs
+    /// to know, not a problem to tell them of. It is still there to take.
+    fn leave(&mut self) {
+        if let Some(taking) = self.taking.take() {
+            self.service.forget(taking);
+        }
     }
 
     /// Ore is quitting: a newer Ore downloaded goes in now, and Ore waits for it, so the next
@@ -220,7 +233,21 @@ impl App {
     /// Takes in what the updater did, by `now` on the window's clock. True when where the updates
     /// stand changed: what the row, the sidebar's button and Ore's menu show.
     pub(crate) fn poll_updates(&mut self, tx: &mut Tx) -> bool {
-        self.updating.as_mut().is_some_and(|updating| updating.poll(tx, &mut self.notices))
+        let Some(updating) = &mut self.updating else { return false };
+        let Moved { shows, refused } = updating.poll(tx);
+        if let Some(why) = refused {
+            self.stay(tx);
+            self.tell(why);
+        }
+        shows
+    }
+
+    /// Ore stays: it doesn't quit for the update the person took, if they did. They know why, and it is
+    /// still there to take.
+    pub(super) fn leave_update(&mut self) {
+        if let Some(updating) = &mut self.updating {
+            updating.leave();
+        }
     }
 
     /// When to look again for a download's progress to move on in the row, by the window's clock at

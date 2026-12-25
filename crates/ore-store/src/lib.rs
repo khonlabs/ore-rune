@@ -36,6 +36,7 @@ mod filters;
 mod formattings;
 mod holding;
 mod json;
+mod left_out;
 mod load;
 mod logos;
 mod mutes;
@@ -60,7 +61,7 @@ use ore_ai::{ChatChange, KeptChat};
 use ore_calendar::store::{CalendarChanges, SavedCalendars};
 use ore_core::avatar::Kept;
 use ore_core::search::{BodyHits, Needle};
-use ore_core::{Body, Changes, MailStore, MessageId, Queued, StoreError};
+use ore_core::{Body, Changes, MailStore, MessageId, StoreError};
 use rusqlite::Connection;
 use rusqlite::config::DbConfig;
 
@@ -123,11 +124,12 @@ impl Database {
         Ok(Self { connection, _hold: hold })
     }
 
-    /// Writes `changes`, all or none of them. The disk is waited for only where they have a message
-    /// under way to its server: that lost to a power cut, the message would go again as if it hadn't
-    /// left, or be put together there again beside the first.
+    /// Writes `changes`, all or none of them. The disk is waited for only where they have a message on its
+    /// way out, or one that went: that lost to a power cut, a message the person sent would be a draft
+    /// again, one its server was handed would go again as if it hadn't left, and one that went be in doubt.
     pub fn save(&mut self, changes: &Changes) -> Result<(), Error> {
-        let is_sending = changes.queued().any(|Queued { phase, .. }| phase.is_under_way());
+        let is_sending = changes.queued().next().is_some() || changes.unqueued().next().is_some();
+        let is_sending = is_sending || changes.sent_copies().next().is_some() || changes.leftovers().next().is_some();
         self.connection.pragma_update(None, "synchronous", if is_sending { "full" } else { "normal" })?;
         let tx = self.connection.transaction()?;
         save::changes(&tx, changes)?;

@@ -54,8 +54,12 @@ const VOID: &[&str] = &[
 
 /// `html` as a document, as each window the page tells apart reads it.
 pub(crate) fn document(html: &str) -> Document {
-    let tree = Tree::parse(html);
-    readings::read(&tree, &Head::of(&tree))
+    of_tree(&Tree::parse(html))
+}
+
+/// The page `tree` as a document, as [`document`] reads one.
+pub(super) fn of_tree(tree: &Tree) -> Document {
+    readings::read(tree, &Head::of(tree))
 }
 
 /// What a page says of itself, whatever part of it says it: its style sheets, which apply to the

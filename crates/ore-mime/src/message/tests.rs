@@ -41,6 +41,21 @@ fn summarizes_the_header_fields() {
 }
 
 #[test]
+fn a_header_written_twice_names_everyone_in_both() {
+    let summary = HeaderSummary::of_message(
+        b"From: maya@x.com\r\nFrom: forged@y.com\r\nTo: me@x.com\r\nTo: Anan <anan@x.com>\r\nCc: a@x.com\r\n\
+          CC: b@x.com, c@x.com\r\nReply-To: one@x.com\r\nReply-To: two@x.com\r\nReferences: <1@x>\r\n\
+          References: <2@x> <3@x>\r\n\r\n",
+    );
+    let emails = |list: &[Address]| list.iter().map(|person| person.email.clone()).collect::<Vec<_>>();
+    assert_eq!(emails(&summary.to), ["me@x.com", "anan@x.com"]);
+    assert_eq!(emails(&summary.cc), ["a@x.com", "b@x.com", "c@x.com"]);
+    assert_eq!(emails(&summary.reply_to), ["one@x.com", "two@x.com"]);
+    assert_eq!(summary.references, ["1@x", "2@x", "3@x"]);
+    assert_eq!(emails(&summary.from), ["maya@x.com"], "whom it is from is the first's to say, as servers check it");
+}
+
+#[test]
 fn a_decoded_line_break_never_reaches_the_subject() {
     let summary = HeaderSummary::of_message(b"Subject: =?UTF-8?Q?a=0D=0Ab?=\r\n\r\n");
     assert_eq!(summary.subject, "a  b");
@@ -177,6 +192,23 @@ fn a_message_from_no_one_is_listed_from_an_empty_address() {
         (Some("a@x"), vec!["r@x".to_owned(), "a@x".to_owned()])
     );
     assert_eq!(header.preview, "Hello");
+}
+
+#[test]
+fn a_message_several_people_wrote_is_answered_to_all_of_them() {
+    let listed = |fields: &str| {
+        let source = format!("{fields}\r\n\r\nHello\r\n");
+        ParsedMessage::parse(source.as_bytes()).listed(RemoteRef::new("r"), Timestamp::UNIX_EPOCH)
+    };
+    let emails = |header: &Header| header.reply_to.iter().map(|person| person.email.clone()).collect::<Vec<_>>();
+    let both = listed("From: Maya <maya@x.com>, anan@x.com\r\nSender: maya@x.com");
+    assert_eq!(
+        (both.from.email.as_str(), emails(&both)),
+        ("maya@x.com", vec!["maya@x.com".into(), "anan@x.com".into()])
+    );
+    let asked = listed("From: maya@x.com, anan@x.com\r\nReply-To: team@x.com");
+    assert_eq!(emails(&asked), ["team@x.com"], "unless it asks for replies elsewhere");
+    assert!(listed("From: maya@x.com").reply_to.is_empty());
 }
 
 /// A message without a text part is searched and previewed by its page's words.

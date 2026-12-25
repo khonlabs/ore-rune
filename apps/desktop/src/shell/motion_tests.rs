@@ -455,6 +455,18 @@ fn the_page_glides_to_an_answer_under_a_message_longer_than_the_window() {
     assert!(steps.iter().all(|step| (-0.5..gone / 8.0).contains(step)), "in one glide, never at once: {steps:?}");
 }
 
+/// The message list's headings stick, for which Rune would lay every popover over every dialog.
+#[test]
+fn a_question_lies_over_the_list_it_was_asked_from() {
+    let asked = Played::at("send-again").run.rec;
+    let drawn = |key: &str| {
+        let track = asked.tracks.iter().find(|track| track.path.ends_with(key)).unwrap_or_else(|| panic!("no {key}"));
+        track.frames.last().expect("it shows").1.draw_order
+    };
+    assert!(drawn("/outbox-content") < drawn("/outbox-question-scrim"), "the list is dimmed with the window");
+    assert!(drawn("/outbox-question-scrim") < drawn("/outbox-question-dialog"));
+}
+
 #[test]
 fn what_the_person_does_in_the_window_moves_as_one_glide() {
     let cells: Vec<(String, Job)> = vec![

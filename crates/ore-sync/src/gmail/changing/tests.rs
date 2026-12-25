@@ -8,8 +8,8 @@ use ore_mime::builder::{self, Built, Purpose};
 use ore_net::{FetchError, Http, Method, Request};
 
 use super::*;
-use crate::gmail::testing::{self, Break, Gmail, message, note};
-use crate::{Answered, Fate, Session, Transport};
+use crate::gmail::testing::{self, Gmail, message};
+use crate::{Answered, Fate, Session};
 
 fn ids(labels: &[&str]) -> Vec<RemoteMailboxId> {
     labels.iter().map(|label| RemoteMailboxId::new(*label)).collect()
@@ -372,7 +372,7 @@ fn a_copy_of_a_draft_let_go_of_is_deleted_while_it_is_a_draft_and_no_longer() {
 }
 
 #[test]
-fn a_reply_drafted_or_sent_joins_the_conversation_it_answers() {
+fn a_reply_drafted_joins_the_conversation_it_answers() {
     let gmail = Gmail::new();
     let original = put(&gmail, 1, &["INBOX"]);
     let conversation = gmail.thread_of(&original);
@@ -381,11 +381,6 @@ fn a_reply_drafted_or_sent_joins_the_conversation_it_answers() {
     let (save, message) = draft(Some("note-1@example.com"));
     let kept = account.session().save_draft(&save, &message).unwrap().reference;
     assert_eq!(gmail.thread_of(kept.as_str()), conversation);
-
-    let reply = builder::build(&save.copy, Purpose::Transmission, save.stamp);
-    account.transport().send(&reply).unwrap();
-    let sent = gmail.ids().into_iter().find(|id| gmail.labels_of(id).unwrap() == ["SENT"]).unwrap();
-    assert_eq!(gmail.thread_of(&sent), conversation);
 
     // One answering mail Gmail doesn't have joins the conversation by an earlier message of it.
     let (mut later, _) = draft(Some("elsewhere@example.com"));
@@ -423,63 +418,7 @@ fn a_reply_to_a_conversation_deleted_meanwhile_starts_one_of_its_own() {
     gmail.delete_before_upload(&put(&gmail, 1, &["INBOX"]));
     let kept = account.session().save_draft(&save, &message).unwrap().reference;
     assert_eq!(gmail.labels_of(kept.as_str()).unwrap(), ["DRAFT"]);
-
-    gmail.delete_before_upload(&put(&gmail, 1, &["INBOX"]));
-    let reply = builder::build(&save.copy, Purpose::Transmission, save.stamp);
-    let sent = account.transport().send(&reply).unwrap().unwrap();
-    assert_eq!(gmail.labels_of(sent.as_str()).unwrap(), ["SENT"]);
-    assert_eq!(gmail.ids().len(), 2, "each kept once");
-}
-
-#[test]
-fn mail_sent_names_its_bcc_recipients_and_gmail_keeps_it_in_sent() {
-    let gmail = Gmail::new();
-    let mut transport = testing::account(&gmail).transport();
-    let message = note("me@gmail.com");
-    let kept_as = transport.send(&message).unwrap();
-    let [sent] = gmail.ids().try_into().unwrap();
-    assert_eq!(kept_as, Some(RemoteRef::new(sent.as_str())), "by the name Gmail calls its copy");
-    assert_eq!(gmail.labels_of(&sent).unwrap(), ["SENT"]);
-    let source = String::from_utf8(gmail.source_of(&sent).unwrap()).unwrap();
-    assert!(source.starts_with("Bcc: Anan <anan@example.org>\r\n"), "{source}");
-    assert_eq!(transport.file_sent(&message, &RemoteMailboxId::new("SENT")), Ok(()), "nothing left to file");
-    assert_eq!(gmail.ids().len(), 1);
-}
-
-#[test]
-fn a_message_whose_answer_never_came_is_asked_after_and_goes_once() {
-    let gmail = Gmail::new();
-    let mut transport = testing::account(&gmail).transport();
-    gmail.break_uploads([Break::After(usize::MAX)]);
-    let sent = transport.send(&note("me@gmail.com")).unwrap();
-    assert_eq!(gmail.ids(), [sent.unwrap().as_str()]);
-
-    // Nor can it be asked after: it may have gone.
-    gmail.break_uploads([Break::After(usize::MAX), Break::Forgotten]);
-    assert!(matches!(transport.send(&note("me@gmail.com")), Err(SendError::Uncertain(_))));
-}
-
-#[test]
-fn a_message_that_never_got_to_gmail_didnt_go() {
-    let gmail = Gmail::new();
-    let mut transport = testing::account(&gmail).transport();
-    let message = note("me@gmail.com");
-    for error in ["connection reset", "timed out"].map(|why| FetchError::Unanswered(why.to_owned())) {
-        gmail.cut_off(error);
-        let sent = transport.send(&message);
-        assert!(matches!(sent, Err(SendError::TurnedBack(ServerError::Unavailable(_)))), "{sent:?}");
-    }
-    for status in [500, 502, 503, 504] {
-        gmail.fail_with(status, r#"{"error":{"message":"Internal error encountered."}}"#);
-        let sent = transport.send(&message);
-        assert!(matches!(sent, Err(SendError::TurnedBack(ServerError::Unavailable(_)))), "{status}: {sent:?}");
-    }
-    gmail.fail_with(400, r#"{"error":{"code":400,"message":"Invalid To header"}}"#);
-    let refused = ServerError::Refused("Invalid To header".to_owned());
-    assert_eq!(transport.send(&message), Err(SendError::TurnedBack(refused)));
-    gmail.heal();
-    transport.send(&message).unwrap();
-    assert_eq!(gmail.ids().len(), 1);
+    assert_eq!(gmail.ids().len(), 1, "kept once");
 }
 
 #[test]
@@ -489,15 +428,6 @@ fn a_draft_gmail_failed_on_is_saved_again_later() {
     let (save, message) = draft(None);
     gmail.fail_with(500, "");
     assert!(matches!(session.save_draft(&save, &message), Err(ServerError::Unavailable(_))));
-}
-
-#[test]
-fn a_message_gmail_took_went_though_its_answer_cant_be_read() {
-    let gmail = Gmail::new();
-    let mut transport = testing::account(&gmail).transport();
-    gmail.break_uploads([Break::DoneWith(200)]);
-    assert_eq!(transport.send(&note("me@gmail.com")), Ok(None), "only its copy's name is missing");
-    assert_eq!(gmail.ids().len(), 1);
 }
 
 #[test]

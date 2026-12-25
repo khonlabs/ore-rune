@@ -42,7 +42,7 @@ impl Writing {
     /// place of what is selected, as one step ⌘Z takes back.
     pub(crate) fn give(&mut self, picture: OutgoingAttachment, into: Place) {
         match into {
-            Place::Files => self.draft.files.push(picture),
+            Place::Files => self.put_file(picture),
             Place::Text => {
                 let (start, end) = self.body.range();
                 self.put_picture(start..end, picture);
@@ -105,6 +105,7 @@ impl Writing {
             let (without, with) = (picture_pill(&stand.content_id, None), picture_pill(&stand.content_id, width));
             self.rename_pills(|pill| (pill == without).then(|| with.clone()));
         }
+        self.draft.left_out.files.supply(&stand.name);
         self.hold(stand.content_id, picture);
         self.take_formatting();
         self.edited(now);
@@ -137,6 +138,7 @@ impl Writing {
         let width = own_size(&picture.data).and_then(best_fit);
         let label = picture_label(&picture.name);
         self.body.replace_with_pill(target, picture_pill(&content_id, width), &label);
+        self.draft.left_out.files.supply(&picture.name);
         self.hold(content_id, picture);
     }
 
@@ -167,7 +169,12 @@ impl Writing {
     /// Whether files are on their way into it: a picture the person has taken out of the words again is
     /// none of them.
     pub(crate) fn awaits_files(&self) -> bool {
-        self.coming.is_awaited(|content_id| self.sets(content_id))
+        self.awaited().next().is_some()
+    }
+
+    /// The names of the files on their way into it ([`awaits_files`](Self::awaits_files)).
+    pub(crate) fn awaited(&self) -> impl Iterator<Item = &str> {
+        self.coming.awaited(|content_id| self.sets(content_id))
     }
 
     /// Settles at `now` what becomes of the pictures it lacked

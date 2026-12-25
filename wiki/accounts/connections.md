@@ -2,16 +2,18 @@
 sources:
   - crates/ore-net/src/stream.rs
   - crates/ore-imap/src
-  - crates/ore-smtp/src
+  - crates/ore-smtp/src/client.rs
 ---
 
 # คุยกับ mail server (`ore_net::stream`, `ore-imap`, `ore-smtp`)
 
 ทุกอย่างในชั้นนี้ block และรันบน worker ของ account เท่านั้น; ไม่รู้เรื่องเมลของ Ore — session ใน `ore-sync` เป็นคนแปล
 
-- **`ore_net::stream`** — `connect(host, port)` ใช้ address แรกที่ตอบ (ไม่เกิน 15 s ต่อ address, อ่าน/เขียนไม่เกิน 60 s ต่อครั้ง):
+- **`ore_net::stream`** — `connect(host, port)` ใช้ address แรกที่ตอบ (ไม่เกิน 15 s ต่อ address, อ่านไม่เกิน 60 s ต่อครั้ง, เขียนไม่เกิน 3 นาที
+  (`SEND_TIMEOUT`, RFC 5321 §4.5.3.2.5): ข้อความใหญ่บนเน็ตช้านิ่งได้เกินนาทีขณะระบบไล่ส่งสิ่งที่มันรับไว้แล้ว):
   ลองตามลำดับที่ระบบให้ address ถัดไปเริ่มเมื่อตัวก่อนล้มหรือเงียบครบ 250 ms (`HEAD_START`, RFC 8305 §5) — IPv6 ที่มีชื่อแต่ไปไม่ถึงจึงไม่
-  ทำให้ทุก connection ช้าไป 15 s;
+  ทำให้ทุก connection ช้าไป 15 s; `Secure` อ่านคำที่ server พูดไว้ได้แม้ส่งอะไรไม่ได้แล้ว: rustls ไม่อ่านขณะที่สิ่งที่จะส่งค้าง
+  เหตุผลของ server ที่วางสายกลางข้อความ (`552 too big`) จึงหายไปถ้าไม่อ่านเอง;
   `Plain` (ก่อน STARTTLS) → `secure()` จับมือ TLS ทันที (ทุกขั้นรอเท่าการอ่าน: server ที่หยุดกลางทางหรือเงียบไปถูกปล่อยเป็น
   Unreachable พร้อมประโยคจาก `broke`), `connect_secure` (TLS ตั้งแต่ byte แรก); TLS เป็น rustls (aws-lc-rs,
   TLS 1.2+) ตรวจ cert แบบเดียวกับ browser ของ OS (platform verifier); ไม่มี connection ที่ไม่เข้ารหัสไปถึงการ sign in
@@ -82,23 +84,7 @@ sources:
     `X-GM-RAW`, ต้อง UTF-8 เมื่อมีอักษรนอก ASCII), `GmailThread`, `GmailMessage`, `GmailLabel`
   - **`Error`** — Closed (หลุด/เงียบนาน) | LetGo (BYE พร้อมเหตุผล) | Refused (NO) | Rejected (BAD) | Unsupported | Garbled | TooLarge
     (คำตอบของ server) | MessageTooLarge (ข้อความที่จะ APPEND)
-- **`ore-smtp`** — `Client<S>` ส่งทีละ command รอ reply (`250-…` จนถึง `250 …`, บรรทัดไม่เกิน 4 KiB, ไม่เกิน 256 บรรทัด)
-  แล้วทำตาม**หลักแรก**ของ code (`Wanted`, RFC 5321 §4.3.2: server ใช้ code ที่ไม่อยู่ในรายการได้): 2yz ผ่าน, 3yz รอส่วนที่เหลือ,
-  4yz/5yz ไม่ = `Refused`, ตอบรับผิดจังหวะ (250 ให้ DATA) = `Garbled`; EHLO ด้วย `[127.0.0.1]` (ไม่ใช่ `localhost` ที่บาง server นับเป็น spam); STARTTLS แบบเดียวกับ IMAP (ต้องมี, ไม่มี byte ค้าง,
-  EHLO ใหม่หลัง TLS); `sign_in` เฉพาะ `S: Private` (AUTH PLAIN ไม่งั้น AUTH LOGIN)
-  - **`send(from, recipients, message)`** — สิ่งที่รู้ว่าจะไม่ผ่านตรวจก่อนพูดอะไร: ไม่มีผู้รับ, address ที่จะทำให้ command ขาด
-    (ช่องว่าง, control, `<` `>`), address นอก ASCII บน server ที่ไม่มี SMTPUTF8 (builder ทำโดเมนเป็น A-label แล้ว จึงเหลือแค่ local part), ใหญ่กว่า SIZE ของ server (`TooLarge`),
-    ข้อความ 8-bit บน server ที่ไม่มี 8BITMIME (มี → `BODY=8BITMIME`, RFC 6152; `ore_sync::smtp` ส่ง `in_seven_bits()` แทนแต่แรก);
-    ผู้รับคนหนึ่งถูกปฏิเสธ = ไม่ส่งถึงใครเลย (`RecipientRefused` บอกว่าใคร) แล้ว RSET ให้ connection พร้อมข้อความถัดไป;
-    ผู้รับเกินที่ server รับต่อฉบับ (452 หรือ 552 หลังรับมาแล้วบางคน ที่ code หรือคำของมันบอกว่าเป็นเรื่องจำนวนผู้รับ:
-    `is_too_many_recipients`) = `TooManyRecipients { most }` ไม่ใช่ "ลองใหม่ทีหลัง" ที่ไม่มีวันผ่าน;
-    dot-stuffing + CRLF ทุกบรรทัด, SIZE นับตาม RFC 1870 (ไม่นับจุดที่เติม)
-  - **ซอง** (`envelope`) — server ที่มี PIPELINING (RFC 2920) ได้ MAIL และ RCPT ไปพร้อมกันกลุ่มละ `PIPELINED` (50: คำตอบทั้งกลุ่ม
-    ค้างใน connection ได้โดยไม่มีฝ่ายไหนรออีกฝ่าย) — ผู้รับ 300 คนใช้ไม่กี่รอบ ไม่ใช่ 300 รอบ; อ่านคำตอบครบทั้งกลุ่มก่อนทำตามคำว่าไม่คำแรก
-    แม้ server วางสายหลังมัน. DATA ไม่ไปพร้อม RCPT: server ที่รับผู้รับแค่บางคนจะตอบ 354 แล้วต้องได้ข้อความไป
-  - **รอ** — ผู้ส่งและผู้รับรอคำตอบได้คนละ 5 นาที (`ENVELOPE_TIMEOUT`, RFC 5321 §4.5.3.2: server อาจถาม DNS หรือ server อื่นก่อน)
-  - **คำตอบหลังข้อความทั้งฉบับ** — รอได้ 10 นาที (`Wait`); 2yz ใด ๆ คือรับแล้ว; ไม่มาหรืออ่านไม่ออก = `Uncertain` (server อาจรับไปแล้ว: outbox
-    ไม่ส่งซ้ำเอง); connection หลุดระหว่างส่งข้อความ = `Closed` (ข้อความไม่จบ server ทิ้ง ส่งใหม่ได้ปลอดภัย). ข้อความไปแล้ว
-    `quit` รอคำลาไม่เกิน `QUIT_TIMEOUT` (3 s): server ที่ไม่ลาไม่ถ่วงฉบับถัดไป
-  - **`Error`** — Closed | Refused(`Reply`: code บอกว่ารอแล้วอาจได้ `is_transient`, credential ไม่ผ่าน `refuses_sign_in`) |
-    RecipientRefused | TooManyRecipients | Unsupported | Unsendable | TooLarge | Garbled | Uncertain
+- **`ore-smtp`** — `Client<S>` รอ reply ของทุก command (`250-…` จนถึง `250 …`, บรรทัดไม่เกิน 4 KiB, ไม่เกิน 256 บรรทัด);
+  EHLO ด้วย `[127.0.0.1]` (ไม่ใช่ `localhost` ที่บาง server นับเป็น spam); STARTTLS แบบเดียวกับ IMAP (ต้องมี, ไม่มี byte ค้าง,
+  EHLO ใหม่หลัง TLS); `sign_in` เฉพาะ `S: Private` (AUTH PLAIN ไม่งั้น AUTH LOGIN; บรรทัดที่เกิน 512 octets ส่งรหัสหลัง server ถาม).
+  การส่งข้อความและคำตอบแปลว่าอะไร: [ส่งผ่าน SMTP](../sync/smtp-sending.md)

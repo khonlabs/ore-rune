@@ -16,6 +16,9 @@ use crate::testing::{
     window,
 };
 
+/// What From says of an address its account doesn't send from.
+const UNAVAILABLE: &str = "Not one of this account’s addresses. Choose another to send from.";
+
 fn account(app: &App, message: MessageId) -> AccountId {
     app.store.message(message).expect("listed messages are in the store").account
 }
@@ -68,7 +71,7 @@ fn removing_an_account_in_settings_takes_it_and_what_the_window_held_of_it() {
 }
 
 #[test]
-fn an_address_taken_from_an_account_gives_way_to_its_own_in_the_composers_going_from_it() {
+fn an_address_taken_from_an_account_stays_in_the_composers_going_from_it_which_say_it_cant() {
     let (mut rt, woken) = window(demo());
     let aliases = vec![SenderAlias::new("hello@example.com")];
     rt.update(|app, _| app.edit_account(fixture::PERSONAL, AccountEdit::Aliases(aliases)));
@@ -80,9 +83,12 @@ fn an_address_taken_from_an_account_gives_way_to_its_own_in_the_composers_going_
 
     rt.update(|app, _| app.edit_account(fixture::PERSONAL, AccountEdit::Aliases(Vec::new())));
     settle(&mut rt, &woken);
-    assert!(shows(&rt, "hello@example.com is no longer one of this account’s addresses."));
-    click(&mut rt, &woken, "composer-1-alert-ok");
+    assert!(shows(&rt, UNAVAILABLE));
+    assert_eq!(sent_from(&rt, 1), "hello@example.com", "never from another the person didn't choose");
+    click(&mut rt, &woken, "composer-1-from-trigger");
+    click(&mut rt, &woken, "composer-1-from-option-1:nok@example.com");
     assert_eq!(sent_from(&rt, 1), "Nok Chaiyo <nok@example.com>");
+    assert!(!shows(&rt, UNAVAILABLE));
 }
 
 #[test]
@@ -111,7 +117,7 @@ fn an_address_written_again_in_settings_stays_the_one_its_composers_go_from() {
 
     let aliases = &rt.state.store.account(fixture::PERSONAL).unwrap().aliases;
     assert_eq!(aliases, &[hello, SenderAlias::new("hi@example.com")], "kept as Ore quits");
-    assert!(!shows(&rt, "hello@example.com is no longer one of this account’s addresses."));
+    assert!(!shows(&rt, UNAVAILABLE));
     assert_eq!(sent_from(&rt, 1), "Nok Chaiyo <hello@example.com>");
 }
 

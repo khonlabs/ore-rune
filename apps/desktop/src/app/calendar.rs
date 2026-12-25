@@ -4,7 +4,7 @@
 use ore_calendar::request::RequestId;
 use ore_calendar::{CalendarId, CalendarIntent, CalendarStore, IntentError, Notice as CalendarNotice, Window};
 use ore_core::people::People;
-use ore_core::{Account, Address, Timestamp};
+use ore_core::{Address, Timestamp};
 use ore_feature_calendar::{CalendarChoice, CalendarChoices, CalendarHalf, Kind, Weeks};
 use ore_feature_workspace::Shows;
 use ore_ui::format;
@@ -108,15 +108,13 @@ fn weeks(choices: &CalendarChoices, languages: &[String]) -> Weeks {
 
 impl App {
     /// Up to `limit` people `typed` could mean: those the person's events are with first, then those
-    /// they exchange mail with ([`CORRESPONDENCE`]); never the person, at any address they send
-    /// from. Read from the stores in memory as each letter is typed.
+    /// they exchange mail with ([`CORRESPONDENCE`]); never the person, at any address of theirs.
+    /// Read from the stores in memory as each letter is typed.
     pub(crate) fn people_matching(&self, typed: &str, limit: usize) -> Vec<Address> {
         let mut people = People::default();
         self.calendars.meet_guests(&mut people);
         self.store.meet_correspondents(&mut people, CORRESPONDENCE);
-        for sender in self.store.accounts().iter().flat_map(Account::senders) {
-            people.forget(&sender.email);
-        }
+        people.forget(|email| self.store.is_person(email));
         people.matching(typed, limit)
     }
 

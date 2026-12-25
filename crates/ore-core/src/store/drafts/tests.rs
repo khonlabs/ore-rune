@@ -2,11 +2,14 @@ use std::sync::Arc;
 
 use super::*;
 use crate::fixture::{self, PERSONAL, PERSONAL_DRAFTS, PERSONAL_INBOX, WORK, WORK_DRAFTS, WORK_INBOX};
+use crate::outbox::Failure;
 use crate::search::BodyHits;
+use crate::store::outbox::tests::{filing, message_id, sending_from};
+use crate::store::sync::tests as sync;
 use crate::store::tests::{delete_forever, open_from, saved};
 use crate::{
-    Account, AccountId, Action, Address, Answer, MailIntent, Mailbox, MailboxId, Prefill, Provider, Scope, SearchQuery,
-    ServerHits, TimeZone,
+    Account, AccountId, Action, Address, Answer, Doubt, Header, MailIntent, Mailbox, MailboxId, OutboxId, Prefill,
+    Provider, RemoteMailboxId, Scope, SearchQuery, ServerHits, SyncScope, TakenUp, TimeZone,
 };
 
 fn at(seconds: i64) -> Timestamp {
@@ -190,7 +193,8 @@ fn a_draft_taken_up_from_elsewhere_is_saved_in_its_place() {
     let elsewhere = in_drafts(&store)[0];
     let message = store.message(elsewhere).unwrap();
     let account = store.account(message.account).unwrap();
-    let mut taken = Draft::take_up(DraftId::new("D-1"), message, account, "Friday works! 12:00?", Vec::new());
+    let said = TakenUp { text: "Friday works! 12:00?".to_owned(), ..TakenUp::default() };
+    let mut taken = Draft::take_up(DraftId::new("D-1"), message, account, said, Vec::new());
     taken.text.push_str(" Or 12:30.");
     assert_eq!(store.save_draft(taken.clone(), Some(elsewhere), fixture::stamp(at(60))), Ok(elsewhere), "in its place");
     assert_eq!(in_drafts(&store), [elsewhere], "the one message, never a copy");
@@ -280,4 +284,75 @@ fn drafts_come_back_with_the_store() {
     let mut orphan = kept;
     orphan.beside.drafts = vec![(MessageId(999), written)];
     assert_eq!(open_from(orphan).err(), Some(StoreError::UnknownMessage(MessageId(999))));
+}
+
+/// A message whose server never said that it took it, and the Message-ID it went under.
+fn may_have_gone() -> (MailStore, OutboxId, String) {
+    let mut store = filing();
+    let id = sending_from(&mut store, sync::HOME);
+    unanswered(&mut store, id, 6);
+    let sent_as = message_id(&store, id);
+    (store, id, sent_as)
+}
+
+/// The connection of message `id`, on its way, is lost at `seconds`.
+fn unanswered(store: &mut MailStore, id: OutboxId, seconds: i64) {
+    assert!(store.not_delivered(id, Failure::Uncertain("The connection was lost.".to_owned()), at(seconds)));
+    assert!(store.queued(id).unwrap().phase.maybe_sent());
+}
+
+#[test]
+fn a_draft_taken_out_of_the_outbox_says_so_where_it_may_have_gone() {
+    let (mut store, id, sent_as) = may_have_gone();
+    let draft = store.withdraw(id).unwrap();
+    assert_eq!(draft.maybe_sent_as, [&*sent_as]);
+    assert_eq!(draft.doubts(store.account(sync::HOME).unwrap()).next(), Some(Doubt::MaybeSent));
+    assert_eq!(store.sent_before(&draft), None, "no copy of it turned up");
+
+    // Sent again to no answer, it may have gone twice.
+    let again = store.queue(draft, fixture::stamp(at(60)), at(60)).unwrap();
+    assert_eq!(store.ask_due(at(60)), [again]);
+    unanswered(&mut store, again, 61);
+    let queued = store.queued(again).unwrap();
+    let second = queued.message_id(store.account(sync::HOME).unwrap());
+    assert_eq!(store.withdraw(again).unwrap().maybe_sent_as, [sent_as, second]);
+}
+
+#[test]
+fn a_draft_taken_out_of_the_outbox_that_never_went_says_nothing() {
+    let (mut store, id, _) = may_have_gone();
+    let draft = store.withdraw(id).unwrap();
+    let scheduled = store.schedule(Draft { maybe_sent_as: Vec::new(), ..draft }, fixture::stamp(at(9)), at(3600));
+    assert!(store.withdraw(scheduled.unwrap()).unwrap().maybe_sent_as.is_empty());
+}
+
+/// The server lists `header` in `mailbox`.
+fn lists(store: &mut MailStore, mailbox: &str, header: Header) {
+    let scope = SyncScope::Mailbox(RemoteMailboxId::new(mailbox));
+    store.apply_changes(sync::HOME, sync::upserts(scope, vec![header])).unwrap();
+}
+
+#[test]
+fn a_draft_is_known_to_have_gone_once_its_copy_is_in_sent() {
+    // Under the Message-ID it went under, or, as Gmail sends some, under one of the server's own that says which
+    // that was: known by it as long as the draft is, once that is saved.
+    for renamed in [false, true] {
+        let (mut store, id, sent_as) = may_have_gone();
+        let draft = store.withdraw(id).unwrap();
+        let filed = store.save_draft(draft.clone(), None, fixture::stamp(at(8))).unwrap();
+        lists(&mut store, "INBOX", Header { message_id: Some(sent_as.clone()), ..sync::header("1", &["INBOX"], 6) });
+        assert_eq!(store.sent_before(&draft), None, "one that came back is no copy its server kept");
+
+        let (message_id, original_message_id) = match renamed {
+            true => ("<CAabc@mail.gmail.com>".to_owned(), Some(sent_as)),
+            false => (format!("<{sent_as}>"), None),
+        };
+        let copy = Header { message_id: Some(message_id), original_message_id, ..sync::header("2", &["Sent"], 6) };
+        lists(&mut store, "Sent", copy);
+        let copy = sync::named(&store, sync::HOME, "2");
+        assert_eq!(store.sent_before(&draft), Some(copy), "renamed: {renamed}, as a composer holds it");
+        let kept = store.draft(filed).unwrap().clone();
+        assert_eq!(kept.maybe_sent_as.iter().any(|id| id == "CAabc@mail.gmail.com"), renamed, "as it is kept");
+        assert_eq!(store.sent_before(&kept), Some(copy));
+    }
 }

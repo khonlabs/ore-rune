@@ -19,7 +19,7 @@ pub(crate) struct Host {
     pub(crate) keymap: Keymap,
     drafts: u32,
     /// Each message a composer asked to have read: for which composer, and whether with its files.
-    pub(crate) reads: Vec<(ComposerId, MessageId, bool)>,
+    pub(crate) reads: Vec<(ComposerId, MessageId, Reads)>,
     /// Each batch of files a composer asked to have read.
     pub(crate) file_reads: Vec<(FileBatch, Vec<PathBuf>)>,
     /// Each batch of pictures a composer asked to have fetched, by their addresses.
@@ -95,8 +95,8 @@ impl ComposerHost for Host {
         DraftId::new(format!("D-{}", self.drafts))
     }
 
-    fn read_message(&mut self, composer: ComposerId, message: MessageId, files: bool) {
-        self.reads.push((composer, message, files));
+    fn read_message(&mut self, composer: ComposerId, message: MessageId, reads: Reads) {
+        self.reads.push((composer, message, reads));
     }
 
     fn read_files(&mut self, batch: FileBatch, paths: Vec<PathBuf>) {
@@ -751,7 +751,7 @@ fn a_reply_waits_for_what_it_quotes() {
     rt.update(|host, _| assert!(open(host, Request::Answer(lunch, Answer::Reply))));
     settle(&mut rt);
     assert!(rt.find("composer-1-preparing").is_some());
-    let [(composer, read, false)] = rt.state.reads.as_slice() else { panic!("one read, without files") };
+    let [(composer, read, Reads::Quoted)] = rt.state.reads.as_slice() else { panic!("one read, without files") };
     let (composer, read) = (*composer, *read);
     assert_eq!(read, lunch);
 
@@ -799,8 +799,8 @@ fn a_forward_written_in_html_shows_as_it_was_written_once_its_page_is_read() {
     rt.update(|host, _| assert!(open(host, Request::Answer(lunch, Answer::Forward))));
     settle(&mut rt);
     let composer = rt.state.reads[0].0;
-    let html = Some("<p>Lunch is <b>on us</b> on Friday.</p>".to_owned());
-    let original = Original { text: Some("Lunch is on us on Friday.".to_owned()), html, ..Original::default() };
+    let html = "<p>Lunch is <b>on us</b> on Friday.</p>";
+    let original = quoting_page("Lunch is on us on Friday.", html);
     rt.update(|host, _| read(host, composer, original));
     settle(&mut rt);
     let said = |rt: &Runtime<Host>| texts(rt).iter().any(|text| text.contains("Lunch is"));
@@ -825,8 +825,8 @@ fn a_replys_quote_is_read_as_a_page_only_while_it_shows() {
     rt.update(|host, _| assert!(open(host, Request::Answer(lunch, Answer::Reply))));
     settle(&mut rt);
     let composer = rt.state.reads[0].0;
-    let html = Some("<p>Are you free for lunch on Friday?</p>".to_owned());
-    let original = Original { text: Some("Are you free for lunch on Friday?".to_owned()), html, ..Original::default() };
+    let html = "<p>Are you free for lunch on Friday?</p>";
+    let original = quoting_page("Are you free for lunch on Friday?", html);
     rt.update(|host, _| read(host, composer, original));
     settle(&mut rt);
     assert_eq!(rt.state.dock.enclosures().count(), 0, "behind its dots, nothing to read");
@@ -888,13 +888,33 @@ fn a_message_kept_nowhere_asks_before_it_closes() {
     assert_eq!(rt.state.saves, 0, "kept nowhere");
 }
 
-pub(crate) fn read_original(host: &mut Host, composer: ComposerId, text: String) {
-    read(host, composer, Original { text: Some(text), ..Original::default() });
+/// A message that says `text`, read for an answer to it.
+pub(crate) fn quoting(text: &str) -> Original {
+    Original {
+        says: Some(Says::Enclosed(Enclosing { text: text.to_owned(), ..Enclosing::default() })),
+        ..Original::default()
+    }
 }
 
-/// Whether the menu bar offers to send the message in front.
+/// A message that says `text`, written as `html`, read for an answer to it.
+pub(crate) fn quoting_page(text: &str, html: &str) -> Original {
+    let enclosing = Enclosing { text: text.to_owned(), html: Some(html.to_owned()), images: Vec::new() };
+    Original { says: Some(Says::Enclosed(enclosing)), ..Original::default() }
+}
+
+/// A draft written elsewhere that says `text`, read to go on with it.
+pub(crate) fn drafted(text: &str) -> Original {
+    let said = ore_core::TakenUp { text: text.to_owned(), ..ore_core::TakenUp::default() };
+    Original { says: Some(Says::Draft(Box::new(said))), ..Original::default() }
+}
+
+pub(crate) fn read_original(host: &mut Host, composer: ComposerId, text: String) {
+    read(host, composer, quoting(&text));
+}
+
+/// Whether the message in front can go now.
 pub(crate) fn can_send(rt: &Runtime<Host>) -> bool {
-    offers(&rt.state).iter().any(|offer| offer.title == "Send" && offer.enabled)
+    rt.state.dock.front().is_some_and(|id| rt.state.dock.ready(id).is_ok())
 }
 
 /// Whether the composer asks the person something.
@@ -932,31 +952,58 @@ fn shown_panels(rt: &Runtime<Host>) -> Vec<String> {
 }
 
 #[test]
-fn a_draft_written_elsewhere_is_saved_in_its_place() {
-    let mut rt = window();
-    let elsewhere = message(&rt.state.store, "lunch-re@example.com");
-    rt.update(|host, _| assert!(open(host, Request::Edit(elsewhere))));
-    settle(&mut rt);
-    let composer = rt.state.reads[0].0;
-    rt.update(|host, _| {
-        read(
-            host,
-            composer,
-            Original {
-                text: Some("Friday works! 12:00?".to_owned()),
-                html: Some("<p>Hi</p>".to_owned()),
-                ..Original::default()
+fn a_draft_written_elsewhere_is_saved_in_its_place_once_it_changes() {
+    use ore_core::formatting::{Mark, Marked};
+    let opened = || {
+        let mut rt = window();
+        let elsewhere = message(&rt.state.store, "lunch-re@example.com");
+        rt.update(|host, _| assert!(open(host, Request::Edit(elsewhere))));
+        settle(&mut rt);
+        let composer = rt.state.reads[0].0;
+        let mark = |range, mark| Marked { range, mark };
+        let picture = ore_core::InlineImage {
+            content_id: "Map@x".to_lowercase(),
+            mime_type: "image/png".to_owned(),
+            data: b"png"[..].into(),
+        };
+        let said = ore_core::TakenUp {
+            text: "Friday works! 12:00?\n[image: map]".to_owned(),
+            formatting: ore_core::Formatting {
+                marks: vec![
+                    mark(0..6, Mark::Bold),
+                    mark(21..33, Mark::Picture { id: picture.content_id.clone(), width: Some(120) }),
+                ],
+                lines: Vec::new(),
             },
-        )
-    });
-    settle(&mut rt);
-    assert!(texts(&rt).iter().any(|text| text == "Formatting Not Kept"));
-    click(&mut rt, "composer-1-alert-ok");
+            pictures: vec![picture],
+            enclosure: Some(ore_core::fixture::quote("On Mon, Ploy wrote:", "Lunch?")),
+            is_reduced: true,
+        };
+        let original = Original { says: Some(Says::Draft(Box::new(said.clone()))), ..Original::default() };
+        rt.update(|host, _| read(host, composer, original));
+        settle(&mut rt);
+        assert!(texts(&rt).iter().any(|text| text == "Some Formatting Not Kept"), "said before anything is saved");
+        click(&mut rt, "composer-1-alert-ok");
+        (rt, elsewhere, said)
+    };
 
-    type_text(&mut rt, " See you there.");
+    // Looked at and closed, it stays as it was written.
+    let (mut rt, elsewhere, _) = opened();
+    rt.update(|host, _| assert!(!crate::poll(host, 60.0), "nothing changed"));
+    click(&mut rt, "composer-1-close");
+    assert!(rt.state.dock.is_empty());
+    assert_eq!(rt.state.saves, 0);
+    assert!(rt.state.store.draft(elsewhere).is_none(), "the one written elsewhere is as it was");
+
+    let (mut rt, elsewhere, said) = opened();
+    let composer = rt.state.reads[0].0;
+    rt.update(|host, _| host.dock.writing_mut(composer).unwrap().insert(" See you there.", 0.0));
     click(&mut rt, "composer-1-close");
     let kept = rt.state.store.draft(elsewhere).expect("in the place of the one written elsewhere");
-    assert_eq!(kept.text, "Friday works! 12:00? See you there.");
+    assert!(kept.text.contains("See you there.") && kept.text.contains("Friday works! 12:00?"), "{}", kept.text);
+    assert_eq!(kept.pictures, said.pictures);
+    assert_eq!(kept.enclosure, said.enclosure);
+    assert!(kept.formatting.marks.iter().any(|marked| marked.mark == Mark::Bold));
 }
 
 /// What the menu bar is offered, as `(title, enabled)`.
@@ -976,7 +1023,7 @@ fn the_menu_bar_is_offered_the_composers_commands_on_the_expanded_one() {
     assert_eq!(
         offered(&rt),
         [
-            ("Send", false),
+            ("Send", true),
             ("Attach Files…", true),
             ("Discard Draft", true),
             ("Write with AI…", false),
@@ -996,10 +1043,13 @@ fn the_menu_bar_is_offered_the_composers_commands_on_the_expanded_one() {
             ("Remove Formatting", true),
             ("Insert Link…", true),
         ],
-        "Send waits for someone to send to, Write with AI… for a provider; the fields go as their labels name them",
+        "Send says what it waits for, Write with AI… is there with a provider; the fields go as their labels name them",
     );
+    rt.update(|host, tx| ran = run(host, Command::Send, tx));
+    settle(&mut rt);
+    assert!(ran && says(&rt, "Add at least one recipient."), "it says why it can’t go yet");
+    click(&mut rt, "composer-1-alert-ok");
     type_text(&mut rt, "ploy@ore.example");
-    assert_eq!(offered(&rt)[0], ("Send", true));
 
     click(&mut rt, "composer-1-minimize");
     assert!(offered(&rt).iter().all(|&(_, enabled)| !enabled), "minimized, it isn't the one written in");

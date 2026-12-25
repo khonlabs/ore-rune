@@ -190,7 +190,7 @@ fn mail_answered_here_is_marked_so_in_outlook_and_stays_marked_whatever_comes_of
         }
         let draft = reply_to(&ore, &ids[0]);
         let sent = ore.store.queue(draft, Stamp { date: ore.now, unique: 7 }, ore.now).unwrap();
-        ore.store.send_due(ore.now);
+        ore.store.ask_due(ore.now);
         let receipt = Receipt { message_id: "re-hi@outlook.com".to_owned(), kept_as: None };
         ore.store.delivered(sent, &receipt, ore.now);
         ore.now += HOLD;
@@ -218,7 +218,7 @@ fn mail_forwarded_elsewhere_comes_marked_and_keeps_that_once_answered_here() {
 
     let draft = reply_to(&ore, &ids[0]);
     let sent = ore.store.queue(draft, Stamp { date: ore.now, unique: 7 }, ore.now).unwrap();
-    ore.store.send_due(ore.now);
+    ore.store.ask_due(ore.now);
     ore.store.delivered(sent, &Receipt { message_id: "re@outlook.com".to_owned(), kept_as: None }, ore.now);
     ore.now += HOLD;
     ore.wake();

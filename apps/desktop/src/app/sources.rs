@@ -4,12 +4,13 @@
 //! ([`App::download_source`]): [`Sources`] waits for them, and says what to do once every one has
 //! come, or why one couldn't.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use ore_core::compose::forward_subject;
-use ore_core::{MessageId, OutgoingAttachment, Platform, Prefill, filename};
+use ore_core::{MessageId, OutgoingAttachment, Platform, Prefill, filename, forward_subject};
 use ore_feature_composer as composer;
+use ore_mime::passing_on;
 use rune::Tx;
 
 use super::App;
@@ -130,6 +131,11 @@ impl Waiting {
                 for ((message, got), name) in got.zip(names) {
                     match got {
                         Ok(data) => {
+                            // The person forwards what it says, not who their copy says it went to unseen.
+                            let data = match passing_on::for_others(&data) {
+                                Cow::Borrowed(_) => data,
+                                Cow::Owned(data) => data.into(),
+                            };
                             messages.push(message);
                             files.push(OutgoingAttachment { name, mime_type: "message/rfc822".to_owned(), data });
                         }

@@ -1,8 +1,8 @@
 use jiff::Timestamp;
-use ore_core::outbox::{Failed, Failure, Look};
+use ore_core::outbox::{Failed, Failure, Look, Looks, Unclear, Untold};
 use ore_core::{
-    Account, ChangeSet, Directory, Draft, DraftId, Header, Left, MailStore, MailboxRole, Phase, Prefill, Provider,
-    Receipt, RemoteMailbox, RemoteRef, ServerError, Stage, Stamp, SyncScope, fixture,
+    Account, ChangeSet, Directory, Draft, DraftId, Earlier, Header, Left, MailStore, MailboxRole, Phase, Prefill,
+    Provider, Receipt, RemoteMailbox, RemoteRef, ServerError, Stage, Stamp, SyncScope, fixture,
 };
 use rusqlite::Connection;
 
@@ -63,59 +63,99 @@ fn saved_phase(store: &mut MailStore, db: &mut Database) -> Phase {
 
 #[test]
 fn each_phase_reads_back_as_it_stands() {
-    let (mut store, id, mut db) = sent(&[]);
-
-    store.send_due(at(5));
-    assert_eq!(saved_phase(&mut store, &mut db), Phase::Sending { tries: 1, maybe_sent: false, draft: None });
+    let (mut store, id, mut db) = sending_to_file(&[]);
+    assert_eq!(phase(&db), Phase::Sending { tries: 1, maybe_sent: false, name: None });
 
     store.not_delivered(id, Failure::Later("No connection.".to_owned()), at(6));
     let retrying = Phase::Retrying {
         at: at(21),
         tries: 1,
         error: "No connection.".to_owned(),
-        maybe_sent: false,
+        earlier: Earlier::Unsent,
         left: Left::Nothing,
     };
     assert_eq!(saved_phase(&mut store, &mut db), retrying);
 
-    store.send_due(at(21));
+    store.ask_due(at(21));
     store.not_delivered(id, Failure::Uncertain("The connection dropped.".to_owned()), at(22));
     let lost =
         Phase::Unsent { tries: 2, error: "The connection dropped.".to_owned(), maybe_sent: true, left: Left::Nothing };
     assert_eq!(saved_phase(&mut store, &mut db), lost);
 
     store.send_now(id, at(23));
-    assert_eq!(saved_phase(&mut store, &mut db), Phase::Sending { tries: 3, maybe_sent: true, draft: None });
+    store.ask_due(at(23));
+    assert_eq!(saved_phase(&mut store, &mut db), Phase::Sending { tries: 3, maybe_sent: true, name: None });
 
     store.not_delivered(id, Failure::Later("Server busy.".to_owned()), at(24));
     let retrying = Phase::Retrying {
         at: at(84),
         tries: 3,
         error: "Server busy.".to_owned(),
-        maybe_sent: true,
+        earlier: Earlier::Risked,
         left: Left::Nothing,
     };
     assert_eq!(saved_phase(&mut store, &mut db), retrying);
 
-    store.send_due(at(84));
+    store.ask_due(at(84));
     store.not_delivered(id, Failure::Refused("Mailbox full.".to_owned()), at(85));
     let refused = Phase::Unsent { tries: 4, error: "Mailbox full.".to_owned(), maybe_sent: true, left: Left::Nothing };
     assert_eq!(saved_phase(&mut store, &mut db), refused);
 }
 
 #[test]
-fn only_a_save_that_has_a_message_on_its_way_waits_for_the_disk() {
+fn a_message_whose_server_cant_say_reads_back_with_how_often_and_since_when() {
+    let (mut store, id, mut db) = preparing(Database::in_memory().unwrap());
+    let untold = || Failure::Untold("Outlook is still sending it.".to_owned());
+    store.not_delivered(id, untold(), at(6));
+    let known = |phase: Phase| match phase {
+        Phase::Retrying { earlier, .. } | Phase::Preparing { earlier, .. } => earlier,
+        phase => panic!("to be made ready again: {phase:?}"),
+    };
+    let once = Earlier::Untold(Untold { times: 1, since: at(6) });
+    assert_eq!(known(saved_phase(&mut store, &mut db)), once);
+
+    store.ask_due(at(21));
+    assert_eq!(known(saved_phase(&mut store, &mut db)), once);
+    store.not_delivered(id, untold(), at(22));
+    assert_eq!(known(saved_phase(&mut store, &mut db)), Earlier::Untold(Untold { times: 2, since: at(6) }));
+    store.send_now(id, at(23));
+    assert_eq!(known(saved_phase(&mut store, &mut db)), Earlier::Risked);
+}
+
+#[test]
+fn only_a_save_of_what_becomes_of_a_message_sent_waits_for_the_disk() {
     let (mut store, id, mut db) = sent(&[]);
     let waits = |db: &Database| count(db, "SELECT synchronous FROM pragma_synchronous") == 2;
-    assert!(!waits(&db), "held, it can still be taken back");
-
-    store.send_due(at(5));
+    assert!(waits(&db), "sent, it is no draft again after a power cut");
+    store.ask_due(at(5));
     db.save(&store.take_changes()).unwrap();
     assert!(waits(&db), "lost to a power cut, it would go twice");
-
-    store.not_delivered(id, Failure::Later("No connection.".to_owned()), at(6));
+    store.delivered(id, &unnamed("abc@ore.example"), at(6));
     db.save(&store.take_changes()).unwrap();
-    assert!(!waits(&db));
+    assert!(waits(&db), "nor be in doubt though it went");
+
+    let (mut store, draft) = drafting(&[]);
+    store.save_draft(draft, None, fixture::stamp(at(0))).unwrap();
+    db.save(&store.take_changes()).unwrap();
+    assert!(!waits(&db), "a draft is saved as it is written, again and again");
+}
+
+/// A server that keeps what it sends was handed the message whole: it is looked for in Sent, by no name.
+#[test]
+fn a_message_looked_for_in_sent_reads_back_as_it_stands() {
+    let (_, mut draft) = drafting(&[]);
+    draft.to = "Ploy <ploy@x.com>".to_owned();
+    let mut store = MailStore::new();
+    store.add_account(Account { provider: Provider::Demo, ..account(HOME) }, Vec::new()).unwrap();
+    let id = store.queue(draft, STAMP, at(0)).unwrap();
+    let mut db = Database::in_memory().unwrap();
+    store.ask_due(at(0));
+    store.not_delivered(id, Failure::Uncertain("The connection dropped.".to_owned()), at(1));
+    let waiting = saved_phase(&mut store, &mut db);
+    assert!(matches!(waiting, Phase::Settling { name: None, stage: Stage::Due { .. }, .. }), "{waiting:?}");
+    store.ask_due(at(6));
+    let asked = saved_phase(&mut store, &mut db);
+    assert!(matches!(asked, Phase::Settling { name: None, stage: Stage::Asked { .. }, .. }), "{asked:?}");
 }
 
 #[test]
@@ -127,17 +167,18 @@ fn a_message_scheduled_reads_back_with_its_time_and_is_dated_again_when_it_goes(
     let mut db = Database::in_memory().unwrap();
     assert_eq!(saved_phase(&mut store, &mut db), Phase::Scheduled { at: at(3600) });
 
-    store.send_due(at(4000));
+    store.ask_due(at(4000));
     db.save(&store.take_changes()).unwrap();
     let loaded = db.kept().unwrap();
     assert_eq!(loaded.outbox[0].stamp, Stamp { date: at(4000), ..STAMP }, "the date it went with");
+    assert_eq!(loaded.outbox[0].given, STAMP.date, "looked for from when it was scheduled on");
     assert_eq!(loaded.outbox, [store.queued(id).unwrap().clone()]);
 }
 
 #[test]
 fn a_messages_files_are_written_once() {
     let (mut store, id, mut db) = sent(&[("plan.txt", b"plan")]);
-    store.send_due(at(5));
+    store.ask_due(at(5));
     store.not_delivered(id, Failure::Later("No connection.".to_owned()), at(6));
     db.save(&store.take_changes()).unwrap();
     assert_eq!(count(&db, "SELECT COUNT(*) FROM outbox_file"), 1);
@@ -157,7 +198,7 @@ fn what_a_waiting_answer_names_anew_reads_back_so() {
         ..Draft::start(DraftId::new("D-2"), &Prefill::default(), store.account(HOME).unwrap())
     };
     let first = store.queue(first, STAMP, at(1)).unwrap();
-    assert_eq!(store.send_due(at(1)), [first]);
+    assert_eq!(store.ask_due(at(1)), [first]);
     let receipt = Receipt { message_id: "b@x".to_owned(), kept_as: Some(RemoteRef::new("sent-1")) };
     store.delivered(first, &receipt, at(2)).unwrap();
     db.save(&store.take_changes()).unwrap();
@@ -180,13 +221,29 @@ fn a_message_gone_from_the_outbox_leaves_nothing_behind() {
     assert!(db.kept().unwrap().outbox.is_empty());
 }
 
+/// It counted looks whatever they found.
+#[test]
+fn a_file_from_before_what_looks_found_was_kept_has_them_begun_anew() {
+    let (mut store, id, mut db) = preparing(Database::in_memory().unwrap());
+    store.prepared(id, RemoteRef::new("AAk1"), at(1));
+    store.not_delivered(id, Failure::Uncertain("The connection dropped.".to_owned()), at(2));
+    db.save(&store.take_changes()).unwrap();
+    for stage in ["settling-due", "settling-asked"] {
+        db.connection.execute("UPDATE outbox SET looks = 4, stage = ?1", [stage]).unwrap();
+        assert!(matches!(phase(&db), Phase::Settling { looks: None, .. }), "{stage}: {:?}", phase(&db));
+    }
+}
+
 #[test]
 fn a_message_in_the_outbox_holding_what_no_ore_writes_is_refused() {
     for corrupt in [
         "UPDATE outbox SET stage = 'flying'",
+        "UPDATE outbox SET stage = 'held-draft'",
+        "UPDATE outbox SET stage = 'settling-due-flying', error = 'Late.'",
         "UPDATE outbox SET due = NULL",
         "UPDATE outbox SET error = 'Late.'",
         "UPDATE outbox SET stamp = 'abc'",
+        "UPDATE outbox SET stamp = stamp || '@noon'",
         "UPDATE outbox SET tries = -1",
     ] {
         let (_, _, db) = sent(&[]);
@@ -238,7 +295,7 @@ fn on_its_way(files: &[(&str, &[u8])]) -> (MailStore, ore_core::OutboxId) {
     let listed = listed.map(|(name, role)| RemoteMailbox::new(remote(name), role, name));
     store.replace_mailboxes(HOME, listed.into()).unwrap();
     let id = store.queue(draft, STAMP, at(0)).unwrap();
-    store.send_due(at(0));
+    store.ask_due(at(0));
     (store, id)
 }
 
@@ -260,7 +317,7 @@ fn a_copy_for_sent_keeps_its_row_and_files_until_it_is_filed() {
     assert_eq!(loaded.sent_copies, [store.sent_copy(id).unwrap().clone()], "files and all");
     assert_eq!(count(&db, "SELECT COUNT(*) FROM outbox_file"), 1);
 
-    store.file_due(at(11));
+    store.ask_due(at(11));
     db.save(&store.take_changes()).unwrap();
     assert_eq!(db.kept().unwrap().sent_copies[0].stage, Stage::Asked { since: at(11), tries: 1 });
     let restored = db.load().unwrap();
@@ -270,7 +327,7 @@ fn a_copy_for_sent_keeps_its_row_and_files_until_it_is_filed() {
     db.save(&store.take_changes()).unwrap();
     assert_eq!(db.kept().unwrap().sent_copies[0].stage, Stage::Due { at: at(27), tries: 1 });
 
-    store.file_due(at(27));
+    store.ask_due(at(27));
     store.copy_filed(id);
     db.save(&store.take_changes()).unwrap();
     assert_eq!(count(&db, "SELECT COUNT(*) FROM outbox"), 0);
@@ -315,7 +372,7 @@ fn preparing(mut db: Database) -> (MailStore, ore_core::OutboxId, Database) {
     let provider = Provider::Microsoft(Directory::Organization);
     store.add_account(Account { provider, ..account(HOME) }, Vec::new()).unwrap();
     let id = store.queue(draft, STAMP, at(0)).unwrap();
-    store.send_due(at(0));
+    store.ask_due(at(0));
     db.save(&store.take_changes()).unwrap();
     (store, id, db)
 }
@@ -335,20 +392,28 @@ fn a_message_sent_as_its_servers_draft_reads_back_as_it_stands_with_its_name() {
         store.not_delivered(id, failed, at(1));
         assert!(matches!(stood(&mut store, &mut db), Phase::Retrying { left: kept, .. } if kept == left));
         store.send_now(id, at(2));
+        store.ask_due(at(2));
         assert!(matches!(stood(&mut store, &mut db), Phase::Preparing { left: kept, .. } if kept == left));
     }
 
     store.prepared(id, name(), at(3));
-    assert!(matches!(stood(&mut store, &mut db), Phase::Sending { draft: Some(draft), .. } if draft == name()));
+    assert!(matches!(stood(&mut store, &mut db), Phase::Sending { name: Some(kept), .. } if kept == name()));
     store.not_delivered(id, Failure::Uncertain("The connection dropped.".to_owned()), at(4));
-    assert!(matches!(stood(&mut store, &mut db), Phase::Settling { looks: 0, stage: Stage::Due { .. }, .. }));
-    store.send_due(at(9));
+    assert!(matches!(stood(&mut store, &mut db), Phase::Settling { looks: None, stage: Stage::Due { .. }, .. }));
+    store.ask_due(at(9));
     assert!(matches!(stood(&mut store, &mut db), Phase::Settling { stage: Stage::Asked { tries: 1, .. }, .. }));
-    store.not_settled(id, Look::Nothing, at(9));
-    assert!(matches!(stood(&mut store, &mut db), Phase::Settling { looks: 1, stage: Stage::Due { .. }, .. }));
+    for found in [Unclear::Draft, Unclear::Going, Unclear::Nothing] {
+        let now = store.outbox_due().unwrap_or(at(9));
+        store.ask_due(now);
+        store.not_settled(id, Look::Unclear(found), now);
+        let once = Some(Looks { found, times: 1 });
+        assert!(
+            matches!(stood(&mut store, &mut db), Phase::Settling { looks, stage: Stage::Due { .. }, .. } if looks == once)
+        );
+    }
     while let Some(due) = store.outbox_due() {
-        store.send_due(due);
-        store.not_settled(id, Look::Nothing, due);
+        store.ask_due(due);
+        store.not_settled(id, Look::Unclear(Unclear::Nothing), due);
     }
     assert!(matches!(stood(&mut store, &mut db), Phase::Unsent { left: Left::Spoiled(draft), .. } if draft == name()));
     db.connection.execute("UPDATE outbox SET left_name = NULL", []).unwrap();
@@ -366,7 +431,7 @@ fn what_a_message_left_on_its_server_is_kept_without_what_it_says_until_it_is_ta
     assert_eq!(count(&db, "SELECT COUNT(*) FROM outbox") + count(&db, "SELECT COUNT(*) FROM outbox_file"), 0);
     assert_eq!(db.kept().unwrap().leftovers, [store.leftover(id).unwrap().clone()]);
 
-    store.clear_due(at(2));
+    store.ask_due(at(2));
     db.save(&store.take_changes()).unwrap();
     assert_eq!(db.kept().unwrap().leftovers, [store.leftover(id).unwrap().clone()]);
     store.cleared(id);

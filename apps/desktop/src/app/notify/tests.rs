@@ -10,10 +10,11 @@ use jiff::SignedDuration;
 use ore_core::new_mail::Notify;
 use ore_core::{
     Account, AccountId, Action, Address, Attachments, Category, Flags, Header, MailIntent, Mailbox, MailboxId,
-    MailboxRole, MessageId, NewMessage, Platform, Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope,
-    Selection, Tabs, fixture,
+    MailboxRole, MessageId, NewMessage, OutboxId, Platform, Provider, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope,
+    Selection, ServerError, Tabs, fixture,
 };
 use ore_feature_settings::{Choice, NotificationAccess};
+use ore_sync::SendError;
 use ore_sync::demo::DemoServer;
 use ore_ui::format;
 use rune::Runtime;
@@ -22,6 +23,7 @@ use rune_notify::{Notification, Permission};
 use super::notifier::MemoryNotifier;
 use super::{Asked, access, settings_page};
 use crate::app::fake_web::FakeWeb;
+use crate::app::outbox::{Server, note_from};
 use crate::app::outside::Outside;
 use crate::app::sync::Providers;
 use crate::app::{App, Half};
@@ -504,4 +506,62 @@ fn what_an_earlier_run_left_showing_is_taken_back_once_its_mail_is_dealt_with() 
     assert_eq!(taken_back(&mut rt, &woken, &notifier), [mail(read), gone]);
     rt.update(|app, _| app.perform(MailIntent::one(Action::MarkRead(true), left)));
     assert_eq!(taken_back(&mut rt, &woken, &notifier), [mail(left), summary]);
+}
+
+#[test]
+fn a_message_that_cant_be_sent_is_told_of_while_ore_is_elsewhere_until_it_is_dealt_with() {
+    let notifier = MemoryNotifier::allowing(Permission::Allowed);
+    let server = Server::default();
+    let mut app = demo().syncing_with(Box::new(server.clone())).notifying_with(Arc::new(notifier.clone()));
+    app.choices.undo_send = Duration::ZERO;
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    let send = |rt: &mut Runtime<App>, focused: bool| {
+        server.refuse_next(SendError::TurnedBack(ServerError::Refused("Recipient unknown.".to_owned())));
+        rt.update(|app, tx| {
+            app.focus(focused, tx);
+            let lunch = note_from(app, fixture::WORK, "Lunch");
+            app.send(lunch);
+        });
+        settle(rt, &woken);
+        let unsent: Vec<OutboxId> = rt.state.store.outbox().map(|queued| queued.id).collect();
+        let [unsent] = unsent[..] else { panic!("one message: {unsent:?}") };
+        unsent
+    };
+    let here = send(&mut rt, true);
+    assert!(!any_post(&quiet(&mut rt, &woken, &notifier)), "the window says so");
+    rt.update(|app, _| app.discard_unsent(here));
+
+    let away = send(&mut rt, false);
+    let asked = quiet(&mut rt, &woken, &notifier);
+    let telling = Notification::new("unsent", "Mail Not Sent").sound(true);
+    assert_eq!(posted(&asked), [&telling.body("Couldn’t send “Lunch”. Recipient unknown.")]);
+
+    click(&mut rt, &woken, &notifier, "unsent", None);
+    assert!(rt.state.outbox.is_open(), "where it waits");
+    rt.update(|app, _| app.discard_unsent(away));
+    settle(&mut rt, &woken);
+    let asked = quiet(&mut rt, &woken, &notifier);
+    assert!(asked.contains(&Asked::Remove(vec!["unsent".to_owned()])), "{asked:?}");
+}
+
+#[test]
+fn the_message_ore_asks_to_notify_for_is_told_of_once_the_person_lets_it() {
+    let notifier = MemoryNotifier::new();
+    let server = Server::default();
+    server.refuse_next(SendError::TurnedBack(ServerError::Refused("Recipient unknown.".to_owned())));
+    let mut app = demo().syncing_with(Box::new(server)).notifying_with(Arc::new(notifier.clone()));
+    app.choices.undo_send = Duration::ZERO;
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    assert_eq!(notifier.take_asked(), [Asked::Read]);
+    rt.update(|app, _| {
+        let lunch = note_from(app, fixture::WORK, "Lunch");
+        app.send(lunch);
+    });
+    settle(&mut rt, &woken);
+    let asked = notifier.take_asked_once(any_post);
+    assert!(asked.contains(&Asked::Ask), "{asked:?}");
+    let telling = Notification::new("unsent", "Mail Not Sent").sound(true);
+    assert_eq!(posted(&asked), [&telling.body("Couldn’t send “Lunch”. Recipient unknown.")]);
 }

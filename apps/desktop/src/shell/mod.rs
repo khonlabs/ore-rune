@@ -15,5 +15,5 @@ pub(crate) use keys::{asking, on_key, shortcuts};
 #[cfg(test)]
 pub(crate) use menus::bar as menu_bar;
 pub(crate) use menus::{MenuBar, follow as follow_menu_bar};
-pub(crate) use room::settle as settle_sidebar;
+pub(crate) use room::{settle as settle_sidebar, show as show_sidebar};
 pub(crate) use view::view;

@@ -223,22 +223,29 @@ impl Api {
     /// again only while Graph says it did nothing. Uncertain when the answer never came, or Graph
     /// failed on its way: it may have made it.
     pub fn create(&self, path: &str, content_type: &str, body: Vec<u8>) -> Result<Vec<u8>, SendError> {
-        self.post(path, content_type, body).map(|(_, body)| body)
+        let gone = || {
+            let why = "Outlook no longer has what this was to go with.".to_owned();
+            SendError::TurnedBack(ServerError::Refused(why))
+        };
+        self.post(path, content_type, body)?.map(|(_, body)| body).ok_or_else(gone)
     }
 
     /// Has Graph take on what a post to `path` asks, which it does in its own time after: asked
-    /// again as [`create`](Self::create) asks. `202 Accepted` alone is its word that it did: uncertain
-    /// when it says it did well in any other way.
-    pub fn entrust(&self, path: &str) -> Result<(), SendError> {
+    /// again as [`create`](Self::create) asks. Whether Graph had what `path` names. `202 Accepted`
+    /// alone is its word that it took it on: uncertain when it says it did well in any other way.
+    pub fn entrust(&self, path: &str) -> Result<bool, SendError> {
         match self.post(path, "application/json", Vec::new())? {
-            (ACCEPTED, _) => Ok(()),
-            (status, _) => Err(SendError::Uncertain(format!("Outlook didn’t say whether it took it ({status})."))),
+            Some((ACCEPTED, _)) => Ok(true),
+            Some((status, _)) => {
+                Err(SendError::Uncertain(format!("Outlook didn’t say whether it took it ({status}).")))
+            }
+            None => Ok(false),
         }
     }
 
     /// Posts `body`, of `content_type`, to `path`: the status and the body Graph answered as it did
-    /// what that asks.
-    fn post(&self, path: &str, content_type: &str, body: Vec<u8>) -> Result<(u16, Vec<u8>), SendError> {
+    /// what that asks. None when it keeps nothing there, and did nothing.
+    fn post(&self, path: &str, content_type: &str, body: Vec<u8>) -> Result<Option<(u16, Vec<u8>)>, SendError> {
         let request = Request::post(url(path).map_err(SendError::TurnedBack)?).header("Prefer", IMMUTABLE_IDS);
         // Given up on, whether it was done would be in doubt: it is waited for longer.
         let mut request = request.body(content_type, body).quiet_for(TAKING_IN);
@@ -256,10 +263,8 @@ impl Api {
             return match verdict {
                 Verdict::InTheWay(why) => Err(SendError::TurnedBack(ServerError::Unavailable(why))),
                 verdict => match self.settle(verdict, response.body, &mut false).map_err(SendError::TurnedBack)? {
-                    Got::Found(body) => Ok((response.status, body)),
-                    Got::Missing | Got::Expired => Err(SendError::TurnedBack(ServerError::Refused(
-                        "Outlook no longer has what this was to go with.".to_owned(),
-                    ))),
+                    Got::Found(body) => Ok(Some((response.status, body))),
+                    Got::Missing | Got::Expired => Ok(None),
                 },
             };
         }

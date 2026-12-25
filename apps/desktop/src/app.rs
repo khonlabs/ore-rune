@@ -78,6 +78,7 @@ use avatars::Avatars;
 pub(crate) use bodies::Bodies;
 pub(crate) use calendar::{Calendar, Half};
 use compose::{Attaching, Originals, Pasting};
+pub(crate) use disk::Keeps;
 use disk::{Disk, Source};
 use files::Files;
 pub(crate) use files::Folders;
@@ -93,11 +94,13 @@ pub(crate) use mail_app::LaunchServices;
 use mail_app::{DefaultMailApp, DemoLinks};
 pub(crate) use notices::{Notice, Notices};
 use notify::Notifications;
-use outbox::Mailer;
+use outbox::{Departures, Mailer};
 pub(crate) use outside::Outside;
 use phone::Phone;
 use prefs::{Preference, Preferences};
-pub(crate) use quitting::{Quitting, Unfinished};
+#[cfg(test)]
+pub(crate) use quitting::Waiting;
+pub(crate) use quitting::{Quitting, Unfinished, Until};
 pub(crate) use random::random_number;
 use random::{random_bytes, stamp};
 pub(crate) use scenes::SCENES;
@@ -199,6 +202,8 @@ pub struct App {
     pasting: Pasting,
     /// What hands the messages sent to their servers.
     mailer: Mailer,
+    /// What the person was told of the messages on their way.
+    departures: Departures,
     /// What keeps each account up to date with its server.
     syncs: Syncs,
     /// What forgets the passwords of the accounts removed, and of those never added.
@@ -365,6 +370,7 @@ impl App {
             attaching: Attaching::new(wake.clone()),
             pasting: Pasting::new(web, wake.clone()),
             mailer: Mailer::new(wake.clone()),
+            departures: Departures::default(),
             syncs: Syncs::new(servers, wake.clone()),
             sign_ins: SignIns::new(sign_in, on_web, keychain.clone(), wake.clone()),
             keys: Keys::start(keychain, wake.clone()),
@@ -435,8 +441,12 @@ impl App {
     /// Keeps every draft being written as it stands, saved at once, finishes what is under way, has
     /// the servers take what changed and was written here, saves what came of it and closes the mail
     /// file, waiting for that, keeps how the window is laid out and how far the alerts had come, and puts
-    /// in place an update downloaded: the window is going, or the app quitting.
+    /// in place an update downloaded: the window is going, or the app quitting. Told of both, Ore closes
+    /// once: what came after would be kept nowhere.
     pub(crate) fn close(&mut self, tx: &mut Tx) {
+        if self.disk.is_closed() {
+            return;
+        }
         // What Settings has written, first: the composers then follow it as they are left.
         self.close_settings();
         composer::leave_all(self);

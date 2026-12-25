@@ -88,6 +88,11 @@ impl MailStore {
         }
     }
 
+    /// Whether message `id` is all there is of its conversation.
+    pub(super) fn is_alone(&self, id: MessageId) -> bool {
+        self.message(id).is_some_and(|message| self.threads.members(message.thread).len() == 1)
+    }
+
     /// Mutes message `id`, or ends its muting.
     pub(super) fn set_muted(&mut self, id: MessageId, muted: bool) {
         let changed = if muted { self.mutes.insert(id) } else { self.mutes.remove(&id) };

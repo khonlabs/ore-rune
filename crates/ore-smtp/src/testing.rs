@@ -2,6 +2,7 @@
 
 use std::io::{self, Read, Write};
 use std::iter;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -12,51 +13,73 @@ use crate::Client;
 /// A connection whose server says `script`, and keeps what the client sends and how long it waits.
 pub(crate) struct Wire {
     script: io::Cursor<Vec<u8>>,
-    sent: Vec<u8>,
+    /// What the client sent, to look at once the connection is gone too.
+    pub(crate) sent: Arc<Mutex<Vec<u8>>>,
     /// How many times the client had its say, and went on to wait for the server's.
-    turns: usize,
+    pub(crate) turns: Arc<AtomicUsize>,
     /// How long each wait asked for was to be, in turn.
     pub(crate) waits: Arc<Mutex<Vec<Option<Duration>>>>,
     /// Whether it refuses to wait any longer than it does.
     pub(crate) impatient: bool,
+    /// Where it stops taking what is sent, if it does.
+    pub(crate) stall: Option<Stall>,
+    /// How the line starts that comes with all the server says after it, at once: each comes on its
+    /// own otherwise.
+    pub(crate) at_once: Option<&'static [u8]>,
+}
+
+/// Where a connection stops taking what is sent: once it took everything up to `at`, and for
+/// `writes` writes.
+#[derive(Clone, Copy)]
+pub(crate) struct Stall {
+    pub at: &'static [u8],
+    pub writes: usize,
 }
 
 impl Wire {
     pub(crate) fn new(script: &str) -> Self {
         Self {
             script: io::Cursor::new(script.as_bytes().to_vec()),
-            sent: Vec::new(),
-            turns: 0,
+            sent: Arc::default(),
+            turns: Arc::default(),
             waits: Arc::default(),
             impatient: false,
+            stall: None,
+            at_once: None,
         }
-    }
-
-    /// How many times the client had its say, and went on to wait for the server's.
-    pub(crate) fn turns(&self) -> usize {
-        self.turns
     }
 
     /// What the client sent, as text.
     pub(crate) fn sent(&self) -> String {
-        String::from_utf8_lossy(&self.sent).into_owned()
+        String::from_utf8_lossy(&self.sent.lock().unwrap()).into_owned()
     }
 }
 
 impl Read for Wire {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.script.read(buf)
+        let rest = &self.script.get_ref()[self.script.position() as usize..];
+        let line = rest.iter().position(|&byte| byte == b'\n').map_or(rest.len(), |end| end + 1);
+        let at_once = self.at_once.is_some_and(|start| rest.starts_with(start));
+        let most = if at_once { buf.len() } else { line.min(buf.len()) };
+        self.script.read(&mut buf[..most])
     }
 }
 
 impl Write for Wire {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.sent.extend_from_slice(buf);
+        let mut sent = self.sent.lock().unwrap();
+        if let Some(Stall { at, writes: writes @ 1.. }) = &mut self.stall
+            && sent.ends_with(at)
+        {
+            *writes -= 1;
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        sent.extend_from_slice(buf);
         Ok(buf.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.turns += 1;
+        self.turns.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
 }
@@ -91,6 +114,10 @@ pub(crate) fn client(extensions: &[&str], script: &str) -> Client<Wire> {
 
 /// What `client` sent after its EHLO.
 pub(crate) fn sent(client: &Client<Wire>) -> String {
-    let sent = client.connection().sent();
-    sent.strip_prefix("EHLO [127.0.0.1]\r\n").map(str::to_owned).unwrap_or(sent)
+    after_hello(&client.connection().sent())
+}
+
+/// `sent`, all a client sent, after its EHLO.
+pub(crate) fn after_hello(sent: &str) -> String {
+    sent.strip_prefix("EHLO [127.0.0.1]\r\n").unwrap_or(sent).to_owned()
 }

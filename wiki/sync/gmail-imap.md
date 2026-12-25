@@ -6,7 +6,7 @@ sources:
 
 # Gmail ผ่าน IMAP (`ore_sync::imap::gmail`)
 
-เกี่ยวข้อง: [IMAP](imap.md), [อ่านเมลจาก IMAP](imap-reading.md), [Gmail API](gmail.md), [สิ่งที่ยังต้องถาม Gmail จริง](gmail-unknowns.md), [Sync ต่อ account](account-sync.md)
+เกี่ยวข้อง: [IMAP](imap.md), [อ่านเมลจาก IMAP](imap-reading.md), [ส่งผ่าน SMTP](smtp-sending.md), [Gmail API](gmail.md), [สิ่งที่ยังต้องถาม Gmail จริง](gmail-unknowns.md), [Sync ต่อ account](account-sync.md)
 
 `GmailImapSession<D: Dial>` คือ session ของ account Gmail ที่ sign in ด้วย app password (`Provider::GmailImap`) อ่านเหมือน Gmail
 API: scope เดียว `SyncScope::Account`, `Organization::Labels`, เมลฉบับเดียวต่อข้อความ (ไม่ซ้ำใน Inbox/Important/label) และ
@@ -47,7 +47,9 @@ X-GM-EXT-1 → `Refused` ("isn’t Gmail’s")
   (`Asked`) → หาก่อน ไม่เจอจึง APPEND อีก; session ใหม่มีแต่ SEARCH ของ Gmail ซึ่ง index ตามหลัง
 - ค้น (`searching`) — `X-GM-RAW` ด้วยคำค้นแบบ Gmail API (`gmail::query::words`) ใน All Mail (+ Trash/Spam เมื่อค้นทุกที่),
   mailbox ที่เลือก = `X-GM-LABELS` ของมันใน All Mail; conversation = `X-GM-THRID` จาก hint (ไม่มี → Message-ID)
-- `GmailImapTransport` — ส่งผ่าน `smtp.gmail.com` ซึ่ง file ใน Sent เอง (`keeps_sent`, `file_sent` ไม่ทำอะไร)
+- ส่ง (`GmailImapTransport`) — ผ่าน `smtp.gmail.com` ซึ่ง file ใน Sent เอง ([`Delivery::Kept`](../writing/sending.md)). SMTP ไม่บอกชื่อของสำเนานั้น และถ้าคำตอบหายก็ไม่มีชื่อให้ถาม จึงหาผ่าน IMAP (`find_sent`):
+  ทุกฉบับใน All Mail ที่ไม่ใช่ draft และ Message-ID หรือ [`X-Google-Original-Message-ID`](gmail-unknowns.md) ตรง. ไม่หาใต้ label Sent เพราะผู้ใช้ปิด Show in IMAP ของ Sent ได้ และ Gmail ก็ยังเก็บสำเนาไว้:
+  Ore จึงไม่บอกด้วยว่า "ไม่มีสำเนา" (`Upshot::Uncopied` มีแต่ account ที่ server ไม่เก็บเอง). ปิด All Mail = บอกไม่ได้ (`Refused`) ไม่ใช่ "ไม่พบ". ไม่พบยังไม่แปลว่าไม่ไปจนครบหลายครั้ง เพราะ index ของ SEARCH ตามหลัง
 - watch (`watching`, `GmailImapWatch`) — IDLE บน All Mail (เมลที่เข้าและที่ส่ง) ได้ข่าวทันที แต่ที่นั่น Gmail ไม่บอกถึงเมลที่ลง
   Trash/Spam และบางครั้งไม่บอก flag/label ที่เปลี่ยนที่อื่น จึงถามด้วยบน connection เดียวกันตาม `Pace`: STATUS ของ Trash และ Spam
   แล้ว EXAMINE All Mail ใหม่ (จำนวนเมล, UIDNEXT, HIGHESTMODSEQ) อะไรขยับ = ข่าวของ `SyncScope::Account`; รอทีละช่วง 1 s เพื่อให้

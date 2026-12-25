@@ -25,11 +25,17 @@ pub(super) struct Upload {
 /// What goes wrong with a request at the place of an upload.
 #[derive(Clone, Debug)]
 pub(crate) enum Break {
+    /// Nothing.
+    Spared,
     /// The connection does, once this many bytes of what the request carries came, all there are if
     /// it carries fewer: Gmail does with them what it would, and no one hears of it.
     After(usize),
     /// Gmail answers this instead, doing nothing.
     With(u16),
+    /// Gmail turns the message down with this, saying why, and says so there from then on.
+    ForGood(u16, &'static str),
+    /// Gmail has the message whole, and says no more than that.
+    Stalled,
     /// Gmail answers this instead, having done it all the same.
     DoneWith(u16),
     /// Nothing gets there.
@@ -46,12 +52,21 @@ pub(super) fn answer(state: &mut State, request: &Request) -> Result<Progress, F
     };
     let Some(name) = query.get("upload_id") else { return Ok(open(state, path, request)) };
     match state.breaks.pop_front() {
-        None => Ok(take(state, name, request, usize::MAX)),
+        None | Some(Break::Spared) => Ok(take(state, name, request, usize::MAX)),
         Some(Break::After(bytes)) => {
             take(state, name, request, bytes);
             Err(FetchError::Unanswered("connection reset".to_owned()))
         }
         Some(Break::With(status)) => Ok(Response::from(refused(status, "Backend Error")).into()),
+        Some(Break::ForGood(status, why)) => {
+            let upload = state.uploads.get_mut(name).expect("an upload yet to end");
+            upload.done = Some(refused(status, why));
+            Ok(take(state, name, request, 0))
+        }
+        Some(Break::Stalled) => {
+            let size = state.uploads.get(name).map(|upload| upload.size as u64);
+            Ok(Progress { response: nothing(308), place: None, taken: size })
+        }
         Some(Break::DoneWith(status)) => {
             take(state, name, request, usize::MAX);
             Ok(Response::from(refused(status, "Backend Error")).into())

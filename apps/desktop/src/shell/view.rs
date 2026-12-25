@@ -103,14 +103,18 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     if s.shows_pane(Shows::Calendar) {
         calendar::overlays(s, scheme, &mut layer);
     }
-    composer::overlays(s, scheme, &mut layer);
     outbox::overlays(s, scheme, &mut layer);
     settings::overlay(s, scheme, &mut layer);
     // Over Settings, which opens it too.
     accounts::overlay(s, scheme, &mut layer);
+    // Quitting has it ask, whatever is open.
+    composer::overlays(s, scheme, &mut layer);
     unopened::dialog(s, scheme, &mut layer);
     quitting::dialog(s, scheme, &mut layer);
     // Hover snaps at once across controls, menus and row reveals, without spinning frames on a sweep.
+    // Each lies over those laid before it, said outright: while a list in the window has headings that stick,
+    // as the message list does, Rune lays every popover over every dialog, a question asked over it too.
+    let layer = layer.into_iter().zip(1..).map(|(laid, order)| laid.paint_order(order));
     rune_kit::root(split, layer).hover_motion_within(Anim::INSTANT, Anim::INSTANT)
 }
 
@@ -157,6 +161,7 @@ fn top_bar(s: &App, fit: &Fit, width: f32, scheme: &Scheme, layer: &mut Vec<El>)
         // As wide as it likes: it shrinks to what is left between the two ends.
         bar = bar.center(tabs.w(width));
     }
+    let bar = outbox_stand_in(s, width, scheme).into_iter().fold(bar, Toolbar::trailing);
     let bar = workspace::away(s, fit, scheme).into_iter().fold(bar, Toolbar::trailing);
     let bar = bar.trailing(workspace::button(s, additions(s), &scheme.kit, layer));
     if s.half() == Half::Calendar && !s.has_mail() {
@@ -164,6 +169,13 @@ fn top_bar(s: &App, fit: &Fit, width: f32, scheme: &Scheme, layer: &mut Vec<El>)
     }
     let asks = assistant::button(s, scheme, keyboard.hint(&keys::ASSISTANT));
     asks.into_iter().fold(bar, Toolbar::trailing).trailing(new_message(s, scheme))
+}
+
+/// The way to the Outbox while what waits in it would be missed: the mail's sidebar, whose foot has the
+/// Outbox, isn't there.
+fn outbox_stand_in(s: &App, width: f32, scheme: &Scheme) -> Option<El> {
+    let is_in_sidebar = s.half() == Half::Mail && room::is_beside(s, width);
+    if is_in_sidebar { None } else { outbox::stand_in(s, &scheme.kit, App::show_outbox) }
 }
 
 /// The panes the tab that shows can have beside those it has. The page isn't one to ask for: it

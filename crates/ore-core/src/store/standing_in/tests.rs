@@ -96,7 +96,7 @@ fn a_stand_in_says_all_the_message_said_what_it_enclosed_too() {
     draft.text = "Noon works.".to_owned();
     draft.enclosure = Some(fixture::forward("---------- Forwarded message ----------", "Lunch on Friday?"));
     let id = store.queue(draft.clone(), Stamp { date: at(0), unique: 1 }, at(0)).unwrap();
-    assert_eq!(store.send_due(at(5)), [id]);
+    assert_eq!(store.ask_due(at(5)), [id]);
     store.take_changes();
 
     let filed = store.delivered(id, &unnamed("abc@home.example"), at(6)).unwrap();
@@ -208,7 +208,7 @@ fn the_only_copy_there_is_never_gives_way() {
     let mut store = filing();
     let id = sending_from(&mut store, HOME);
     let only = store.delivered(id, &unnamed("abc@home.example"), at(6)).unwrap();
-    store.file_due(at(16));
+    store.ask_due(at(16));
     store.copy_not_filed(id, &ServerError::Refused("Mailbox full.".to_owned()), at(17));
 
     let mut store = reopened(&store);
@@ -265,7 +265,7 @@ fn a_copy_its_server_lists_before_ore_files_it_is_filed_no_more() {
     store.apply_changes(HOME, read_to_now(SyncScope::Mailbox(name("Sent")), vec![theirs])).unwrap();
     assert_eq!(filed_in(&store, HOME, "Sent"), [named(&store, HOME, "Sent/1")], "once here too");
     assert_eq!(store.sent_copy(id), None);
-    assert_eq!(store.file_due(at(60)), [], "and nothing to file");
+    assert_eq!(store.ask_due(at(60)), [], "and nothing to file");
 }
 
 #[test]

@@ -408,8 +408,8 @@ impl App {
             self.follow_successors();
         }
         let calendared = self.poll_calendars(at, tx);
-        // A server's list of the addresses an account sends from may have taken away a composer's,
-        // and what it says of its Drafts the draft one writes.
+        // A server's list of an account's mailboxes may bring the Drafts a composer waits to be kept in,
+        // and what it says of its Drafts take the draft one writes.
         let followed = polled.changed && (composer::follow_accounts(self) | composer::follow_drafts(self));
         let mut changed = polled.changed | read | calendared | followed;
         for Downloaded { message, body } in polled.downloaded {
@@ -477,9 +477,11 @@ impl App {
     }
 
     /// The person signed in to `account` again: its mail and its calendars are asked for now, with
-    /// what it signs in with from now on.
+    /// what it signs in with from now on, and what waits to be sent from it is due.
     pub(crate) fn account_signed_in(&mut self, account: AccountId) {
         self.syncs.signed_in(&mut self.store, &mut self.calendars, account, format::now());
+        self.store.hurry_outbox(account, format::now());
+        self.tell_let_in(account);
     }
 
     /// Where keeping `account` in step with its server stands; None when it is kept here alone.

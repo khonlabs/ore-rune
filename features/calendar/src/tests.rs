@@ -198,9 +198,7 @@ impl CalendarHost for Host {
         for person in &self.correspondents {
             people.meet(&person.name, &person.email, Met::InMail);
         }
-        for sender in self.accounts.iter().flat_map(Account::senders) {
-            people.forget(&sender.email);
-        }
+        people.forget(|email| self.accounts.iter().any(|account| account.owns(email) || account.can_send_from(email)));
         people.matching(typed, limit)
     }
 

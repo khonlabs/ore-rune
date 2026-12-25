@@ -219,7 +219,8 @@ fn waiting_to_go(store: &mut MailStore, now: Timestamp) -> OutboxId {
     draft.to = "ploy@ore.example".to_owned();
     let id = store.queue(draft, fixture::stamp(now), now).unwrap();
     for _ in 0..9 {
-        assert!(store.send_now(id, now) || !store.send_due(now).is_empty());
+        store.send_now(id, now);
+        assert_eq!(store.ask_due(now), [id]);
         assert!(store.not_delivered(id, Failure::Later("No connection.".to_owned()), now));
     }
     assert_eq!(store.outbox_due(), Some(now + SignedDuration::from_hours(1)));

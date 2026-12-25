@@ -7,7 +7,7 @@ fn qp(encoded: &str) -> Vec<u8> {
 /// `text` with every line break (LF or CRLF) as CRLF: what an encoded body decodes back to. A lone
 /// CR is not a line break.
 fn crlf(text: &str) -> Vec<u8> {
-    text.replace("\r\n", "\n").replace('\n', "\r\n").into_bytes()
+    text.replace("\r\n", "\n").replace('\r', "\n").replace('\n', "\r\n").into_bytes()
 }
 
 /// Lines of at most 76 characters, printable ASCII only, and no whitespace a relay could strip
@@ -109,8 +109,8 @@ fn quoted_printable_encodes_as_mail_expects() {
     assert_eq!(encode_quoted_printable("a = b\n\nc"), "a =3D b\r\n\r\nc");
     assert_eq!(encode_quoted_printable("trailing space \nnext\t"), "trailing space=20\r\nnext=09");
     assert_eq!(encode_quoted_printable("ก"), "=E0=B8=81");
-    assert_eq!(encode_quoted_printable("a\rb"), "a=0Db");
-    assert_eq!(encode_quoted_printable("a\r\r\nb"), "a=0D\r\nb");
+    assert_eq!(encode_quoted_printable("a\rb \r"), "a\r\nb=20\r\n", "as an old Mac breaks lines");
+    assert_eq!(encode_quoted_printable("a\r\r\nb"), "a\r\n\r\nb");
     assert_eq!(encode_quoted_printable(&"x".repeat(80)), format!("{}=\r\n{}", "x".repeat(75), "x".repeat(5)));
 }
 

@@ -528,7 +528,7 @@ fn a_folder_outlook_starts_no_round_of_isnt_read_on_and_on_for_a_message_on_its_
     let mut draft = Draft::start(DraftId::new("D-1"), &Prefill::default(), ore.store.account(ACCOUNT).unwrap());
     draft.to = "ploy@example.com".to_owned();
     let sent = ore.store.queue(draft, Stamp { date: ore.now, unique: 7 }, ore.now).unwrap();
-    ore.store.send_due(ore.now);
+    ore.store.ask_due(ore.now);
     let id = graph.put(&message("Me <me@outlook.com>", "Lunch", "d@x"), "f-drafts", ore.now);
     graph.set_draft(&id);
     assert!(ore.store.prepared(sent, RemoteRef::new(id.as_str()), ore.now));

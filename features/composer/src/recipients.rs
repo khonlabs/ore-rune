@@ -175,9 +175,12 @@ fn put(edit: &mut TextEdit, entry: Range<usize>, address: &Address) -> usize {
     edit.focus
 }
 
-/// What a chip for `address` shows: the name, or the address without one.
-fn label(address: &Address) -> String {
-    ore_core::single_line(address.display_name())
+/// What a chip for `address` shows: the name, or the address without one; both for a name that reads
+/// as another address, which would have the person write to someone they don't see.
+pub(crate) fn label(address: &Address) -> String {
+    let name = address.display_name();
+    let misleads = name.contains('@') && !address.is(name);
+    ore_core::single_line(&if misleads { address.to_string() } else { name.to_owned() })
 }
 
 #[cfg(test)]

@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 
+use crate::store::same_message_id;
 use crate::{
     Address, Attachments, Category, Change, Discarded, DraftId, Flags, MailboxId, MailboxRole, MessageId, Placement,
     ServerError, new_mail,
@@ -320,6 +321,11 @@ impl Header {
     /// The Message-IDs it has gone by: the one it has, and the one it was handed over with.
     pub fn message_ids(&self) -> impl Iterator<Item = &str> {
         self.message_id.iter().chain(&self.original_message_id).map(String::as_str)
+    }
+
+    /// Whether it has gone by the Message-ID `message_id`, however either is written.
+    pub fn is_called(&self, message_id: &str) -> bool {
+        self.message_ids().any(|id| same_message_id(id, message_id))
     }
 }
 

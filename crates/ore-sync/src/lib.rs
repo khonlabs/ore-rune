@@ -20,6 +20,7 @@ mod credentials;
 pub mod demo;
 #[cfg(test)]
 mod dice;
+mod digest;
 mod errand;
 pub mod gmail;
 pub mod google;
@@ -53,7 +54,7 @@ pub use quota::Timer;
 pub use session::{Answered, Fate, Session};
 pub use sign_in::sign_in;
 pub use syncing::{News, Older, Syncing};
-pub use transport::{Prepared, SendError, Settled, Transport, Unfinished};
+pub use transport::{Prepared, ReadyMessage, SendError, Settled, Sought, Transport, Unfinished};
 pub use watch::{Pace, Unwatched, Watch, WatchHandle};
 
 use ore_core::ServerError;

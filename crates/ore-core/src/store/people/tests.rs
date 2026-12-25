@@ -2,7 +2,7 @@ use jiff::Timestamp;
 
 use super::*;
 use crate::fixture::{self, PERSONAL};
-use crate::{Account, Address, Mailbox, MailboxRole, NewMessage, Provider};
+use crate::{Account, Address, Mailbox, MailboxRole, NewMessage, Provider, SenderAlias};
 
 const INBOX: MailboxId = MailboxId(1);
 const SENT: MailboxId = MailboxId(2);
@@ -53,6 +53,18 @@ fn the_people_on_mail_are_met_from_its_from_to_and_cc_lines_never_bcc() {
     assert_eq!(met(&store, 10, "ploy"), [Address::new("Ploy", "ploy@ore.example")]);
     assert!(met(&store, 10, "me").is_empty(), "the person is no one they write to");
     assert_eq!(met(&store, 10, "an"), [Address::new("Anan", "anan@ore.example")], "Bcc stays secret");
+}
+
+#[test]
+fn the_person_is_known_at_every_address_their_mail_comes_to() {
+    let mut store = MailStore::new();
+    let mut account = Account::new(PERSONAL, Provider::Gmail, "me.home@gmail.com", "Me");
+    account.aliases = vec![SenderAlias { is_own: false, ..SenderAlias::new("desk@ore.example") }];
+    store.add_account(account, vec![Mailbox::new(INBOX, PERSONAL, MailboxRole::Inbox, "INBOX")]).unwrap();
+    for own in ["Me.Home@gmail.com", "mehome+shop@googlemail.com", "desk@ore.example"] {
+        assert!(store.is_person(own), "{own}");
+    }
+    assert!(!store.is_person("me@ore.example"));
 }
 
 #[test]

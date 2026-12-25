@@ -54,7 +54,8 @@ machine ของ `rune_update::machine` ทำงานบน worker ของ�
   - **เมนู Ore (`Action::Updates`)** — Restart to Update เมื่อ `Restart` ไม่งั้น Check for Updates… ซึ่งเปิด Settings › General แล้วดูทันที
 - **`Updating` (app/updates)** — ถือ `UpdaterService`; `phase(snapshot, last)` ฉาย `View` เป็น `Phase` (Starting/Disabled → ไม่มีแถว;
   Error ที่ผู้ใช้ไม่ได้ขอ → แสดง `last` เดิม เช่นตอน offline); ticket ของ Check Now (`asked`) และของ install (`taking`): คำตอบ
-  error ของ look ที่ขอ → `Last::Failed`, install ล้ม → `tx.cancel_quit()` + `Notice::Problem`; `take_handoff_quit` →
+  error ของ look ที่ขอ → `Last::Failed`, install ล้ม → `App::stay` + `Notice::Problem`;
+  ผู้ใช้เลือก Don’t Quit หรือมีเมลที่ต้องให้เขาดูก่อน → ticket ถูกวางโดยไม่บอกว่าอัปเดตล้ม (`leave_update`): เขารู้อยู่แล้ว และปุ่มยังอยู่; `take_handoff_quit` →
   `fast_exit_hide_after_last(true)` แล้ว `tx.relaunch()` (หรือ `quit`); quit ขอผ่าน `AppHandle::request_quit_then(QuitReason::Update)`
   (`quit_for_update`); ตอนปิด (`App::close`) `quitting()` + `finish_quit()` ให้ของที่ Ready เข้าที่ก่อน process จบ (Rune จบแบบ
   fast exit ไม่ drop state); ระหว่างแถวอยู่ตรงหน้าและดาวน์โหลดอยู่ wake ทุก 0.25 s (`progress_due`) ให้ bar เดิน (updater ปลุก

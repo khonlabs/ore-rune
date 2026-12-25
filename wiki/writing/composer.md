@@ -5,7 +5,7 @@ sources:
 
 # Composer ในหน้าต่าง (`features/composer`)
 
-เกี่ยวข้อง: [เขียนเมล: เนื้อหาและ draft](drafts.md), [ไฟล์ในข้อความ](files.md), [รูปในเนื้อความ](pictures.md), [ตั้งเวลาส่ง](scheduling.md)
+เกี่ยวข้อง: [เก็บ ส่ง ปิด และเอากลับ](leaving.md), [เขียนเมล: เนื้อหาและ draft](drafts.md), [ตอบและส่งต่อ](answers.md), [ไฟล์ในข้อความ](files.md), [รูปในเนื้อความ](pictures.md), [ตั้งเวลาส่ง](scheduling.md)
 
 - **`Dock`** — composer ทั้งหมดของหน้าต่าง แต่ละอันมีที่ (`Seat`): `Corner` เกาะมุมล่างด้านท้าย หรือ `Inline` ใต้ conversation ที่มัน
   ตอบ. `Shown` = `Minimized` | `Corner(id)` | `FullSize(id)` | `Inline(id)` คืออันที่อยู่ข้างหน้า (กำลังเขียน: `front()`; key,
@@ -17,8 +17,8 @@ sources:
   หรือ draft เดิมซ้ำคือดึง composer เดิมขึ้นมา; `Stage` = `Preparing` | `Writing`
   - **พิมพ์ได้ก่อนเมลต้นทางมาถึง (`preparing.rs`)** — คำตอบที่ยัง `Preparing` มีกล่องพิมพ์จริงซึ่งถือ keyboard อยู่
     (`Opened::ahead_field`: To ของ Forward, ข้อความของ Reply) สิ่งที่พิมพ์
-    ระหว่างรอไปอยู่ต้นข้อความเมื่อมันเริ่ม พร้อม caret ที่เดิม รวมคำที่ input method ยังประกอบไม่จบ; ปิดหรือทิ้งขณะที่พิมพ์ไว้แล้วถาม
-    แบบข้อความที่ยังไม่มีที่เก็บ. draft จากที่อื่นไม่มีกล่องพิมพ์ เพราะคำของมันยังไม่มาให้พิมพ์ต่อ แต่ที่ของมันถือ keyboard ไว้ (`held`,
+    ระหว่างรอไปอยู่ต้นข้อความเมื่อมันเริ่ม พร้อม caret ที่เดิม รวมคำที่ input method ยังประกอบไม่จบ; ที่พิมพ์ใน reply อยู่ใน Drafts
+    แล้วตั้งแต่ก่อนเริ่ม ([autosave](leaving.md)). draft จากที่อื่นไม่มีกล่องพิมพ์ เพราะคำของมันยังไม่มาให้พิมพ์ต่อ แต่ที่ของมันถือ keyboard ไว้ (`held`,
     `composer-{n}-opening`): คีย์ที่ไม่มี ⌘/⌃ ถูกกลืน ไม่งั้นตัวอักษรที่พิมพ์กลายเป็นคีย์ลัดของเมลที่อยู่ข้างหลัง (⌫ ลบมันได้).
     เมื่อเริ่มแล้ว field ได้ keyboard เฉพาะเมื่อผู้ใช้รออยู่ที่นั่น (`is_typed_ahead_in`) ไม่ดึงไปจากช่องค้นที่เขาพิมพ์อยู่
   - **คำตอบแบบ Gmail (`inline.rs`)** — Reply / Reply All / Forward ขณะ reader แสดง conversation ของข้อความนั้น
@@ -35,10 +35,11 @@ sources:
   - **เปลี่ยนชนิดคำตอบ (`answering.rs`)** — ไอคอนชนิดคำตอบ + ▾ บนการ์ดเปิดเมนูแบบ Gmail (`InMenu::Answering`): Reply / Reply All /
     Forward (radio; ชนิดที่ composer อื่นตอบข้อความนั้นอยู่แล้วกดไม่ได้), Edit Subject (pop out แล้ว keyboard ที่ Subject), Pop Out.
     `answering::switch` คิดคำตอบใหม่จาก `compose::answer` ด้วยสิ่งที่ enclosure เก็บไว้ (`said`, `html`, รูป) แล้ว
-    `Draft::answer_as` เปลี่ยนผู้รับ หัวเรื่อง in-reply-to/references และ enclosure — สิ่งที่คนเขียน Bcc และ From คงอยู่ และคนที่ผู้ใช้
+    `Draft::answer_as` เปลี่ยนผู้รับ From หัวเรื่อง in-reply-to/references และ enclosure — From ที่ผู้ใช้เลือกเอง (`Writing::chose_from`) และ
+    หัวเรื่องที่เขาแก้ คงอยู่เหมือนสิ่งที่เขาเขียนกับ Bcc (ทุกชนิดไปจาก address เดียวกัน: [ตอบและส่งต่อ](answers.md)) และคนที่ผู้ใช้
     เพิ่มเองใน To/Cc ก็อยู่ (`Heading` จำว่าคำตอบเริ่มจากใคร จึงแยกได้ว่าใครถูกเพิ่ม); Forward ที่กลับเป็น reply ไปหาแค่คนใน
     conversation กับคนที่เพิ่มไว้ตอนเป็น reply (`Added`) ไม่ใช่คนที่ตั้งใจจะ forward ให้ รวมทั้งใน Bcc; reply ที่ถูกเอา quote ออกยังไม่มี quote. `Carrying` (`Nothing` | `Asked` | `Carried(files)`) ของแต่ละ composer: เปลี่ยนเป็น Forward ขอ
-    `read_message(files: true)` (`Asked`; `Dock::is_preparing`/`is_settled` รอมัน) → `start::read` ส่งให้ `answering::carry` ซึ่งแนบไฟล์
+    `read_message(Reads::Forwarded)` (`Asked`; `Dock::is_preparing`/`is_settled` รอมัน) → `start::read` ส่งให้ `answering::carry` ซึ่งแนบไฟล์
     และใส่ข้อความเต็มของเมล เก็บทันที (`autosave::Event::Changed`); เปลี่ยนกลับเป็น reply เอาเฉพาะไฟล์ที่ forward พามาออก. ไฟล์ที่
     พามาไม่นับว่าคนเขียน (`Composer::holds_theirs`, `Draft::says_anything` ไม่นับไฟล์) forward ที่ไม่ได้เขียนอะไรจึงหายไปเมื่อออกจาก
     conversation
@@ -61,8 +62,7 @@ sources:
   - **ถามทีละอย่าง (`asking::Questions`)** — `Asking` คือสิ่งที่ถามอยู่ทับหน้าต่างขณะ composer อยู่ข้างหน้า: เมนูของมันเอง (`Asking::InMenu`), dialog ที่ผู้ใช้เปิด, คำถามก่อนทิ้ง
     หรือปิด (ขยาย composer ที่ย่ออยู่ให้เห็น) และ `Alert` สิ่งที่ต้องบอก (อ่านแล้วอาจพาไป field ที่ต้องแก้); ระหว่างถามคีย์ของหน้าต่างไม่ทำงาน
     (`Dock::is_asking`). สิ่งที่ Ore มีจะบอกเองมาทาง `tell` และ**รอคิว**จนที่ถามอยู่ตอบแล้ว: ไฟล์ที่แนบไม่ได้ต้องไม่ทับ link ที่กำลังพิมพ์หรือคำถามที่กำลังจะตอบ;
-    `ask` คือสิ่งที่ผู้ใช้หันไปเปิดเอง จึงมาแทนที่ถามอยู่ และ alert ที่ยังไม่ได้อ่านกลับมาทีหลัง. เรื่องเดิมที่เปลี่ยนอีกก่อนอ่าน (account ที่ลบต่อ ๆ กัน) บอกครั้งเดียวตามที่เป็นตอนนี้ (`tell_anew`). composer ที่รอปิดเมื่อไฟล์มาครบ
-    (`CloseWithoutFiles`) ไม่ปิดเองถ้ามีเรื่องที่ยังไม่ได้บอก
+    `ask` คือสิ่งที่ผู้ใช้หันไปเปิดเอง จึงมาแทนที่ถามอยู่ และ alert ที่ยังไม่ได้อ่านกลับมาทีหลัง. เรื่องเดิมที่เปลี่ยนอีกก่อนอ่าน (account ที่ลบต่อ ๆ กัน) บอกครั้งเดียวตามที่เป็นตอนนี้ (`tell_anew`)
   - **From ที่หายไป (`following.rs`)** — ที่เขียนไว้ไม่หาย: ข้อความย้ายไปที่ที่เหลือแล้วบอก (ข้อความเดียวกับ Ore เดิม)
     - `composer::account_removed(host, id)` (ก่อน store ลบ account): composer ที่เขียนจากมันไป account แรกที่เหลือและมี Drafts
       (`Writing::moved_to` → `Event::Changed` เก็บทันที — `save_draft` ของ store ย้าย draft ฉบับเดิมไป Drafts ของ account นั้น)
@@ -70,20 +70,23 @@ sources:
       composer ที่ยัง `Preparing` คำตอบหรือ draft ของเมลของมันปิด เพราะสิ่งที่จะเริ่มจากไปกับ account — เว้นแต่ผู้ใช้พิมพ์ไว้แล้ว
       ซึ่งไปต่อเป็นข้อความใหม่ (`start::go_on_without`); Forward ที่ยังรอไฟล์ของเมล
       ของมัน (แม้ส่งจาก account อื่น) เลิกรอ ส่งได้โดยไม่มีไฟล์เหล่านั้น และบอกในข้อความเดียวกัน
-    - `composer::follow_accounts(host)` หลัง `edit_account` และ sync poll ที่เปลี่ยน store: address ที่ account ไม่ส่งจากแล้ว
-      (alias ที่เอาออก หรือรายชื่อ send-as ใหม่ของ Gmail) → address ของ account เอง + "From Address Unavailable"; ข้อความที่ไม่มีที่เก็บ
+    - `composer::follow_accounts(host)` หลัง sync poll ที่เปลี่ยน store: ข้อความที่ไม่มีที่เก็บ
       → account แรกที่มี Drafts (account ที่เพิ่งเพิ่มมีเมื่อ server list mailbox แล้ว) และคำถามก่อนปิดหายไป; เรียกซ้ำโดยไม่มีอะไร
-      หายไม่เปลี่ยนอะไร
+      มาใหม่ไม่เปลี่ยนอะไร
+    - address ที่ account ไม่ส่งจาก (alias ที่เอาออก, หรือ draft จากที่อื่นซึ่งใช้ alias ที่ Ore ยังไม่ได้ list) ยังเป็นที่ผู้ใช้เลือก: `Draft::from`
+      ไม่เปลี่ยนเองเลย จึงไม่มีทางไปในนามอื่นหรือถูกเก็บทับในนามอื่น. ว่ามันส่งไม่ได้อ่านจาก account ทุกครั้ง (`fields::is_from_unavailable`): แถว From
+      แสดงมันพร้อมคำเตือนแม้ account มี address เดียว (การ์ดใต้ conversation กางแถวผู้รับออกให้เห็น), กด Send แล้วบอก "From Address Unavailable";
+      เลือก address อื่น หรือ alias กลับมาในรายการ ก็ส่งได้
   - **draft ที่ไปจาก Drafts โดยไม่ใช่ composer ของมัน (`following::follow_drafts`)** — ส่ง ลบ หรือเขียนทับจากเครื่องอื่นขณะ composer
     เปิดอยู่: ถ้าเก็บต่อเงียบ ๆ draft ที่จบไปแล้วจะกลับมา และกด Send คือส่งซ้ำ. `Writing::filed` คือเมลที่ draft file ไว้ (ที่ save ล่าสุดคืนมา
     หรือ draft ที่เขียนที่อื่นที่ take up มา); เมลนั้นไม่ใช่ draft แล้ว (`MailStore::is_draft`: อยู่ใน Drafts และไม่อยู่ใน Trash — Gmail ยังติด
     label DRAFT ให้ draft ใน Trash; จึงนับที่ทิ้งจาก list ของ Ore เองด้วย) → `Saving::Left { changed }` ซึ่งนาฬิกาไม่เก็บ
     และ composer ถาม `Asking::Left` เมื่อไม่ได้ถามอย่างอื่นอยู่และยังมีอะไรให้เขียนต่อ; เมลนั้นกลับเป็น draft เอง (undo การทิ้ง) → `Event::Back`:
     คำถามหายไป ส่วนที่แก้ระหว่างนั้นถูกเก็บ. Keep Writing → เก็บทันทีเป็น draft อีกครั้ง (`go_on_anyway`; ที่อยู่ใน Trash ออกมา), Close Message →
-    ปิดโดยไม่แตะ store (`let_go`). ส่งหรือตั้งเวลาขณะนั้นถามก่อนเสมอ (`leaving::ready`); ปิดหรือออกจาก Ore ก่อนตอบเก็บเฉพาะที่แก้หลังจากมันไป
+    ปิดโดยไม่แตะ store (`let_go`). ส่งหรือตั้งเวลาขณะนั้นถามก่อนเสมอ (`leaving::comes_first`); ปิดหรือออกจาก Ore ก่อนตอบเก็บเฉพาะที่แก้หลังจากมันไป
     (`changed`: ส่วนนั้นอยู่ที่นี่ที่เดียว) และไม่ลบสำเนาใน Trash ถาวร. เรียกต้น `composer::poll` ทุกครั้ง (ก่อนเก็บอะไร) และหลัง sync ที่เปลี่ยน store. ถูกแก้หรือลบไม่แยกบอก:
     server บอกแค่ว่าสำเนาหายไป
-  - คีย์ของ composer มาก่อน field (`keys.rs`): ⇧⌘D ส่ง, ⇧⌘A แนบไฟล์, ⌘Z เอาไฟล์ที่เพิ่งเอาออกคืน ([ไฟล์](files.md)), ⇧⌘⌫ ทิ้ง, ⌥⌘1–4 ไป To/Cc/Bcc/Subject; ⌘N ของหน้าต่าง
+  - คีย์ของ composer มาก่อน field (`keys.rs`): ⌘Return หรือ ⇧⌘D ส่ง (ขณะพิมพ์สั่ง[ผู้ช่วย](../app/assistant.md)เป็นการให้มันเขียน), ⇧⌘A แนบไฟล์, ⌘Z เอาไฟล์ที่เพิ่งเอาออกคืน ([ไฟล์](files.md)), ⇧⌘⌫ ทิ้ง, ⌥⌘1–4 ไป To/Cc/Bcc/Subject; ⌘N ของหน้าต่าง
     ทำงานจากใน composer ด้วย. คีย์รูปแบบของ Gmail ทำงานเมื่ออยู่ในข้อความ: ⌘B/⌘I/⌘U, ⇧⌘X ขีดฆ่า, ⇧⌘7 / ⇧⌘8 รายการเลข /
     จุด, ⇧⌘9 quote, ⌘[ / ⌘] indent, ⌘\\ ล้างรูปแบบ, ⌘K ลิงก์
   - Return ในข้อความขึ้นบรรทัดใหม่เสมอ รวมกล่องที่พิมพ์ได้ก่อนเมลต้นทางมาถึง (`widgets::writing_area`, [Design system](../design/design-system.md));
@@ -102,24 +105,9 @@ sources:
     field address ต่อท้าย entry ที่มีอยู่ (`pasted_entries` แบบเดียวกับที่วาง) เพราะวางกลาง entry อื่นจะทำให้ทั้งคู่เสีย; field นั้นได้ keyboard,
     undo ได้ทีละครั้ง; ลากไฟล์ (พร้อมข้อความ) ยังไปที่การแนบไฟล์ของ composer
   - ผู้รับเป็นชิปแบบ Gmail (`recipients.rs`): แต่ละคนใน To/Cc/Bcc เป็น `Mark::Pill` ของ Rune ที่ id คือ entry ตามที่ส่ง
-    (`Ploy Srisuk <ploy@example.com>`) และแสดงชื่อ (ไม่มีชื่อก็ address) — caret ข้ามทั้งชิป, Backspace ลบทั้งคน, copy ได้
+    (`Ploy Srisuk <ploy@example.com>`) และแสดงชื่อ (ไม่มีชื่อก็ address; ชื่อที่อ่านเป็น address อื่นก็ทั้งคู่ ไม่ให้ส่งผิดคน) — caret ข้ามทั้งชิป, Backspace ลบทั้งคน, copy ได้
     address (`pill_copy_text`). draft ยังเก็บ field เป็นข้อความ (`recipients::field`: id ของชิปกับคำที่พิมพ์ คั่นด้วย comma).
     entry กลายเป็นชิปเมื่อจบแล้ว (`ore_core::finished_entries`: หลัง `,` `;` `>` หรือ address ครบแล้วตามด้วยช่องว่าง — ที่ยัง
     พิมพ์อยู่อย่าง `ploy@x.co` ไม่นับ), เมื่อเลือกจากคำแนะนำ, เมื่อวาง/ลากมา, และทุก entry ที่เป็น address เมื่อออกจาก field;
     ที่ไม่ใช่ address คงเป็นคำให้ผู้ใช้แก้. ชิปเกิดตรงที่ entry ยืนอยู่ (`ore_core::typed_entries` บอกช่วงของแต่ละ entry,
     `replace_with_pill` ใน `undo_group` เดียว) ลำดับจึงเป็นตามที่พิมพ์ caret ไม่กระโดด เป็น undo หนึ่งครั้งและประวัติก่อนหน้ายังอยู่
-- **autosave (`autosave.rs`)** — state machine `Saving`: เก็บ `PAUSE` (0.5 s) หลังหยุดพิมพ์ และทุก `LONGEST` (5 s) ระหว่างพิมพ์ต่อ
-  งานเขียนยาว ๆ จึงไม่เสี่ยงทั้งก้อน; ปิด composer เก็บที่ยังไม่เก็บทันที และ draft ที่ไม่เหลืออะไรถูกทิ้ง ไม่ค้างใน Drafts
-  (`leaving::leave` ตัวเดียวทั้งตอนปิด composer และตอน Ore ปิด).
-  account ที่ยังไม่มี Drafts (เพิ่งเพิ่ม, server ยังไม่ list) → `Unkept`: ถือว่ายังไม่เก็บ, `follow_accounts` เก็บทันทีที่มี Drafts
-  และการแก้ครั้งถัดไปลองเก็บใหม่ (`Edited`) — เปลี่ยน From ไป account ที่มี Drafts จึงกลับมาเก็บเอง. draft ที่ไปจาก Drafts
-  โดยไม่ใช่ composer ของมัน → `Left`: ไม่เก็บกลับเองจนผู้ใช้บอกว่าเขียนต่อ (`GoOn`) หรือมันกลับมาอยู่ใน Drafts เอง (`Back`)
-- **ส่งและปิดรอไฟล์ของ Forward (`Dock::can_send`, `Composer::awaits_files`)** — composer ที่เปลี่ยนเป็น Forward ขณะไฟล์ของต้นทาง
-  ยังมาไม่ถึง ส่งไม่ได้จนมาครบ (ปุ่ม, คีย์, ตั้งเวลา ถามที่เดียวกัน); ปิดก็รอ: `Asking::CloseWithoutFiles` แล้วปิดเองเมื่อมาครบ
-- **ออกจาก Ore (`quitting.rs`)** — `leaving::loses` ตอบที่เดียวว่าปิด composer แล้วอะไรหาย (ข้อความที่ไม่มีที่เก็บ, ไฟล์ที่ยังมาไม่ถึง)
-  ทั้งตอนกดปิดและตอนออก. `App::may_quit` ถาม `composer::may_quit` ก่อนสิ่งอื่น ([ออกจาก Ore](../app/quitting.md)): มีอะไรจะหาย → composer
-  นั้นขึ้นหน้าแล้วถามคำถามเดียวกับตอนปิด, Settings ปิดไม่ให้บัง, `QuitResponse::Defer`; `App::follow_quit` → `composer::quit_answered`:
-  `GoOn` → `Tx::request_quit` (ถาม composer ถัดไปต่อ), `Stay` → `Tx::cancel_quit`. composer อื่นหรือสิ่งที่ต้องบอก (`Composer::is_telling`) ขึ้นมาแทนคำถาม = `Stay`
-  ไม่ให้ Ore ปิดตัวเองทีหลัง และไม่ทิ้งการปิดให้ค้างไร้คำตอบ. ปิดเครื่องบน Windows ไม่รอคำตอบ
-- **กลับมาเขียนต่อ (`composer::go_on(host, draft)`)** — Undo Send, Edit จาก Outbox และการส่งที่ถูกปฏิเสธ เปิด `Draft` ที่ถือไว้
-  โดยตรง ไม่ผ่านเมลใน Drafts จึงไม่หายแม้ account ไม่มี Drafts

@@ -11,7 +11,8 @@ use std::collections::HashSet;
 use ore_core::server_search::SearchArea;
 use ore_core::thread_search::related;
 use ore_core::{
-    ChangeSet, RemoteMailboxId, SearchHits, SearchPage, ServerError, ServerSearch, SyncCursor, SyncScope, ThreadSearch,
+    ChangeSet, Header, RemoteMailboxId, SearchHits, SearchPage, ServerError, ServerSearch, SyncCursor, SyncScope,
+    ThreadSearch,
 };
 use ore_imap::SearchKey;
 
@@ -19,10 +20,13 @@ use super::super::link::{Dial, Link};
 use super::super::searching::{Looked, Place, Synced, find, search_in};
 use super::super::threads::{key, newest_lacked};
 use super::cursor::AccountCursor;
-use super::places::{Folder, Places};
+use super::places::{Folder, Opening, Places};
 use super::reading::{list, thread_of};
 use crate::gmail::query::words;
 use crate::searching::read_token;
+
+/// The label Gmail has on drafts.
+const DRAFT: &[u8] = b"\\Draft";
 
 /// One page of what Gmail finds for `search`, each folder's hits to `found` as soon as they are
 /// read.
@@ -109,6 +113,25 @@ pub(super) fn search_thread<D: Dial>(
         upserts.retain(|header| kept.contains(&header.reference));
     }
     Ok(if upserts.is_empty() { Vec::new() } else { vec![ChangeSet { upserts, ..ChangeSet::new(SyncScope::Account) }] })
+}
+
+/// What Gmail has sent of the message with Message-ID `message_id`, which it may have sent under one of its
+/// own, saying then which it came with. Looked for in All Mail, which has all it sent though the person
+/// hides Sent from IMAP: whatever is there by that name and is no draft went.
+pub(super) fn find_sent<D: Dial>(
+    link: &mut Link<D>,
+    places: &mut Places,
+    message_id: &str,
+) -> Result<Option<Header>, ServerError> {
+    let all_mail = places.of_folder(Folder::All).cloned().ok_or_else(|| Folder::All.unshown())?;
+    let Opening::Open(selected) = Folder::All.open(link, &all_mail)? else { return Err(Folder::All.unshown()) };
+    let has = |field| Box::new(SearchKey::Header(field, message_id.to_owned()));
+    let named = SearchKey::Or(has("Message-ID"), has("X-Google-Original-Message-ID"));
+    let no_draft = SearchKey::Not(Box::new(SearchKey::GmailLabel(DRAFT.to_vec())));
+    let found = link.run(|client| client.uid_search_keys(&[named, no_draft]))?.uids;
+    let found = list(link, places, Folder::All, &all_mail, selected.uid_validity, &found)?;
+    // A server finds a field by any text in it.
+    Ok(found.into_iter().find(|header| header.is_called(message_id)))
 }
 
 #[cfg(test)]

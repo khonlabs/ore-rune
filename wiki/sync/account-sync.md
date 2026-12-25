@@ -30,8 +30,8 @@ state machine กับ store; worker ของ account ทำงานที่
 - **คำตอบของ request** — call และ draft ที่ `Refused` → `Outcome::Refused`; คำตอบที่อ่านไม่ออก (`Garbled`) ไม่ใช่การปฏิเสธ:
   server อาจทำไปแล้ว หรืออะไรระหว่างทาง (proxy) ตอบแทน → `Later` ตามจังหวะปกติ จน `TRIES_UNREAD` (100 ครั้ง
   หลายชั่วโมง) แล้วจึงเลิกแบบการปฏิเสธ: การเลิกถอนสิ่งที่ผู้ใช้ทำ จึงต้องนานกว่า server ที่อ่านได้แต่เขียนไม่ได้ชั่วคราว
-- **outbox เมื่อ server กลับมา** — `Syncing::finished` เห็น `State::lost_server` เปลี่ยนเป็น false → `store.hurry_outbox`: เมลใน outbox
-  และสำเนาที่รอลองใหม่ (ถึงชั่วโมง) ไปทันที. `Refresh` ขณะ server ตอบอยู่แล้วไม่เร่ง: SMTP ที่ไม่รับรหัสซึ่ง IMAP รับจะถูกถามซ้ำไม่จบ.
+- **outbox เมื่อ server กลับมา** — `Syncing::finished` เห็น `State::lost_server` เปลี่ยนเป็น false → `store.hurry_outbox`: [เมลใน outbox](../writing/sending.md)
+  และสำเนาที่รอลองใหม่ (ถึงชั่วโมง) ถึงเวลาทันที. `Refresh` ขณะ server ตอบอยู่แล้วไม่เร่ง: SMTP ที่ไม่รับรหัสซึ่ง IMAP รับจะถูกถามซ้ำไม่จบ.
   สิ่งที่ยังอยู่ใน `HOLD` ไม่ถูกเร่ง แม้นาฬิกาถูกตั้งถอยหลัง: มันไปเมื่อผู้ใช้หันจากหน้าต่างหรือปิด (`end_hold`) หรือเมื่อเวลานั้นมาถึง
 - **`Session`** — สิ่งที่ Ore ขอ server ทุกชนิด, blocking บน worker ทีละ call: `mailboxes`, `scopes` (เรียงตามความสำคัญ),
   `sync(scope, state)` → `ChangeSet` เดียว (`more` เมื่อ server ยังมีอีก), `older(scope, state)` → batch ใหม่สุดของเมลที่เก่ากว่า
@@ -45,14 +45,8 @@ state machine กับ store; worker ของ account ทำงานที่
   `search(search, found)` → หน้าหนึ่งของการค้นบน server ทีละ part (ดู [ค้นบน server](server-search.md)), `search_thread(thread)` → สิ่งที่ server
   มีของ conversation หนึ่งซึ่ง Ore ไม่มี (ดู [conversation ที่เหลือจาก server](rest-of-conversation.md)), `senders` → address ที่ account ส่งในนามได้
   ตามที่ server จด (`None` = server แบบนี้ไม่ list: ค่า default; `Provider::lists_senders`: Gmail)
-- **`Transport`** — สิ่งที่ส่งเมลของ account ผ่าน server (SMTP ข้าง IMAP, API ของ Gmail/Microsoft), blocking บน worker ส่งเมล:
-  `send(&Built)` ส่งทั้งฉบับ; server ที่ส่ง draft ที่มันเก็บไว้ (`Provider::sends_drafts`: Microsoft) ทำทีละขั้นแทน: `prepare`, `send_draft`, `settle`, `clear`
-  (ค่า default ปฏิเสธ; ดู [ส่งผ่าน Outlook](outlook-sending.md)); server ที่เก็บสำเนาของสิ่งที่ส่งเอง (`Provider::keeps_sent`: Gmail, Microsoft, demo) มีสำเนาใน Sent (มี Bcc)
-  ให้ sync ถัดไปเจอ และคืนชื่อที่ server เก็บสำเนานั้นไว้ (`Option<RemoteRef>`; มีแต่ Gmail API ที่บอก); SMTP ไม่เก็บ → `file_sent(&Built, sent)` file สำเนา (อ่านแล้ว, มี Bcc) ใน Sent ของ server หลังเมลไปแล้ว
-  เว้นแต่มีเมลที่ Message-ID เดียวกันอยู่แล้ว (try ก่อนหน้า หรือ server ที่เก็บเองอยู่ดี) — ขอกี่ครั้งก็ file ครั้งเดียว.
-  `SendError`: `TurnedBack(ServerError)` (ไม่ได้ไป) / `Uncertain` (server รับแล้วคำตอบไม่มา) → `failure()`: `stops_all` →
-  `Failure::Later`, `Refused`/`Garbled` → `Refused`, `Uncertain` → `Uncertain`; `wants_sign_in()` เมื่อ server ไม่รับ
-  credentials (หรือไม่มี: `ServerError::wants_sign_in`)
+- **`Transport`** — สิ่งที่ส่งเมลของ account ผ่าน server (SMTP ข้าง IMAP, API ของ Gmail/Microsoft), blocking บน worker ส่งเมล ไม่ใช่ของ `Session` เพราะ server ที่ส่งอาจเป็นคนละเครื่องและคนละรหัสกับที่อ่าน.
+  provider ไหนทำอะไรได้ และความล้มเหลวแปลว่าอะไร: [ส่งเมล](../writing/sending.md)
 - **`run(session, Job) -> Done`** — `List` → `Listing { mailboxes, scopes, senders }` (`list`: senders ที่อ่านไม่ได้ด้วยเหตุที่
   ไม่หยุดทุกอย่างเป็น `None` ให้ alias ที่มีอยู่คงไว้; ที่หยุดทุกอย่างทำให้ list ล้ม); `Perform { calls, saves }` ส่งทีละ
   call แล้ว upload ทีละ draft (สร้าง bytes บน worker: `build(copy, Purpose::Draft, stamp)`) จนเสีย server ไป (`Reach`):

@@ -1,47 +1,19 @@
 ---
 sources:
-  - crates/ore-core/src/compose.rs
   - crates/ore-core/src/draft.rs
   - crates/ore-core/src/formatting.rs
   - crates/ore-core/src/store/drafts.rs
   - apps/desktop/src/app/compose.rs
 ---
 
-# เขียนเมล (`ore_core::{compose, draft}`, `features/composer`, `app/compose`)
+# เขียนเมล (`ore_core::draft`, `features/composer`, `app/compose`)
 
-เกี่ยวข้อง: [Composer](composer.md), [ไฟล์ในข้อความ](files.md), [รูปในเนื้อความ](pictures.md), [ส่งเมล](sending.md)
+เกี่ยวข้อง: [ตอบและส่งต่อ](answers.md), [Draft ที่เขียนที่อื่น](drafts-elsewhere.md), [Composer](composer.md), [เก็บ ส่ง ปิด และเอากลับ](leaving.md), [ไฟล์ในข้อความ](files.md), [รูปในเนื้อความ](pictures.md), [ส่งเมล](sending.md)
 
 composer เขียน `Draft` และไม่เปลี่ยนเมลเอง: เก็บ ทิ้ง และส่ง ผ่าน `ComposerHost` ซึ่ง app ทำกับ store
 
-- **เริ่มจากอะไร** — `Prefill` (ค่าล้วน): ข้อความใหม่, ลิงก์ `mailto:` หรือคำตอบจาก `compose::answer(store, original, text,
-  Answer, zone)` ตามกติกาที่ mail client ใช้ร่วมกัน
-  - "ตัวเอง" คือทุกแบบที่ mailbox เดียวกันถูกเขียน (`Account::owns`): `me+shop@` ของ Gmail, iCloud และ Microsoft และจุดใน
-    address ของ gmail.com ไม่ทำให้เป็นคนอื่น — Reply All จึงไม่ cc กลับมาหาตัวเอง; ส่งจากได้ไหม (`can_send_from`) ยังเทียบตรงตัว
-  - Reply ไปที่ Reply-To ไม่มีก็ผู้ส่ง; ตอบเมลของตัวเอง (`is_own`: From เป็น address ของ account หรือเป็น alias ที่ใช้ร่วมกันซึ่ง
-    เมลอยู่ใน Sent, และ Reply-To ไม่ได้ชี้ไปหาคนอื่น) ไปหาคนที่เมลนั้นไปถึงแทน (To ที่ไม่ใช่ตัวเอง ไม่มีก็ Cc); Reply All cc ทุกคนที่เหลือ
-    ไม่รวมตัวเองและไม่มีใครซ้ำ; ส่งจาก address ที่เมลส่งมาถึงเมื่อ account ส่งจากมันได้ (`Account::reply_sender`); quote ใต้
-    "On …, … wrote:"; References ต่อ conversation (เมลขยะ: แค่ตัวมันเอง ไม่ต่อ conversation ที่ขยะอ้าง)
-  - `text` ที่ quote คือ `ore_mime::text::quotable_text` (disk ทำใน `original`): text part หรือ HTML ที่ blockquote แต่ละชั้น
-    เป็น `>` อีกตัว (`>> ` สองชั้น) — แบบเดียวกับที่ `compose::quote` ซ้อน quote เดิม (`> a` → `>> a`) คำตอบจึงเห็นว่าใครเขียน
-    อะไรทุกชั้น ไม่ใช่ `body.plain` ที่ลบชั้นทิ้งไว้สำหรับค้น
-  - Forward ส่งจาก address ของ account ยังไม่มีผู้รับ พร้อม block "Forwarded message" และไฟล์ของเมล
-  - หัวเรื่อง "Re:" / "Fwd:" ไม่ซ้อน (`reply_subject`, `forward_subject`)
-  - เมลต้นทางไม่อยู่ในกล่องพิมพ์: `Prefill::enclosure` = `Enclosure { kind: Forward | Quote, head, said, html, images }` แบบ
-    Gmail — `head` คือบรรทัด "On …, … wrote:" หรือ block "Forwarded message", `said` คือ text ที่ quote ได้, `html` คือ HTML
-    เดิมที่ปลอดภัยจะห่อ (`ore_mime::enclosing::enclosable`: หน้าจาก `document::enclosed` กับ style ของมันที่จำกัดอยู่ในหน้านั้น,
-    `cid:` เป็น id ปกติ, รูปที่ Ore วางไว้แทนไฟล์แนบไม่ติดไปอีกครั้งเมื่อไฟล์นั้นไปกับ forward อยู่แล้ว; `None` = ไปเป็น text) และ
-    `images` คือรูป inline ที่หน้านั้นอ้างจริง (disk เปลี่ยนชื่อเป็น id เดียวกับที่หน้าเรียก). composer แสดง Forward ใต้ข้อความทันที, Quote หลัง "…" (`composer-{n}-quoted`)
-    พร้อม "Remove Quoted Text"; `Enclosure::text()` คือรูป text ของมัน (`> ` ทีละบรรทัดสำหรับ Quote). เมลที่เขียนเป็น HTML
-    แสดงตามที่มันถูกเขียน: `Dock::enclosures()` คือที่ composer แสดงอยู่, app อ่านมันเป็น `Document` แบบ body ของ reader
-    (`app/bodies/enclosed.rs`: สั้นอ่านบน frame, ยาวบน worker; รูปที่มันพกมา และรูปบนเว็บเมื่อผู้ใช้ตั้งให้โหลดเอง) แล้ว
-    composer วาดด้วย `ore_page` (`composer-{n}-enclosed-body`, ลิงก์เป็นแค่คำ); ระหว่างอ่านแสดงแค่ head ไม่แสดง text แล้วเปลี่ยน
-  - ส่ง: `OutgoingMessage::plain()` = ข้อความของผู้ใช้ + `Enclosure::text()`; HTML = ข้อความของผู้ใช้ (`html` หรือ
-    `enclosing::lines`) ตามด้วย `div.gmail_quote` (head แล้ว HTML เดิม, ใน `blockquote.gmail_quote` เมื่อเป็น Quote) และรูปที่
-    HTML อ้างจริงเป็น multipart/related — ผู้รับเห็นเมลต้นทางตามที่มันถูกเขียน ไม่ใช่แค่ text. style ของเมลที่ห่ออยู่ใน `<head>` ของ
-    เมลที่ไป ไม่ใช่กลางเนื้อความ: Gmail อ่านแต่ที่นั่น และทีละ sheet ต่อ `<style>` ตามที่ผู้ส่งวาง (`Enclosed::sheets`) เพราะ Gmail ทิ้ง
-    `<style>` ที่ใหญ่เกินราว 8 KB ทั้งอัน รวมเป็นอันเดียวแล้วหายหมด. ช่องว่างติดกัน เยื้องต้นบรรทัด
-    และ tab ของผู้ใช้อยู่ครบใน HTML (`linkify::line_into`: `&nbsp;` แบบ Gmail) และ web address เป็นลิงก์ทั้งอันแม้บางส่วนมี
-    รูปแบบ
+- **เริ่มจากอะไร** — `Prefill` (ค่าล้วน): ข้อความใหม่, ลิงก์ `mailto:` หรือ[คำตอบ](answers.md) (reply, forward) ซึ่งเมลต้นทางไปกับมันใน
+  `Prefill::enclosure` แยกจากสิ่งที่ผู้ใช้เขียน
 - **รูปแบบข้อความ (`ore_core::formatting`, `composer/formatting.rs`, `composer/link.rs`, `ore_mime::formatted`)** — แบบ Gmail:
   แถบ Formatting Options ใต้ข้อความ (`composer-{n}-format-bar`, ปุ่ม Aa `composer-{n}-formatting` ซ่อน/แสดง) มี Bold, Italic,
   Underline, Strikethrough, สีตัวอักษร (เมนูสีของ Gmail), Numbered / Bulleted List, Indent Less / More, Quote, Remove
@@ -51,10 +23,11 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     line ทีละบรรทัด (`Paragraph` | `Bullet(level)` | `Numbered(level)` | `Quote`); `Formatting::replace` ขยับมันตามที่ text
     เปลี่ยน (signature ที่ตาม From ไป) จึงไม่ลอยไปทับคำอื่น. drafts และ Outbox เก็บมัน (column `formatting`, V21,
     `ore-store/src/formattings.rs`)
-  - ส่ง: ข้อความที่มีรูปแบบไปเป็น HTML ของ `formatted::html` — `<div>` ต่อบรรทัด (บรรทัดว่าง `<div><br></div>`), `<ul>`/`<ol>`
-    ซ้อนตามระดับ, `<blockquote>` แบบ Gmail, `<a>` `<font color>` `<b>` `<i>` `<u>` `<s>`, URL ที่ไม่ได้ทำเป็นลิงก์กลายเป็นลิงก์;
+  - ส่ง: ทุกข้อความไปทั้ง plain text และ HTML ของ `formatted::html` แม้ไม่ได้จัดรูปแบบ ([ทำไม](../mail/format.md)) — `<div>` ต่อบรรทัด
+    (บรรทัดว่าง `<div><br></div>`), `<ul>`/`<ol>` ซ้อนตามระดับ, `<blockquote>` แบบ Gmail, `<a>` `<font color>` `<b>` `<i>` `<u>` `<s>`;
+    ที่อยู่ที่พิมพ์ไว้เฉย ๆ กลายเป็นลิงก์ (`document::typed_links`: `https://…`, `www.…`, ที่อยู่เมล);
     plain text (`Formatting::plain`) เขียนรายการเป็น `* ` / `1. `, quote เป็น `> ` และลิงก์เป็นคำของมันตามด้วย ` <address>`
-    (เว้นแต่คำนั้นบอก address อยู่แล้ว) — ข้อความไม่มีรูปแบบยังไปแบบเดิม
+    (เว้นแต่คำนั้นบอก address อยู่แล้ว)
   - ⇧Return ในรายการขึ้นบรรทัดใหม่ในรายการเดิม (`Line::Continued`: ไม่มีจุดหรือเลขของตัวเอง, ไปเป็น `<br>` ใน `<li>` เดียวกัน และ
     เลขของรายการถัดไปต่อจากเดิม)
   - กล่องพิมพ์บอกแค่เมื่อ*คำ*เปลี่ยน: undo ตัวหนา หรือ Return ที่จบรายการบนข้อว่างไม่เปลี่ยนคำ `Writing` จึงถามรูปแบบเอง
@@ -62,12 +35,22 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     (ญี่ปุ่น จีน เกาหลี) ก็เห็นอยู่ในกล่องแต่ field ยังไม่บอก `settle` จึงจบการประกอบ (`finish_composition`) ในทุก field ก่อน
     (`take_unfinished`) แล้วอ่านเฉพาะ field ที่เพิ่งจบหรือเพิ่งได้ชิป: draft ที่ไม่มีใครแตะไม่ถูกเก็บซ้ำ. คำและรูปแบบนั้นเป็นของผู้ใช้ ออกจาก draft
     ที่หายไปจาก Drafts แล้ว (`Saving::Left`) จึงยังเก็บมัน ส่วนชิปอย่างเดียวไม่
-- **ถามก่อนส่ง (`Draft::doubt(account)`, `leaving::go`, `Asking::SendAnyway`)** — ส่งได้แล้วแต่อาจไม่ใช่ที่ตั้งใจ → ถามก่อน (Send
-  Anyway / Schedule Anyway หรือ Cancel กลับไปแก้) ทีละข้อตามลำดับ: `Doubt::TooLarge` ใหญ่กว่าที่บริการของ account รับ
-  ([ไฟล์ในข้อความ](files.md)), `Doubt::Empty` ไม่มี subject และไม่มีข้อความของผู้ใช้ (signature ไม่นับ, ข้อความที่ forward หรือ quote
-  นับ), `Doubt::NoFiles` ข้อความพูดถึงไฟล์แนบแต่ไม่มีไฟล์. ถามหลังผ่านเรื่องผู้รับแล้ว ตอบแล้วไม่ถามซ้ำ (`Asked::Anyway`)
-  - ใหญ่เกินเป็นคำถาม ไม่ใช่คำปฏิเสธ เพราะผู้ดูแลของ Google Workspace และ Microsoft 365 ตั้งขีดของตัวเองได้และ Ore ไม่มีทางเห็น;
-    Cancel เป็น default ของข้อนี้ข้อเดียว เพราะไปต่อแล้วมักถูกตีกลับ
+- **ถามก่อนส่ง (`Draft::doubts(account)`, `leaving::go`, `Asking::SendAnyway`)** — ส่งได้แล้วแต่อาจไม่ใช่ที่ตั้งใจ → ถามก่อน (Send
+  Anyway / Schedule Anyway หรือ Cancel กลับไปแก้) ทีละข้อตามลำดับ หลังผ่านเรื่องผู้รับแล้ว. ตอบแล้วไม่ถามซ้ำในการส่งครั้งนั้น; ส่งครั้งหน้า (Cancel, Undo, ปิดแล้วเปิดใหม่) ถามใหม่
+  เพราะคำตอบเป็นของข้อความตามที่เห็นตอนนั้น
+  - `Doubt::MaybeSent` — ฉบับก่อนแก้อาจไปถึงแล้ว ผู้รับจะได้สองฉบับ; `Doubt::Incomplete` — ขาดสิ่งที่ควรมี (ไฟล์หรือข้อความของเมลที่ forward, quote ของ reply ที่ปิดก่อนเมลที่มันตอบมาถึง, ไฟล์ของ draft ที่ take up
+    มาแล้วอ่านไม่ได้, ไฟล์หรือรูปที่ยังมาไม่ถึงตอนปิด) ซึ่งผู้รับดูไม่ออก. reply ที่ quote ได้แค่ preview ไม่ถูกถาม: คนที่มันตอบมีเมลนั้นครบอยู่แล้ว; `Doubt::TooLarge` ใหญ่กว่าที่บริการของ account รับ ([ไฟล์ในข้อความ](files.md));
+    `Doubt::Empty` ไม่มี subject และไม่มีข้อความของผู้ใช้ (signature ไม่นับ, ข้อความที่ forward หรือ quote นับ); `Doubt::NoFiles` ข้อความพูดถึงไฟล์แนบแต่ไม่มีไฟล์
+    (ไม่ถามถ้า `Incomplete` ถามเรื่องไฟล์ไปแล้ว)
+  - **สองข้อแรกรู้ได้แค่ตอนที่มันเกิด จึงอยู่ใน `Draft` เอง** (`Draft::left_out`, `Draft::maybe_sent_as`) และลง disk กับมันทั้งใน Drafts และ Outbox: ปิดแล้วเปิดใหม่
+    แก้จาก Outbox หรือจากที่ตั้งเวลาไว้ ก็ยังถูกถาม. ผู้ใช้ใส่ไฟล์หรือรูปชื่อเดียวกับที่ขาดเอง = ไม่ขาดแล้ว ทีละไฟล์ ตอนที่ใส่ (`Missing::supply`): ไฟล์ชื่อซ้ำที่อยู่มาก่อนไม่ใช่ตัวที่ขาด; เปลี่ยนชนิดคำตอบคิดเรื่องไฟล์ใหม่
+    แต่จำไว้ว่ามีแค่ preview (`LeftOut::text`) เพราะ reply ที่กลายเป็น Forward ไปหาคนที่ไม่มีเมลนั้น; เอา quote ออกเอง = ไม่ขาดอะไร
+  - `maybe_sent_as` คือ Message-ID ที่ฉบับนั้นไปด้วย จดตอน `MailStore::withdraw` ฉบับที่ [`maybe_sent`](outbox-phases.md) และเปลี่ยนตามเมื่อ Gmail ตั้งชื่อใหม่ให้ (`store/renaming.rs`).
+    สำเนาโผล่ใน Sent แล้ว (`MailStore::sent_before`) → คำถามบอกว่าส่งไปแล้ว ไม่ใช่อาจส่งไปแล้ว และเปลี่ยนตามแม้ถามค้างอยู่
+  - **สำเนาของ draft บน server ไม่บอกทั้งสองเรื่อง**: โปรแกรมเมลอื่นไม่ถามตามอยู่ดี และ header ที่จดไว้จะติดไปถึงผู้รับเมื่อส่งจากที่นั่น. draft ที่ Ore take up จาก server จึงขาดเฉพาะที่
+    อ่านไม่ได้ตอนนั้น
+  - ใหญ่เกินเป็นคำถาม ไม่ใช่คำปฏิเสธ เพราะผู้ดูแลของ Google Workspace และ Microsoft 365 ตั้งขีดของตัวเองได้และ Ore ไม่มีทางเห็น
+  - Cancel เป็น default ของ `MaybeSent`, `Incomplete` และ `TooLarge`: ไปต่อแล้วไปซ้ำ ไปไม่ครบ หรือถูกตีกลับ แก้ทีหลังไม่ได้. อีกสองข้อผู้ใช้ตั้งใจเว้นเองได้ Send Anyway จึงเป็น default
   - `NoFiles` เดาจากคำ (อังกฤษ: attach…, enclosed, PFA รวมที่สะกดผิดบ่อยอย่าง attachement; ไทย: แนบ, สิ่งที่ส่งมาด้วย) รูปในเนื้อความนับเป็นไฟล์;
     บรรทัดที่ quote ไม่ว่าด้วย `>` หรือรูปแบบ Quote ไม่นับ; แนบที่แปลว่าชิด (แนบแน่น/เนียน/ชิด/สนิท) และประโยคที่บอกว่าไม่มี (ไม่มีไฟล์แนบ,
     no attachment) ไม่นับ. `เเ` (เ สองตัว) อ่านเป็น `แ` เพราะพิมพ์กันบ่อยและหน้าตาเหมือนกัน. เดาผิดเสียแค่กดหนึ่งครั้ง จึงไม่ไล่ปิดทุกกรณี
@@ -82,14 +65,10 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     `outbox_image`; `enclosures.rs` กับ `drafts.rs` ของ `ore-store`) และเมลที่ draft file ไว้คือ `Draft::plain()`
   - signature ของ account วางใต้ข้อความของผู้ใช้ เหนือ quote (`Signature { block, after }` จำว่าวางที่ไหน): เปลี่ยน From
     ข้าม account แล้ว signature ตามไป จนกว่าผู้ใช้จะแก้มัน; signature อย่างเดียวไม่นับเป็นเนื้อหา (`has_content`)
-  - `Draft::take_up` — draft ที่เขียนที่อื่น (เมลใน Drafts ที่ไม่มี draft ของ Ore อยู่ข้าง ๆ) เป็น draft ของ Ore ที่ไม่มี signature
-    ให้ย้าย. รูปในเนื้อความของมันมาเป็นไฟล์แนบ (`start::taken_up`) และ composer บอก: Ore เขียนต่อเป็นคำ รูปจึงไม่มีที่ยืน แต่ไม่หาย
-  - save แรกของ draft ที่ take up แทนที่ต้นทางทั้งที่นี่และบน server จึงทำได้**เฉพาะเมื่ออ่านต้นทางได้ครบ** (`Original::is_whole`): body
-    หรือไฟล์ที่ไม่อยู่ที่นี่ถูกขอจาก server ก่อนหนึ่งครั้ง ยังขาดอยู่ → composer เริ่มเป็นสำเนาที่ไม่ผูกกับต้นทาง (`filed: None`) แล้วบอกว่าขาดอะไร
-    ต้นทางกับไฟล์ของมันอยู่ใน Drafts ตามเดิม และเปิดมันอีกครั้งคือเปิดตัวมัน ไม่ใช่สำเนา
+  - draft ที่เขียนที่อื่น (เมลใน Drafts ที่ไม่มี draft ของ Ore อยู่ข้าง ๆ) ถูก take up เป็น draft ของ Ore: [Draft ที่เขียนที่อื่น](drafts-elsewhere.md)
 - **Drafts ใน store (`store/drafts.rs`)** — `save_draft` file draft เป็นเมลใน Drafts ของ account (list, เปิด, ค้น และอยู่ใน
   conversation แบบเมลทั่วไป) แล้วเก็บ `Draft` ไว้ข้างเมลนั้น; save ครั้งถัดไป file ใหม่ใต้ `MessageId` เดิม และสิ่งที่ผู้ใช้ทำกับมันแล้ว
-  ยังอยู่ (`Kept`: ดาว, label, snooze, การปิดเสียง — label ของฉบับที่อยู่ใน Trash ไม่ตามมา, ย้าย account แล้วเหลือแค่ดาว; label ไปถึงสำเนาใหม่บน
+  ยังอยู่ (`Kept`: ดาว, label, snooze, การปิดเสียง — label ของฉบับที่อยู่ใน Trash ไม่ตามมา, ย้าย account แล้วเหลือแค่ดาว; ส่งแล้วเอาคืนก็กลับมาครบ (`MailStore::sent_kept` จำไว้จนเมลไปถึงหรือ Ore ปิด); label ไปถึงสำเนาใหม่บน
   server เป็นการเปลี่ยนตามหลัง upload เพราะ server file สำเนาใหม่ไว้ใน Drafts อย่างเดียว); คำขอที่ถาม server เรื่องสำเนาเดิมไปแล้วยังรอคำตอบ
   ต่อ: draft ที่เขียนต่อขณะกำลังย้ายลง Trash ได้ชื่อใหม่ของสำเนาจากคำตอบนั้น ไม่อย่างนั้นสำเนาค้างอยู่ใน Trash; draft
   ที่ take up มา save ครั้งแรกแทนที่เมลต้นทาง — คนเขียนต่อเมลฉบับเดียว ไม่มีสำเนา; ไฟล์ที่ยังเป็น bytes เดิม (`Arc::ptr_eq`)
@@ -129,4 +108,5 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     → notice "Ore can’t open its mail right now…" แทนการทิ้งเงียบ ๆ; ไม่มี account ให้ส่งจาก → "Add an account first…"
   - ทั้งสองทางปิด Settings ก่อน (`App::close_settings`, ตัวเดียวกับที่ notification และ alert ใช้): Settings คลุมทั้งหน้าต่าง
     composer หรือ notice จะจมอยู่ข้างหลัง
-  - เขียนจาก account ของ mailbox ที่หน้าต่างแสดง (`Scope::Mailbox`) ไม่งั้น account แรก — New Message (⌘N, ปุ่ม) ก็เหมือนกัน
+  - เขียนจาก account ของ mailbox ที่หน้าต่างแสดง (`Scope::Mailbox`) ไม่งั้น account แรก — เหมือนกันทุกข้อความใหม่ (`App::new_here`):
+    New Message (⌘N, ปุ่ม) และเมลที่ผู้ช่วย AI เขียนให้

@@ -2,12 +2,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
-use foldhash::HashMap;
+use foldhash::{HashMap, HashSet};
 use jiff::Timestamp;
 
 use crate::{
-    Account, AccountId, Discarded, Draft, Leftover, Mailbox, MailboxId, MailboxRole, Message, MessageId, NewMessage,
-    OutboxId, Placement, Queued, RemoteMailboxId, RemoteRef, Scope, SentCopy, ThreadId, Unsendable,
+    Account, AccountId, Discarded, Draft, DraftId, Leftover, Mailbox, MailboxId, MailboxRole, Message, MessageId,
+    NewMessage, OutboxId, Placement, Queued, RemoteMailboxId, RemoteRef, Scope, SentCopy, ThreadId, Unsendable, Went,
 };
 
 mod accounts;
@@ -60,10 +60,11 @@ pub use moving::Seen;
 pub use saving::{Saved, SavedMessage};
 pub use sorting::TabCounts;
 pub use sought::SoughtDeletion;
-pub use threading::{base_subject, normalize_message_id};
+pub use threading::normalize_message_id;
 
 use alike::Alike;
 use deeds::Deeds;
+use drafts::Kept;
 use index::{Index, Listing, Shelf};
 use journal::Journal;
 use servers::Servers;
@@ -182,6 +183,16 @@ pub struct MailStore {
     drafts: HashMap<MessageId, Draft>,
     /// The messages sent and not yet gone, oldest first.
     outbox: BTreeMap<OutboxId, Queued>,
+    /// What the person had done to the drafts sent since Ore opened, beyond what they say: each is so again
+    /// once it is put back in Drafts.
+    sent_kept: HashMap<DraftId, Kept>,
+    /// Those of them that were there as Ore opened.
+    reopened: HashSet<OutboxId>,
+    /// The message each account's server was asked about, and has yet to answer for, though it may have
+    /// left the outbox meanwhile.
+    awaited: BTreeMap<AccountId, OutboxId>,
+    /// The messages that went since the window last took them, in the order they did.
+    went: Vec<Went>,
     /// The messages gone whose copy for Sent Ore is yet to file on their server, oldest first.
     sent_copies: BTreeMap<OutboxId, SentCopy>,
     /// What messages gone from the outbox may have left among the drafts on their servers, oldest
