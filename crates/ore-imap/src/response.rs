@@ -1,13 +1,15 @@
 //! What a server says, read into what it means: a command's outcome, the server's go-ahead, and
 //! the untagged data that comes with or between them (RFC 3501 §7, with CONDSTORE, UIDPLUS,
 //! ENABLE, the response codes of RFC 5530 and what Gmail says of its labels and conversations,
-//! X-GM-EXT-1). Data Ore never reads is recognised and passed over ([`Data::Other`]).
+//! X-GM-EXT-1). Data Ore never reads is recognised and passed over ([`Data::Other`]), and so is what
+//! it can do without in words it can't read. What it can't is garbled, and ends the conversation: a
+//! search's finds or a mailbox left out would have mail Ore holds go.
 
 use jiff::Timestamp;
 
 use crate::Error;
 use crate::parse::Cursor;
-use crate::reader::Received;
+use crate::reader::{self, Received};
 use crate::structure::{self, Structure};
 use crate::uids::{UidRange, UidSet};
 
@@ -100,6 +102,9 @@ pub enum Data {
     Flags(Vec<String>),
     Exists(u32),
     Expunge(u32),
+    /// The messages of the mailbox chosen that are gone, by UID (RFC 7162 §3.2.10): what iCloud says for
+    /// EXPUNGE, though Ore never enables QRESYNC.
+    Vanished(UidSet),
     /// The UIDs or message numbers a search found, and the highest mod-sequence among them when
     /// the search asked about one.
     Search {
@@ -269,7 +274,7 @@ pub enum FetchItem {
     /// Gmail's id for the message, the same in each of its mailboxes the message shows in
     /// (X-GM-MSGID).
     GmailMessage(u64),
-    /// An item Ore didn't ask for, or a date in words it can't read, named.
+    /// An item Ore didn't ask for, or a date, a size or flags in words it can't read, named.
     Other(String),
     /// An item Ore can't read, a MIME tree most often, the last of its response: where it ends
     /// can't be told, so what follows it goes unread too. It costs this message alone, not the
@@ -280,6 +285,8 @@ pub enum FetchItem {
 /// What `received` says.
 pub(crate) fn parse(received: Received) -> Result<Response, Error> {
     let mut cursor = Cursor::new(&received.line, received.literals);
+    // Some servers pad a response before it starts.
+    while cursor.eat(0) {}
     let response = if cursor.eat(b'+') {
         cursor.eat(b' ');
         Response::Continue(cursor.rest())
@@ -320,10 +327,8 @@ fn data(cursor: &mut Cursor<'_>) -> Result<Data, Error> {
     match kind.as_str() {
         "CAPABILITY" => Ok(Data::Capability(cursor.atoms_to_end()?)),
         "ENABLED" => Ok(Data::Enabled(cursor.atoms_to_end()?)),
-        "FLAGS" => {
-            cursor.space()?;
-            Ok(Data::Flags(cursor.atom_list()?))
-        }
+        "ESEARCH" => esearch(cursor),
+        "FLAGS" => Ok(or_passed_over(cursor, kind, |cursor| spaced(cursor, Cursor::flag_list).map(Data::Flags))),
         "LIST" => {
             cursor.space()?;
             list_item(cursor).map(Data::List)
@@ -333,15 +338,35 @@ fn data(cursor: &mut Cursor<'_>) -> Result<Data, Error> {
             Ok(Data::Namespace(namespace(cursor)))
         }
         "SEARCH" => search(cursor),
-        "STATUS" => {
-            cursor.space()?;
-            status(cursor).map(Data::Status)
-        }
+        "STATUS" => Ok(or_passed_over(cursor, kind, |cursor| spaced(cursor, status).map(Data::Status))),
+        "VANISHED" => Ok(or_passed_over(cursor, kind, |cursor| {
+            // Said of what went before the mailbox was chosen, or since.
+            cursor.eat_word(b" (EARLIER)");
+            spaced(cursor, uid_set).map(Data::Vanished)
+        })),
         _ => {
             cursor.rest();
             Ok(Data::Other(kind))
         }
     }
+}
+
+/// What `read` reads of the rest of a line, data of `kind` that Ore can do without: the line passed
+/// over, where it says that in words Ore can't read.
+fn or_passed_over<'a>(
+    cursor: &mut Cursor<'a>,
+    kind: String,
+    read: impl FnOnce(&mut Cursor<'a>) -> Result<Data, Error>,
+) -> Data {
+    let data = cursor.attempt(|cursor| {
+        let data = read(cursor)?;
+        cursor.spaces();
+        if cursor.at_end() { Ok(data) } else { Err(cursor.garbled("the line’s end")) }
+    });
+    data.unwrap_or_else(|| {
+        cursor.rest();
+        Data::Other(kind)
+    })
 }
 
 /// `OK`, `NO` or `BAD`, then the text, as a command's outcome.
@@ -392,7 +417,7 @@ fn known(cursor: &mut Cursor<'_>, name: &str) -> Result<Code, Error> {
     Ok(match name {
         "ALERT" => Code::Alert,
         "CAPABILITY" => Code::Capability(cursor.atoms_to_end()?),
-        "PERMANENTFLAGS" => Code::PermanentFlags(spaced(cursor, Cursor::atom_list)?),
+        "PERMANENTFLAGS" => Code::PermanentFlags(spaced(cursor, Cursor::flag_list)?),
         "UIDNEXT" => Code::UidNext(spaced(cursor, Cursor::number32)?),
         "UIDVALIDITY" => Code::UidValidity(spaced(cursor, Cursor::number32)?),
         "HIGHESTMODSEQ" => Code::HighestModSeq(spaced(cursor, Cursor::number)?),
@@ -442,26 +467,36 @@ fn uid_set(cursor: &mut Cursor<'_>) -> Result<UidSet, Error> {
 }
 
 fn list_item(cursor: &mut Cursor<'_>) -> Result<ListItem, Error> {
-    let attributes = cursor.atom_list()?;
+    let attributes = cursor.flag_list()?;
     cursor.space()?;
     let delimiter = match cursor.nstring()? {
         Some(bytes) => match bytes.as_slice() {
+            [] => None,
             [byte] if byte.is_ascii() => Some(char::from(*byte)),
             _ => return Err(cursor.garbled("one character between levels")),
         },
         None => None,
     };
     cursor.space()?;
-    let name = cursor.astring()?;
-    // LIST-EXTENDED may follow with its own data, which Ore doesn't read.
-    while cursor.eat(b' ') {
-        cursor.spaces();
-        if cursor.at_end() {
-            break;
-        }
-        cursor.skip_value()?;
-    }
+    let is_string = matches!(cursor.peek(), Some(b'"' | b'{'));
+    let name = match cursor.attempt(listed_name) {
+        Some(name) => name,
+        None if is_string => return Err(cursor.garbled("a mailbox’s name")),
+        // Exchange leaves a name with a tab in it unquoted, and others one with a space.
+        None => cursor.rest_as_sent().trim_ascii_end().to_vec(),
+    };
     Ok(ListItem { attributes, delimiter, name })
+}
+
+/// The name a LIST ends with, but for what LIST-EXTENDED may follow it with, which Ore doesn't read.
+fn listed_name(cursor: &mut Cursor<'_>) -> Result<Vec<u8>, Error> {
+    let name = cursor.astring()?;
+    cursor.spaces();
+    while cursor.peek() == Some(b'(') {
+        cursor.skip_value()?;
+        cursor.spaces();
+    }
+    if cursor.at_end() { Ok(name) } else { Err(cursor.garbled("the line’s end")) }
 }
 
 /// What the names of the account's own mailboxes start with: the prefix of its first personal
@@ -522,6 +557,42 @@ fn search(cursor: &mut Cursor<'_>) -> Result<Data, Error> {
     Ok(Data::Search { numbers, modseq })
 }
 
+/// What a search found, as a server that speaks IMAP4rev2 alone says it (RFC 9051 §7.3.4):
+/// `(TAG "a4") UID ALL 4:18,21`, with no ALL where it found nothing.
+fn esearch(cursor: &mut Cursor<'_>) -> Result<Data, Error> {
+    let mut numbers = Vec::new();
+    let mut modseq = None;
+    while cursor.eat(b' ') {
+        cursor.spaces();
+        if cursor.at_end() {
+            break;
+        }
+        if cursor.peek() == Some(b'(') {
+            // The command it answers: the one under way.
+            cursor.skip_value()?;
+            continue;
+        }
+        let name = cursor.atom()?.to_ascii_uppercase();
+        match name.as_str() {
+            "UID" => {}
+            "ALL" => {
+                let found = spaced(cursor, uid_set)?;
+                let many: u64 = found.ranges().iter().map(|range| u64::from(range.last - range.first) + 1).sum();
+                if many > MOST_FOUND {
+                    return Err(cursor.garbled("fewer messages"));
+                }
+                numbers.extend(found.uids());
+            }
+            "MODSEQ" => modseq = Some(spaced(cursor, Cursor::number)?),
+            _ => spaced(cursor, Cursor::skip_value)?,
+        }
+    }
+    Ok(Data::Search { numbers, modseq })
+}
+
+/// The most messages a search finds: as many as a SEARCH that names each has room for.
+const MOST_FOUND: u64 = (reader::MAX_LINE / 2) as u64;
+
 fn fetch_items(cursor: &mut Cursor<'_>) -> Result<Vec<FetchItem>, Error> {
     cursor.expect(b'(')?;
     cursor.spaces();
@@ -541,34 +612,45 @@ fn fetch_items(cursor: &mut Cursor<'_>) -> Result<Vec<FetchItem>, Error> {
 fn fetch_item(cursor: &mut Cursor<'_>) -> Result<FetchItem, Error> {
     let name = cursor.atom()?.to_ascii_uppercase();
     let section = if cursor.eat(b'[') { Some(cursor.section_to_bracket()?.to_owned()) } else { None };
-    if section.is_some() && cursor.eat(b'<') {
-        cursor.number()?;
-        cursor.expect(b'>')?;
+    if section.is_some() {
+        cursor.origin()?;
     }
     cursor.space()?;
     Ok(match (name.as_str(), section) {
         ("BODY", Some(section)) => FetchItem::Body { section, data: cursor.nstring()? },
         ("UID", None) => FetchItem::Uid(cursor.number32()?),
-        ("FLAGS", None) => FetchItem::Flags(cursor.atom_list()?),
-        ("RFC822.SIZE", None) => FetchItem::Size(cursor.number()?),
-        ("INTERNALDATE", None) => {
-            internal_date(&cursor.string()?).map_or(FetchItem::Other(name), FetchItem::InternalDate)
-        }
         ("BODYSTRUCTURE" | "BODY", None) => FetchItem::Structure(structure::structure(cursor)?),
-        ("MODSEQ", None) => {
-            cursor.expect(b'(')?;
-            let modseq = cursor.number()?;
-            cursor.expect(b')')?;
-            FetchItem::ModSeq(modseq)
-        }
         ("X-GM-LABELS", None) => FetchItem::GmailLabels(cursor.astring_list()?),
         ("X-GM-THRID", None) => FetchItem::GmailThread(cursor.number()?),
         ("X-GM-MSGID", None) => FetchItem::GmailMessage(cursor.number()?),
         _ => {
+            if let Some(item) = cursor.attempt(|cursor| said_of_it(cursor, &name)) {
+                return Ok(item);
+            }
             cursor.skip_value()?;
             FetchItem::Other(name)
         }
     })
+}
+
+/// What the item `name` says of a message in a word or two, which a server may have none of to say (NIL):
+/// that costs the message the item alone.
+fn said_of_it(cursor: &mut Cursor<'_>, name: &str) -> Result<FetchItem, Error> {
+    match name {
+        "FLAGS" => cursor.flag_list().map(FetchItem::Flags),
+        "RFC822.SIZE" => cursor.number().map(FetchItem::Size),
+        "INTERNALDATE" => {
+            let date = internal_date(&cursor.string()?);
+            date.map(FetchItem::InternalDate).ok_or_else(|| cursor.garbled("a date"))
+        }
+        "MODSEQ" => {
+            cursor.expect(b'(')?;
+            let modseq = cursor.number()?;
+            cursor.expect(b')')?;
+            Ok(FetchItem::ModSeq(modseq))
+        }
+        _ => Err(cursor.garbled("an item Ore reads")),
+    }
 }
 
 /// An INTERNALDATE: `17-Jul-1996 02:44:25 -0700`, its day maybe padded with a space.

@@ -103,6 +103,13 @@ fn each_part_of_a_yearly_rule_narrows_what_the_others_name() {
 }
 
 #[test]
+fn a_yearly_day_with_no_month_named_is_in_the_month_it_starts_in() {
+    // As Google Calendar gives a birthday kept on an Android phone, and shows it once a year.
+    let birthday = dates("FREQ=YEARLY;WKST=MO;INTERVAL=1;BYMONTHDAY=25", date(2026, 3, 25), 3);
+    assert_eq!(birthday, [2026, 2027, 2028].map(|year| date(year, 3, 25)));
+}
+
+#[test]
 fn a_leap_day_on_a_chosen_weekday_comes_round_however_long_it_takes() {
     // Sunday 29 February 2032, then 2060, 2088 and, past 2100, which has none, 2128.
     let sundays = dates("FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29;BYDAY=SU", date(2032, 2, 29), 4);

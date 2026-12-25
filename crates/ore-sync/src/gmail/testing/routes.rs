@@ -24,7 +24,7 @@ const MOST_AT_ONCE: usize = 100;
 #[derive(Clone)]
 pub(super) struct Reply {
     pub status: u16,
-    /// None for an answer with nothing in it (204).
+    /// None for an answer with nothing in it: a 204, or one that has none of the fields asked for.
     json: Option<Value>,
 }
 

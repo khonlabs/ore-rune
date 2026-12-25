@@ -79,9 +79,16 @@ pub(super) fn answer(state: &mut State, request: &Request) -> Response {
 
 fn route(state: &mut State, request: &Request, path: &str, query: &Query, page: Option<usize>) -> Reply {
     let segments: Vec<String> = path.trim_start_matches('/').split('/').map(decode).collect();
-    let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
+    let mut segments: Vec<&str> = segments.iter().map(String::as_str).collect();
+    if let ["me", "messages", id, ..] = segments.as_mut_slice() {
+        *id = listing::named(state, id);
+    }
     let body = &request.body;
     match (request.method, segments.as_slice()) {
+        (Method::Post, ["me", "translateExchangeIds"]) => match json_of(body) {
+            Ok(asked) => listing::translate(state, &asked),
+            Err(refusal) => refusal,
+        },
         (Method::Get, ["me", "mailFolders"]) => children(state, "f-msgfolderroot", path, query),
         (Method::Post, ["me", "mailFolders"]) => make_folder(state, body),
         (Method::Get, ["me", "mailFolders", folder]) => match state.folder_id(folder) {

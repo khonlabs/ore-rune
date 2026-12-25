@@ -52,9 +52,9 @@ sources:
     [แก้ได้เฉพาะ draft](https://learn.microsoft.com/en-us/graph/api/message-update) อีกหน้า[ไม่พูดถึงข้อนั้น](https://learn.microsoft.com/en-us/graph/api/singlevaluelegacyextendedproperty-post-singlevalueextendedproperties)
   - ส่ง (`GraphTransport`) และ draft ที่ Ore สร้าง รวมไฟล์ใหญ่: [ส่งผ่าน Outlook](outlook-sending.md)
   - `testing::Graph` (test เท่านั้น) — Outlook ใน memory หลัง `Http` ที่ **ไม่ใจดีกว่าของจริง**: delta ไม่บอกการเปลี่ยนของ field ที่ไม่ได้ขอ, อ่านแล้ว/ยังไม่อ่านมาแค่ `{id, isRead}`,
-    เมลที่ออกแล้วกลับมามาแค่ `@removed`, เวลาเป็นวินาทีเต็ม, เมลที่ลบถาวรยังตอบตาม id อยู่ใน folder ที่ไม่มีรายการไหนบอก, batch ปัดส่วนที่เกิน. test ที่ผ่านกับของปลอมที่ใจดี
-    เคยซ่อนบัคห้าตัว จึงอย่าทำให้มันช่วย. ทำให้ล้มด้วย `fail(Failure::…)`: ทั้ง request หรือเฉพาะฉบับใน batch (`at`), กี่ครั้ง (`times`), และทำไปแล้วแต่คำตอบหาย (`though_done`).
+    เมลที่ออกแล้วกลับมามาแค่ `@removed`, `$search` ให้ id ธรรมดาที่เปลี่ยนเมื่อย้ายไม่ว่าขออะไร, เวลาเป็นวินาทีเต็ม, เมลที่ลบถาวรยังตอบตาม id อยู่ใน folder ที่ไม่มีรายการไหนบอก, batch ปัดส่วนที่เกิน. test ที่ผ่านกับของปลอมที่ใจดี
+    เคยซ่อนบัคหกตัว จึงอย่าทำให้มันช่วย. ทำให้ล้มด้วย `fail(Failure::…)`: ทั้ง request หรือเฉพาะฉบับใน batch (`at`), กี่ครั้ง (`times`), และทำไปแล้วแต่คำตอบหาย (`though_done`).
     ที่ Microsoft ไม่บอกว่าเป็นอย่างไรทำได้ทั้งสองทาง (`drop_of_drafts`: header ของ draft ที่ Exchange อาจไม่เก็บ, `keep_properties_of_drafts_only`) และ Ore ต้องถูกทั้งสองทาง. ที่ Microsoft บอกว่าอาจเกิดแต่นาน ๆ ครั้ง เปิดด้วย `answer_sparingly`: หน้าสั้นหรือว่างทั้งที่ยังมีต่อ,
     delta ที่เอ่ยฉบับเดียวซ้ำและพูดรอบก่อนซ้ำ. การสุ่มใน `in_step` และการเดินทุกขั้นของการส่งใช้แบบนี้เสมอ.
     request ทุกอันที่ test ใดก็ตามทำให้เกิด รวมที่อยู่ใน batch ถูกเทียบกับตาราง `testing/documented.rs` ที่ถอดจากหน้า reference: path, permission ที่ `SCOPES` มี, option ของ query,
-    ทุก property ที่ขอ, field ใน body และ `Prefer` ของ immutable id. ขออะไรที่ไม่มีหน้าไหนบอก test นั้นล้ม; ถามอย่างใหม่ = อ่านหน้านั้นแล้วเพิ่มแถว
+    ทุก property ที่ขอ, field ใน body และ `Prefer` ของ immutable id (ที่การค้นต้องไม่ขอ). ขออะไรที่ไม่มีหน้าไหนบอก test นั้นล้ม; ถามอย่างใหม่ = อ่านหน้านั้นแล้วเพิ่มแถว

@@ -139,9 +139,57 @@ fn what_servers_write_loosely_is_read_as_they_mean_it() {
 }
 
 #[test]
+fn a_list_may_end_past_a_space() {
+    // iCloud, where parameters would come.
+    let structure = read(concat!(
+        r#"(("TEXT" "PLAIN" ("CHARSET" "UTF-8" ) NIL NIL "7BIT" 10 1 NIL NIL )"#,
+        r#"("IMAGE" "PNG" NIL NIL NIL "BASE64" 100 NIL ("inline" ) NIL ) "MIXED" )"#,
+    ))
+    .unwrap();
+    let Structure::Multipart { subtype, params, parts } = &structure else { panic!("{structure:?}") };
+    assert_eq!((subtype.as_str(), params.len()), ("mixed", 0));
+    assert_eq!(single(&parts[0]).params, pairs(&[("CHARSET", "UTF-8")]));
+    assert_eq!(single(&parts[1]).disposition.as_ref().unwrap().value, "inline");
+}
+
+#[test]
+fn quotes_a_server_left_in_a_name_are_the_names() {
+    let structure = read(concat!(
+        r#"("APPLICATION" "PDF" ("NAME" "The "big" one.pdf") "<"a b"@x>" NIL "BASE64" 100 NIL"#,
+        r#" ("ATTACHMENT" ("FILENAME" "Quote for "Acme" 2026.pdf")) NIL)"#,
+    ))
+    .unwrap();
+    let part = single(&structure);
+    assert_eq!(part.params, pairs(&[("NAME", r#"The "big" one.pdf"#)]));
+    assert_eq!(part.id.as_deref(), Some(r#"<"a b"@x>"#));
+    assert_eq!(part.disposition.as_ref().unwrap().params, pairs(&[("FILENAME", r#"Quote for "Acme" 2026.pdf"#)]));
+}
+
+#[test]
+fn what_a_server_leaves_out_past_the_size_costs_itself_alone() {
+    let attachment = Some(Disposition { value: "attachment".to_owned(), params: pairs(&[("FILENAME", "a.eml")]) });
+    let says = r#"NIL ("ATTACHMENT" ("FILENAME" "a.eml")) NIL"#;
+    for written in [
+        // Text whose lines weren't counted, and an attached message that couldn't be read.
+        format!(r#"("TEXT" "PLAIN" NIL NIL NIL "7BIT" 10 {says})"#),
+        format!(r#"("MESSAGE" "RFC822" NIL NIL NIL "7BIT" 10 {says})"#),
+        format!(r#"("MESSAGE" "RFC822" NIL NIL NIL "7BIT" 10 NIL NIL 0 {says})"#),
+        format!(r#"("APPLICATION" "PDF" NIL NIL NIL "7BIT" NIL {says})"#),
+    ] {
+        assert_eq!(single(&read(&written).unwrap()).disposition, attachment, "{written}");
+    }
+    let unsaid = read(r#"("TEXT" "PLAIN" NIL NIL NIL "7BIT" 10 1 NIL "inline" NIL)"#).unwrap();
+    assert_eq!(single(&unsaid).disposition, None);
+}
+
+#[test]
 fn a_part_whose_type_a_server_cannot_say_is_plain_text() {
     // Dovecot, of `Content-Type: ;;; what` and of `Content-Type: text`.
-    for written in [r#"("" "" NIL NIL NIL "7bit" 8)"#, r#"("text" "" NIL NIL NIL "7bit" 8 1 NIL NIL NIL NIL)"#] {
+    for written in [
+        r#"("" "" NIL NIL NIL "7bit" 8)"#,
+        r#"("text" "" NIL NIL NIL "7bit" 8 1 NIL NIL NIL NIL)"#,
+        r#"(NIL NIL NIL NIL NIL "7bit" 8)"#,
+    ] {
         assert_eq!(single(&read(written).unwrap()).mime_type, "text/plain", "{written}");
     }
 }

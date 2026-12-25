@@ -5,11 +5,13 @@
 //!
 //! It can be Gmail's ([`TestServer::gmail`]): every message in All Mail, Trash or Spam, with
 //! labels, and each label a folder that shows the messages of All Mail under it. Those folders
-//! aren't opened here; what is moved or filed in one goes to All Mail under its label.
+//! aren't opened here; what is moved or filed in one goes to All Mail under its label. Or iCloud's
+//! ([`TestServer::icloud`]).
 
 mod commands;
 mod connection;
 pub(crate) mod gmail;
+mod icloud;
 mod manner;
 mod structure;
 
@@ -85,6 +87,8 @@ struct State {
     speaks_freely: bool,
     /// How many messages a command is done to at most.
     at_a_time: Option<usize>,
+    /// It answers as iCloud does ([`icloud`]).
+    is_icloud: bool,
 }
 
 /// Mail that arrives as a command is answered.
@@ -154,6 +158,8 @@ struct Mailbox {
     messages: BTreeMap<u32, Message>,
     /// What it shows of them while that is behind what it counts.
     behind: Option<BTreeMap<u32, Message>>,
+    /// The messages it no longer has that a search finds still, where its searches trail it.
+    still_found: Option<Vec<(u32, Message)>>,
     /// It is listed, and won't be chosen for now.
     broken: bool,
     /// The flags it says it keeps; any while it says none.
@@ -257,6 +263,7 @@ impl TestServer {
             prefix: "",
             speaks_freely: false,
             at_a_time: None,
+            is_icloud: false,
         };
         Self { state: Arc::new(Mutex::new(state)) }
     }
@@ -352,7 +359,7 @@ impl TestServer {
     /// Deletes message `uid` of `mailbox` for good without counting the change (HIGHESTMODSEQ), as a
     /// server that numbers changes of flags alone does.
     pub(crate) fn expunge_uncounted(&self, mailbox: &str, uid: u32) {
-        self.lock().mailbox_mut(mailbox).expect("a mailbox the server has").messages.remove(&uid);
+        self.lock().mailbox_mut(mailbox).expect("a mailbox the server has").remove(uid);
     }
 
     /// Has `mailbox` refuse to be chosen from now on, listed still, as one the server fails to
@@ -427,6 +434,7 @@ impl TestServer {
         let mut state = self.lock();
         let mailbox = state.mailbox_mut(mailbox).expect("a mailbox the server has");
         let messages: Vec<Message> = std::mem::take(&mut mailbox.messages).into_values().collect();
+        mailbox.still_found.iter_mut().for_each(Vec::clear);
         mailbox.validity += 1_000;
         mailbox.next_uid = 1;
         for message in messages {
@@ -508,7 +516,8 @@ impl TestServer {
 impl State {
     /// Makes a mailbox, numbered as none before it was, one of the same name among them.
     fn add_mailbox(&mut self, name: &str, attributes: &[&str]) {
-        self.mailboxes.push(Mailbox::new(name, attributes.to_vec(), 200 + self.made, None));
+        let mailbox = Mailbox::new(name, attributes.to_vec(), 200 + self.made, None);
+        self.mailboxes.push(Mailbox { still_found: self.is_icloud.then(Vec::new), ..mailbox });
         self.made += 1;
     }
 
@@ -562,7 +571,7 @@ impl State {
     fn expunge(&mut self, mailbox: &str, uid: u32) {
         let modseq = self.next_modseq();
         let mailbox = self.mailbox_mut(mailbox).expect("a mailbox the server has");
-        mailbox.messages.remove(&uid);
+        mailbox.remove(uid);
         mailbox.highest_modseq = modseq;
     }
 
@@ -603,6 +612,7 @@ impl Mailbox {
             highest_modseq: 1,
             messages: BTreeMap::new(),
             behind: None,
+            still_found: None,
             broken: false,
             kept_flags: None,
         }
@@ -620,6 +630,15 @@ impl Mailbox {
     /// The message number of message `uid`: where it stands among the messages, counting from 1.
     fn number(&self, uid: u32) -> Option<usize> {
         self.messages.keys().position(|&held| held == uid).map(|index| index + 1)
+    }
+
+    /// Has message `uid` gone.
+    fn remove(&mut self, uid: u32) {
+        let Some(mut message) = self.messages.remove(&uid) else { return };
+        if let Some(still_found) = &mut self.still_found {
+            message.flags.retain(|flag| !flag.eq_ignore_ascii_case("\\Deleted"));
+            still_found.push((uid, message));
+        }
     }
 
     /// Files `message` under the next UID: the UID.

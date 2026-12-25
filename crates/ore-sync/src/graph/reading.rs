@@ -119,6 +119,7 @@ pub(super) fn older(
     let step = read.back(Some(back), BATCH)?;
     changes.reached_end = step.reached_end;
     changes.upserts = step.headers;
+    changes.left_out = step.left_out;
     changes.cursor = Some(Cursor { back: step.back.or(Some(back)), ..cursor }.write());
     Ok(changes)
 }
@@ -171,8 +172,11 @@ enum Round {
 }
 
 /// What one step back in time read.
+#[derive(Default)]
 struct Step {
     headers: Vec<Header>,
+    /// The messages it listed that Graph wouldn't describe.
+    left_out: Vec<RemoteRef>,
     /// How many messages it listed that Ore lacked.
     listed: usize,
     /// When the oldest message it read came, those Ore holds included: none when it read none.
@@ -220,46 +224,75 @@ impl Reader<'_> {
         let mut changes = ChangeSet::new(self.scope());
         changes.reached_end = step.reached_end;
         changes.upserts = step.headers;
+        changes.left_out = step.left_out;
         Ok(self.left_at(changes, &Cursor { back: step.back.or(cursor.back), phase, ..cursor }))
     }
 
     /// The newest `wanted` of the folder's messages that came at `back` or before (all of them, for
-    /// none) and that Ore lacks.
+    /// none) and that Ore lacks. Where Graph can't describe a page of them, which one message is enough
+    /// for, they are listed by name alone and each asked for by itself.
     fn back(&self, back: Option<i64>, wanted: usize) -> Result<Step, ServerError> {
+        let described = self.back_by(back, wanted, messages::listed_fields());
+        let why = match described {
+            Ok((mut step, lacked)) => {
+                step.headers = lacked.iter().map(|m| messages::header(m, self.folder_of(m))).collect();
+                return Ok(step);
+            }
+            Err(why) if why.stops_all() => return Err(why),
+            Err(why) => why,
+        };
+        let names = vec![("$select", "receivedDateTime".to_owned())];
+        let (mut step, lacked) =
+            self.back_by(back, wanted, names).map_err(|error| if error.stops_all() { error } else { why })?;
+        let ids: Vec<String> = lacked.into_iter().map(|message| message.id).collect();
+        let Fetched { found, unsaid, .. } = messages::fetch(self.api, &ids)?;
+        step.headers = found.iter().map(|m| messages::header(m, self.folder_of(m))).collect();
+        step.left_out = unsaid.into_iter().map(RemoteRef::new).collect();
+        Ok(step)
+    }
+
+    /// The messages [`back`](Self::back) is asked for, each with what `fields` ask of it, and the step that
+    /// lists them, none of them in it yet.
+    fn back_by(
+        &self,
+        back: Option<i64>,
+        wanted: usize,
+        fields: Vec<(&'static str, String)>,
+    ) -> Result<(Step, Vec<Message>), ServerError> {
         let size = LISTING.to_string();
         let mut pairs: Vec<(&str, String)> = vec![("$top", size), ("$orderby", "receivedDateTime desc".to_owned())];
         // Graph says when a message came to the second, and goes by when it did within it: mail of the
         // oldest second read is listed again, all of it, and what of it Ore holds passed over.
         let past = back.and_then(|seconds| Timestamp::from_second(seconds + 1).ok());
         pairs.extend(past.map(|past| ("$filter", format!("receivedDateTime lt {past}"))));
-        pairs.extend(messages::listed_fields());
+        pairs.extend(fields);
         let pairs: Vec<(&str, &str)> = pairs.iter().map(|(name, value)| (*name, value.as_str())).collect();
         let mut at = format!("/me/mailFolders/{}/messages{}", segment(self.folder.as_str()), query(&pairs));
-        let mut step = Step { headers: Vec::new(), listed: 0, back: None, reached_end: false };
+        let (mut step, mut lacked) = (Step::default(), Vec::new());
         loop {
             let page: Page<Message> = match self.api.read(&at, None)? {
                 Got::Found(page) => page,
                 Got::Missing | Got::Expired => return Err(gone_folder()),
             };
-            for message in &page.value {
+            for message in page.value {
                 let wants = self.state.wants(&RemoteRef::new(message.id.as_str()));
                 if wants && step.listed == wanted {
-                    return Ok(step);
-                }
-                if wants {
-                    step.headers.push(messages::header(message, self.folder_of(message)));
-                    step.listed += 1;
+                    return Ok((step, lacked));
                 }
                 step.back = message.received().map(Timestamp::as_second).or(step.back);
+                if wants {
+                    step.listed += 1;
+                    lacked.push(message);
+                }
             }
             match page.next_link {
                 Some(next) if step.listed < wanted => at = next,
                 // Listed to its last page, all of it: the folder's oldest message is read.
                 None => {
                     step.reached_end = true;
-                    return Ok(step);
+                    return Ok((step, lacked));
                 }
-                Some(_) => return Ok(step),
+                Some(_) => return Ok((step, lacked)),
             }
         }
     }

@@ -52,6 +52,53 @@ fn a_message_gone_from_a_server_that_doesnt_count_it_as_a_change_vanishes() {
     assert_eq!(held.subjects(), ["Note 3", "Note 1"]);
 }
 
+/// iCloud's searches find mail deleted a while ago, which it says nothing more of.
+#[test]
+fn a_message_gone_that_a_search_finds_still_vanishes() {
+    // Read whole, and read back only so far.
+    for count in [3, 230] {
+        let server = TestServer::icloud();
+        let (mut session, mut held) = settled(&server, count);
+        let names = held.messages.len();
+        server.expunge(INBOX, count - 1);
+        let changes = held.sync(&mut session, &scope(INBOX));
+        assert_eq!(changes.vanished, [named(INBOX, 101, count - 1)]);
+        assert!(changes.is_through, "none is there that Ore lacks");
+        assert_eq!(held.messages.len(), names - 1);
+        // Found still, and passed over all the same once every change was read twice.
+        held.sync(&mut session, &scope(INBOX));
+        held.sync(&mut session, &scope(INBOX));
+        asked(&server);
+        let quiet = held.sync(&mut session, &scope(INBOX));
+        assert!(quiet.vanished.is_empty() && quiet.upserts.is_empty());
+        assert_eq!(asked(&server), ["SELECT"]);
+    }
+}
+
+#[test]
+fn mail_a_search_passes_over_stays_while_its_mailbox_says_its_flags() {
+    let server = TestServer::new();
+    let (mut session, mut held) = settled(&server, 3);
+    server.set_flags(INBOX, 1, &["\\Seen"]);
+    server.set_flags(INBOX, 2, &["\\Deleted"]);
+    server.turn_down("UID SEARCH", &["* SEARCH", "OK Done"]);
+    let changes = held.sync(&mut session, &scope(INBOX));
+    assert_eq!(changes.vanished, [named(INBOX, 101, 2)], "marked to be deleted, it is as good as gone");
+    assert_eq!(held.messages[&named(INBOX, 101, 1)].flags, Flags::SEEN);
+    assert_eq!(held.subjects(), ["Note 3", "Note 1"]);
+}
+
+#[test]
+fn a_server_that_wont_say_what_changed_is_asked_for_it_all() {
+    let server = TestServer::new();
+    let (mut session, mut held) = settled(&server, 2);
+    server.set_flags(INBOX, 1, &["\\Seen"]);
+    server.turn_down("UID FETCH", &["BAD Unknown modifier CHANGEDSINCE"]);
+    held.sync(&mut session, &scope(INBOX));
+    assert_eq!(held.messages[&named(INBOX, 101, 1)].flags, Flags::SEEN);
+    assert_eq!(asked(&server), ["SELECT", "SEARCH", "FETCH", "FETCH"]);
+}
+
 #[test]
 fn a_mailbox_passed_over_long_enough_is_read_through_all_the_same() {
     let server = TestServer::new();

@@ -288,7 +288,7 @@ fn search_mailbox<D: Dial>(
 fn keys(query: &SearchQuery, now: Timestamp, tz: &ore_core::TimeZone) -> Result<Vec<SearchKey>, ServerError> {
     let mut keys = Vec::new();
     for group in query.clauses.iter().filter(|group| !files::is_of_names(group)) {
-        let mut terms = group.iter().rev().map(|term| {
+        let terms = group.iter().map(|term| {
             let value = term.value.clone();
             let key = match term.field {
                 Field::Any => either(ANYWHERE, &value),
@@ -302,9 +302,7 @@ fn keys(query: &SearchQuery, now: Timestamp, tz: &ore_core::TimeZone) -> Result<
             };
             Ok(if term.negated { SearchKey::Not(Box::new(key)) } else { key })
         });
-        let Some(last) = terms.next() else { continue };
-        let key = terms.try_fold(last?, |later, term| Ok(SearchKey::Or(Box::new(term?), Box::new(later))))?;
-        keys.push(key);
+        keys.extend(SearchKey::any(terms.collect::<Result<_, ServerError>>()?));
     }
     let at = |bound: ore_core::search::DateBound| bound.resolve(now, tz);
     keys.extend(query.after.and_then(at).map(|at| SearchKey::Since(day(at, WESTERNMOST))));
@@ -331,8 +329,7 @@ const RECIPIENTS: [LookIn; 3] = [SearchKey::To, SearchKey::Cc, SearchKey::Bcc];
 
 /// `word` in any of `places`.
 fn either<const N: usize>(places: [LookIn; N], word: &str) -> SearchKey {
-    let keys = places.into_iter().map(|place| place(word.to_owned()));
-    keys.rev().reduce(|later, key| SearchKey::Or(Box::new(key), Box::new(later))).unwrap_or(SearchKey::All)
+    SearchKey::any(places.map(|place| place(word.to_owned())).to_vec()).unwrap_or(SearchKey::All)
 }
 
 /// The time zones farthest behind UTC and ahead of it.

@@ -64,8 +64,10 @@ fn history_page(api: &Api, start: u64, token: Option<&str>) -> Result<Option<His
 }
 
 /// What a request for the history asks Gmail for of it (its `fields`): what it promises of each
-/// record, and what [`History`] reads.
-const HISTORY_FIELDS: &str = "nextPageToken,history(id,messages/id,messagesAdded/message/id,\
+/// record, what [`History`] reads, and the number of the whole. That one is asked for and never
+/// read: it alone is in every answer, and one with none of the fields asked for, as each would be
+/// while nothing happens in the account, isn't JSON Ore can read.
+const HISTORY_FIELDS: &str = "historyId,nextPageToken,history(id,messages/id,messagesAdded/message/id,\
                               messagesDeleted/message/id,labelsAdded(message/id,labelIds),\
                               labelsRemoved(message/id,labelIds))";
 

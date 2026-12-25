@@ -11,7 +11,7 @@ fn atoms_end_at_a_space_a_bracket_or_a_parenthesis() {
     let mut cursor = line(b"FLAGS (\\Seen $Junk) BODY[HEADER]");
     assert_eq!(cursor.atom().unwrap(), "FLAGS");
     cursor.space().unwrap();
-    assert_eq!(cursor.atom_list().unwrap(), ["\\Seen", "$Junk"]);
+    assert_eq!(cursor.flag_list().unwrap(), ["\\Seen", "$Junk"]);
     cursor.space().unwrap();
     assert_eq!(cursor.atom().unwrap(), "BODY");
     assert!(cursor.eat(b'['));
@@ -38,6 +38,30 @@ fn quoted_strings_lose_their_escapes() {
     let mut cursor = line(br#""a \"b\" \\c" rest"#);
     assert_eq!(cursor.string().unwrap(), br#"a "b" \c"#);
     assert_eq!(cursor.rest(), " rest");
+}
+
+/// As iCloud leaves those of a name or an id it hands on.
+#[test]
+fn a_quote_left_unescaped_is_part_of_its_string() {
+    let mut cursor = line(br#""<"bo b"@x.example>" "Report "final".pdf") rest"#);
+    assert_eq!(cursor.string().unwrap(), br#"<"bo b"@x.example>"#);
+    cursor.space().unwrap();
+    assert_eq!(cursor.string().unwrap(), br#"Report "final".pdf"#);
+    assert_eq!(cursor.rest(), ") rest");
+    assert_eq!(line(br#""/" INBOX"#).string().unwrap(), b"/", "what follows a space may be a word");
+    assert_eq!(line(br#""" x"#).string().unwrap(), b"");
+}
+
+#[test]
+fn among_strings_no_word_follows_one() {
+    let mut cursor = line(br#""The "big" one" "x" NIL"#);
+    let strings = cursor.among_strings(|cursor| {
+        let first = cursor.string()?;
+        cursor.space()?;
+        Ok([first, cursor.string()?])
+    });
+    assert_eq!(strings.unwrap(), [br#"The "big" one"#.to_vec(), b"x".to_vec()]);
+    assert_eq!(cursor.rest(), " NIL");
 }
 
 #[test]

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use ore_core::sync::mail::Event;
 use ore_core::{Draft, DraftId, Flags, Prefill, RemoteMailboxId, Rest, ServerError, Stamp, SyncCursor};
-use ore_net::FetchError;
+use ore_net::{FetchError, Method};
 use serde_json::Value;
 
 use super::*;
@@ -311,6 +311,33 @@ fn a_message_outlook_wont_describe_keeps_no_other_from_being_read() {
 }
 
 /// The first round names all the folder holds, however long that takes.
+/// A list describes each message it names: one that Outlook fails at breaks off the whole page it is on.
+#[test]
+fn a_page_outlook_cant_describe_is_listed_by_name_and_each_message_asked_for() {
+    let (graph, ids) = filled(3);
+    let broken = Failure::midway().at("/messages?$top=100&$orderby=receivedDateTime%20desc&$select=parentFolderId");
+    graph.fail(broken);
+    graph.fail(Failure::refusing(500, "ErrorInternalServerError").at(&format!("/me/messages/{}?", ids[1])));
+    let mut held = Held::of(INBOX);
+
+    let changes = held.step(&graph).unwrap();
+
+    assert_eq!(upserted(std::slice::from_ref(&changes)), [ids[2].clone(), ids[0].clone()]);
+    assert_eq!(changes.left_out, named(&[&ids[1]]), "asked for by itself later");
+    assert!(changes.reached_end);
+}
+
+#[test]
+fn older_mail_outlook_cant_list_is_asked_for_by_name_too() {
+    let (graph, ids) = filled(FIRST_READ + 3);
+    let mut held = Held::read(&graph, INBOX, 0);
+    graph.fail(Failure::midway().at("$select=parentFolderId%2CconversationId").by(Method::Get).times(3));
+
+    let changes = held.older(&graph);
+
+    assert_eq!(upserted(&[changes]), [ids[2].clone(), ids[1].clone(), ids[0].clone()]);
+}
+
 #[test]
 fn what_comes_during_a_long_first_round_comes_with_its_next_page() {
     let count = DELTA_PAGE * 2 + 10;

@@ -180,9 +180,19 @@ fn mailboxes_that_hold_no_mail_are_left_out() {
         item(&["\\NonExistent"], "Gone"),
         item(&[], "Projects/2026"),
         ListItem { attributes: Vec::new(), delimiter: Some('/'), name: vec![0xff, 0xfe] },
+        // The root of them all.
+        item(&[], ""),
+        item(&[], "/"),
     ])
     .unwrap();
     assert_eq!(roles(&listed), [("INBOX", MailboxRole::Inbox), ("Projects/2026", MailboxRole::Custom)]);
+}
+
+/// The store takes no list that names a mailbox twice, and the account would stand still.
+#[test]
+fn a_mailbox_listed_twice_is_there_once() {
+    let listed = mailboxes(["INBOX", "Projects", "Inbox", "Projects"].map(|name| item(&[], name)).to_vec()).unwrap();
+    assert_eq!(roles(&listed), [("INBOX", MailboxRole::Inbox), ("Projects", MailboxRole::Custom)]);
 }
 
 #[test]

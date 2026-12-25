@@ -55,6 +55,10 @@ const NOT_WRITERS: [&str; 12] = [
     "davinci",
 ];
 
+/// OpenAI's models that its Chat Completions doesn't take, by a word in their names: those that think at
+/// length or write code answer only through its Responses, and those that talk live through its Live.
+const NOT_IN_CHAT: [&str; 5] = ["-pro", "codex", "deep-research", "gpt-live", "instruct"];
+
 /// The request asking the model `ready` names for `prompt`, with `key` where the provider needs
 /// one. Its answer comes as the model writes it, for a [`Listening`] to read.
 pub fn ask(ready: &Ready, key: Option<&Secret>, prompt: &Prompt) -> Call {
@@ -115,10 +119,12 @@ pub fn models(provider: Provider, status: u16, body: &[u8]) -> Result<Vec<String
     .ok_or(Failure::Garbled)?;
     // Newest first where the provider dates them; the sort is stable, so in its order otherwise.
     listed.sort_by_key(|model| std::cmp::Reverse(model.created));
+    let not_in_chat: &[&str] = if provider == Provider::OpenAi { &NOT_IN_CHAT } else { &[] };
     let mut names: Vec<String> = Vec::with_capacity(listed.len());
     for model in listed {
         let lower = model.id.to_ascii_lowercase();
-        if !model.id.is_empty() && !NOT_WRITERS.iter().any(|word| lower.contains(word)) && !names.contains(&model.id) {
+        let writes = !NOT_WRITERS.iter().chain(not_in_chat).any(|word| lower.contains(word));
+        if !model.id.is_empty() && writes && !names.contains(&model.id) {
             names.push(model.id);
         }
     }

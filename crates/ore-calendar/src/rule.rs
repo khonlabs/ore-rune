@@ -141,9 +141,23 @@ impl Rule {
             Frequency::Weekly => !self.weekdays.is_empty(),
             Frequency::Monthly | Frequency::Yearly => {
                 !(self.weekdays.is_empty() && self.month_days.is_empty() && self.year_days.is_empty())
+                    && !self.leaves_out_its_month()
             }
         };
         self.interval > 1 || matches!(self.ends, Ends::After(_)) || !names_its_days
+    }
+
+    /// Whether it repeats every year on days of a month it doesn't name: that of its start.
+    /// `FREQ=YEARLY;BYMONTHDAY=25` is the 25th of every month as RFC 5545 has it, but calendars write
+    /// it for a birthday, and Google Calendar, which hands such rules on as they came, shows it once a
+    /// year.
+    pub(crate) fn leaves_out_its_month(&self) -> bool {
+        self.frequency == Frequency::Yearly
+            && !self.month_days.is_empty()
+            && self.months.is_empty()
+            && self.weeks.is_empty()
+            && self.year_days.is_empty()
+            && self.weekdays.is_empty()
     }
 }
 
