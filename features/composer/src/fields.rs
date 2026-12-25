@@ -365,9 +365,12 @@ fn from<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Kit, l
             .font(k.ty.caption())
             .color(k.c.warning.fg)
             .wrap()
-            .pb(space::XS)
+            // Under the address, which stands in from the menu's edge.
+            .px(space::SM)
+            .pb(space::SM)
     });
-    Some(col().w_full().child(row().w_full().child(select)).children(says))
+    let from = col().w_full().child(row().w_full().child(select)).children(says);
+    Some(if unavailable { from.pt(space::XS) } else { from })
 }
 
 /// How the From menu names `email` of `account`.
