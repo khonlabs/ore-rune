@@ -212,13 +212,13 @@ impl App {
         if !composer::may_quit(self) {
             return QuitResponse::Defer;
         }
-        let is_last = reason == QuitReason::SessionEnd;
+        let session_ends = reason == QuitReason::SessionEnd;
         if self.quitting != Quitting::Now {
             self.send_all();
-            self.write_all(if is_last { DISK_ANSWERS_LAST } else { DISK_ANSWERS }, tx);
+            self.write_all(if session_ends { DISK_ANSWERS_LAST } else { DISK_ANSWERS }, tx);
         }
         let unfinished = self.unfinished();
-        let remains = if is_last { unfinished.remains_at_session_end() } else { unfinished.remains() };
+        let remains = if session_ends { unfinished.remains_at_session_end() } else { unfinished.remains() };
         if self.quitting.step(Event::Asked(remains, tx.clock())) == Effect::GoOn {
             return QuitResponse::Quit;
         }

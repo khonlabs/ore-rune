@@ -55,7 +55,7 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
   - เปิดไฟล์โหลดปฏิทินต่อจากเมล (`Done::Loaded(Loaded { mail, calendars, calendars_unread })`): แถวปฏิทินที่อ่านไม่ได้ถูกทิ้งเฉพาะแถวนั้น
     (ดู [Schema](schema.md)), เมลเปิดตามปกติ และผู้ใช้ได้ notice ซึ่งบอกว่าการแก้ event ที่ยังไม่ได้ส่งหายไปกี่อัน ถ้าหาย
   - `on_quit` / `on_close` → `App::close`: ส่ง draft ที่เปิดอยู่ไป save ก่อนรอ server ใด ๆ (ถูกบังคับปิดระหว่างรอก็ไม่เสียสิ่งที่พิมพ์)
-    แล้ว save สิ่งที่ server ตอบและรอไฟล์ปิดไม่เกิน 5 s — ครั้งเดียวที่ UI thread รอ disk. ก่อนหน้านั้น
+    แล้ว save สิ่งที่ server ตอบและรอไฟล์ปิดไม่เกิน 5 s — UI thread รอ disk แค่ตรงนี้และตอน[ถามก่อนออก](../app/quitting.md)ชั่วครู่. ก่อนหน้านั้น
     `on_quit_request` → `App::may_quit` ถามและรอสิ่งที่ยังไม่เสร็จ (ดู [ออกจาก Ore](../app/quitting.md))
 - **เปิดเมล** — หน้าต่างเปิดด้วย `Mail::Opening` (store ว่าง, หน้าต่างว่างไว้แทนที่จะบอกว่าไม่มีเมล); disk thread เปิดไฟล์
   `AppDirs::new("com.khonlabs.ore").data()/Mail.sqlite`, โหลดแล้วส่ง store มา → `Mail::Open`;

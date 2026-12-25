@@ -44,8 +44,9 @@
 //! removes an account is followed by a scrub of the file ([`Database::scrub`](ore_store::Database::scrub)), so nothing of its
 //! mail can be read back from it. The file says while one is owed: one that fails, or that a quit
 //! cuts off, is tried again when the file closes and when it next opens. Closing
-//! ([`Disk::close`]) saves the last changes and waits for the file to close, the one time the
-//! window waits on the disk: the app is going, and what isn't written then is lost.
+//! ([`Disk::close`]) saves the last changes and waits for the file to close: the app is going, and what
+//! isn't written then is lost. That and the disk's word before it, for a moment, are all the window ever
+//! waits on the disk for.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
