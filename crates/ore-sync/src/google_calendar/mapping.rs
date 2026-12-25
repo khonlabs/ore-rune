@@ -43,7 +43,7 @@ pub(super) fn event(calendar: CalendarId, resource: resources::Event) -> Result<
         (Some(series), Some(original)) => Series::Instance { series: series.clone(), start: instance_start(original)? },
         (Some(_), None) => return Err(placeless()),
         (None, _) if resource.recurrence.is_empty() => Series::Single,
-        (None, _) => Series::Recurring(Recurrence { lines: resource.recurrence.clone() }),
+        (None, _) => Series::Recurring(recurrence(&resource.recurrence)),
     };
     let time = match (&resource.start, &series) {
         (Some(start), _) => time(start, resource.end.as_ref())?,
@@ -157,6 +157,17 @@ pub(super) fn settings(items: &[Setting]) -> Settings {
         }
     }
     settings
+}
+
+/// A series' `lines`, as RFC 5545 has them. Google Calendar gives some dates added to a series the name
+/// of a rule, `RRULE:DATE;TZID=Asia/Bangkok:20261214T093000`, which nothing else reads
+/// (<https://github.com/allenporter/gcal_sync/blob/main/gcal_sync/model.py>).
+fn recurrence(lines: &[String]) -> Recurrence {
+    let named = |line: &String| match line.strip_prefix("RRULE:DATE;") {
+        Some(dates) => format!("RDATE;{dates}"),
+        None => line.clone(),
+    };
+    Recurrence { lines: lines.iter().map(named).collect() }
 }
 
 /// When an event starts and ends. Whole days end the day after their last; an end missing, or
