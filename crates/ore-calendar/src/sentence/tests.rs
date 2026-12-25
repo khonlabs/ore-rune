@@ -370,6 +370,37 @@ fn what_comes_again() {
 }
 
 #[test]
+fn a_day_of_what_comes_again_is_said_with_it() {
+    let whole = |day| days(day, crate::time::add_days(day, 1));
+    let new_year = date(2027, 1, 1);
+    for words in
+        ["Pay rent on the 1st of every month", "Pay rent 1st of every month", "Pay rent every month on the 1st"]
+    {
+        repeats(words, "Pay rent", whole(new_year), new_year, "Monthly on day 1");
+    }
+    reads("Pay rent on the 1st of the month", "Pay rent", whole(new_year));
+    repeats("จ่ายค่าเช่า วันที่ 1 ของทุกเดือน", "จ่ายค่าเช่า", whole(new_year), new_year, "Monthly on day 1");
+    let monday = date(2026, 12, 14);
+    repeats("ประชุมวันจันทร์ของทุกสัปดาห์", "ประชุม", whole(monday), monday, "Weekly on Monday");
+    let december = date(2027, 12, 5);
+    let yearly = "Annually on 5 December";
+    repeats("วันเกิดพ่อ 5 ธันวาของทุกปี", "วันเกิดพ่อ", whole(december), december, yearly);
+    repeats("Dad’s birthday Dec 5 of every year", "Dad’s birthday", whole(december), december, yearly);
+}
+
+#[test]
+fn a_day_of_every_month_ore_cannot_read_leaves_how_often_in_the_title() {
+    for words in [
+        "Report on the last day of every month",
+        "Book club first Monday of every month",
+        "สรุปยอดวันสุดท้ายของทุกเดือน",
+        "ประชุมจันทร์แรกของทุกเดือน",
+    ] {
+        reads(words, words, When::Unsaid);
+    }
+}
+
+#[test]
 fn what_repeats_ends_when_it_is_said_to() {
     let monday = date(2026, 12, 14);
     let whole = |day| days(day, crate::time::add_days(day, 1));
@@ -563,4 +594,75 @@ fn thai_spans_and_lengths() {
     reads("ซ้อมดนตรี บ่าย 3 นาน 2 ชั่วโมง", "ซ้อมดนตรี", When::Between(at(today, 15, 0), at(today, 17, 0)));
     reads("คุยงาน บ่าย 2 ครึ่งชั่วโมง", "คุยงาน", When::Between(at(today, 14, 0), at(today, 14, 30)));
     reads("ยิม 5 โมงเย็น ชั่วโมงครึ่ง", "ยิม", When::Between(at(today, 17, 0), at(today, 18, 30)));
+}
+
+#[test]
+fn thai_words_that_hold_a_part_of_the_day_or_a_day_stay_whole() {
+    let tomorrow = date(2026, 12, 13);
+    let all_tomorrow = days(tomorrow, date(2026, 12, 14));
+    reads("อาหารเช้าพรุ่งนี้ 8 โมง", "อาหารเช้า", When::From(at(tomorrow, 8, 0)));
+    reads("อาหารกลางวันพรุ่งนี้", "อาหารกลางวัน", all_tomorrow);
+    reads("ลาครึ่งวันพรุ่งนี้", "ลาครึ่งวัน", all_tomorrow);
+    reads("นัดตะวันพรุ่งนี้ 10 โมง", "นัดตะวัน", When::From(at(tomorrow, 10, 0)));
+    reads("ซ่อมตู้เย็นพรุ่งนี้", "ซ่อมตู้เย็น", all_tomorrow);
+    reads("เอาหนังสือไปคืนพรุ่งนี้", "เอาหนังสือไปคืน", all_tomorrow);
+    reads("ส่งของคืนวันศุกร์", "ส่งของคืน", days(date(2026, 12, 18), date(2026, 12, 19)));
+}
+
+#[test]
+fn thai_words_that_end_in_this_evening_say_so() {
+    let this_evening = When::From(at(date(2026, 12, 12), 19, 0));
+    reads("กินข้าวเย็นนี้", "กินข้าว", this_evening);
+    reads("รดน้ำเย็นนี้", "รดน้ำ", this_evening);
+    reads("เจอกันที่ร้าน ไปคืนนี้", "เจอกันที่ร้าน ไป", this_evening);
+    reads("ปาร์ตี้คืนวันศุกร์", "ปาร์ตี้", When::From(at(date(2026, 12, 18), 19, 0)));
+}
+
+#[test]
+fn a_thai_lunch_keeps_its_name_and_is_at_noon_unless_said_otherwise() {
+    let tomorrow = date(2026, 12, 13);
+    reads("กินข้าวเที่ยงกับพี่ต้น พรุ่งนี้", "กินข้าวเที่ยงกับพี่ต้น", When::From(at(tomorrow, 12, 0)));
+    reads("มื้อเที่ยงพรุ่งนี้ 11 โมงครึ่ง", "มื้อเที่ยง", When::From(at(tomorrow, 11, 30)));
+    let an_hour = When::Between(at(tomorrow, 12, 0), at(tomorrow, 13, 0));
+    reads("อาหารเที่ยงพรุ่งนี้ 1 ชั่วโมง", "อาหารเที่ยง", an_hour);
+    reads("กินข้าวเที่ยงคืนนี้", "กินข้าว", When::From(at(tomorrow, 0, 0)));
+    reads("เลี้ยงข้าวเที่ยง 15-17 ธ.ค.", "เลี้ยงข้าวเที่ยง", days(date(2026, 12, 15), date(2026, 12, 18)));
+}
+
+#[test]
+fn thai_minutes_past_an_hour_need_no_word_after_them() {
+    let (today, tomorrow) = (date(2026, 12, 12), date(2026, 12, 13));
+    reads("ประชุมบ่าย 2 โมง 45", "ประชุม", When::From(at(today, 14, 45)));
+    reads("ประชุม 10 โมง 45 กับบอส", "ประชุม กับบอส", When::From(at(today, 10, 45)));
+    reads("ประชุม 10 โมง 15 พรุ่งนี้", "ประชุม", When::From(at(tomorrow, 10, 15)));
+    let morning = When::Between(at(tomorrow, 10, 15), at(tomorrow, 11, 30));
+    reads("ประชุม 10 โมง 15 ถึง 11 โมงครึ่ง", "ประชุม", morning);
+    reads("เลี้ยงทีม 10 โมง 15 คน", "เลี้ยงทีม 15 คน", When::From(at(tomorrow, 10, 0)));
+    let run = When::Between(at(date(2026, 12, 15), 9, 0), at(date(2026, 12, 18), 0, 0));
+    reads("ค่าย 9 โมง 15-17 ธ.ค.", "ค่าย", run);
+}
+
+#[test]
+fn seven_in_the_evening_as_thai_is_spoken() {
+    let seven = When::From(at(date(2026, 12, 12), 19, 0));
+    reads("กินข้าวทุ่มนึง", "กินข้าว", seven);
+    reads("กินข้าวทุ่มหนึ่ง", "กินข้าว", seven);
+    reads("ใส่บาตรหนึ่งทุ่ม", "ใส่บาตร", seven);
+}
+
+#[test]
+fn a_thai_date_as_letters_write_it_keeps_its_short_year() {
+    let day = date(2028, 1, 19);
+    let afternoon = When::Between(at(day, 13, 30), at(day, 15, 0));
+    reads("ประชุมวันพุธที่ 19 ม.ค. 71 เวลา 13.30-15.00 น.", "ประชุม", afternoon);
+    reads("ประชุม 19 ม.ค. 71 เวลา 13.30-15.00", "ประชุม", afternoon);
+    reads("อบรม 19 ม.ค. 71 - 21 ม.ค. 71", "อบรม", days(day, date(2028, 1, 22)));
+    reads("อบรม 19 ม.ค. 71 ถึง 21 ม.ค. 71", "อบรม", days(day, date(2028, 1, 22)));
+}
+
+#[test]
+fn a_run_of_thai_weekdays_is_one_right_after_other_words() {
+    let run = days(date(2026, 12, 14), date(2026, 12, 17));
+    reads("ประชุมจันทร์-พุธ", "ประชุม", run);
+    reads("ประชุมจันทร์ถึงพุธ", "ประชุม", run);
 }

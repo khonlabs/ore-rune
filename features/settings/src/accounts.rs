@@ -1,11 +1,11 @@
 //! Accounts: every account in the order the sidebar lists them, which the person changes by
-//! dragging one, or with ⌥↑ and ⌥↓, and the way to add another. Each opens a page of its own
-//! ([`account`](crate::account)).
+//! dragging one, or with ⌥↑ and ⌥↓ (Alt off a Mac), and the way to add another. Each opens a page of
+//! its own ([`account`](crate::account)).
 
 use ore_core::sync::Status;
 use ore_core::{Account, AccountId};
 use ore_ui::{icons, space, widgets};
-use rune::{Cursor, El, TextEdit, col, icon, row, text};
+use rune::{Cursor, El, KeyPlatform, TextEdit, col, icon, row, text};
 use rune_kit::sortable::{SortableItem, SortableKeyboardMode, SortableList, SortableMove, SortableState};
 use rune_kit::{Button, Kit, SelectState};
 
@@ -130,8 +130,16 @@ fn accounts<H: SettingsHost>(host: &H, k: &Kit) -> El {
         .state(&host.settings().accounts().sorting, |host: &mut H| &mut host.settings_mut().accounts_mut().sorting)
         .on_move(moved::<H>)
         .build(k);
-    let hint = "Drag an account, or press ⌥↑ or ⌥↓, to change where it sits in the sidebar.";
+    let hint = format!("Drag an account, or press {}, to change where it sits in the sidebar.", moving_keys());
     col().w_full().gap(space::SM).child(card(k, list)).child(caption(k, hint, false).px(space::MD))
+}
+
+/// The keys that move the account the keyboard is on, as this system writes them.
+fn moving_keys() -> &'static str {
+    match KeyPlatform::current() {
+        KeyPlatform::Mac => "⌥↑ or ⌥↓",
+        _ => "Alt+↑ or Alt+↓",
+    }
 }
 
 /// An account's row: the handle it is dragged by, then what Ore calls it and its address (or its

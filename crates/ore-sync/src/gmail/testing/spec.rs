@@ -112,8 +112,9 @@ impl Asked {
         self.method.upload.as_ref().and_then(|upload| upload.max_size.parse().ok()).unwrap_or(0)
     }
 
-    /// What it is given of `answer`, all there is to say: the fields it asked for. Panics where
-    /// `answer` isn't what Google says the method answers.
+    /// What it is given of `answer`, all there is to say: the fields it asked for, and nothing at all, not
+    /// so much as `{}`, where `answer` has none of them. Panics where `answer` isn't what Google says the
+    /// method answers.
     pub fn given(&self, answer: Option<Value>) -> Option<Value> {
         let fits = match (&answer, &self.method.response) {
             (Some(answer), Some(response)) => fits(answer, response),
@@ -123,7 +124,7 @@ impl Asked {
         fits.unwrap_or_else(|why| panic!("{} doesn't answer so: {why}", self.method.id));
         let mut answer = answer?;
         self.fields.keep(&mut answer);
-        Some(answer)
+        answer.as_object().is_none_or(|fields| !fields.is_empty()).then_some(answer)
     }
 }
 

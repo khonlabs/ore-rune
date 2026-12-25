@@ -1,4 +1,4 @@
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::*;
 use crate::Turn;
@@ -275,6 +275,16 @@ fn openai_models_come_newest_first_without_those_that_dont_write() {
         { "id": "gpt-new", "created": 200 },
     ] });
     assert_eq!(models(Provider::OpenAi, 200, &bytes(said)), Ok(vec!["gpt-new".to_owned(), "gpt-old".to_owned()]));
+}
+
+#[test]
+fn openai_models_its_chat_completions_doesnt_take_are_left_out() {
+    let names = ["gpt-6.3-astra", "gpt-live-1.2", "gpt-5.5-pro", "gpt-5.5", "gpt-5.3-codex", "o3-deep-research"];
+    let listed: Vec<Value> = names.iter().map(|id| json!({ "id": id, "created": 100 })).collect();
+    let said = bytes(json!({ "data": listed }));
+    assert_eq!(models(Provider::OpenAi, 200, &said), Ok(vec!["gpt-6.3-astra".to_owned(), "gpt-5.5".to_owned()]));
+    // Another server takes them all as it lists them.
+    assert_eq!(models(Provider::Compatible, 200, &said).map(|names| names.len()), Ok(6));
 }
 
 #[test]
