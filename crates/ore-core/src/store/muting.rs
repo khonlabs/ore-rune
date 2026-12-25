@@ -2,8 +2,9 @@
 //! to it after skips the inbox, archived as it arrives, without a word to the person. Mail
 //! written to the person alone still comes in: a conversation that turns to them is theirs again.
 //! Muting is an [`Action::Mute`] like any triage, so the server hears of it as an archive and ⌘Z
-//! takes it back, with whatever it kept out of the inbox meanwhile; that the conversation is muted is kept here, on this computer, on each of its
-//! messages, so a conversation is muted while any of its messages is.
+//! takes it back, with whatever it kept out of the inbox meanwhile; that the conversation is muted is
+//! kept here, on this computer, on its messages: it is muted while any of them is, and one that goes
+//! leaves its muting to another.
 
 use jiff::Timestamp;
 
@@ -67,6 +68,19 @@ impl MailStore {
             {
                 self.place(id, &in_inbox, now);
             }
+        }
+    }
+
+    /// Has the conversation of `gone`, a message no longer here, stay muted if that was. Junk is asked
+    /// last of all to say so, as Ore opened again takes its word for no conversation it is of.
+    pub(super) fn pass_mute_on(&mut self, gone: &Message) {
+        if !self.mutes.remove(&gone.id) {
+            return;
+        }
+        let members = self.threads.members(gone.thread).iter().copied();
+        let is_junk = |id: &MessageId| self.message(*id).is_some_and(|message| self.is_junk(message));
+        if let Some(heir) = members.min_by_key(is_junk) {
+            self.set_muted(heir, true);
         }
     }
 
