@@ -140,7 +140,7 @@ impl fmt::Display for SignInError {
             Self::NoRefreshToken => f.write_str(
                 "Ore wasn’t allowed to stay signed in. Remove Ore from your account’s third-party access, then try again.",
             ),
-            Self::NoLoopback(why) => write!(f, "Ore couldn’t wait for your browser to come back: {why}"),
+            Self::NoLoopback(why) => write!(f, "Ore couldn’t wait for your browser to come back: {why}."),
             Self::Server(error) => error.fmt(f),
         }
     }

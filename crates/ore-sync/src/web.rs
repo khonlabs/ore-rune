@@ -72,8 +72,8 @@ fn is_page(response: &Response) -> bool {
 pub(crate) fn unanswered(service: &str, request: &Request, error: FetchError) -> SendError {
     match error {
         FetchError::TooLarge => SendError::TurnedBack(too_long(service, request)),
-        FetchError::Unanswered(why) => SendError::Uncertain(format!("{service}’s answer never came: {why}")),
-        error => SendError::TurnedBack(ServerError::Unavailable(error.to_string())),
+        FetchError::Unanswered(_) => SendError::Uncertain(error.told(service)),
+        error => SendError::TurnedBack(ServerError::Unavailable(error.told(service))),
     }
 }
 

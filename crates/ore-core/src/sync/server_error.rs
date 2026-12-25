@@ -1,5 +1,6 @@
 //! Why asking an account's server something failed: what each kind of failure stops, and for how long.
 
+use std::borrow::Cow;
 use std::{fmt, mem};
 
 use jiff::SignedDuration;
@@ -95,12 +96,21 @@ impl fmt::Display for ServerError {
             | Self::RateLimited(why)
             | Self::SignInRefused(why)
             | Self::Refused(why)
-            | Self::Garbled(why) => f.write_str(why),
+            | Self::Garbled(why) => f.write_str(&sentence(why)),
             Self::NoCredentials => f.write_str("Ore isn’t signed in to this account."),
-            Self::RecipientsRefused(refused) => write!(f, "The server won’t take mail for {}", each(refused)),
-            Self::RecipientsPutOff(put_off) => write!(f, "The server put off mail for {}", each(put_off)),
+            Self::RecipientsRefused(refused) => {
+                write!(f, "The server won’t take mail for {}", sentence(&each(refused)))
+            }
+            Self::RecipientsPutOff(put_off) => write!(f, "The server put off mail for {}", sentence(&each(put_off))),
         }
     }
+}
+
+/// `why` with its full stop: a server's own words often come without one, and another sentence may
+/// follow.
+fn sentence(why: &str) -> Cow<'_, str> {
+    let why = why.trim_end();
+    if why.is_empty() || why.ends_with(['.', '!', '?', '…']) { why.into() } else { format!("{why}.").into() }
 }
 
 /// Each of `recipients` with what the server said to it.

@@ -150,12 +150,25 @@ pub enum FetchError {
     /// ([`Request::takes`]).
     TooLarge,
     /// Not asked: no such server, no connection to it, an untrusted one, or one that broke before the
-    /// request had gone whole. Says why, for a log.
+    /// request had gone whole. Says why.
     Unreachable(String),
     /// No answer: the connection broke, or was too slow, once the request had gone, so the server may
     /// have had it, whole. A request that does something the server doesn't do twice as once (sending
-    /// a message) may have done it. Says why, for a log.
+    /// a message) may have done it. Says why.
     Unanswered(String),
+}
+
+impl FetchError {
+    /// What to tell the person, who knows what Ore asked as `service`, in a sentence.
+    pub fn told(&self, service: &str) -> String {
+        match self {
+            Self::NotSecure => format!("Ore couldn’t reach {service} over a private connection."),
+            Self::Status(status) => format!("{service} answered {status}."),
+            Self::TooLarge => format!("{service}’s answer is larger than Ore reads."),
+            Self::Unreachable(why) => format!("Ore couldn’t reach {service}: {why}."),
+            Self::Unanswered(why) => format!("{service}’s answer never came: {why}."),
+        }
+    }
 }
 
 impl From<ureq::Error> for FetchError {
@@ -165,9 +178,20 @@ impl From<ureq::Error> for FetchError {
             ureq::Error::StatusCode(status) => Self::Status(status),
             ureq::Error::BodyExceedsLimit(_) => Self::TooLarge,
             ureq::Error::Other(why) if why.is::<NotAsked>() => Self::Unreachable(why.to_string()),
-            err if was_not_asked(&err) => Self::Unreachable(err.to_string()),
-            err => Self::Unanswered(err.to_string()),
+            err if was_not_asked(&err) => Self::Unreachable(why(&err)),
+            err => Self::Unanswered(why(&err)),
         }
+    }
+}
+
+/// Why a request failed, in what words `err` has for a person: the system's or TLS's own, where it only
+/// names whose they are before them.
+fn why(err: &ureq::Error) -> String {
+    match err {
+        ureq::Error::Io(err) => err.to_string(),
+        ureq::Error::Rustls(err) => err.to_string(),
+        ureq::Error::Timeout(_) => "it took too long".to_owned(),
+        err => err.to_string(),
     }
 }
 

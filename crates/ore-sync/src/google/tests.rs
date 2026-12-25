@@ -307,7 +307,7 @@ fn an_answer_that_never_came_may_have_been_done() {
         Err(FetchError::TooLarge),
     ]);
     let google = google(&api);
-    let lost = "Tasks’s answer never came: reset".to_owned();
+    let lost = "Tasks’s answer never came: reset.".to_owned();
     assert_eq!(
         google.upload(Request::new(Method::Post, "https://tasks.googleapis.com/x"), 1).unwrap_err(),
         SendError::Uncertain(lost.clone())
@@ -317,7 +317,8 @@ fn an_answer_that_never_came_may_have_been_done() {
         google.send(get(), 1).unwrap_err(),
         ServerError::Refused("Tasks’s answer is larger than Ore reads.".to_owned())
     );
-    assert!(matches!(google.send(get(), 1), Err(ServerError::Unavailable(_))), "not asked: unreachable");
+    let unreachable = google.send(get(), 1).unwrap_err();
+    assert!(matches!(&unreachable, ServerError::Unavailable(why) if why.starts_with("Ore couldn’t reach Tasks: ")));
 }
 
 #[test]
