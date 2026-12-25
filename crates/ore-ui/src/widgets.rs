@@ -313,10 +313,11 @@ fn segmented(k: &Kit) -> SegmentedMetrics {
 }
 
 /// A dialog's content, inset to line up with its title and its buttons. A rune-kit `Dialog`
-/// pads its header and footer by its metrics but leaves its body to what goes in it.
+/// pads its header and footer by its metrics but leaves its body to what goes in it. The content keeps the
+/// padding of its own, as a field's round its text.
 pub fn dialog_body(k: &Kit, content: El) -> El {
     let inset = dialog_inset(k);
-    content.w_full().px(inset).pb(inset)
+    col().w_full().shrink().px(inset).pb(inset).child(content.w_full())
 }
 
 /// A dialog's content where it is words alone, wrapped within the dialog.

@@ -104,7 +104,9 @@ fn a_link_goes_over_what_is_selected_or_is_its_own_address_and_comes_off() {
     let mut rt = writing("See the plan");
     select(&mut rt, 8..12);
     click(&mut rt, "composer-1-format-link");
-    assert!(rt.find("composer-1-link-address").is_some(), "asks where it goes");
+    let at = |key: &str| rt.presented(key).unwrap_or_else(|| panic!("{key} asks where it goes")).0;
+    let ([left, _, wide, _], [starts, _, spans, _]) = (at("composer-1-link-dialog"), at("composer-1-link-address"));
+    assert!(left < starts && starts + spans < left + wide, "the field keeps off the dialog's edges");
     type_text(&mut rt, "ore.example/plan");
     click(&mut rt, "composer-1-link-apply");
     assert_eq!(kept(&rt).marks, [marked(8..12, Mark::Link("https://ore.example/plan".to_owned()))]);

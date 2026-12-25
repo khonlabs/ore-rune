@@ -111,6 +111,9 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     unopened::dialog(s, scheme, &mut layer);
     quitting::dialog(s, scheme, &mut layer);
     // Hover snaps at once across controls, menus and row reveals, without spinning frames on a sweep.
+    // Each lies over those laid before it, said outright: while a list in the window has headings that stick,
+    // as the message list does, Rune lays every popover over every dialog, a question asked over it too.
+    let layer = layer.into_iter().zip(1..).map(|(laid, order)| laid.paint_order(order));
     rune_kit::root(split, layer).hover_motion_within(Anim::INSTANT, Anim::INSTANT)
 }
 

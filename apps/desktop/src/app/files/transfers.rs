@@ -32,6 +32,13 @@ impl fmt::Display for TransferId {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct BatchId(u64);
 
+/// A file's place among those of one Save All.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Place {
+    batch: BatchId,
+    index: usize,
+}
+
 /// Why messages couldn't be downloaded, each with what to tell the person.
 pub(crate) type Failed = BTreeMap<MessageId, String>;
 
@@ -59,8 +66,8 @@ enum What {
 enum Goal {
     /// The system opens it.
     Open,
-    /// The person has it where they chose; `batch` when they saved several at once.
-    Save { to: Destination, batch: Option<BatchId> },
+    /// The person has it where they chose; `among` those saved with it, if any.
+    Save { to: Destination, among: Option<Place> },
 }
 
 /// How far a transfer has come.
@@ -80,8 +87,8 @@ enum Step {
 /// The files of a Save All still under way, and what became of the others.
 struct Batch {
     left: usize,
-    /// The names of those that couldn't be saved, by why.
-    failed: Vec<(String, Vec<String>)>,
+    /// The name of each that couldn't be saved, and why, by its index: they end in any order.
+    failed: BTreeMap<usize, (String, String)>,
 }
 
 /// What moves a transfer on.
@@ -176,9 +183,9 @@ impl Transfers {
             Event::OpenHeld { name, data } => self.open(What::Held(data), name),
             Event::Print { subject, messages } => self.open(What::Page(messages), subject),
             // A file being saved twice, to two places, is two saves.
-            Event::Save { file, name, to } => self.start(What::File(file), name, Goal::Save { to, batch: None }),
+            Event::Save { file, name, to } => self.start(What::File(file), name, Goal::Save { to, among: None }),
             Event::SaveAll { files, folder } => self.save_all(files, &folder),
-            Event::SaveHeld { name, data, to } => self.start(What::Held(data), name, Goal::Save { to, batch: None }),
+            Event::SaveHeld { name, data, to } => self.start(What::Held(data), name, Goal::Save { to, among: None }),
             Event::Written(id, written) => self.written(id, written),
             Event::Fetched { message, came } => self.fetched(message, &came),
             Event::Placed(id, placed) => match self.live.remove(&id) {
@@ -274,14 +281,14 @@ impl Transfers {
     /// Saves each of `files` in `folder`, those that share a name numbered in the order given.
     fn save_all(&mut self, files: Vec<(FileRef, String)>, folder: &Path) -> Vec<Effect> {
         let batch = BatchId(self.next);
-        self.batches.insert(batch, Batch { left: files.len(), failed: Vec::new() });
+        self.batches.insert(batch, Batch { left: files.len(), failed: BTreeMap::new() });
         let mut named: BTreeMap<String, usize> = BTreeMap::new();
         let mut effects = Vec::new();
-        for (file, name) in files {
+        for (index, (file, name)) in files.into_iter().enumerate() {
             let nth = named.entry(name.clone()).or_default();
             *nth += 1;
             let to = Destination::Folder { folder: folder.to_owned(), name: name.clone(), nth: *nth };
-            effects.extend(self.start(What::File(file), name, Goal::Save { to, batch: Some(batch) }));
+            effects.extend(self.start(What::File(file), name, Goal::Save { to, among: Some(Place { batch, index }) }));
         }
         effects
     }
@@ -401,9 +408,9 @@ impl Transfers {
     /// the last of them is over.
     fn end(&mut self, transfer: Transfer, came: Result<(), String>) -> Vec<Effect> {
         let doing = transfer.doing();
-        let batch = match transfer.goal {
-            Goal::Save { batch: Some(batch), .. } => batch,
-            Goal::Save { batch: None, .. } | Goal::Open => {
+        let Place { batch, index } = match transfer.goal {
+            Goal::Save { among: Some(place), .. } => place,
+            Goal::Save { among: None, .. } | Goal::Open => {
                 let told = came.err().map(|why| Effect::Tell(couldnt(doing, &[transfer.name], &why)));
                 return told.into_iter().collect();
             }
@@ -411,10 +418,7 @@ impl Transfers {
         let Some(rest) = self.batches.get_mut(&batch) else { return Vec::new() };
         rest.left -= 1;
         if let Err(why) = came {
-            match rest.failed.iter_mut().find(|(known, _)| *known == why) {
-                Some((_, names)) => names.push(transfer.name),
-                None => rest.failed.push((why, vec![transfer.name])),
-            }
+            rest.failed.insert(index, (transfer.name, why));
         }
         if rest.left > 0 {
             return Vec::new();
@@ -423,7 +427,14 @@ impl Transfers {
         if failed.is_empty() {
             return Vec::new();
         }
-        let said: Vec<String> = failed.iter().map(|(why, names)| couldnt(doing, names, why)).collect();
+        let mut by_why: Vec<(String, Vec<String>)> = Vec::new();
+        for (name, why) in failed.into_values() {
+            match by_why.iter_mut().find(|(known, _)| *known == why) {
+                Some((_, names)) => names.push(name),
+                None => by_why.push((why, vec![name])),
+            }
+        }
+        let said: Vec<String> = by_why.iter().map(|(why, names)| couldnt(doing, names, why)).collect();
         vec![Effect::Tell(said.join(" "))]
     }
 }

@@ -152,10 +152,11 @@ pub(super) fn quitting(s: &mut App) {
     scene_reading(s, fixture::WORK_INBOX);
     let Some(draft) = scene_draft(s, "Site photos, all 214", "Ploy Srisuk <ploy@ore.example>") else { return };
     let now = format::now();
-    // Held longer than anyone looks at the scene.
-    if let Err(err) = s.store.queue(draft, stamp(now), now + SignedDuration::from_hours(1)) {
+    if let Err(err) = s.store.queue(draft, stamp(now), now) {
         return s.report(err);
     }
+    // Its server is never asked, and so never answers.
+    s.store.ask_due(now);
     s.quitting = Quitting::Saying;
 }
 
