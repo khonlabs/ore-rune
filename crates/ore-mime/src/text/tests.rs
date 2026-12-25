@@ -202,6 +202,52 @@ fn snippet_joins_lines_skips_quotes_and_stops_at_the_limit() {
     assert_eq!(snippet("  > quoted\u{2028}next", PREVIEW_LEN), "next");
 }
 
+/// Newsletters end the line they show in a list with characters no one sees, for what comes after
+/// not to follow it there.
+#[test]
+fn snippet_leaves_out_what_pads_a_preview_line() {
+    for padding in [
+        "\u{34F} \u{200C} \u{A0} ",
+        "\u{FEFF}\u{34F} ",
+        " \u{200C}\u{200B}\u{200D}\u{200E}\u{200F}\u{FEFF}",
+        "\u{AD}\u{A0}",
+    ] {
+        let text = format!("Your receipt is inside.\n{}\nHello Nok", padding.repeat(150));
+        assert_eq!(snippet(&text, PREVIEW_LEN), "Your receipt is inside. Hello Nok", "{padding:?}");
+    }
+    // Those that shape a word stay in it.
+    assert_eq!(snippet("👨\u{200D}👩\u{200D}👧 ครอบครัว", PREVIEW_LEN), "👨\u{200D}👩\u{200D}👧 ครอบครัว");
+    assert_eq!(snippet("می\u{200C}خواهم", PREVIEW_LEN), "می\u{200C}خواهم");
+}
+
+/// Outlook and Gmail write the pictures and links of the page into its text part.
+#[test]
+fn snippet_leaves_out_what_stands_for_pictures_and_links() {
+    for (text, preview) in [
+        ("[cid:image001.png@01DB4A2E.5C1F]\n\nSee the plan above.", "See the plan above."),
+        ("[image: Logo]\nHi Nok", "Hi Nok"),
+        ("Hi [image: 👍] Nok", "Hi Nok"),
+        ("Open in your browser<https://click.ore.example/?qs=0123456789>\nNews", "Open in your browser News"),
+        ("Hi\n________________________________\nPloy", "Hi Ploy"),
+        ("==========  \r\nNews", "News"),
+    ] {
+        assert_eq!(snippet(text, PREVIEW_LEN), preview, "{text}");
+    }
+    // What people write themselves, and what isn't closed on its line, stays.
+    for text in [
+        "[draft] Budget",
+        "https://meet.ore.example/abc",
+        "<https://ore.example/a>",
+        "[cid:a",
+        "--- a point",
+        "a < b > c",
+    ] {
+        assert_eq!(snippet(text, PREVIEW_LEN), text);
+    }
+    let long = format!("Hi [cid:{}", "a".repeat(1_000_000));
+    assert!(snippet(&long, PREVIEW_LEN).starts_with("Hi [cid:aaa"));
+}
+
 /// One character can hold any number of combining marks: the preview keeps a bounded number of
 /// scalars.
 #[test]

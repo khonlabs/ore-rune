@@ -1,6 +1,5 @@
 use super::super::{
-    Border, Frame, Heading, Image, LineInk, LinkSpan, Look, Sides, SourceId, Space, Stretch, Style, Styled, Text,
-    Weight,
+    Frame, Heading, Image, LineInk, LinkSpan, Look, Sides, SourceId, Space, Stretch, Style, Styled, Weight,
 };
 use super::*;
 use crate::document::Href;
@@ -220,6 +219,33 @@ fn a_trip_and_a_memo_are_what_the_sender_wrote() {
         let (shown, trimmed) = said(vec![paragraph(says), paragraph("Gate opens at 9.")]);
         assert_eq!((shown, trimmed), (vec![says.to_owned(), "Gate opens at 9.".to_owned()], false));
     }
+}
+
+/// As Outlook draws the line over the message answered: in a box in the middle of the page, or in a
+/// line of text of its own, before the header or at its start.
+#[test]
+fn a_line_the_page_draws_over_a_header_goes_with_it_however_it_is_drawn() {
+    let look = Look { border: Sides::all(Border::solid(1.0, LineInk::Reader)), ..Look::default() };
+    let line = || Atom::Frame(Frame { look: look.clone(), ..Frame::default() });
+    let header = "From: Ploy\nSent: Monday";
+    let within = Text::plain(format!("\n{header}")).with_atoms(vec![TextAtom { at: 0, atom: line() }]);
+    let boxed = Block::Frame(Frame { blocks: vec![Block::Rule], ..Frame::default() });
+    for over in [
+        vec![boxed, paragraph(header)],
+        vec![Block::Paragraph(Text::of_atoms(vec![line()])), paragraph(header)],
+        vec![Block::Paragraph(within)],
+    ] {
+        let blocks = [vec![paragraph("Yes.")], over, vec![paragraph("Lunch?")]].concat();
+        let document = Document::new(blocks.clone(), Vec::new());
+        let fresh = fresh(&document);
+        assert_eq!(fresh.blocks().collect::<Vec<_>>(), [&blocks[0]]);
+        assert_eq!(fresh.left_out().collect::<Vec<_>>(), blocks[1..].iter().collect::<Vec<_>>());
+    }
+    // A box with a word in it is the sender's.
+    let word = Frame { blocks: vec![paragraph("Paid")], ..Frame::default() };
+    let stamped = Block::Paragraph(Text::of_atoms(vec![Atom::Frame(word)]));
+    let document = Document::new(vec![paragraph("Yes."), stamped, paragraph(header)], Vec::new());
+    assert_eq!(fresh(&document).len(), 2);
 }
 
 #[test]

@@ -11,6 +11,7 @@
 
 mod blocks;
 mod fresh;
+mod letter;
 mod link;
 pub mod look;
 mod markdown;

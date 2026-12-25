@@ -23,7 +23,7 @@
 mod header;
 
 use super::blocks::visit;
-use super::{Block, Document};
+use super::{Atom, Block, Border, Document, Text, TextAtom};
 
 /// What the line a phone closes its mail with starts with, as iPhones, Galaxys and Outlook write it.
 const PHONES: [&str; 27] = [
@@ -224,11 +224,6 @@ fn history(blocks: &[Block]) -> Option<(Cut, Option<usize>)> {
 /// The first block of the run of lines across the page and blank paragraphs that ends right
 /// before block `n`, or `n`.
 fn before_rules(blocks: &[Block], n: usize) -> usize {
-    let is_rule = |block: &Block| match block {
-        Block::Rule => true,
-        Block::Paragraph(text) => header::is_ruled(text.content()),
-        _ => false,
-    };
     let mut start = n;
     while start > 0 && (is_rule(&blocks[start - 1]) || is_blank(&blocks[start - 1])) {
         start -= 1;
@@ -240,7 +235,11 @@ fn before_rules(blocks: &[Block], n: usize) -> usize {
 /// that opens with one.
 fn header_in(block: &Block) -> Option<usize> {
     match block {
-        Block::Paragraph(text) => header::start(text.content()),
+        Block::Paragraph(text) => {
+            let at = header::start(text.content())?;
+            // A line across the page may stand in the first of its lines, as Outlook draws it.
+            Some(if is_ruled(&text.before(at)) { 0 } else { at })
+        }
         Block::Frame(frame) => {
             frame.blocks.iter().find(|block| !is_blank(block)).and_then(header_in).filter(|&at| at == 0)
         }
@@ -359,7 +358,7 @@ fn signature(blocks: &[Block], end: Cut) -> Option<Cut> {
 /// follows them (`at_end`).
 fn trimmed_end(blocks: &[Block], at_end: bool) -> &[Block] {
     let mut end = blocks.len();
-    while at_end && end > 0 && (is_blank(&blocks[end - 1]) || matches!(blocks[end - 1], Block::Rule)) {
+    while at_end && end > 0 && (is_blank(&blocks[end - 1]) || is_drawn(&blocks[end - 1])) {
         end -= 1;
     }
     &blocks[..end]
@@ -382,6 +381,41 @@ fn is_blank(block: &Block) -> bool {
         Block::Paragraph(text) => text.is_blank(),
         _ => false,
     }
+}
+
+/// Whether `block` is nothing but lines across the page, drawn as the page draws one or in plain
+/// text.
+fn is_rule(block: &Block) -> bool {
+    match block {
+        Block::Paragraph(text) if header::is_ruled(text.content()) => true,
+        block => is_drawn(block),
+    }
+}
+
+/// Whether `block` is nothing but lines the page draws across it: one alone, in a box that sets it
+/// to a side, or in a line of text of its own (`<hr style="display: inline-block">`).
+fn is_drawn(block: &Block) -> bool {
+    match block {
+        Block::Rule => true,
+        Block::Paragraph(text) => is_ruled(text),
+        Block::Frame(frame) => {
+            let look = &frame.look;
+            let is_line = look.fill.is_some() || look.border.to_array().into_iter().any(Border::shows);
+            look.layers.is_empty()
+                && frame.blocks.iter().all(|block| is_blank(block) || is_drawn(block))
+                && (is_line || frame.blocks.iter().any(is_drawn))
+        }
+        _ => false,
+    }
+}
+
+/// Whether nothing stands in `text` but lines across the page, one or more.
+fn is_ruled(text: &Text) -> bool {
+    let is_line = |standing: &TextAtom| match &standing.atom {
+        Atom::Frame(frame) => frame.look.layers.is_empty() && frame.blocks.iter().all(is_blank),
+        Atom::Image(_) => false,
+    };
+    text.content().trim().is_empty() && !text.atoms().is_empty() && text.atoms().iter().all(is_line)
 }
 
 /// How many characters of text `block` holds, inside it included.

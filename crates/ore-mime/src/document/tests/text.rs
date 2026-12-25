@@ -188,3 +188,25 @@ fn a_window_has_the_ink_of_what_a_page_says_is_the_windows() {
     let document = from_html(html);
     assert_eq!(document.color_scheme(), None);
 }
+
+#[test]
+fn a_letter_in_the_colours_its_mail_program_writes_reads_in_the_readers() {
+    let web = r##"<html><head><style type="text/css" style="display:none"> P {margin-top:0;margin-bottom:0;} </style></head>
+        <body dir="ltr"><div class="elementToProof" style="font-family: Aptos, Calibri, sans-serif; font-size: 12pt;
+        color: rgb(0, 0, 0);">Hi Nok,</div><hr style="display:inline-block;width:98%"><div id="divRplyFwdMsg"><font
+        face="Calibri, sans-serif" style="font-size:11pt" color="#000000"><b>From:</b> Nok</font></div></body></html>"##;
+    let desktop = r##"<html><head><style><!-- a:link, span.MsoHyperlink {color:#0563C1; text-decoration:underline;}
+        --></style></head><body lang="TH" link="#0563C1" vlink="#954F72"><p class="MsoNormal"><span
+        style="font-size:11.0pt;color:black">See <a href="https://ore.example/">the plan</a></span></p><div
+        style="border:none;border-top:solid #E1E1E1 1.0pt;padding:3.0pt 0cm 0cm 0cm"><p class="MsoNormal"><b>From:</b>
+        Nok</p></div></body></html>"##;
+    let thunderbird = r##"<html><body bgcolor="#FFFFFF" text="#000000"><p>Hi <a href="https://ore.example/">you</a></p></body></html>"##;
+    let yahoo =
+        r##"<div style="font-size:13px;"><div>Hi</div><div style="color:#26282a;">On Monday, Nok wrote:</div></div>"##;
+    for html in [web, desktop, thunderbird, yahoo] {
+        let letter = from_html(html);
+        assert_eq!(letter.color_scheme(), None, "{html}");
+    }
+    // Nothing of it is a design's own that the person chose a colour for.
+    assert_eq!(from_html(&web.replace("rgb(0, 0, 0)", "rgb(192, 0, 0)")).color_scheme(), Some(ColorScheme::Light));
+}

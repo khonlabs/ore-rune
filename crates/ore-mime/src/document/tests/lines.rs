@@ -149,7 +149,8 @@ fn an_element_may_start_out_again() {
     assert_eq!(set(&unset, "b"), set(&unset, "a"), "what passes down still does");
     assert_eq!(outline("a<p style=\"margin:initial\">b</p>"), "p: a\np: b", "no room, a browser's own included");
     // In a link, the reader's own colour is that of the words around it, not of links.
-    let link = first("<a href=\"https://x.example\">a <b style=\"color:initial\">b</b></a>");
+    let link =
+        first("<a href=\"https://x.example\">a <b style=\"color:initial\">b</b></a><p style=\"color:#f00\">c</p>");
     assert_eq!((set(&link, "a").color, set(&link, "b").color), (None, Some(Color::BLACK)));
 }
 

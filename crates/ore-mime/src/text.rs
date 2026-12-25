@@ -77,7 +77,10 @@ fn readable<'t>(plain: Option<&'t str>, html: Option<&str>, convert: fn(&str) ->
 }
 
 /// A one-line preview of `text`, at most `max_len` characters: quoted lines (`> …`) and the quoted
-/// reply an "On … wrote:" line starts are skipped, and whitespace runs are one space.
+/// reply an "On … wrote:" line starts are skipped, and whitespace runs are one space. What says
+/// nothing in a line of a list is left out: the characters no one sees that newsletters pad their
+/// first line with, lines drawn in plain text, and what mail programs write in a text part where the
+/// page shows a picture or a link ([`stand_in`]).
 ///
 /// Reads the text once, a character at a time, and stops as soon as the preview is full: a huge
 /// line is read only as far as the preview goes. Keeps at most four scalars per character on
@@ -86,10 +89,29 @@ fn readable<'t>(plain: Option<&'t str>, html: Option<&str>, convert: fn(&str) ->
 pub fn snippet(text: &str, max_len: usize) -> String {
     let mut preview = Preview { text: String::new(), characters: 0, scalars: 0, max_len };
     let mut line = Line::Start;
+    // Where what is left out ends.
+    let mut from = 0;
     for (index, character) in text.grapheme_indices(true) {
+        if index < from {
+            continue;
+        }
         let first = character.chars().next().unwrap_or(' ');
         if is_line_break(first) {
             line = Line::Start;
+            continue;
+        }
+        if character.chars().all(is_invisible)
+            || is_direction_mark(first) && !matches!(line, Line::Words { space_before: false })
+        {
+            continue;
+        }
+        let left_out = match line {
+            Line::Quoted => None,
+            Line::Start => drawn_line(&text[index..]).or_else(|| stand_in(&text[index..])),
+            Line::Words { .. } => stand_in(&text[index..]).or_else(|| link_target(&text[index..])),
+        };
+        if let Some(length) = left_out {
+            from = index + length;
             continue;
         }
         let spaced = match line {
@@ -152,6 +174,54 @@ impl Preview {
         self.scalars += scalars;
         true
     }
+}
+
+/// Longest address or name read as part of what a mail program writes for a picture or a link.
+const MAX_STAND_IN: usize = 2_000;
+
+/// The length of what `rest` starts with, when a mail program wrote it where the page shows a
+/// picture: `[cid:image001.png@01DB4A2E]` as Outlook does, `[image: Logo]` as Gmail does.
+fn stand_in(rest: &str) -> Option<usize> {
+    ["[cid:", "[image: "].iter().any(|start| rest.starts_with(start)).then(|| closed(rest, ']')).flatten()
+}
+
+/// The length of the address `rest` starts with, when a mail program wrote it after the words of a
+/// link: `<https://ore.example/a?b=c>`, which can be longer than the preview.
+fn link_target(rest: &str) -> Option<usize> {
+    ["<http://", "<https://", "<mailto:"]
+        .iter()
+        .any(|start| rest.starts_with(start))
+        .then(|| closed(rest, '>'))
+        .flatten()
+}
+
+/// The length of `rest` up to and with the first `end`, when that is on its line and near.
+fn closed(rest: &str, end: char) -> Option<usize> {
+    let (index, _) =
+        rest.char_indices().take(MAX_STAND_IN).take_while(|&(_, c)| !is_line_break(c)).find(|&(_, c)| c == end)?;
+    Some(index + end.len_utf8())
+}
+
+/// The length of the line `rest` starts with, when it is drawn across the page: one mark, over
+/// and over.
+fn drawn_line(rest: &str) -> Option<usize> {
+    const FEWEST: usize = 5;
+    let mark = rest.chars().next().filter(|c| matches!(c, '-' | '_' | '=' | '*' | '~' | '#'))?;
+    let marks = rest.len() - rest.trim_start_matches(mark).len();
+    let ends = rest[marks..].chars().find(|c| !matches!(c, ' ' | '\t')).is_none_or(is_line_break);
+    (marks >= FEWEST && ends).then_some(marks)
+}
+
+/// Characters that take no room, which newsletters repeat to pad a preview line: zero-width
+/// spaces and joiners, the combining grapheme joiner, the soft hyphen, the word joiner and the
+/// byte order mark.
+pub(crate) fn is_invisible(c: char) -> bool {
+    matches!(c, '\u{AD}' | '\u{34F}' | '\u{200B}'..='\u{200D}' | '\u{2060}' | '\u{FEFF}')
+}
+
+/// A character that only says which way what is next to it reads.
+fn is_direction_mark(c: char) -> bool {
+    matches!(c, '\u{200E}' | '\u{200F}')
 }
 
 /// Every character that ends a line: LF, CR, the vertical tab and form feed, NEL, and the Unicode
