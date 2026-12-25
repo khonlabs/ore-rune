@@ -59,9 +59,10 @@ pub(super) const MARKS: [(&str, MailboxRole); 7] = [
 
 /// The mailboxes `items` lists, each role given to one at most: the first the server marks, else
 /// the one of the likeliest name by `naming`. One that can't hold mail (`\Noselect`), or whose name
-/// isn't text, is left out. A list without the Inbox is garbled: every account has one.
+/// isn't text, is left out, and so is one listed again. A list without the Inbox is garbled: every
+/// account has one.
 pub(super) fn mailboxes(items: Vec<ListItem>, naming: Naming) -> Result<Vec<RemoteMailbox>, ServerError> {
-    let listed: Vec<Listed> = items.into_iter().filter_map(Listed::of).collect();
+    let listed = Listed::each(items);
     let mut roles = marked_roles(&listed, &MARKS);
     for (role, _) in USUAL_NAMES {
         if roles.contains(&role) {
@@ -106,7 +107,7 @@ pub(super) fn missing(listed: &[RemoteMailbox], naming: Naming, prefix: &str) ->
 /// `marks` it carries alone: a server that marks every mailbox it has a use for, whose others are
 /// the person's whatever their names.
 pub(super) fn marked(items: Vec<ListItem>, marks: &[(&str, MailboxRole)]) -> Result<Vec<RemoteMailbox>, ServerError> {
-    let listed: Vec<Listed> = items.into_iter().filter_map(Listed::of).collect();
+    let listed = Listed::each(items);
     let roles = marked_roles(&listed, marks);
     remote(listed, roles)
 }
@@ -150,6 +151,17 @@ struct Listed {
 }
 
 impl Listed {
+    /// Those of `items` that can hold mail, each once however often it is listed: the Inbox in whatever case.
+    fn each(items: Vec<ListItem>) -> Vec<Self> {
+        let mut each: Vec<Self> = Vec::with_capacity(items.len());
+        for mailbox in items.into_iter().filter_map(Self::of) {
+            if !each.iter().any(|listed| listed.id == mailbox.id || listed.inbox && mailbox.inbox) {
+                each.push(mailbox);
+            }
+        }
+        each
+    }
+
     fn of(item: ListItem) -> Option<Self> {
         let unselectable = ["\\Noselect", "\\NonExistent"];
         if item.attributes.iter().any(|attribute| unselectable.iter().any(|no| attribute.eq_ignore_ascii_case(no))) {
@@ -163,6 +175,10 @@ impl Listed {
             Some(delimiter) => decoded.split(delimiter).filter(|level| !level.is_empty()).map(str::to_owned).collect(),
             None => vec![decoded],
         };
+        // What some servers list for the root of all others.
+        if path.iter().all(String::is_empty) {
+            return None;
+        }
         if path.len() > 1 && path[0].eq_ignore_ascii_case("INBOX") {
             path.remove(0);
         }

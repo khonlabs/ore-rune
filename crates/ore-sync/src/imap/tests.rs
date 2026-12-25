@@ -52,10 +52,14 @@ fn mail_is_listed_the_same_whatever_words_its_server_says_it_in() {
         held.sync_through(&mut server.session(), &scope("INBOX"));
         held.messages
     };
-    let (plain, free) = (listed(TestServer::new()), listed(TestServer::new().speaking_freely()));
-    for (uid, (what, _)) in (1..).zip(&mail) {
-        let name = named("INBOX", 101, uid);
-        assert_eq!(plain.get(&name), free.get(&name), "{what}");
+    let plain = listed(TestServer::new());
+    for (whose, said) in
+        [("freely", listed(TestServer::new().speaking_freely())), ("as iCloud", listed(TestServer::icloud()))]
+    {
+        for (uid, (what, _)) in (1..).zip(&mail) {
+            let name = named("INBOX", 101, uid);
+            assert_eq!(plain.get(&name), said.get(&name), "{what}, said {whose}");
+        }
     }
 }
 

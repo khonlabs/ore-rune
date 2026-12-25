@@ -99,7 +99,8 @@ fn a_server_that_lets_go_as_it_refuses_is_asked_again_on_a_new_connection() {
 
 #[test]
 fn a_connection_that_serves_nothing_any_more_is_let_go_and_another_made() {
-    let server = TestServer::new();
+    // Exchange says it to everything: here to the one LIST there is, asked with no extension.
+    let server = TestServer::new().without("LIST-EXTENDED");
     let mut session = server.session();
     session.mailboxes().unwrap();
     server.turn_down("LIST", &["BAD User is authenticated but not connected."]);

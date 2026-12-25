@@ -28,6 +28,19 @@ fn keys_side_by_side_must_all_match_and_words_go_as_strings() {
 }
 
 #[test]
+fn any_of_many_keys_nest_no_deeper_than_they_have_to() {
+    let keys = |count: usize| (1..=count).map(|n| Body(n.to_string())).collect::<Vec<_>>();
+    let written = |key: SearchKey| {
+        let mut client = client("", "* SEARCH\r\na1 OK\r\n");
+        client.uid_search_keys(&[key]).unwrap();
+        sent(&client).replace("a1 UID SEARCH ", "").replace("BODY ", "").replace(['"', '\r', '\n'], "")
+    };
+    assert_eq!(SearchKey::any(keys(0)), None);
+    assert_eq!(written(SearchKey::any(keys(1)).unwrap()), "1");
+    assert_eq!(written(SearchKey::any(keys(5)).unwrap()), "OR OR OR 1 2 OR 3 4 5");
+}
+
+#[test]
 fn words_beyond_ascii_go_in_utf8_as_literals() {
     let mut client = client("LITERAL+", "* SEARCH 5\r\na1 OK\r\n");
     client.uid_search_keys(&[Body("ใบแจ้งหนี้".to_owned()), Seen]).unwrap();

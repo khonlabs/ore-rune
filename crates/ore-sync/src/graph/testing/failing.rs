@@ -31,6 +31,13 @@ impl Failure {
         Self::answering(Response { status, content_type: Some(JSON.to_owned()), retry_after: None, body })
     }
 
+    /// Graph starts a list as if all were well, and fails partway: why is written into the middle of it.
+    pub fn midway() -> Self {
+        let error = json!({ "error": { "code": "ErrorItemNotFound", "message": "detail" } });
+        let body = format!(r#"{{"value":[{{"id":"m1"}}{error}"#).into_bytes();
+        Self::answering(Response { status: 200, content_type: Some(JSON.to_owned()), retry_after: None, body })
+    }
+
     /// Something on the way answers with a page of its own.
     pub fn page(status: u16) -> Self {
         let body = b"<!DOCTYPE html><title>Blocked</title>".to_vec();

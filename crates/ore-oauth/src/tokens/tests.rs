@@ -50,6 +50,16 @@ fn a_refresh_trades_the_refresh_token_and_may_keep_it() {
     assert_eq!(body, "grant_type=refresh_token&refresh_token=1%2F%2F0g&client_id=ore-desktop");
 }
 
+/// Google has each person choose what they allow: asked for all Ore would like, it would refuse the rest.
+#[test]
+fn a_refresh_says_what_for_where_all_of_it_was_allowed() {
+    let server = Server::answering(vec![answer(200, r#"{"access_token":"b"}"#)]);
+    let all_or_nothing = Client { mail_scope: None, scopes: vec!["openid".into(), "Mail.Send".into()], ..client() };
+    refresh(&server, &all_or_nothing, &Secret::new("0.AX")).unwrap();
+    let body = String::from_utf8(server.asked()[0].body.clone()).unwrap();
+    assert_eq!(body, "grant_type=refresh_token&refresh_token=0.AX&scope=openid%20Mail.Send&client_id=ore-desktop");
+}
+
 /// What the token server answering `status`, saying `said`, comes to.
 fn refused(status: u16, said: &str) -> ServerError {
     read("Microsoft", &answer(status, said)).unwrap_err()
@@ -146,6 +156,11 @@ fn an_id_token_names_the_directory_the_account_is_kept_in_where_it_says() {
     let outlook = tokens(r#"{"preferred_username":"nok@outlook.com","tid":"9188040d-6c67-4c5b-b112-36a304b66dad"}"#);
     assert_eq!(outlook.tenant.as_deref(), Some("9188040d-6c67-4c5b-b112-36a304b66dad"));
     assert_eq!(outlook.identity.email.as_deref(), Some("nok@outlook.com"));
+    // Ore asks for nobody's profile, which Microsoft's page says the claim itself takes.
+    let made_by = |maker: &str| tokens(&format!(r#"{{"iss":"{maker}"}}"#)).tenant;
+    let personal = made_by("https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0");
+    assert_eq!(personal.as_deref(), Some("9188040d-6c67-4c5b-b112-36a304b66dad"));
+    assert_eq!(made_by("https://accounts.google.com"), None);
     assert_eq!(tokens(r#"{"email":"nok@gmail.com"}"#).tenant, None);
 }
 

@@ -37,7 +37,7 @@ const ARCHIVE: &str = "archive";
 const ARCHIVE_NAME: &str = "Archive";
 /// The folders Graph names that Ore leaves out, with what is under them.
 const LEFT_OUT: [&str; 3] = ["outbox", "syncissues", DUMPSTER];
-/// Where what was deleted for good is kept for a while, out of every listing: Graph may not say.
+/// Where what was deleted for good is kept for a while, out of every listing.
 const DUMPSTER: &str = "recoverableitemsdeletions";
 /// What a listing asks of each folder.
 const FIELDS: &str = "id,displayName,parentFolderId,childFolderCount,totalItemCount,unreadItemCount";
@@ -171,8 +171,13 @@ fn list(api: &Api) -> Result<Folders, ServerError> {
     let first_level = answers.pop().transpose()?.flatten();
     let mut named: HashMap<&'static str, String> = HashMap::new();
     for (name, answer) in names.into_iter().zip(answers) {
-        let answer = if name == DUMPSTER { answer.unwrap_or_default() } else { answer? };
-        // A mailbox needn't have each (one with no Archive yet).
+        // A mailbox needn't have each (one with no Archive yet), and one that Outlook has no such name for
+        // may be told so in other words than that it isn't there: it is a folder like any other then.
+        let answer = match answer {
+            Err(ServerError::Refused(_)) => None,
+            Err(_) if name == DUMPSTER => None,
+            answer => answer?,
+        };
         if let Some(body) = answer {
             named.insert(name, read::<Made>(&body)?.id);
         }

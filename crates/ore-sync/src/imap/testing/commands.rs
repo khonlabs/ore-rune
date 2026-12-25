@@ -6,7 +6,7 @@ use ore_mime::part;
 use ore_mime::transfer::decode_base64;
 
 use super::connection::{Connection, Token};
-use super::structure::{UNREADABLE, structure};
+use super::structure::{UNREADABLE, loosely, structure};
 use super::{Idle, Mailbox, Message, State, Trouble, gmail};
 
 /// The answer to `tokens`, a whole command, tag first.
@@ -160,6 +160,15 @@ impl Out {
         self.bytes.extend_from_slice(line.as_bytes());
         self.bytes.extend_from_slice(b"\r\n");
     }
+
+    /// Tells a client that chose its mailbox that message `uid`, whose message number was `number`, went.
+    fn went(&mut self, state: &State, number: Option<usize>, uid: u32) {
+        match number {
+            Some(_) if state.is_icloud => self.line(&format!("* VANISHED {uid}")),
+            Some(number) => self.line(&format!("* {number} EXPUNGE")),
+            None => {}
+        }
+    }
 }
 
 type Done = Result<String, String>;
@@ -266,17 +275,13 @@ fn idle(state: &mut State, connection: &mut Connection, tag: &str) -> Vec<u8> {
         Idle::Expunge { mailbox, uid } => {
             let number = state.mailbox(mailbox).and_then(|held| held.number(uid)).filter(|_| chosen(mailbox));
             state.expunge(mailbox, uid);
-            if let Some(number) = number {
-                out.line(&format!("* {number} EXPUNGE"));
-            }
+            out.went(state, number, uid);
         }
         Idle::Label { uid, labels } => state.set_labels(gmail::ALL_MAIL, uid, labels),
         Idle::Move { mailbox, uid, to } => {
             let number = state.mailbox(mailbox).and_then(|held| held.number(uid)).filter(|_| chosen(mailbox));
             state.move_message(mailbox, uid, to);
-            if let Some(number) = number {
-                out.line(&format!("* {number} EXPUNGE"));
-            }
+            out.went(state, number, uid);
         }
         Idle::Bye => {
             out.line("* BYE Autologout; idle for too long");
@@ -318,6 +323,7 @@ fn selected<'s>(state: &'s mut State, connection: &Connection) -> Result<&'s mut
 }
 
 fn search(state: &mut State, connection: &Connection, args: &[Token], out: &mut Out) -> Done {
+    let is_icloud = state.is_icloud;
     let mailbox = selected(state, connection)?;
     let mut tokens = args.iter().peekable();
     if tokens.peek().is_some_and(|token| token.text().eq_ignore_ascii_case("CHARSET")) {
@@ -332,9 +338,12 @@ fn search(state: &mut State, connection: &Connection, args: &[Token], out: &mut 
         keys.push(search_key(&mut tokens)?);
     }
     let shown = mailbox.shown().iter().filter(|(_, message)| message.trouble != Some(Trouble::Unseen));
-    let found = shown.filter(|(uid, message)| keys.iter().all(|key| key.matches(**uid, message)));
+    let still_found = mailbox.still_found.iter().flatten().map(|(uid, message)| (uid, message));
+    let found = shown.chain(still_found).filter(|(uid, message)| keys.iter().all(|key| key.matches(**uid, message)));
     let uids: String = found.map(|(uid, _)| format!(" {uid}")).collect();
-    out.line(&format!("* SEARCH{uids}"));
+    if !(uids.is_empty() && is_icloud) {
+        out.line(&format!("* SEARCH{uids}"));
+    }
     Ok(String::new())
 }
 
@@ -459,6 +468,7 @@ fn fetch(state: &mut State, connection: &Connection, args: &[Token], out: &mut O
         }
         _ => None,
     };
+    let is_icloud = state.is_icloud;
     let mailbox = selected(state, connection)?;
     for (number, (uid, message)) in mailbox.shown().iter().enumerate() {
         if !in_set(&ranges, *uid) || changed_since.is_some_and(|since| message.modseq <= since) {
@@ -474,7 +484,7 @@ fn fetch(state: &mut State, connection: &Connection, args: &[Token], out: &mut O
             if index > 0 {
                 line.push(b' ');
             }
-            line.extend(fetch_item(*uid, message, item));
+            line.extend(fetch_item(*uid, message, item, is_icloud));
         }
         if changed_since.is_some() {
             line.extend(format!(" MODSEQ ({})", message.modseq).into_bytes());
@@ -486,7 +496,7 @@ fn fetch(state: &mut State, connection: &Connection, args: &[Token], out: &mut O
     Ok(String::new())
 }
 
-fn fetch_item(uid: u32, message: &Message, item: &str) -> Vec<u8> {
+fn fetch_item(uid: u32, message: &Message, item: &str, is_icloud: bool) -> Vec<u8> {
     let upper = item.to_ascii_uppercase();
     match upper.as_str() {
         "UID" => format!("UID {uid}").into_bytes(),
@@ -500,7 +510,10 @@ fn fetch_item(uid: u32, message: &Message, item: &str) -> Vec<u8> {
         "BODYSTRUCTURE" if message.trouble == Some(Trouble::Garbled) => {
             format!("BODYSTRUCTURE {UNREADABLE}").into_bytes()
         }
-        "BODYSTRUCTURE" => format!("BODYSTRUCTURE {}", structure(&part::parse(&message.source))).into_bytes(),
+        "BODYSTRUCTURE" => {
+            let describe = if is_icloud { loosely } else { structure };
+            format!("BODYSTRUCTURE {}", describe(&part::parse(&message.source))).into_bytes()
+        }
         "X-GM-LABELS" => gmail::labels_item(message).into_bytes(),
         "X-GM-MSGID" => format!("X-GM-MSGID {}", message.gmail_id).into_bytes(),
         "X-GM-THRID" => format!("X-GM-THRID {}", message.thread).into_bytes(),
@@ -634,7 +647,7 @@ fn copy(state: &mut State, connection: &mut Connection, args: &[Token], moving: 
         let numbers: Vec<usize> =
             from.messages.keys().enumerate().filter(|(_, uid)| in_set(&ranges, **uid)).map(|(n, _)| n + 1).collect();
         for (uid, _) in &picked {
-            from.messages.remove(uid);
+            from.remove(*uid);
         }
         from.highest_modseq = modseq;
         for number in numbers.iter().rev() {
@@ -667,10 +680,12 @@ fn copy(state: &mut State, connection: &mut Connection, args: &[Token], moving: 
 fn expunge(state: &mut State, connection: &Connection, ranges: Option<&[(u32, u32)]>) -> Done {
     let modseq = state.next_modseq();
     let mailbox = selected(state, connection)?;
-    mailbox.messages.retain(|uid, message| {
-        let named = ranges.is_none_or(|ranges| in_set(ranges, *uid));
-        !(named && message.flags.iter().any(|flag| flag.eq_ignore_ascii_case("\\Deleted")))
-    });
+    let is_expunged = |(uid, message): &(&u32, &Message)| {
+        ranges.is_none_or(|ranges| in_set(ranges, **uid))
+            && message.flags.iter().any(|flag| flag.eq_ignore_ascii_case("\\Deleted"))
+    };
+    let expunged: Vec<u32> = mailbox.messages.iter().filter(is_expunged).map(|(uid, _)| *uid).collect();
+    expunged.into_iter().for_each(|uid| mailbox.remove(uid));
     mailbox.highest_modseq = modseq;
     Ok(String::new())
 }

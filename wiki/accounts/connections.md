@@ -27,7 +27,7 @@ sources:
 - **`ore-imap`** — `Client<S: Read + Write>` ส่งทีละ command ด้วย tag ของมัน แล้วอ่านจนได้ผล เก็บ untagged data ที่มาระหว่างทาง;
   test ใช้ connection ที่ server พูดตาม script (`testing::Wire`) ไม่ออกเน็ต
   - **อ่าน** (`reader`) — ทีละ response ทั้งก้อน: บรรทัด + literal ทุกตัวที่บรรทัดประกาศ (`{n}`) ก่อน parse จึงไม่มีวันรอ
-    connection กลาง parse; บรรทัดไม่เกิน 8 MiB, literal ไม่เกิน 256 MiB (เกิน = `TooLarge` ก่อนอ่าน). literal อ่านลง buffer ของตัวเอง
+    connection กลาง parse; บรรทัดว่างระหว่าง response ข้าม; บรรทัดไม่เกิน 8 MiB, literal ไม่เกิน 256 MiB (เกิน = `TooLarge` ก่อนอ่าน). literal อ่านลง buffer ของตัวเอง
     แยกจากบรรทัด (`Received`) และ parser **ย้าย**มันออกมา: เมลทั้งฉบับจึงอยู่ใน memory ชุดเดียวจนถึง store
   - **parse** (`parse::Cursor`, `response`) — `Response`: Continue | Tagged | Untagged(`Data`); `Code` ที่ Ore ใช้มี type
     (UIDVALIDITY, HIGHESTMODSEQ, PERMANENTFLAGS, APPENDUID, COPYUID …, RFC 5530 → `SignInRefused`/`Unavailable`/`Limit`/
@@ -37,9 +37,11 @@ sources:
     บาง server เว้นเกิน; ช่องว่างเกินระหว่างเลขของ SEARCH หรือท้ายบรรทัดก็ข้าม); ชื่อ mailbox เก็บเป็น bytes ตามที่ server เขียน (ใช้ส่งกลับ),
     `decode_name` (modified UTF-7) ไว้แสดงเท่านั้น; BODYSTRUCTURE → `Structure` (`structure`: Multipart | Single — ชนิด,
     parameter เป็น bytes ตามที่ส่งมา, Content-ID, transfer encoding, ขนาด, `Disposition`; ซ้อนไม่เกิน 24 ชั้น, ข้ามโครงของเมลที่แนบมา
-    และ extension data, ทนช่องว่างระหว่าง part และ encoding เป็น NIL); item ใดก็ตามของ FETCH ที่อ่านไม่ออก = `FetchItem::Unreadable`
-    และ response นั้นจบตรงนั้น (`Fetch::is_cut_short`: ไม่รู้ว่ามันจบตรงไหน) — เสียแค่เมลฉบับนั้น ไม่ใช่ connection เพราะ response ถูกอ่าน
-    มาทั้งก้อนแล้ว: ถ้าถือว่าทั้งคำตอบ Garbled เมลฉบับเดียวจะทำให้ mailbox นั้น sync ไม่ผ่านตลอดไป; INTERNALDATE ที่ผิดรูปข้ามไปเฉย ๆ
+    และ extension data; ทนโครงที่ขาดหรือเป็น NIL ตราบที่ยังรู้ว่าส่วนไหนคืออะไร: iCloud ปิดวงเล็บก่อนถึง parameter และใส่ `"` ในชื่อไฟล์โดยไม่ escape.
+    `"` ที่ตามด้วยตัวอักษรจึงเป็นส่วนหนึ่งของ string และในโครงซึ่งมีแต่ string ที่ตามด้วยช่องว่างแล้วไม่ใช่ค่าก็เช่นกัน); FLAGS, ขนาด, INTERNALDATE, MODSEQ ที่ผิดรูปหรือเป็น NIL ข้ามไป
+    เหมือนไม่ได้บอก; item อื่นของ FETCH ที่อ่านไม่ออก = `FetchItem::Unreadable` และ response นั้นจบตรงนั้น (`Fetch::is_cut_short`: ไม่รู้ว่ามันจบตรงไหน) — เสียแค่เมลฉบับนั้น ไม่ใช่ connection เพราะ response ถูกอ่าน
+    มาทั้งก้อนแล้ว: ถ้าถือว่าทั้งคำตอบ Garbled เมลฉบับเดียวจะทำให้ mailbox นั้น sync ไม่ผ่านตลอดไป. ข่าวที่ไม่ได้ขอ (FLAGS, STATUS, VANISHED) ที่อ่านไม่ออก
+    ก็ข้ามด้วยเหตุเดียวกัน. LIST รับชื่อที่ไม่ใส่ quote ทั้งที่มีช่องว่าง (Exchange) และ attribute ที่เขียนติดกัน; ผลของ SEARCH ที่มาเป็น `ESEARCH` (server ของ IMAP4rev2) อ่านเหมือน `SEARCH`
   - **ส่ง** (`command`) — argument ของ Ore เองส่งตามนั้น, string quote ได้ก็ quote ไม่งั้นเป็น literal; literal รอ server พร้อม
     (`+`) เว้นแต่ไม่เกิน 4 KiB และ server รับเลย (LITERAL+ หรือ LITERAL-); ที่ใหญ่กว่ารอเสมอ เพราะ server ที่ไม่เอาต้องอ่านจนจบก่อนปฏิเสธ หรือตัด
     connection โดยไม่บอกเหตุ (RFC 7888 §4); server ปฏิเสธก่อน literal → ไม่ส่งต่อ (ข้อความไม่ไปเปล่า ๆ);
@@ -62,7 +64,8 @@ sources:
     รอต่อไหม: ไม่มี IDLE ใน capability → Unsupported; รอ `+` แล้วรอ untagged data ใด ๆ หรือความเงียบจนครบเวลา (ดูด้วย `fill_buf`
     ใต้ read timeout ก่อนกิน byte ไหน จึงไม่ตัด response กลางทาง) → `DONE` → tagged OK; คืน data ที่ได้ยิน (capability ที่มา
     ระหว่างทางเรียนรู้ด้วย); server จบ IDLE เองก็รับ; BYE ระหว่างรอ → `LetGo` พร้อมเหตุผลทันที (server ปล่อยแล้ว ไม่ส่ง DONE)
-  - **mailbox** (`mailbox`) — `list`, `select`, `examine` (SELECT แบบดูอย่างเดียว)
+  - **mailbox** (`mailbox`) — `list`, `select`, `examine` (SELECT แบบดูอย่างเดียว). ที่ขอเพิ่มตาม extension ที่ server ประกาศ (`RETURN (SPECIAL-USE)`, `(CONDSTORE)`)
+    แล้วมันตอบ BAD ถูกขอใหม่แบบธรรมดา (`run_extended`): server ที่ประกาศเกินจริงจึงยังอ่านเมลได้
   - **server ที่ทำให้ครั้งละกี่ฉบับ** (MESSAGELIMIT, [RFC 9738](https://www.rfc-editor.org/rfc/rfc9738.html);
     [Yahoo กับ AOL](https://senders.yahooinc.com/static/Yahoo_Aol%20IMAP%20Pagination%20and%20Mail%20Sync-7564bd8d996168f4b38eee1440784515.pdf) ครั้งละพัน)
     — ตอบ `OK` ทั้งที่ทำแค่ฉบับใหม่สุดเท่านั้น แล้วบอกใน `[MESSAGELIMIT 1000 23221]` ว่าลงไปถึง UID ไหน ไม่ว่า client จะรู้จัก code นี้หรือไม่. อ่านข้ามไป = เมลที่มันไม่ได้ดูหายจาก Ore
