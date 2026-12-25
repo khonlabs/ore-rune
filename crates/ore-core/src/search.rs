@@ -166,6 +166,34 @@ impl SearchQuery {
         parse::parse(input)
     }
 
+    /// The query with each of `own`, the person's addresses, in place of `me` as whom mail is from or
+    /// to (`from:me`), as Gmail reads it: a word like any other elsewhere, and in quotes.
+    pub fn read_by(mut self, own: &[&str]) -> Self {
+        let is_me = |term: &Term| {
+            let is_who = matches!(term.field, Field::From | Field::To | Field::Cc | Field::Bcc);
+            is_who && !term.phrase && term.value.eq_ignore_ascii_case("me")
+        };
+        if own.is_empty() || !self.terms().any(is_me) {
+            return self;
+        }
+        let each = |term: Term| -> Vec<Term> {
+            if !is_me(&term) {
+                return vec![term];
+            }
+            own.iter().map(|own| Term { value: (*own).to_owned(), phrase: true, ..term.clone() }).collect()
+        };
+        for clause in std::mem::take(&mut self.clauses) {
+            let terms: Vec<Term> = clause.into_iter().flat_map(each).collect();
+            // From none of them is not from one, and not from another.
+            if terms.iter().any(|term| term.negated) {
+                self.clauses.extend(terms.into_iter().map(|term| vec![term]));
+            } else {
+                self.clauses.push(terms);
+            }
+        }
+        self
+    }
+
     pub fn is_empty(&self) -> bool {
         self.clauses.is_empty() && !self.has_filters()
     }

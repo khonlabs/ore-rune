@@ -514,6 +514,25 @@ fn return_opens_the_first_result() {
 }
 
 #[test]
+fn return_leaves_a_message_open_that_a_result_shows_the_conversation_of() {
+    let mut rt = window(Scope::AllInboxes);
+    rt.state.conversations = true;
+    rt.update(|s, _| search_for(s, "providers"));
+    rt.update(|s, _| s.answer_finds());
+    let of = |row: &MessageId| rt.state.store.conversation_at(*row);
+    let conversation = rows(&rt.state).iter().map(of).find(|messages| messages.len() > 1).expect("a conversation");
+    let older = conversation[0];
+    rt.update(|s, _| {
+        s.selection = Selection::None;
+        s.choose(Choice::Choose(older));
+        focus_search(s);
+    });
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, Key::Enter);
+    assert_eq!(rt.state.selection.open(), Some(older), "it is among the results, by its newest message");
+}
+
+#[test]
 fn where_a_search_looks_is_offered_outside_all_mail() {
     let mut rt = window(Scope::Mailbox(fixture::DESIGN));
     assert!(!texts(&rt).iter().any(|t| t == "All Mail"), "no search, no choice");

@@ -81,7 +81,7 @@ use ore_core::{
     Selection, ServerError, Tabs, Unsubscribe,
 };
 use ore_ui::face::Face;
-use ore_ui::keys::{Keyboard, Keymap, Press, ShortcutGroup};
+use ore_ui::keys::{Keyboard, Keymap, Paging, Press, ShortcutGroup};
 use ore_ui::prose::TextScale;
 use ore_ui::{Scheme, motion, widgets};
 use rune::{Edge, El, Image, Tx, col};
@@ -598,6 +598,12 @@ pub fn view<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> Op
 /// Each by the person's own keys where they changed them. False when it does nothing.
 pub fn on_key<H: ReaderHost>(host: &mut H, press: Press<'_>, tx: &mut Tx) -> bool {
     offers::act_for(host.keyboard().keymap, press, tx).is_some_and(|found| act(host, found, tx))
+}
+
+/// Moves the conversation the reader shows by a key of its page ([`Paging`]). False when it shows
+/// none.
+pub fn page<H: ReaderHost>(host: &H, by: Paging, tx: &mut Tx) -> bool {
+    conversation::scroll_key(host).map(|key| by.scroll(key, tx)).is_some()
 }
 
 /// Whether `key` waits for another in the reader, the person having given one of its shortcuts two

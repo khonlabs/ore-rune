@@ -129,7 +129,17 @@ pub(crate) fn page(key: String, header: El, said: El) -> El {
 /// same distance.
 pub(crate) const HEADER_INSET: f32 = space::LG;
 
-/// The key of the page showing the conversation of `open`.
+/// What scrolls the conversation the reader shows, a thread's page or a chat's. None while it shows
+/// none, or how many messages are chosen.
+pub(crate) fn scroll_key<H: ReaderHost>(host: &H) -> Option<String> {
+    let open = host.selection().open().filter(|&open| host.store().message(open).is_some())?;
+    Some(match host.conversation_view() {
+        ConversationView::Chat => chat::page_key(open),
+        ConversationView::Thread => page_key(open),
+    })
+}
+
+/// The key of the page showing the conversation of `open` as a thread.
 fn page_key(open: MessageId) -> String {
     format!("reader-{}", open.0)
 }

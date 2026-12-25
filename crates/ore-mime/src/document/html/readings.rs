@@ -47,7 +47,7 @@ pub(super) fn read(tree: &Tree, head: &Head<'_>) -> Document {
         let document = builder.finish();
         match reading.scheme {
             Some(scheme) => document.drawn_in(scheme),
-            None => document,
+            None => document.or_letter(),
         }
     };
     let Some(first) = readings.next() else { return Document::default() };

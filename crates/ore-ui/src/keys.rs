@@ -7,6 +7,7 @@
 
 mod keymap;
 mod latin;
+mod paging;
 mod typed;
 
 use std::ops::Deref;
@@ -14,6 +15,7 @@ use std::ops::Deref;
 use rune::{Chord, ChordKey, ChordMod, KeyEvent, KeyPlatform, Tx};
 
 pub use keymap::{Binding, Change, Keyboard, Keymap};
+pub use paging::Paging;
 pub use typed::{is_bare, typed_chord, typed_single};
 
 /// How the keyboard reaches an action: a single key, typed on its own (or after its `lead`, as

@@ -49,6 +49,20 @@ fn fields_take_words_or_quoted_phrases() {
 }
 
 #[test]
+fn me_is_each_address_of_the_persons_own_where_it_says_who() {
+    let read = |input: &str| SearchQuery::parse(input).read_by(&["nok@ore.example", "n@home.example"]).clauses;
+    let own = |field| vec![phrase("nok@ore.example", field), phrase("n@home.example", field)];
+    assert_eq!(read("from:me plan"), [own(Field::From), vec![term("plan")]]);
+    assert_eq!(read("to:Me OR from:ploy"), [[own(Field::To), vec![Term::new("ploy", Field::From)]].concat()]);
+    let without = |address| vec![Term { negated: true, ..phrase(address, Field::From) }];
+    assert_eq!(read("-from:me"), [without("nok@ore.example"), without("n@home.example")]);
+    for words in ["me", "subject:me", "from:mega", "from:\"me\""] {
+        assert_eq!(read(words), clauses(words), "{words}");
+    }
+    assert_eq!(SearchQuery::parse("from:me").read_by(&[]).clauses, clauses("from:me"), "nobody to be");
+}
+
+#[test]
 fn a_leading_dash_excludes() {
     let query = SearchQuery::parse("invoice -newsletter -from:noreply -is:unread e-mail");
     assert_eq!(

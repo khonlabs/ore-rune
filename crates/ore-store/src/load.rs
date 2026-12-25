@@ -207,7 +207,7 @@ fn message(row: &Row<'_>) -> Result<NewMessage, Error> {
     Ok(NewMessage {
         account: AccountId(id(row.get(1)?)?),
         subject: row.get(2)?,
-        preview: row.get(3)?,
+        preview: without_padding(row.get(3)?),
         received: timestamp(row.get(4)?)?,
         flags: flags(row.get(5)?)?,
         message_id: row.get(6)?,
@@ -224,6 +224,17 @@ fn message(row: &Row<'_>) -> Result<NewMessage, Error> {
         },
         ..NewMessage::default()
     })
+}
+
+/// `preview` without the characters no one sees that newsletters pad theirs with, standing as words
+/// of their own: Ore kept them up to 0.38.3, and a message's preview is made only once.
+fn without_padding(preview: String) -> String {
+    let unseen = |c| matches!(c, '\u{AD}' | '\u{34F}' | '\u{200B}'..='\u{200F}' | '\u{2060}' | '\u{FEFF}');
+    if preview.is_ascii() || !preview.contains(unseen) {
+        return preview;
+    }
+    let words: Vec<&str> = preview.split_whitespace().filter(|word| !word.chars().all(unseen)).collect();
+    words.join(" ")
 }
 
 /// Lists `files` as those of `message`.

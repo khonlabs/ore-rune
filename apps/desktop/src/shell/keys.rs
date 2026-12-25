@@ -32,7 +32,8 @@ use ore_feature_reader as reader;
 use ore_feature_settings::{self as settings, Page, UpdatesOffer};
 use ore_feature_workspace::Shows;
 use ore_ui::keys::{
-    Binding, Keymap, Keys, Lead, Led, Offer, Press, Reads, Shortcut, ShortcutGroup, is_bare, mac_or, typed_single,
+    Binding, Keymap, Keys, Lead, Led, Offer, Paging, Press, Reads, Shortcut, ShortcutGroup, is_bare, mac_or,
+    typed_single,
 };
 use ore_ui::prose::TextScale;
 use rune::{Chord, ChordKey, ChordMod, KeyEvent, Tx};
@@ -383,8 +384,23 @@ pub(crate) fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         // Keys belong to whatever is being typed into, and chords besides these to the menus.
         _ if typing => false,
         // What files and answers a message does so only while the person sees it.
-        _ => s.half() == Half::Mail && s.shows_mail() && reader::on_key(s, press, tx),
+        _ => s.half() == Half::Mail && s.shows_mail() && (reader::on_key(s, press, tx) || page(s, ev, tx)),
     }
+}
+
+/// Moves the message being read by a page's keys, or the list while none is. Left to Rune they go
+/// by where the pointer rests, or to what scrolls first in the window, the sidebar. What has the
+/// keyboard keeps them: they press it, or move what it is in.
+fn page(s: &App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let Some(by) = Paging::of(ev).filter(|_| tx.focused().is_none()) else { return false };
+    if s.shows_pane(Shows::Page) && reader::page(s, by, tx) {
+        return true;
+    }
+    let lists = s.shows_pane(Shows::List);
+    if lists {
+        message_list::page(s, by, tx);
+    }
+    lists
 }
 
 /// Whether the reader, the calendar, a composer or the Outbox asks something over the window (a

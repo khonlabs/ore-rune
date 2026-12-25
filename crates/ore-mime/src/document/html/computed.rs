@@ -224,7 +224,9 @@ impl Computed {
             }
             (Some(FontSize::Reading(share)), _) => {
                 self.font = READING * share;
-                if share == 1.0 && heading.is_none() && !matches!(self.kind, LinesKind::Heading(_)) {
+                // A run that says nothing of its size is as large as its block, not as the reader's own.
+                let is_own = self.base.size.is_none() && !matches!(self.kind, LinesKind::Heading(_));
+                if share == 1.0 && heading.is_none() && is_own {
                     self.style.size = None;
                     return;
                 }

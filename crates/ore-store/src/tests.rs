@@ -286,6 +286,37 @@ fn a_body_reads_back_with_its_pictures() {
 }
 
 #[test]
+fn a_preview_kept_with_a_newsletters_padding_reads_back_without_it() {
+    let mut store = store();
+    let previews = [
+        ("Up to half off \u{34F} \u{200C}\u{A0} \u{34F}\u{200C} \u{FEFF} today", "Up to half off today"),
+        ("\u{200C} \u{200C} \u{34F}", ""),
+        ("👩\u{200D}🚀 می\u{200C}خواهم  มาแล้ว", "👩\u{200D}🚀 می\u{200C}خواهم มาแล้ว"),
+        ("Two  spaces", "Two  spaces"),
+    ];
+    let messages = previews.map(|(kept, _)| store.ingest(padded(kept)).unwrap());
+    let mut db = Database::in_memory().unwrap();
+    db.save(&store.take_changes()).unwrap();
+    let restored = db.load().unwrap();
+    for (message, (_, reads)) in messages.into_iter().zip(previews) {
+        assert_eq!(restored.message(message).unwrap().preview, reads);
+    }
+}
+
+/// A message in the Inbox with `preview`.
+fn padded(preview: &str) -> NewMessage {
+    NewMessage {
+        account: HOME,
+        mailboxes: vec![INBOX],
+        from: Address::new("Shop", "news@shop.example").into(),
+        subject: "Sale".to_owned(),
+        preview: preview.to_owned(),
+        received: Timestamp::from_second(1_796_428_800).unwrap(),
+        ..NewMessage::default()
+    }
+}
+
+#[test]
 fn it_says_which_messages_have_no_body_saved_in_the_order_asked() {
     let mut store = store();
     let read = add(&mut store, &[INBOX], "Read");

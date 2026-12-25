@@ -87,6 +87,20 @@ fn sizes_are_the_readers_own_until_the_page_sets_one() {
 }
 
 #[test]
+fn words_put_back_to_the_readers_size_are_not_as_small_as_their_block() {
+    // As Outlook and Notes write a mail: all of it at size 2, and the words that matter at 3.
+    for html in [
+        "<font size=2><div>a <font size=3>b</font></div></font>",
+        "<div style=\"font-size:10px\">a <span style=\"font-size:medium\">b</span></div>",
+        "<p style=\"font-size:10px\">a <span style=\"font-size:initial\">b</span></p>",
+    ] {
+        let text = first(html);
+        assert!(set(&text, "a").size.is_some_and(|size| size < Px::new(READING)), "{html}");
+        assert_eq!(set(&text, "b").size, Some(Px::new(READING)), "{html}");
+    }
+}
+
+#[test]
 fn weights_are_numbers_and_bolder_is_than_the_words_around() {
     let weight = |html: &str, says: &str| set(&first(html), says).weight;
     assert_eq!(weight("<p style=\"font-weight:600\">a</p>", "a"), Weight(600));
@@ -135,7 +149,8 @@ fn an_element_may_start_out_again() {
     assert_eq!(set(&unset, "b"), set(&unset, "a"), "what passes down still does");
     assert_eq!(outline("a<p style=\"margin:initial\">b</p>"), "p: a\np: b", "no room, a browser's own included");
     // In a link, the reader's own colour is that of the words around it, not of links.
-    let link = first("<a href=\"https://x.example\">a <b style=\"color:initial\">b</b></a>");
+    let link =
+        first("<a href=\"https://x.example\">a <b style=\"color:initial\">b</b></a><p style=\"color:#f00\">c</p>");
     assert_eq!((set(&link, "a").color, set(&link, "b").color), (None, Some(Color::BLACK)));
 }
 

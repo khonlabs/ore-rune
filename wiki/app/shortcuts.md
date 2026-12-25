@@ -58,6 +58,11 @@ sources:
   เฉพาะ action ที่ทำงานในครึ่งนั้น (`Action::works_in`: Get Mail, ผู้ช่วย, ขนาดตัวอักษร และคีย์ของ list เป็นของครึ่งเมล; New Message,
   Search, Undo, Settings, แท็บ, สลับครึ่ง, sidebar ทำงานทั้งสองครึ่ง; ขณะมีที่พิมพ์ หรือ keyboard อยู่ใน composer แม้บนปุ่มของมัน (`composer::holds_keyboard`) ทำงานเฉพาะที่
   `Action::while_typing` บอก และเฉพาะคีย์ที่กด ⌘/Ctrl/⌥ ด้วย เพราะผู้ใช้อาจตั้งคีย์อย่าง F5 หรือลูกศรที่ field ใช้เอง) → ระหว่างพิมพ์: ของ field → ขณะครึ่งเมลแสดง `reader::on_key`
+  → คีย์เลื่อนหน้า
+- **คีย์เลื่อนหน้า (`ore_ui::keys::Paging`)** — Space / ⇧Space, PgDn / PgUp, Home / End เลื่อนข้อความที่เปิดอยู่ หรือ list เมื่อไม่มีข้อความเปิด (หรือเลือกไว้หลายฉบับ)
+  โดยไม่เลือกอะไร แบบ Gmail ใน browser. ถ้าปล่อยให้ Rune ทำ มันเลื่อนสิ่งที่ mouse วางอยู่ หรือสิ่งแรกในหน้าต่างที่เลื่อนได้ ซึ่งคือ sidebar และ Space ไม่ทำอะไรเลย
+  (`page_scroll`, `rune-runtime/src/runtime/input/keys/scroll.rs`). สิ่งที่ถือ focus อยู่ได้คีย์ก่อนเสมอ: Space กดมัน และ PgDn เลื่อนที่ที่มันอยู่.
+  ตั้งเองไม่ได้และไม่อยู่ในหน้า Shortcuts เพราะเป็นของระบบ แต่คำสั่งที่ผู้ใช้ให้คีย์ PgDn ไว้มาก่อน
 - **Escape ของ list** — Close Message (`LIST`, `message_list::close` → `Choice::Close`) ได้ Escape หลังทุกอย่างที่อยู่หน้ามัน:
   การลากที่กำลังลาก (Rune กิน Escape ที่ยกเลิกการลาก divider ก็คืนที่เดิมโดยข้อความยังเปิด), popover/dialog/Settings
   (`keys::asking`), ช่องค้นหา (ล้างก่อน ว่างแล้วออกจากช่อง Escape ถัดไปจึงถึงหน้าต่าง), แล้วจึงปิดข้อความ; ครึ่งปฏิทินมี

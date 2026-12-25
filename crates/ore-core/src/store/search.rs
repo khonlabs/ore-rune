@@ -16,8 +16,8 @@ use crate::search::{self, BodyIndex};
 use crate::server_search::{PAGE, Reached, SearchArea, SearchHits, ServerHits, ServerSearch};
 use crate::thread_search::ThreadSearch;
 use crate::{
-    AccountId, Categories, ChangeSet, Cursors, Location, MailStore, MailboxRole, Message, MessageId, RemoteMailbox,
-    Scope, SearchQuery, SearchToken, StoreError, ThreadId, normalize_message_id,
+    Account, AccountId, Categories, ChangeSet, Cursors, Location, MailStore, MailboxRole, Message, MessageId,
+    RemoteMailbox, Scope, SearchQuery, SearchToken, StoreError, ThreadId, normalize_message_id,
 };
 
 /// How many threads the machine runs at once.
@@ -56,6 +56,12 @@ impl MailStore {
         servers: ServerHits<'_>,
     ) -> Vec<MessageId> {
         self.search_among(&self.looked_in(query, scope), query, now, tz, bodies, servers)
+    }
+
+    /// What the person looks for by typing `typed`, `me` being any address of an account of theirs.
+    pub fn read_search(&self, typed: &str) -> SearchQuery {
+        let own: Vec<&str> = self.accounts.iter().flat_map(Account::own_addresses).collect();
+        SearchQuery::parse(typed).read_by(&own)
     }
 
     /// The messages a search for `query` from `scope` looks among, newest first.

@@ -1,3 +1,5 @@
+mod paging;
+
 use std::collections::HashSet;
 use std::sync::mpsc;
 

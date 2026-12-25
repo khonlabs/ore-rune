@@ -12,7 +12,7 @@ use std::cmp::Reverse;
 
 use ore_ai::{GivenFile, Source};
 use ore_core::search::BodyHits;
-use ore_core::{Address, MailStore, Message, MessageId, Scope, SearchQuery, ServerHits, ThreadId, TimeZone, Timestamp};
+use ore_core::{Address, MailStore, Message, MessageId, Scope, ServerHits, ThreadId, TimeZone, Timestamp};
 use ore_ui::suggestions::{ListKey, Suggestions};
 use ore_ui::{format, icons, space};
 use rune::{El, Icon, KeyEvent, Tx, icon};
@@ -178,7 +178,7 @@ fn picks<H: AssistantHost>(host: &H, chat: &Chat, typed: &str) -> Vec<Pick> {
             .take(FILES)
             .map(|file| Pick::file(&file)),
     );
-    let query = SearchQuery::parse(typed);
+    let query = store.read_search(typed);
     if query.is_empty() {
         return picks;
     }

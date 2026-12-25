@@ -14,6 +14,7 @@ use ore_core::document::{
 };
 
 use super::css::WhiteSpace;
+use crate::text::is_invisible;
 
 /// The most inline boxes drawn inside one another: more than any line of mail needs, and a bound on
 /// what every paragraph written inside them all repeats.
@@ -442,13 +443,6 @@ pub(crate) fn tab(text: &str) -> &'static str {
 /// Whitespace a page shows as one space: HTML's ASCII whitespace. A no-break space is not.
 pub(crate) fn is_collapsible(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{C}')
-}
-
-/// Characters that take no room, which newsletters repeat to pad a preview line: zero-width
-/// spaces and joiners, the combining grapheme joiner, the soft hyphen, the word joiner and the
-/// byte order mark.
-pub(crate) fn is_invisible(c: char) -> bool {
-    matches!(c, '\u{AD}' | '\u{34F}' | '\u{200B}'..='\u{200D}' | '\u{2060}' | '\u{FEFF}')
 }
 
 #[cfg(test)]

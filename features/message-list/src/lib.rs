@@ -73,8 +73,9 @@ use ore_core::{
     Tabs, Timestamp,
 };
 use ore_ui::format::Period;
+use ore_ui::keys::Paging;
 use ore_ui::{Scheme, format, space, widgets};
-use rune::{El, GrowthSpec, Image, PointerPress, ScrollSpec, Selector, TextEdit, col};
+use rune::{El, GrowthSpec, Image, PointerPress, ScrollSpec, Selector, TextEdit, Tx, col};
 
 pub use checking::{Pick, check, move_on, open, pick};
 pub use excerpts::ExcerptRequest;
@@ -527,6 +528,11 @@ fn scroll_key<H: MessageListHost>(host: &H) -> Cow<'static, str> {
     }
 }
 
+/// Moves the list by a key of its page ([`Paging`]), choosing nothing.
+pub fn page<H: MessageListHost>(host: &H, by: Paging, tx: &mut Tx) {
+    by.scroll(scroll_key(host), tx);
+}
+
 /// Chooses the row `by` rows down from what is chosen (up, when negative) on its own: ↓ and ↑.
 /// See [`Choice::Step`]. Returns whether what is chosen changed.
 pub fn step<H: MessageListHost>(host: &mut H, by: isize) -> bool {
@@ -574,7 +580,7 @@ pub fn focus_search<H: MessageListHost>(host: &mut H) {
 pub fn search_for<H: MessageListHost>(host: &mut H, input: &str) {
     host.message_list_mut().field = TextEdit::new(input);
     let text_revision = host.store().text_revision();
-    run(host, Event::Typed { query: SearchQuery::parse(input), text_revision });
+    run(host, Event::Typed { query: host.store().read_search(input), text_revision });
     servers::ask_now(host);
 }
 
@@ -650,7 +656,7 @@ pub fn is_settled<H: MessageListHost>(host: &H) -> bool {
 /// the servers asked for it once typing pauses.
 fn typed<H: MessageListHost>(host: &mut H, now: f64) {
     let text_revision = host.store().text_revision();
-    let query = SearchQuery::parse(&host.message_list().field.text);
+    let query = host.store().read_search(&host.message_list().field.text);
     run(host, Event::Typed { query, text_revision });
     servers::typed(host, now);
 }
@@ -716,12 +722,13 @@ fn on_screen<H: MessageListHost>(host: &H) -> Vec<MessageId> {
 /// Asks for the excerpts of the rows on screen that haven't been asked for, while a search with
 /// words to mark is shown.
 fn ask_excerpts<H: MessageListHost>(host: &mut H) {
-    let Some(marks) = host.message_list().search.shown().map(|found| found.marks.clone()) else { return };
+    let Some(found) = host.message_list().search.shown() else { return };
+    let (marks, text) = (found.marks.clone(), found.found_at);
     if marks.body.is_empty() {
         return;
     }
     let on_screen = on_screen(host);
-    if let Some(request) = host.message_list_mut().excerpts.ask(&marks.body, on_screen) {
+    if let Some(request) = host.message_list_mut().excerpts.ask(&marks.body, text, on_screen) {
         host.cut_excerpts(request);
     }
 }

@@ -200,6 +200,25 @@ impl Text {
         &self.links
     }
 
+    /// Has `f` change each style in it, the text's own, its runs' and its boxes', and says whether
+    /// all it is of is in one link.
+    pub(super) fn restyle(&mut self, f: impl Fn(&mut Style, bool)) {
+        let links = &self.links;
+        let in_link = |range: &Range<usize>| {
+            let link = links.partition_point(|link| link.range.end < range.end);
+            links.get(link).is_some_and(|link| link.range.start <= range.start)
+        };
+        f(&mut self.base, false);
+        self.styles.iter_mut().for_each(|Styled { range, style }| f(style, in_link(range)));
+        self.styles.retain(|styled| !styled.style.is_plain());
+        self.boxes.iter_mut().for_each(|boxed| f(&mut boxed.style, in_link(&boxed.over.bytes)));
+    }
+
+    /// The pictures and boxes standing among its words.
+    pub(super) fn atoms_mut(&mut self) -> impl Iterator<Item = &mut Atom> {
+        self.atoms.iter_mut().map(|standing| &mut standing.atom)
+    }
+
     /// The pictures and boxes standing among its words, by where they stand.
     pub fn atoms(&self) -> &[TextAtom] {
         &self.atoms
