@@ -97,6 +97,12 @@ impl Attachment {
         crate::filename::on_disk(&self.name, platform)
     }
 
+    /// The name it goes on under in another message: the one its sender gave it, whatever the disks here
+    /// take for one. A file with none has one to go by.
+    pub fn sent_name(&self) -> String {
+        if self.name.trim().is_empty() { self.file_name(Platform::current()) } else { self.name.clone() }
+    }
+
     /// Whether it is a calendar file the reader reads as an invitation: `text/calendar`,
     /// `application/ics` or named `.ics`, under [`LARGEST_INVITATION`].
     pub fn is_invitation(&self) -> bool {

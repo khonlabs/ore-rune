@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 
 use ore_core::selection::Cause;
-use ore_core::{AccountId, Answer, Attachments, Draft, DraftId, MessageId, Platform, Prefill, Scope};
+use ore_core::{AccountId, Answer, Attachments, Draft, DraftId, MessageId, Prefill, Scope};
 use ore_feature_assistant::Drafted;
 use ore_feature_composer::{self as composer, ComposerId, FileBatch, Original, Reads, Request};
 use ore_feature_workspace::Shows;
@@ -206,7 +206,7 @@ impl App {
             if reads != Reads::Quoted {
                 wanted.files.push(FileWanted {
                     part: file.part.clone(),
-                    name: file.file_name(Platform::current()),
+                    name: file.sent_name(),
                     mime_type: file.mime_type.clone(),
                 });
             }

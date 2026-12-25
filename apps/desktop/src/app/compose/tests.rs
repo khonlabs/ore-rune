@@ -702,6 +702,21 @@ fn a_forward_carries_each_picture_once_in_its_page_or_as_a_file() {
 }
 
 #[test]
+fn a_forward_carries_a_file_under_the_name_its_sender_gave_it() {
+    // Longer than a disk takes a name, in Thai's three bytes a letter.
+    let name = format!("{}.pdf", "รายงานการประชุม".repeat(7));
+    let server = keeping(&PLANS.replace("plan.pdf", &name));
+    let (mut rt, woken) = synced(&server);
+
+    answer_plans(&mut rt, &woken, Answer::Forward);
+    type_text(&mut rt, "ploy@ore.example,");
+    click(&mut rt, &woken, "composer-1-send");
+    let sent = rt.state.store.outbox().find(|sent| sent.draft.subject == "Fwd: Plans").expect("sent");
+    let names: Vec<&str> = sent.draft.files.iter().map(|file| file.name.as_str()).collect();
+    assert_eq!(names, [name]);
+}
+
+#[test]
 fn a_forward_carries_the_pictures_of_a_page_too_deep_to_go_with_it_as_files() {
     let page = "<p>The full plan</p><img src=\"cid:My%20Logo@x\">";
     let deep = format!("{}{page}{}", "<div>".repeat(600), "</div>".repeat(600));
