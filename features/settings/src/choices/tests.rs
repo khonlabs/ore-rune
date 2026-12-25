@@ -1,6 +1,7 @@
 use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::density::Density;
 use ore_core::newer::Reveal;
+use ore_core::outbox::LONGEST_HOLD;
 
 use super::*;
 
@@ -47,6 +48,8 @@ fn settings_offers_no_hold_or_five_to_thirty_seconds() {
     assert_eq!(seconds, [0, 5, 10, 20, 30]);
     let titles: Vec<String> = UNDO_SEND_CHOICES.into_iter().map(undo_send_title).collect();
     assert_eq!(titles, ["Off", "5 seconds", "10 seconds", "20 seconds", "30 seconds"]);
+    let longest = UNDO_SEND_CHOICES.into_iter().max().unwrap();
+    assert!(longest <= LONGEST_HOLD.unsigned_abs(), "a longer one the outbox takes for a clock set back");
 }
 
 #[test]

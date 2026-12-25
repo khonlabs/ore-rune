@@ -3,9 +3,9 @@ use ore_net::{FetchError, Method};
 use serde_json::json;
 
 use super::listed;
+use crate::SendError;
 use crate::gmail::testing::{self, Gmail, note};
 use crate::job::{Done, Job, run};
-use crate::SendError;
 use crate::transport::testing::send_in_steps;
 
 /// The account's own address, with a Reply-To, an alias of the person's with its own name and Reply-To,

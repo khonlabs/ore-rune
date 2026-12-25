@@ -4,8 +4,8 @@ use jiff::SignedDuration;
 use ore_core::formatting::{Mark, Marked};
 use ore_core::outbox::Failure;
 use ore_core::{
-    Address, Answer, Attachment, Draft, InlineImage, OutboxId, OutgoingAttachment, Phase, Prefill, RemoteRef,
-    SaveOutcome, fixture, picture_label,
+    AccountId, Address, Answer, Attachment, Draft, InlineImage, OutboxId, OutgoingAttachment, Phase, Prefill,
+    RemoteRef, SaveOutcome, fixture, picture_label,
 };
 use ore_feature_composer::{self as composer, Request};
 use ore_feature_reader as reader;
@@ -95,8 +95,13 @@ pub(super) fn with_picture(s: &mut App) {
 
 /// A message from the work account to `to` about `subject`, for a scene.
 pub(super) fn scene_draft(s: &mut App, subject: &str, to: &str) -> Option<Draft> {
+    draft_from(s, fixture::WORK, subject, to)
+}
+
+/// A draft to `to` from `account`.
+fn draft_from(s: &mut App, account: AccountId, subject: &str, to: &str) -> Option<Draft> {
     let id = s.new_draft_id();
-    let account = s.store.account(fixture::WORK)?;
+    let account = s.store.account(account)?;
     let mut draft = Draft::start(id, &Prefill::default(), account);
     draft.to = to.to_owned();
     draft.subject = subject.to_owned();
@@ -131,27 +136,36 @@ pub(super) fn scene_outbox(s: &mut App) -> Vec<(bool, OutboxId)> {
     let now = format::now();
     let tries = [
         (
+            fixture::WORK,
             "Quarterly plan",
             "pim@ore.example",
             Vec::new(),
             Failure::Refused("550 5.1.1 pim@ore.example: no such user here.".to_owned()),
         ),
         (
+            // Its server can't be asked what came of it.
+            fixture::PERSONAL,
             "สัญญาเช่าออฟฟิศ",
             "Ploy Srisuk <ploy@ore.example>, anan@example.org",
             vec![scene_file("สัญญาเช่า 2570.pdf", 2_360_000)],
             Failure::Uncertain("The connection closed before the server answered.".to_owned()),
         ),
-        ("Release notes 0.4", "team@ore.example", Vec::new(), Failure::Later("The server didn’t answer.".to_owned())),
+        (
+            fixture::WORK,
+            "Release notes 0.4",
+            "team@ore.example",
+            Vec::new(),
+            Failure::Later("The server didn’t answer.".to_owned()),
+        ),
     ];
     let mut sent = Vec::new();
-    for (subject, to, files, failure) in tries {
-        let Some(mut draft) = scene_draft(s, subject, to) else { continue };
+    for (account, subject, to, files, failure) in tries {
+        let Some(mut draft) = draft_from(s, account, subject, to) else { continue };
         draft.files = files;
         let stamp = stamp(now);
         match s.store.queue(draft, stamp, now) {
             Ok(id) => {
-                s.store.send_due(now);
+                s.store.ask_due(now);
                 s.store.not_delivered(id, failure, now);
                 let maybe_sent =
                     matches!(s.store.queued(id).map(|q| &q.phase), Some(Phase::Unsent { maybe_sent: true, .. }));
@@ -173,7 +187,7 @@ pub(super) fn scene_unsettled(s: &mut App) {
     draft.subject = "Offsite agenda".to_owned();
     match s.store.queue(draft, stamp(now), now) {
         Ok(id) => {
-            s.store.send_due(now);
+            s.store.ask_due(now);
             s.store.prepared(id, RemoteRef::new("offsite-agenda"), now);
             let lost = Failure::Uncertain("The connection closed before Outlook answered.".to_owned());
             s.store.not_delivered(id, lost, now);

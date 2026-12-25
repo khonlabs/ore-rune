@@ -13,8 +13,9 @@
 
 use std::time::Duration;
 
-use ore_core::{Phase, Stage, display_subject};
+use ore_core::{Phase, Queued, Stage, display_subject};
 use ore_feature_composer::{self as composer, Quit};
+use ore_ui::format;
 use rune::{QuitReason, QuitResponse, Tx};
 
 use super::App;
@@ -194,8 +195,10 @@ impl App {
     /// What quitting now would cut short.
     pub(crate) fn unfinished(&self) -> Unfinished {
         // One that may have gone is asked after as well once Ore opens again.
-        let is_going = |phase: &Phase| matches!(phase, Phase::Held { .. }) || phase.is_under_way();
-        let going = self.store.outbox().filter(|queued| is_going(&queued.phase));
+        let now = format::now();
+        let is_going =
+            |queued: &&Queued| matches!(queued.phase, Phase::Held { .. }) || self.store.is_going(queued.id, now);
+        let going = self.store.outbox().filter(is_going);
         // One that went is done once its copy is in Sent on its server.
         let filing = self.store.sent_copies().filter(|copy| matches!(copy.stage, Stage::Asked { .. }));
         let sending = going.map(|queued| &queued.draft).chain(filing.map(|copy| &copy.draft));

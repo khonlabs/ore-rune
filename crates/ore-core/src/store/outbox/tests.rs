@@ -522,6 +522,21 @@ fn a_message_whose_server_keeps_no_copy_is_filed_in_its_sent_too() {
 }
 
 #[test]
+fn closing_files_a_copy_at_once_unless_it_waits_to_be_tried_again() {
+    let mut store = filing();
+    let id = sending_from(&mut store, HOME);
+    store.delivered(id, &unnamed("abc@home.example"), at(6));
+    store.take_changes();
+
+    store.end_holds(at(7));
+    assert_eq!(store.ask_due(at(7)), [id], "no one is there to file it once Ore goes");
+    assert_eq!(store.take_changes().sent_copies().count(), 1);
+    store.copy_not_filed(id, &ServerError::Unavailable("No connection.".to_owned()), at(8));
+    store.end_holds(at(9));
+    assert!(store.ask_due(at(9)).is_empty(), "closing doesn't wait for a server that is away");
+}
+
+#[test]
 fn a_copy_not_filed_for_now_is_tried_again_and_one_turned_down_is_given_up() {
     let mut store = filing();
     let id = sending_from(&mut store, HOME);

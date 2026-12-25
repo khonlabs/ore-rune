@@ -1,22 +1,20 @@
 //! Sending mail. A message sent waits in the store's outbox, held a moment for the person to take
 //! it back ([`App::send`]), or until the time the person scheduled it for ([`App::schedule`]);
 //! once due, its account's server is asked for what it takes, a step at a time, through the account's
-//! transport on the account's worker, one message at a time, in the order they were sent ([`Mailer`],
+//! transport, the account's messages one at a time, in the order they were sent ([`Mailer`],
 //! [`Errand`]). Before each step the disk has the message as it is asked for. What the server
 //! answered moves it on in the outbox: gone and filed in Sent, on to its next step, asked after or
 //! tried again later or once the server is reached again, or waiting for the person, who sends it
 //! again, changes it or throws it away from the Outbox. Once one went, its account's server is asked
 //! what changed: the copy it keeps in Sent takes the place of the stand-in filed here.
 //!
-//! The same worker does what messages leave to be done once they are out of the outbox. A server
+//! What messages leave to be done once they are out of the outbox is asked for the same way. A server
 //! that keeps no copy of what it sends, as SMTP keeps none, has the copy filed in its Sent, tried
 //! again later while what stops it passes, and given up, with a word to the person, when the server
 //! won't take it. One that sends the drafts it keeps has those that aren't to go taken away.
 
-use std::collections::HashMap;
 use std::panic::{self, AssertUnwindSafe};
 
-use ore_core::outbox::COPY_WAIT;
 use ore_core::selection::Cause;
 use ore_core::{AccountId, Draft, MailboxRole, OutboxId, Phase, Scope, ServerError, Stage, Timestamp, display_subject};
 use ore_feature_composer as composer;
@@ -37,52 +35,33 @@ struct Job {
     transport: Box<dyn Transport>,
 }
 
-/// Asks servers for what messages on their way out need, on a worker for each account: one errand at
-/// a time for the account, in the order they came. A server slow to answer, or one that never
-/// finishes answering until the connection gives up, holds back its own account's mail alone.
-pub(crate) struct Mailer {
-    /// Each account's worker, made when the account first sends.
-    accounts: HashMap<AccountId, Workers<Job, Report>>,
-    wake: Wake,
-}
+/// Asks servers for what messages on their way out need, each on a worker of its own: a server slow to
+/// answer, or one that never finishes answering until the connection gives up, holds back its own
+/// account's mail alone, as the store asks each account's for one thing at a time
+/// ([`MailStore::ask_due`](ore_core::MailStore::ask_due)).
+pub(crate) struct Mailer(Workers<Job, Report>);
 
 impl Mailer {
     pub(crate) fn new(wake: Wake) -> Self {
-        Self { accounts: HashMap::new(), wake }
+        Self(Workers::new("ore-send", usize::MAX, wake, run))
     }
 
-    /// Runs `job` on its account's worker, once those before it for the account have been. When no
-    /// worker can start, what came of it comes with the next look, at once: it failed for now.
-    fn run(&mut self, job: Job) {
-        let wake = &self.wake;
-        let worker = self.accounts.entry(job.errand.account);
-        let worker = worker.or_insert_with(|| Workers::new("ore-send", 1, wake.clone(), run));
-        if let Err(job) = worker.ask(job) {
+    /// Runs `job`. When no worker can start, what came of it comes with the next look, at once: it failed
+    /// for now.
+    fn run(&self, job: Job) {
+        if let Err(job) = self.0.ask(job) {
             let why = ServerError::Unavailable("Ore couldn’t start sending.".to_owned());
-            worker.answer(job.errand.failed(why));
+            self.0.answer(job.errand.failed(why));
         }
-    }
-
-    /// What came of the errands run since the last look.
-    fn reports(&self) -> Vec<Report> {
-        self.accounts.values().flat_map(Workers::finished).collect()
-    }
-
-    /// What came of every errand given to it, waiting until `deadline` for those still out: the
-    /// window is closing, with no later look. The messages of those that haven't come back by then are
-    /// left on their way.
-    fn finish(&self, deadline: Instant) -> Vec<Report> {
-        self.accounts.values().flat_map(|worker| std::iter::from_fn(|| worker.wait(deadline))).collect()
     }
 
     /// Whether every errand given to it has come back, what came of it taken in.
     pub(crate) fn is_idle(&self) -> bool {
-        self.accounts.values().all(Workers::is_idle)
+        self.0.is_idle()
     }
 }
 
-/// Runs `job` on its account's worker. A problem of Ore's with one message is what came of that one:
-/// the worker goes on with those after it.
+/// Runs `job`. A problem of Ore's with one message is what came of that one.
 fn run(Job { errand, mut transport }: Job) -> Report {
     let report = panic::catch_unwind(AssertUnwindSafe(|| errand.run(transport.as_mut())));
     report.unwrap_or_else(|_| errand.lost())
@@ -140,57 +119,36 @@ impl App {
         }
     }
 
-    /// Has what is held for the person to take back go now: Ore is quitting, and no one is left to.
+    /// Has what is held go now: Ore is quitting, and no one is left to take a message back.
     pub(super) fn send_held(&mut self) {
-        let held = self.store.send_held();
-        self.start_on_their_way(held);
+        self.store.end_holds(format::now());
+        self.ask_due();
     }
 
-    /// Ore is closing: gives what is on its way until `deadline`, so what came of it is kept: a
-    /// message the server took is in Sent when Ore opens again, not said to have maybe been sent, and
-    /// in Sent on its server, where Ore files the copy. What hasn't come back by then goes on when Ore
-    /// opens again, as for what Ore was cut off in the middle of: a message that may have gone is asked
-    /// after, or waits for the person where no one can tell.
+    /// Ore is closing: gives what is to go until `deadline`, one message after another, so what came of it
+    /// is kept: a message the server took is in Sent when Ore opens again, not said to have maybe been
+    /// sent, and in Sent on its server, where Ore files the copy. What hasn't come back by then goes on
+    /// when Ore opens again, as for what Ore was cut off in the middle of: a message that may have gone is
+    /// asked after, or waits for the person where no one can tell.
     pub(super) fn finish_sending_by(&mut self, deadline: Instant, tx: &mut Tx) {
         loop {
-            while self.disk.is_noting()
-                && let Some(done) = self.disk.finished_by(deadline)
-            {
+            // What the last step made way for: the account's next message, or the copy of the one that went.
+            self.send_held();
+            if self.disk.is_noting() {
+                let Some(done) = self.disk.finished_by(deadline) else { return };
                 self.take_done(done, tx);
+            } else {
+                // Its server is asked what changed when Ore opens again.
+                let Some(report) = self.mailer.0.wait(deadline) else { return };
+                self.take_in(report, format::now());
             }
-            self.take_in_by(deadline);
-            // A step done, the message's next waits for the disk.
-            if !self.disk.is_noting() || rune::time::now() >= deadline {
-                break;
-            }
-        }
-        // The copy of one just sent is filed now, not left until Ore opens again.
-        self.tidy_up(format::now() + COPY_WAIT);
-        self.take_in_by(deadline);
-    }
-
-    /// Takes in what comes of every errand under way until `deadline`. Their servers are asked what
-    /// changed when Ore opens again.
-    fn take_in_by(&mut self, deadline: Instant) {
-        for report in self.mailer.finish(deadline) {
-            self.take_in(report, format::now());
-        }
-    }
-
-    /// Has servers asked for what messages out of the outbox left to be done, as far as it is due at
-    /// `at`: copies filed in Sent, and drafts that aren't to go taken away.
-    fn tidy_up(&mut self, at: Timestamp) {
-        let mut due = self.store.file_due(at);
-        due.extend(self.store.clear_due(at));
-        for id in due {
-            self.ask_for(id, at);
         }
     }
 
     /// Takes in what came of the errands run. True when something did.
     pub(crate) fn take_reports(&mut self) -> bool {
         let at = format::now();
-        let reports = self.mailer.reports();
+        let reports: Vec<Report> = self.mailer.0.finished().collect();
         let came = !reports.is_empty();
         for report in reports {
             if let Some(account) = self.take_in(report, at) {
@@ -200,16 +158,21 @@ impl App {
         came
     }
 
-    /// Starts the messages due on their way, asks after those that may have gone, and does what others
-    /// left to be done: once syncing has moved on, which makes what waited for a server due as it is
-    /// reached again. `now` is the window's clock. True when a message started.
+    /// Starts what is due on its way ([`ask_due`](Self::ask_due)): once syncing has moved on, which makes
+    /// what waited for a server due as it is reached again. `now` is the window's clock. True when a
+    /// message started.
     pub(crate) fn start_due(&mut self, now: f64) -> bool {
-        let at = format::now();
-        let due = self.store.send_due(at);
-        let started = !due.is_empty();
-        self.start_on_their_way(due);
+        let started = self.ask_due();
         self.forget_sent(now);
-        self.tidy_up(at);
+        started
+    }
+
+    /// Has servers asked for what is due now: for messages to go, after those that may have gone, and for
+    /// what others left to be done. True when a message is on its way by it.
+    fn ask_due(&mut self) -> bool {
+        let due = self.store.ask_due(format::now());
+        let started = due.iter().any(|id| self.store.queued(*id).is_some());
+        self.start_on_their_way(due);
         started
     }
 
@@ -244,12 +207,11 @@ impl App {
         is_news.then_some(account)
     }
 
-    /// Sends message `id` now: the Outbox's Send Again or Try Now, its tries having failed, or Send
-    /// Now, scheduled for later.
+    /// Sends message `id` now, or as soon as its account's server has answered for the one before it: the
+    /// Outbox's Send Again or Try Now, its tries having failed, or Send Now, scheduled for later.
     pub(crate) fn send_now(&mut self, id: OutboxId) {
-        let now = format::now();
-        if self.store.send_now(id, now) {
-            self.start_on_their_way(vec![id]);
+        if self.store.send_now(id, format::now()) {
+            self.ask_due();
         }
     }
 

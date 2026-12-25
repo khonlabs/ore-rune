@@ -94,7 +94,8 @@ impl Wire {
             let (content_type, body) = (Some(content_type.to_owned()), body.as_bytes().to_vec());
             Ok(T::from(Response { status, content_type, retry_after: None, body }))
         };
-        let failing = |status| answer(status, "application/json", r#"{"error":{"code":"Busy","message":"Backend Error"}}"#);
+        let failing =
+            |status| answer(status, "application/json", r#"{"error":{"code":"Busy","message":"Backend Error"}}"#);
         match fate {
             None => answers(),
             Some(Fate::Lost) => Err(FetchError::Unreachable("offline".to_owned())),

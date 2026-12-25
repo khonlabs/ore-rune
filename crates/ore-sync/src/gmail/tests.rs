@@ -7,8 +7,8 @@ use ore_core::{
 };
 use ore_mime::builder::{self, Purpose};
 
-use crate::gmail::testing::{self, Gmail, message};
 use crate::Session;
+use crate::gmail::testing::{self, Gmail, message};
 use crate::transport::testing::{prepared, send_ready};
 
 mod in_step;

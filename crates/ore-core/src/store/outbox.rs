@@ -144,12 +144,7 @@ impl MailStore {
     pub fn hurry_outbox(&mut self, account: AccountId, now: Timestamp) {
         self.hurry_messages(account, now);
         // A copy not tried yet waits for its server to file one itself, not to be reached.
-        let tried = |copy: &&mut SentCopy| copy.account() == account && copy.stage.tries() > 0;
-        for copy in self.sent_copies.values_mut().filter(tried) {
-            if request::step(&mut copy.stage, request::Event::Hurry(now)) != request::Effect::None {
-                self.journal.outbox.insert(copy.id);
-            }
-        }
+        self.hurry_copies(now, |copy| copy.account() == account && copy.stage.tries() > 0);
         self.hurry_leftovers(account, now);
     }
 
@@ -160,10 +155,21 @@ impl MailStore {
         }
     }
 
-    /// Ore is closing at `now`: each message held for the person to take back is past that, and due.
+    /// Ore is closing at `now`: nothing is held any more. Each message held for the person to take back is
+    /// due, and each copy for Sent left for its server to file itself.
     pub fn end_holds(&mut self, now: Timestamp) {
         for id in self.outbox.keys().copied().collect::<Vec<_>>() {
             self.step_outbox(id, Event::Closing(now));
+        }
+        self.hurry_copies(now, |copy| copy.stage.tries() == 0);
+    }
+
+    /// Has the copies for Sent that `are` such, and wait, filed at once, at `now`.
+    fn hurry_copies(&mut self, now: Timestamp, are: impl Fn(&SentCopy) -> bool) {
+        for copy in self.sent_copies.values_mut().filter(|copy| are(copy)) {
+            if request::step(&mut copy.stage, request::Event::Hurry(now)) != request::Effect::None {
+                self.journal.outbox.insert(copy.id);
+            }
         }
     }
 

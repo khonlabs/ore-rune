@@ -2,7 +2,7 @@
 //! disk has the message as the step is for, and asked after when no answer comes.
 
 use ore_core::{Directory, Left};
-use ore_sync::{Prepared, Settled, Unfinished};
+use ore_sync::{Prepared, ReadyMessage, Settled, Unfinished};
 use rune::{QuitReason, QuitResponse};
 
 use super::*;
@@ -36,30 +36,27 @@ impl Outlook {
 }
 
 impl Transport for Outlook {
-    fn send(&mut self, _: &Built) -> Result<Option<RemoteRef>, SendError> {
-        unreachable!("it is never handed mail whole")
-    }
-
-    fn file_sent(&mut self, _: &Built, _: &RemoteMailboxId) -> Result<(), ServerError> {
-        unreachable!("it keeps what it sends")
+    fn find_sent(&mut self, _: &Sought) -> Result<Option<Receipt>, ServerError> {
+        Ok(None)
     }
 
     fn prepare(&mut self, _: &Built, _: &Left) -> Result<Prepared, Unfinished> {
         self.said().asked.push("put it together".to_owned());
         let held = self.said().held.take();
         held.map(|held| held.recv());
-        Ok(Prepared::Draft(RemoteRef::new("D1")))
+        Ok(Prepared::Ready(RemoteRef::new("D1")))
     }
 
-    fn send_draft(&mut self, draft: &RemoteRef) -> Result<(), Unfinished> {
+    fn send_ready(&mut self, message: &ReadyMessage<'_>) -> Result<Receipt, Unfinished> {
         let mut said = self.said();
-        said.asked.push(format!("send {draft}"));
-        said.unsent.pop_front().map_or(Ok(()), |error| Err(error.into()))
+        said.asked.push(format!("send {}", message.name));
+        let went = Receipt { message_id: message.message_id.to_owned(), kept_as: Some(message.name.clone()) };
+        said.unsent.pop_front().map_or(Ok(went), |error| Err(error.into()))
     }
 
-    fn settle(&mut self, draft: &RemoteRef, message_id: &str) -> Result<Settled, ServerError> {
+    fn settle(&mut self, draft: &RemoteRef, sought: &Sought) -> Result<Settled, ServerError> {
         self.said().asked.push(format!("what became of {draft}"));
-        Ok(Settled::Went(Receipt { message_id: message_id.to_owned(), kept_as: Some(draft.clone()) }))
+        Ok(Settled::Went(Receipt { message_id: sought.message_id.clone(), kept_as: Some(draft.clone()) }))
     }
 
     fn clear(&mut self, left: &Left, _: &str) -> Result<(), ServerError> {
@@ -132,7 +129,7 @@ fn a_message_is_put_together_then_sent_once_the_disk_has_its_name() {
     rt.update(|app, _| busy = Some(app.disk.hold_up()));
     let_go.send(()).unwrap();
     wait_until(&mut rt, &woken, |app| matches!(only_queued(app).1, Phase::Sending { .. }));
-    let sending = Phase::Sending { tries: 1, maybe_sent: false, draft: Some(RemoteRef::new("D1")) };
+    let sending = Phase::Sending { tries: 1, maybe_sent: false, name: Some(RemoteRef::new("D1")) };
     assert_eq!(only_queued(&rt.state).1, sending);
     assert!(rt.state.mailer.is_idle(), "cut off here, its server would tell that it hadn't gone");
 
@@ -157,7 +154,7 @@ fn a_message_whose_answer_never_came_is_asked_after_with_no_word_to_the_person()
     assert!(rt.state.unfinished().sending.is_empty(), "nothing quitting would cut short");
 
     rt.update(|app, _| {
-        let due = app.store.send_due(format::now() + Duration::from_secs(10));
+        let due = app.store.ask_due(format::now() + Duration::from_secs(10));
         app.hand_over(due);
     });
     settle(&mut rt, &woken);

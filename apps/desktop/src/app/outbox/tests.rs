@@ -7,14 +7,14 @@ use ore_core::outbox::COPY_WAIT;
 use ore_core::request::HOLD;
 use ore_core::sync::Status;
 use ore_core::{
-    Account, AccountEdit, AccountId, Answer, ChangeSet, Draft, DraftId, Header, Mailbox, MailboxId, MailboxRole,
+    Account, AccountEdit, AccountId, Answer, ChangeSet, Draft, DraftId, Header, Left, Mailbox, MailboxId, MailboxRole,
     MessageId, Phase, Prefill, Provider, Receipt, RemoteMailbox, RemoteMailboxId, RemoteRef, SaveOutcome, Scope,
     SenderAlias, ServerError, Stage, SyncScope, fixture,
 };
 use ore_feature_composer as composer;
 use ore_mime::builder::Built;
 use ore_sync::demo::DemoServer;
-use ore_sync::{CalendarSession, SendError, Session, Transport, Watch};
+use ore_sync::{CalendarSession, Prepared, ReadyMessage, SendError, Session, Sought, Transport, Unfinished, Watch};
 use ore_ui::format;
 use rune::{Key, Mods, Runtime};
 
@@ -24,8 +24,8 @@ use crate::testing::{self, click, command, press, reading, settle, shift_command
 
 mod by_draft;
 
-/// A server that takes every message, or gives the answers it was told to give, one per message.
-/// It sends the mail of every account, and syncs none.
+/// A server that takes every message, or gives the answers it was told to give, one per message, in the
+/// steps its account's takes mail in. It sends the mail of every account, and syncs none.
 #[derive(Clone, Default)]
 pub(in crate::app) struct Server {
     script: Arc<Mutex<Script>>,
@@ -67,7 +67,22 @@ impl Server {
     fn script(&self) -> MutexGuard<'_, Script> {
         self.script.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    /// Takes `message`, or answers as it was told to: the name it keeps its copy under.
+    fn take(&self, message: &Built) -> Result<Option<RemoteRef>, SendError> {
+        let mut script = self.script();
+        if let Some(error) = script.answers.pop_front() {
+            return Err(error);
+        }
+        let source = String::from_utf8_lossy(&message.bytes()).into_owned();
+        assert!(!script.trips_on.is_some_and(|subject| source.contains(subject)), "a problem of Ore's");
+        script.taken.push(source);
+        Ok(script.kept_as.clone())
+    }
 }
+
+/// What a server that names a message first calls each it has ready.
+const PLACE: &str = "place-1";
 
 impl Servers for Server {
     fn session(&mut self, _: &Account) -> Option<Box<dyn Session>> {
@@ -92,15 +107,22 @@ impl Servers for Server {
 }
 
 impl Transport for Server {
+    fn find_sent(&mut self, _: &Sought) -> Result<Option<Receipt>, ServerError> {
+        Ok(None)
+    }
+
     fn send(&mut self, message: &Built) -> Result<Option<RemoteRef>, SendError> {
-        let mut script = self.script();
-        if let Some(error) = script.answers.pop_front() {
-            return Err(error);
-        }
-        let source = String::from_utf8_lossy(&message.bytes()).into_owned();
-        assert!(!script.trips_on.is_some_and(|subject| source.contains(subject)), "a problem of Ore's");
-        script.taken.push(source);
-        Ok(script.kept_as.clone())
+        self.take(message)
+    }
+
+    fn prepare(&mut self, _: &Built, _: &Left) -> Result<Prepared, Unfinished> {
+        Ok(Prepared::Ready(RemoteRef::new(PLACE)))
+    }
+
+    fn send_ready(&mut self, message: &ReadyMessage<'_>) -> Result<Receipt, Unfinished> {
+        assert_eq!(message.name.as_str(), PLACE);
+        let kept_as = self.take(&(message.build)())?;
+        Ok(Receipt { message_id: message.message_id.to_owned(), kept_as })
     }
 
     fn file_sent(&mut self, message: &Built, sent: &RemoteMailboxId) -> Result<(), ServerError> {
@@ -355,12 +377,12 @@ fn a_message_refused_waits_in_the_outbox_to_be_changed() {
 fn a_message_that_may_have_arrived_says_so_and_can_be_thrown_away() {
     let server = Server::default();
     server.refuse_next(SendError::Uncertain("The connection dropped.".to_owned()));
-    let (mut rt, woken, _) = sending(&server, Duration::ZERO);
-    reply_and_send(&mut rt, &woken);
+    let (mut rt, woken) = sending_from_personal(&server);
+    send_from_personal(&mut rt, &woken, "Lunch");
 
     let (id, phase) = only_queued(&rt.state);
     assert!(matches!(phase, Phase::Unsent { maybe_sent: true, .. }), "{phase:?}");
-    assert!(shows(&rt, &format!("“{SUBJECT}” may not have been sent. It waits in the Outbox.")));
+    assert!(shows(&rt, "“Lunch” may not have been sent. It waits in the Outbox."));
 
     click(&mut rt, &woken, "outbox-button");
     click(&mut rt, &woken, &format!("outbox-{}-discard", id.0));
@@ -447,11 +469,30 @@ struct Quiet {
     server: Server,
 }
 
-impl Transport for Quiet {
-    fn send(&mut self, message: &Built) -> Result<Option<RemoteRef>, SendError> {
-        // Let go, or the test is over.
+impl Quiet {
+    /// Until it is let go, or the test is over.
+    fn keep_quiet(&self) {
         self.let_go.lock().unwrap_or_else(PoisonError::into_inner).recv().unwrap_or_default();
+    }
+}
+
+impl Transport for Quiet {
+    fn find_sent(&mut self, sought: &Sought) -> Result<Option<Receipt>, ServerError> {
+        self.server.find_sent(sought)
+    }
+
+    fn send(&mut self, message: &Built) -> Result<Option<RemoteRef>, SendError> {
+        self.keep_quiet();
         self.server.send(message)
+    }
+
+    fn prepare(&mut self, message: &Built, left: &Left) -> Result<Prepared, Unfinished> {
+        self.server.prepare(message, left)
+    }
+
+    fn send_ready(&mut self, message: &ReadyMessage<'_>) -> Result<Receipt, Unfinished> {
+        self.keep_quiet();
+        self.server.send_ready(message)
     }
 
     fn file_sent(&mut self, message: &Built, sent: &RemoteMailboxId) -> Result<(), ServerError> {
@@ -562,7 +603,7 @@ fn a_message_is_handed_to_its_server_once_the_disk_has_it_on_its_way() {
         app.send(draft);
     });
     rt.frame(1.0 / 60.0);
-    assert_eq!(only_queued(&rt.state).1, Phase::Sending { tries: 1, maybe_sent: false, draft: None });
+    assert!(matches!(only_queued(&rt.state).1, Phase::Preparing { tries: 1, .. }));
     assert!(rt.state.mailer.is_idle(), "cut off here, it would go again when Ore opens: it hasn't gone");
 
     rt.update(|app, _| app.disk.let_go(held.take().expect("held up")));
@@ -600,8 +641,9 @@ fn closing_waits_for_a_server_that_keeps_quiet_no_longer_than_it_can() {
         assert!(app.store.take_changes().is_empty(), "the disk has it on its way");
     });
 
-    // Left on its way: when Ore opens again it waits for the person, as it may have arrived.
-    assert_eq!(only_queued(&rt.state).1, Phase::Sending { tries: 1, maybe_sent: false, draft: None });
+    // Left on its way, by its name there: when Ore opens again it asks what came of it.
+    let name = Some(RemoteRef::new(PLACE));
+    assert_eq!(only_queued(&rt.state).1, Phase::Sending { tries: 1, maybe_sent: false, name });
     assert!(server.taken().is_empty());
     let_go.send(()).unwrap();
 }
@@ -693,7 +735,7 @@ fn a_message_just_sent_goes_on_as_its_servers_copy_with_the_answer_being_written
         let draft = Draft { subject: "Lunch".to_owned(), ..note_from(app, demo::ACCOUNT, "Noon?") };
         let now = format::now();
         let id = app.store.queue(draft, stamp(now), now).unwrap();
-        app.store.send_due(now);
+        app.store.ask_due(now);
         let receipt = Receipt { message_id: "ours@ore.example".to_owned(), kept_as: Some(name.clone()) };
         filed = app.store.delivered(id, &receipt, now);
         app.open_scope(Scope::Mailbox(app.store.mailbox_with_role(demo::ACCOUNT, MailboxRole::Sent).unwrap().id));
@@ -799,10 +841,8 @@ fn send_from_personal(rt: &mut Runtime<App>, woken: &Receiver<()>, subject: &str
 /// Lets the time pass that a server has to file its own copy of what it sent, and Ore file its own.
 fn file_copies(rt: &mut Runtime<App>, woken: &Receiver<()>) {
     rt.update(|app, _| {
-        let at = format::now() + COPY_WAIT;
-        for id in app.store.file_due(at) {
-            app.ask_for(id, at);
-        }
+        let due = app.store.ask_due(format::now() + COPY_WAIT);
+        app.start_on_their_way(due);
     });
     settle(rt, woken);
 }

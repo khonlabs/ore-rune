@@ -166,6 +166,10 @@ fn why(store: &MailStore, queued: &Queued, k: &Kit) -> Vec<El> {
     });
     let stands = match &queued.phase {
         Phase::Unsent { error, .. } => vec![quiet(error.clone(), k)],
+        // Due, and not on its way: its account's mail goes one message at a time.
+        phase if store.is_going(queued.id, format::now()) && !phase.is_under_way() => {
+            vec![quiet("Goes after the message before it.".to_owned(), k)]
+        }
         Phase::Retrying { at, error, .. } => {
             vec![quiet(error.clone(), k), quiet(format!("Trying again at {}.", format::time_of_day(*at)), k)]
         }
@@ -199,6 +203,7 @@ fn line() -> El {
 fn message_buttons<H: OutboxHost>(store: &MailStore, queued: &Queued, key: &str, k: &Kit) -> Option<El> {
     let id = queued.id;
     let maybe_sent = queued.phase.maybe_sent();
+    let goes_next = store.is_going(id, format::now());
     let (again, asks) = match queued.phase {
         Phase::Unsent { .. } => (if maybe_sent { "Send Again…" } else { "Send Again" }, maybe_sent),
         Phase::Retrying { .. } => ("Try Now", false),
@@ -241,7 +246,7 @@ fn message_buttons<H: OutboxHost>(store: &MailStore, queued: &Queued, key: &str,
             .child(el().grow(1.0))
             .child(discard::<H>(Listed::Message(id), key, k))
             .child(edit.build(k).key(format!("{key}-edit")))
-            .child(send.build(k).key(format!("{key}-send"))),
+            .children((!goes_next).then(|| send.build(k).key(format!("{key}-send")))),
     )
 }
 

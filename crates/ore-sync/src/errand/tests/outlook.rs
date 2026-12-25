@@ -161,7 +161,11 @@ fn a_message_goes_once_wherever_ore_ends_and_opens_again() {
 fn a_message_goes_once_whichever_request_fails_and_closes_ore() {
     for way in ways() {
         let opens = || sending_as(way);
-        breaks_at_each_request(opens, |outlook| &outlook.wire, |mut ore, how| ore.went_once(&format!("{how}, {way:?}")));
+        breaks_at_each_request(
+            opens,
+            |outlook| &outlook.wire,
+            |mut ore, how| ore.went_once(&format!("{how}, {way:?}")),
+        );
     }
 }
 
