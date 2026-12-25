@@ -33,13 +33,13 @@ pub enum Answer {
 /// person sent themself ([`is_own`]) goes on to whoever that went to instead: those in its To, else
 /// those copied, or back to them for a note to themself. Replying to all copies everyone else the
 /// original went to, never the person and never anyone twice; whoever wrote it but asks for replies
-/// elsewhere isn't among them, as Gmail has it. A reply goes from the address the original came to
-/// ([`Account::reply_sender`]), and quotes the original under who wrote it and when.
+/// elsewhere isn't among them, as Gmail has it. A reply quotes the original under who wrote it and when.
 ///
-/// A forward goes from the address the account's new mail does, to no one yet, carrying the original
-/// under a block naming who it was from and to, and its files. It continues the original's
-/// conversation as a reply does ([`references`]), as every client's does, but names nothing it
-/// answers: the original isn't answered by it.
+/// A forward goes to no one yet, carrying the original under a block naming who it was from and to, and
+/// its files. It continues the original's conversation as a reply does ([`references`]), as every client's
+/// does, but names nothing it answers: the original isn't answered by it.
+///
+/// All of them go from the address the original came to ([`answers_from`]).
 pub fn answer(
     store: &MailStore,
     original: &Message,
@@ -54,7 +54,7 @@ pub fn answer(
             let attribution = format!("On {}, {} wrote:", written_date(original.received, zone), sender(original));
             (reply(store, account, original, answer == Answer::ReplyAll), Enclosed::Quote, attribution)
         }
-        Answer::Forward => (forward(account, original), Enclosed::Forward, forwarded_block(original, zone)),
+        Answer::Forward => (forward(store, account, original), Enclosed::Forward, forwarded_block(original, zone)),
     };
     prefill.enclosure = Some(Enclosure {
         kind,
@@ -88,17 +88,12 @@ fn reply(store: &MailStore, account: &Account, original: &Message, all: bool) ->
     let to = reply_recipients(store, account, original);
     let recipients: Vec<Address> = original.recipients().cloned().collect();
     let cc = if all { distinct(&recipients, |a| account.owns(&a.email), &to) } else { Vec::new() };
-    let from = if is_own(store, account, original) {
-        account.reply_sender(std::slice::from_ref(&*original.from))
-    } else {
-        account.reply_sender(&recipients)
-    };
     Prefill {
         to,
         cc,
         subject: reply_subject(&original.subject),
         account: Some(account.id),
-        from: Some(from.email),
+        from: Some(answers_from(store, account, original).email),
         in_reply_to: original.message_id.as_deref().map(str::to_owned),
         ..Prefill::default()
     }
@@ -119,12 +114,23 @@ fn forwarded_block(original: &Message, zone: &TimeZone) -> String {
     block.join("\n")
 }
 
-fn forward(account: &Account, original: &Message) -> Prefill {
+fn forward(store: &MailStore, account: &Account, original: &Message) -> Prefill {
     Prefill {
         subject: forward_subject(&original.subject),
         account: Some(account.id),
-        from: Some(account.default_sender().email),
+        from: Some(answers_from(store, account, original).email),
         ..Prefill::default()
+    }
+}
+
+/// The address an answer to `original` goes from, however it answers: the one the original came to, which
+/// whoever wrote it knows the person by ([`Account::reply_sender`]), or the one the person sent it from
+/// ([`is_own`]).
+fn answers_from(store: &MailStore, account: &Account, original: &Message) -> Address {
+    if is_own(store, account, original) {
+        account.reply_sender(std::slice::from_ref(&*original.from))
+    } else {
+        account.reply_sender(&original.recipients().cloned().collect::<Vec<_>>())
     }
 }
 

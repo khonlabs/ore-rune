@@ -100,16 +100,25 @@ fn replying_to_all_goes_where_the_message_asks_and_copies_whom_it_went_to_as_gma
 }
 
 #[test]
-fn a_reply_goes_from_the_address_the_message_came_to() {
+fn every_answer_goes_from_the_address_the_message_came_to() {
     let new = NewMessage {
         to: [Address::email("friends@example.com")].into(),
         cc: [Address::email("Me@Alias.example")].into(),
         ..received()
     };
-    assert_eq!(answered(&mut store(), new, "", Answer::Reply).from.as_deref(), Some("me@alias.example"));
     let elsewhere = NewMessage { to: [Address::email("friends@example.com")].into(), ..received() };
-    let reply = answered(&mut store(), elsewhere, "", Answer::Reply);
-    assert_eq!(reply.from.as_deref(), Some("me@home.example"), "the account's own, when it came to none of them");
+    let mine = NewMessage {
+        mailboxes: vec![SENT],
+        from: Address::new("Me", "me@alias.example").into(),
+        to: [ploy()].into(),
+        ..received()
+    };
+    for answer in [Answer::Reply, Answer::ReplyAll, Answer::Forward] {
+        let from = |message: &NewMessage| answered(&mut store(), message.clone(), "", answer).from;
+        assert_eq!(from(&new).as_deref(), Some("me@alias.example"), "{answer:?}");
+        assert_eq!(from(&elsewhere).as_deref(), Some("me@home.example"), "{answer:?}: the account's own, for none");
+        assert_eq!(from(&mine).as_deref(), Some("me@alias.example"), "{answer:?}: or the one it went from");
+    }
 }
 
 #[test]
@@ -312,7 +321,6 @@ fn a_forward_carries_the_message_under_who_it_was_from_and_to() {
     );
     assert_eq!(forward.subject, "Fwd:");
     assert!(forward.to.is_empty() && forward.cc.is_empty());
-    assert_eq!(forward.from.as_deref(), Some("me@home.example"), "from the account's own address");
     assert_eq!(forward.in_reply_to, None, "it answers no one");
     let conversation = ["m1@example.com", "m2@example.com", "m3@example.com"];
     assert_eq!(forward.references, conversation, "it stays in the conversation, as a reply does");

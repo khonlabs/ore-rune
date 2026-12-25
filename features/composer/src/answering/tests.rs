@@ -305,7 +305,7 @@ fn an_answer_emptied_again_is_not_kept_as_it_closes() {
 }
 
 #[test]
-fn switching_chooses_where_it_goes_from_again_unless_the_person_did() {
+fn switching_leaves_it_going_from_the_address_its_message_came_to_unless_the_person_chose_another() {
     let (mut rt, _, composer) = answering(Answer::Reply, read_as("Lunch?", Vec::new()));
     // Mail to them comes to hello@, and new mail goes from sales@.
     let aliases = ["sales@example.com", "hello@example.com"].map(SenderAlias::new);
@@ -317,10 +317,10 @@ fn switching_chooses_where_it_goes_from_again_unless_the_person_did() {
     let from = |rt: &Runtime<Host>| only(rt).draft.from.clone();
     let came_to = from(&rt);
     assert_eq!(came_to, "nok@example.com");
-    switch_to(&mut rt, "forward");
-    assert_eq!(from(&rt), "sales@example.com", "as a forward opened so would");
-    switch_to(&mut rt, "reply");
-    assert_eq!(from(&rt), came_to, "a reply goes from the address the message came to");
+    for way in ["forward", "reply"] {
+        switch_to(&mut rt, way);
+        assert_eq!(from(&rt), came_to, "every answer goes from the address the message came to: {way}");
+    }
 
     rt.update(|host, tx| {
         let account = host.store.account(fixture::PERSONAL).unwrap().clone();
@@ -328,7 +328,7 @@ fn switching_chooses_where_it_goes_from_again_unless_the_person_did() {
     });
     switch_to(&mut rt, "forward");
     switch_to(&mut rt, "reply-all");
-    assert_eq!(from(&rt), "sales@example.com", "the one the person chose, though a forward would go from there too");
+    assert_eq!(from(&rt), "sales@example.com", "the one the person chose");
 }
 
 #[test]

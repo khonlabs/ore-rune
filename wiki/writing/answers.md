@@ -22,13 +22,13 @@ sources:
   เป็น address ของ account หรือเป็น alias ที่ใช้ร่วมกันซึ่งเมลอยู่ใน Sent, และ Reply-To ไม่ได้ชี้ไปหาคนอื่น) ไปหาคนที่เมลนั้นไปถึงแทน (To ที่ไม่ใช่ตัวเอง
   ไม่มีก็ Cc). Reply All cc ทุกคนใน To และ Cc ที่เหลือ ไม่รวมตัวเองและไม่มีใครซ้ำ; ผู้ส่งที่ขอให้ตอบที่อื่นไม่ถูกเติม เหมือน Gmail.
   `Mail-Followup-To` และ `List-Post` ไม่อ่าน เพราะ Gmail และ Outlook ไม่อ่าน ผู้เขียนถึงกันจึงได้ผลเหมือนกัน
-- ส่งจาก address ที่เมลมาถึง (`Account::reply_sender`): คนแรกใน To/Cc ที่ account ส่งจากได้ หรือที่เป็น mailbox เดียวกับ address นั้น
+- ทุกคำตอบ รวมทั้ง Forward ส่งจาก address ที่เมลมาถึง แบบ Gmail (`compose::answers_from` → `Account::reply_sender`): เมลของตัวเองส่งจาก address เดิมที่ส่ง นอกนั้นคนแรกใน To/Cc ที่ account ส่งจากได้ หรือที่เป็น mailbox เดียวกับ address นั้น
   (`support+x@` → `support@`), ไม่มีคนไหนเลย (bcc, mailing list) → address ที่เมลใหม่ส่งจาก (`Account::default_sender`); quote ใต้ "On …, … wrote:"; References ต่อ conversation (เมลขยะ: แค่ตัวมันเอง ไม่ต่อ conversation
   ที่ขยะอ้าง)
 - `text` ที่ quote คือ `ore_mime::text::quotable_text` (disk ทำใน `original`): text part หรือ HTML ที่ blockquote แต่ละชั้น
   เป็น `>` อีกตัว (`>> ` สองชั้น) — แบบเดียวกับที่ `compose::quote` ซ้อน quote เดิม (`> a` → `>> a`) คำตอบจึงเห็นว่าใครเขียน
   อะไรทุกชั้น ไม่ใช่ `body.plain` ที่ลบชั้นทิ้งไว้สำหรับค้น
-- Forward ส่งจาก `default_sender` ยังไม่มีผู้รับ พร้อม block "Forwarded message" และไฟล์ของเมล. อยู่ใน conversation เดิมแบบ Gmail:
+- Forward ยังไม่มีผู้รับ พร้อม block "Forwarded message" และไฟล์ของเมล. อยู่ใน conversation เดิมแบบ Gmail:
   References เหมือน reply แต่ไม่มี In-Reply-To เพราะไม่ได้ตอบใคร เมลต้นทางจึงไม่ถูกทำเครื่องหมายว่าตอบแล้ว (`MailStore::mark_answered`)
 - เมลต้นทางที่ไม่มี Message-ID เรียกชื่อไม่ได้: คำตอบอ้างได้แค่เมลก่อนหน้ามัน ไม่มีเลยก็เริ่ม conversation ใหม่
 - หัวเรื่อง "Re:" / "Fwd:" ไม่ซ้อน (`ore_core::subject`): หัวเรื่องที่บอกอยู่แล้วว่าเป็นคำตอบไม่ว่าภาษาไหน (`AW:`, `ตอบ:`, `回复：`, `Re[2]:`)

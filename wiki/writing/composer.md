@@ -36,7 +36,7 @@ sources:
     Forward (radio; ชนิดที่ composer อื่นตอบข้อความนั้นอยู่แล้วกดไม่ได้), Edit Subject (pop out แล้ว keyboard ที่ Subject), Pop Out.
     `answering::switch` คิดคำตอบใหม่จาก `compose::answer` ด้วยสิ่งที่ enclosure เก็บไว้ (`said`, `html`, รูป) แล้ว
     `Draft::answer_as` เปลี่ยนผู้รับ From หัวเรื่อง in-reply-to/references และ enclosure — From ที่ผู้ใช้เลือกเอง (`Writing::chose_from`) และ
-    หัวเรื่องที่เขาแก้ คงอยู่เหมือนสิ่งที่เขาเขียนกับ Bcc (reply กับ forward ไปจากคนละ address ได้: [ตอบและส่งต่อ](answers.md)) และคนที่ผู้ใช้
+    หัวเรื่องที่เขาแก้ คงอยู่เหมือนสิ่งที่เขาเขียนกับ Bcc (ทุกชนิดไปจาก address เดียวกัน: [ตอบและส่งต่อ](answers.md)) และคนที่ผู้ใช้
     เพิ่มเองใน To/Cc ก็อยู่ (`Heading` จำว่าคำตอบเริ่มจากใคร จึงแยกได้ว่าใครถูกเพิ่ม); Forward ที่กลับเป็น reply ไปหาแค่คนใน
     conversation กับคนที่เพิ่มไว้ตอนเป็น reply (`Added`) ไม่ใช่คนที่ตั้งใจจะ forward ให้ รวมทั้งใน Bcc; reply ที่ถูกเอา quote ออกยังไม่มี quote. `Carrying` (`Nothing` | `Asked` | `Carried { files, left_out }`) ของแต่ละ composer: เปลี่ยนเป็น Forward ขอ
     `read_message(Reads::Forwarded)` (`Asked`; `Dock::is_preparing`/`is_settled` รอมัน) → `start::read` ส่งให้ `answering::carry` ซึ่งแนบไฟล์
