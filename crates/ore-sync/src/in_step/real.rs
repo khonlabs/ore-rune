@@ -39,12 +39,30 @@ impl Reach for Local {
     fn password(&self) -> &'static str {
         "secret"
     }
+
+    /// Dovecot has another mailbox take its name, the mail moved there: no server lets the Inbox go so, and
+    /// Cyrus none it has a use for.
+    fn renumbers(&self, mailbox: &str) -> bool {
+        let can = self.port == DOVECOT && mailbox != "INBOX";
+        if can {
+            let commands = [
+                "CREATE Rebuilt".to_owned(),
+                format!("SELECT {mailbox}"),
+                "UID MOVE 1:* Rebuilt".to_owned(),
+                "UNSELECT".to_owned(),
+                format!("DELETE {mailbox}"),
+                format!("RENAME Rebuilt {mailbox}"),
+            ];
+            self.hears(&commands);
+        }
+        can
+    }
 }
 
 const DOVECOT: u16 = 10_993;
 const CYRUS: u16 = 11_993;
 
-const STORMY: Weather = Weather { steps: 60, breaks: true, others: true };
+const STORMY: Weather = Weather { steps: 60, breaks: true, others: true, upheaval: true };
 
 #[test]
 #[ignore = "it needs the servers of scripts/mail-servers.sh"]

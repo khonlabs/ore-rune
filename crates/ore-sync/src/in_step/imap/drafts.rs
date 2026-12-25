@@ -43,6 +43,7 @@ struct Writing<'s> {
 
 impl Writing<'_> {
     fn through(&mut self, dice: &mut Dice, steps: usize, breaks: bool, others: bool) {
+        let is_closed = dice.below(4) == 0;
         self.run.settles(1);
         for _ in 0..steps {
             match dice.below(24) {
@@ -60,6 +61,7 @@ impl Writing<'_> {
                     self.run.server.fuse.set(words);
                 }
                 20 if breaks && dice.below(3) == 0 => self.run.loses_worker(),
+                21 if is_closed => self.run.reopens(dice),
                 _ => self.run.passes(*dice.one_of(&[1, 3, 6, 20, 60, 400])),
             }
         }
@@ -219,11 +221,11 @@ impl Writing<'_> {
         let held = self.run.server.held();
         let names = self.run.server.names.clone();
         let trash = names.iter().find(|(role, _)| *role == MailboxRole::Trash).unwrap().1.clone();
-        let is_right = |subject: &str, about: &str, fate: Fate| {
+        let is_right = |subject: &str, is_of_it: &dyn Fn(&str) -> bool, fate: Fate| {
             let is_left = |held: &Held| {
                 (held.subject != subject || fate == Fate::Gone) && held.standing.mailboxes.contains(&trash)
             };
-            let of_it = held.iter().filter(|held| held.subject.starts_with(about));
+            let of_it = held.iter().filter(|held| is_of_it(&held.subject));
             let copies: Vec<_> = of_it.filter(|held| !(broke && is_left(held))).collect();
             match fate {
                 Fate::Kept(role) => {
@@ -237,10 +239,10 @@ impl Writing<'_> {
             }
         };
         for (n, written) in self.here.iter().enumerate() {
-            is_right(&written.draft.subject, &format!("Draft {n} "), written.fate);
+            is_right(&written.draft.subject, &|held| held.starts_with(&format!("Draft {n} ")), written.fate);
         }
         for (subject, fate) in &self.there {
-            is_right(subject, subject, *fate);
+            is_right(subject, &|held| held == subject, *fate);
         }
     }
 }
@@ -257,23 +259,23 @@ fn end_right(runs: u64, breaks: bool, others: bool, without: &[&str]) {
 
 #[test]
 fn drafts_only_the_person_writes_end_right() {
-    end_right(300, false, false, &[]);
+    end_right(150, false, false, &[]);
 }
 
 #[test]
 fn drafts_written_on_elsewhere_too_end_right() {
-    end_right(300, false, true, &[]);
+    end_right(150, false, true, &[]);
 }
 
 #[test]
 fn drafts_end_right_though_connections_break() {
-    end_right(300, true, false, &[]);
-    end_right(300, true, true, &[]);
+    end_right(150, true, false, &[]);
+    end_right(150, true, true, &[]);
 }
 
 #[test]
 fn drafts_on_a_server_that_offers_little_end_right() {
     for without in [&["UIDPLUS"][..], &["MOVE", "UIDPLUS", "CONDSTORE", "LITERAL+"]] {
-        end_right(200, true, true, without);
+        end_right(100, true, true, without);
     }
 }

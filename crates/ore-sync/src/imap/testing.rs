@@ -60,6 +60,8 @@ struct State {
     /// Every command sent, without its tag, literals and all.
     commands: Vec<String>,
     connections: usize,
+    /// How many mailboxes were ever made.
+    made: u32,
     /// The connection hangs up on a command, unanswered.
     hang_up: Option<HangUp>,
     /// A command turned down, undone.
@@ -238,6 +240,7 @@ impl TestServer {
             capabilities,
             username: USERNAME.to_owned(),
             password: PASSWORD.to_owned(),
+            made: mailboxes.len() as u32,
             mailboxes,
             commands: Vec::new(),
             connections: 0,
@@ -496,9 +499,10 @@ impl TestServer {
 }
 
 impl State {
+    /// Makes a mailbox, numbered as none before it was, one of the same name among them.
     fn add_mailbox(&mut self, name: &str, attributes: &[&str]) {
-        let validity = 200 + self.mailboxes.len() as u32;
-        self.mailboxes.push(Mailbox::new(name, attributes.to_vec(), validity, None));
+        self.mailboxes.push(Mailbox::new(name, attributes.to_vec(), 200 + self.made, None));
+        self.made += 1;
     }
 
     fn next_modseq(&mut self) -> u64 {

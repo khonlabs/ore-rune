@@ -23,7 +23,8 @@ pub(crate) struct Connection {
     /// What the client sent that isn't a whole command yet.
     sent: Vec<u8>,
     answers: VecDeque<u8>,
-    pub(super) selected: Option<String>,
+    /// The mailbox chosen, with the UIDVALIDITY it was chosen under.
+    pub(super) selected: Option<(String, u32)>,
     /// The tag of the IDLE the client waits under, while it does.
     pub(super) idling: Option<String>,
     /// Hung up, by the server or from another thread.
@@ -107,7 +108,7 @@ impl Connection {
     /// What the server may tell at any time, as after a change made elsewhere: how the first and the
     /// last message of the mailbox chosen are flagged, naming one of them by its number alone.
     fn news(&self, state: &State) -> Vec<String> {
-        let chosen = self.selected.as_deref().and_then(|name| state.mailbox(name));
+        let chosen = self.selected.as_ref().and_then(|(name, _)| state.mailbox(name));
         let messages = || chosen.into_iter().flat_map(|mailbox| mailbox.shown().iter().enumerate());
         let first = messages()
             .next()

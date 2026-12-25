@@ -327,6 +327,36 @@ fn an_answer_that_arrives_brings_back_the_conversation_snoozed_even_one_a_filter
 }
 
 #[test]
+fn what_comes_to_a_muted_conversation_is_filtered_and_junked_as_any_other_mail() {
+    let filter = Filter {
+        criteria: Criteria::from("news@example.com"),
+        actions: Actions { mark_read: true, ..Actions::default() },
+    };
+    for (edit, role, is_read) in [
+        (AccountEdit::Filters(vec![filter]), MailboxRole::Archive, true),
+        (AccountEdit::Blocked(vec!["news@example.com".to_owned()]), MailboxRole::Junk, false),
+    ] {
+        let server = server();
+        server.list([listing(), vec![RemoteMailbox::new(name("Junk"), MailboxRole::Junk, "Junk")]].concat());
+        let (mut store, mut syncing) = synced(&server);
+        store.edit_account(ACCOUNT, edit).unwrap();
+        store.apply(&MailIntent::one(Action::Mute(true), named(&store, "m1")), at(1)).unwrap();
+        server.put(Header {
+            from: Address::new("News", "news@example.com"),
+            subject: "Re: About m1".to_owned(),
+            references: vec!["<m1@example.com>".to_owned()],
+            cc: vec![Address::new("Mika", "mika@example.com")],
+            ..header("answer", "INBOX", 60)
+        });
+        let job = syncing.handle(&mut store, Event::Refresh, at(10));
+        assert_eq!(work(&mut syncing, &mut store, &server, job, at(10)).arrived, [], "without a word");
+        let answer = store.message(named(&store, "answer")).unwrap();
+        let mailbox = store.mailbox_with_role(ACCOUNT, role).unwrap().id;
+        assert!(answer.is_filed_in(mailbox) && answer.is_read() == is_read, "{role:?}: {answer:?}");
+    }
+}
+
+#[test]
 fn a_change_the_server_refuses_is_undone_here_and_told() {
     let server = server();
     let (mut store, mut syncing) = synced(&server);

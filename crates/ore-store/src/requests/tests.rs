@@ -209,6 +209,28 @@ fn what_is_sought_for_its_name_reads_back_as_it_was_saved() {
     assert_eq!((rows(&db, "sought"), rows(&db, "server_copy")), (0, 0), "neither is there");
 }
 
+#[test]
+fn what_is_sought_in_two_mailboxes_is_saved_as_sought_in_each() {
+    let mut store = on_imap(&["INBOX:7:1"]);
+    let one = named(&store, HOME, "INBOX:7:1");
+    act(&mut store, Action::Trash, one, 0);
+    let call = store.claim(HOME, at(5)).remove(0);
+    store.answer(&call, Outcome::Later, at(6));
+    let inbox = SyncScope::Mailbox(remote("INBOX"));
+    store.apply_changes(HOME, ChangeSet { reset: true, ..ChangeSet::new(inbox.clone()) }).unwrap();
+    store.apply(&MailIntent::one(Action::DeleteForever, one), at(7)).unwrap();
+
+    let mut db = Database::in_memory().unwrap();
+    db.save(&store.take_changes()).unwrap();
+    let mut restored = db.load().unwrap();
+    assert_eq!((restored.sought(HOME), rows(&db, "sought")), (store.sought(HOME), 2));
+
+    restored.apply_changes(HOME, ChangeSet { is_through: true, ..ChangeSet::new(inbox) }).unwrap();
+    db.save(&restored.take_changes()).unwrap();
+    let trash = SyncScope::Mailbox(remote("Trash"));
+    assert_eq!((db.load().unwrap().sought(HOME), rows(&db, "sought")), ([(trash, 1)].into(), 1));
+}
+
 /// An Ore before this kept calling a message it moved what it had been called where that was.
 #[test]
 fn a_file_from_before_names_could_be_unknown_seeks_the_mail_called_by_another_mailbox() {

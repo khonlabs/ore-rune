@@ -21,6 +21,11 @@ pub(super) fn answer(state: &mut State, connection: &mut Connection, tokens: &[T
         return idle(state, connection, &tag);
     }
     let mut out = Out { bytes: Vec::new() };
+    if is_replaced(state, connection) {
+        out.line("* BYE IMAP session state is inconsistent, please relogin.");
+        connection.close();
+        return out.bytes;
+    }
     let part = part_of(state, connection, &name, args);
     let (args, limit) = part.as_ref().map_or((args, None), |(args, limit)| (&args[..], Some(limit)));
     let changes = ["UID STORE", "UID MOVE", "UID COPY"].contains(&name.as_str());
@@ -58,6 +63,24 @@ pub(super) fn answer(state: &mut State, connection: &mut Connection, tokens: &[T
                 Ok(String::new())
             }
         }
+        "DELETE" => match state.mailboxes.iter().position(|mailbox| mailbox.is(&args[0].text())) {
+            Some(at) if !state.mailboxes[at].is("INBOX") => {
+                state.mailboxes.remove(at);
+                Ok(String::new())
+            }
+            _ => Err("NO [CANNOT] No such mailbox can be deleted".to_owned()),
+        },
+        "RENAME" => {
+            let (from, to) = (args[0].text(), args[1].text());
+            let is_free = state.mailbox(&to).is_none();
+            match state.mailbox_mut(&from).filter(|mailbox| is_free && !mailbox.is("INBOX")) {
+                Some(mailbox) => {
+                    mailbox.name = to;
+                    Ok(String::new())
+                }
+                None => Err("NO [CANNOT] It can’t be called that".to_owned()),
+            }
+        }
         "SUBSCRIBE" => Ok(String::new()),
         "STATUS" => opened(state, &args[0].text()).map(|mailbox| {
             out.line(&status(state, mailbox));
@@ -90,6 +113,13 @@ pub(super) fn answer(state: &mut State, connection: &mut Connection, tokens: &[T
         Err(refusal) => out.line(&format!("{tag} {refusal}")),
     }
     out.bytes
+}
+
+/// Whether another mailbox has the name of the one chosen on `connection`, numbered anew or made in its
+/// place: the server lets go of whoever still has the one there was, as Dovecot does.
+fn is_replaced(state: &State, connection: &Connection) -> bool {
+    let chosen = connection.selected.as_ref();
+    chosen.is_some_and(|(name, validity)| state.mailbox(name).is_some_and(|mailbox| mailbox.validity != *validity))
 }
 
 /// What of a command named `name` that asks something of messages is done, by a server that does so
@@ -181,7 +211,7 @@ fn select(state: &State, connection: &mut Connection, name: &str, out: &mut Out)
     if state.offers("CONDSTORE") {
         out.line(&format!("* OK [HIGHESTMODSEQ {}] Highest", mailbox.highest_modseq));
     }
-    connection.selected = Some(mailbox.name.clone());
+    connection.selected = Some((mailbox.name.clone(), mailbox.validity));
     Ok(())
 }
 
@@ -212,10 +242,8 @@ fn idle(state: &mut State, connection: &mut Connection, tag: &str) -> Vec<u8> {
     out.line("+ idling");
     connection.idling = Some(tag.to_owned());
     let chosen = |mailbox: &str| {
-        connection
-            .selected
-            .as_deref()
-            .is_some_and(|selected| state.mailbox(mailbox).is_some_and(|m| m.name == selected))
+        let selected = connection.selected.as_ref();
+        selected.is_some_and(|(selected, _)| state.mailbox(mailbox).is_some_and(|m| m.name == *selected))
     };
     match event {
         Idle::Quiet => {}
@@ -282,9 +310,11 @@ fn names_the_gone(state: &mut State, connection: &Connection, args: &[Token]) ->
         && selected(state, connection).is_ok_and(|mailbox| named.iter().any(|uid| !mailbox.messages.contains_key(uid)))
 }
 
+/// The mailbox chosen on `connection`: one of its name that is numbered otherwise is another.
 fn selected<'s>(state: &'s mut State, connection: &Connection) -> Result<&'s mut super::Mailbox, String> {
-    let name = connection.selected.clone().ok_or("BAD No mailbox is chosen")?;
-    state.mailbox_mut(&name).ok_or_else(|| "NO [NONEXISTENT] The mailbox is gone".to_owned())
+    let (name, validity) = connection.selected.clone().ok_or("BAD No mailbox is chosen")?;
+    let mailbox = state.mailbox_mut(&name).filter(|mailbox| mailbox.validity == validity);
+    mailbox.ok_or_else(|| "NO [NONEXISTENT] The mailbox is gone".to_owned())
 }
 
 fn search(state: &mut State, connection: &Connection, args: &[Token], out: &mut Out) -> Done {

@@ -1,7 +1,7 @@
 use super::*;
-use crate::store::sync::tests::{HOME, at, header, inbox, mailbox, named, store, upserts};
+use crate::store::sync::tests::{HOME, at, header, inbox, mailbox, name, named, reference, store, upserts};
 use crate::store::tests::{delete_forever, open_from, saved};
-use crate::{Address, Header, Scope};
+use crate::{Address, ChangeSet, Header, Scope, SyncScope};
 
 /// A message its server calls `remote` in HOME's Inbox, answering `answers` when it does, written
 /// to the person and someone else.
@@ -133,6 +133,41 @@ fn undoing_a_mute_of_a_conversation_muted_before_leaves_it_muted() {
     store.undo(&undo, at(60));
     assert!(in_inbox(&store, two), "back where it was");
     assert!(store.is_muted(one) && !in_inbox(&store, one));
+}
+
+#[test]
+fn a_muted_message_another_device_moves_to_the_inbox_stays_there() {
+    let mut store = store();
+    arrive(&mut store, vec![written("1", None, 10)]);
+    let one = named(&store, HOME, "1");
+    mute(&mut store, &[one], true);
+    let moved = Header { reference: reference("2"), ..written("1", None, 10) };
+    arrive(&mut store, vec![moved, written("3", Some("1"), 20)]);
+    assert!(in_inbox(&store, named(&store, HOME, "2")), "it is where the person put it");
+    assert!(!in_inbox(&store, named(&store, HOME, "3")), "the answer skips the inbox");
+}
+
+/// A message another device moves is another by its server's word, and may be here before the one it was
+/// is gone.
+#[test]
+fn a_conversation_stays_muted_while_any_of_it_is_here() {
+    let mut store = store();
+    arrive(&mut store, vec![written("1", None, 10)]);
+    let one = named(&store, HOME, "1");
+    mute(&mut store, &[one], true);
+    let moved = Header { mailboxes: vec![name("Archive")], ..written("2", Some("1"), 10) };
+    let archive = SyncScope::Mailbox(name("Archive"));
+    store.apply_changes(HOME, upserts(archive, vec![moved])).unwrap();
+    let gone = ChangeSet { vanished: vec![reference("1")], ..ChangeSet::new(inbox()) };
+    store.apply_changes(HOME, gone).unwrap();
+    assert!(store.message(one).is_none());
+
+    let two = named(&store, HOME, "2");
+    assert!(store.is_muted(two));
+    arrive(&mut store, vec![written("3", Some("2"), 20)]);
+    assert!(!in_inbox(&store, named(&store, HOME, "3")), "the answer skips the inbox");
+    mute(&mut store, &[two], false);
+    assert!(!store.is_muted(two));
 }
 
 #[test]

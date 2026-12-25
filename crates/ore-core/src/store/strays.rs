@@ -20,7 +20,7 @@
 
 use jiff::{SignedDuration, Timestamp};
 
-use crate::{AccountId, DraftId, Header, MailStore, MailboxRole, StoreError, SyncScope, UploadTry};
+use crate::{AccountId, DraftId, Header, MailStore, MailboxRole, MessageId, StoreError, SyncScope, UploadTry};
 
 use super::same_message_id;
 
@@ -51,12 +51,27 @@ impl MailStore {
     /// name, may be a copy that an upload left there.
     pub(super) fn strayed(&self, account: AccountId, header: &Header) -> Option<&DraftId> {
         let in_place = self.changes_drafts_in_place(account);
-        let is_its_copy = |upload: &UploadTry| match in_place {
-            true => header.message_ids().any(|id| same_message_id(id, &upload.message_id)),
+        let is_its_copy = |upload: &&UploadTry| match in_place {
+            true => went_as(upload, header),
             false => header.draft_id.as_ref() == Some(&upload.draft),
         };
-        let mut tries = self.servers.strays.keys().filter(|upload| upload.account == account);
-        tries.find(|upload| is_its_copy(upload)).map(|upload| &upload.draft)
+        self.tries(account).find(is_its_copy).map(|upload| &upload.draft)
+    }
+
+    /// Whether `header`, in Drafts on `account`'s server, is an earlier save of the draft filed as message
+    /// `id` than the one its server last had: it came there before that was saved, and has the Message-ID
+    /// that went with a try alone, where one written on elsewhere is another message. Where drafts change
+    /// in place it may have been written on since, and that isn't told.
+    pub(super) fn is_earlier_save(&self, account: AccountId, id: MessageId, header: &Header) -> bool {
+        let saved = self.messages.get(&id).map(|message| message.received.as_second());
+        !self.changes_drafts_in_place(account)
+            && saved.is_some_and(|saved| header.received.as_second() < saved)
+            && self.tries(account).any(|upload| went_as(upload, header))
+    }
+
+    /// The tries at uploads to `account`'s server that may have left a copy there.
+    fn tries(&self, account: AccountId) -> impl Iterator<Item = &UploadTry> {
+        self.servers.strays.keys().filter(move |upload| upload.account == account)
     }
 
     /// Notes that `upload` is handed out at `now`.
@@ -122,6 +137,11 @@ impl MailStore {
         self.servers.strays.insert(upload.clone(), stray);
         self.journal.strays.insert(upload);
     }
+}
+
+/// Whether `header` has the Message-ID that went with `upload` alone.
+fn went_as(upload: &UploadTry, header: &Header) -> bool {
+    header.message_ids().any(|id| same_message_id(id, &upload.message_id))
 }
 
 #[cfg(test)]
