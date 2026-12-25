@@ -1,8 +1,8 @@
-//! A composer's fields: From while there is a choice, To with the Bcc button, Cc, Bcc while it
-//! shows, and Subject, each a quiet label beside its field over a hairline; then the message. The
-//! address fields suggest people as they are typed in ([`suggestions`]).
+//! A composer's fields: From while there is a choice or it can't be sent from, To with the Bcc
+//! button, Cc, Bcc while it shows, and Subject, each a quiet label beside its field over a hairline;
+//! then the message. The address fields suggest people as they are typed in ([`suggestions`]).
 
-use ore_core::{Account, AccountId, ends_line, joined_lines};
+use ore_core::{Account, AccountId, Address, Draft, ends_line, joined_lines};
 use ore_ui::widgets::writing_area;
 use ore_ui::{Scheme, space};
 use rune::{AutoComplete, ClipboardContent, El, InputCause, InputPress, KeyEvent, TextEdit, Tx, col, el, row, text};
@@ -40,13 +40,13 @@ pub(crate) fn names(writing: &Writing) -> Option<String> {
     let draft = &writing.draft;
     let names: Vec<String> = [&draft.to, &draft.cc, &draft.bcc]
         .into_iter()
-        .flat_map(|field| ore_core::Draft::addresses(field))
+        .flat_map(|field| Draft::addresses(field))
         .map(|address| address.display_name().to_owned())
         .collect();
     (!names.is_empty()).then(|| names.join(", "))
 }
 
-/// The rows of who the message goes to: From while there is a choice, To with the Bcc button, Cc,
+/// The rows of who the message goes to: From while there is a choice or it can't be sent from, To with the Bcc button, Cc,
 /// and Bcc while it shows.
 pub(crate) fn recipients<H: ComposerHost>(
     host: &H,
@@ -328,26 +328,29 @@ fn bcc_button<H: ComposerHost>(id: ComposerId, writing: &Writing, k: &Kit) -> El
     button.build(k).key(id.key("bcc-toggle"))
 }
 
-/// The address the message goes from, among every account's own and its aliases; nothing while
-/// there is only the one.
+/// Whether `draft` goes from an address its account doesn't send from, removed since the person chose
+/// it or not listed yet: nothing goes from there ([`ore_core::Unsendable::NotFrom`]).
+pub(crate) fn is_from_unavailable<H: ComposerHost>(host: &H, draft: &Draft) -> bool {
+    host.store().account(draft.account).is_some_and(|account| !account.can_send_from(&draft.from))
+}
+
+/// The address the message goes from, among every account's own and its aliases; nothing while there
+/// is only the one. One its account doesn't send from still shows, saying so: the message goes nowhere
+/// until the person chooses another.
 fn from<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
     let accounts = host.store().accounts();
-    if accounts.len() < 2 && accounts.iter().all(|account| account.other_senders().next().is_none()) {
+    let draft = &writing.draft;
+    let unavailable = is_from_unavailable(host, draft);
+    if !unavailable && accounts.len() < 2 && accounts.iter().all(|account| account.other_senders().next().is_none()) {
         return None;
     }
-    let options: Vec<SelectOption> = accounts
-        .iter()
-        .flat_map(|account| {
-            account
-                .senders()
-                .into_iter()
-                .map(|sender| SelectOption::new(choice(account.id, &sender.email), sender.to_string()))
-        })
-        .collect();
-    let current = accounts
-        .iter()
-        .find(|account| account.id == writing.draft.account)
-        .map(|account| choice(account.id, &account.sender(&writing.draft.from).email));
+    let choices = accounts.iter().flat_map(|account| account.senders().into_iter().map(|sender| (account.id, sender)));
+    let option =
+        |(account, sender): (AccountId, Address)| SelectOption::new(choice(account, &sender.email), sender.to_string());
+    let gone = unavailable.then(|| option((draft.account, Address::email(&draft.from))).disabled(true));
+    let options: Vec<SelectOption> = gone.into_iter().chain(choices.map(option)).collect();
+    let account = host.store().account(draft.account);
+    let current = account.map(|account| choice(account.id, &account.sender(&draft.from).email));
     let select = Select::options(id.key("from"), &options)
         .current(current.as_deref())
         .label("From")
@@ -356,7 +359,15 @@ fn from<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Kit, l
         .on_close(move |host: &mut H| stop_asking(host, id))
         .on_choose(move |host: &mut H, chosen: &str, tx: &mut Tx| choose_from(host, id, chosen, tx.clock()))
         .build(k, layer);
-    Some(row().w_full().child(select))
+    let says = unavailable.then(|| {
+        text("Not one of this account’s addresses. Choose another to send from.")
+            .key(id.key("from-unavailable"))
+            .font(k.ty.caption())
+            .color(k.c.warning.fg)
+            .wrap()
+            .pb(space::XS)
+    });
+    Some(col().w_full().child(row().w_full().child(select)).children(says))
 }
 
 /// How the From menu names `email` of `account`.
@@ -422,3 +433,6 @@ pub(crate) fn key(field: Field) -> &'static str {
         Field::Body => "body",
     }
 }
+
+#[cfg(test)]
+mod tests;

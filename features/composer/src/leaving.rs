@@ -170,11 +170,7 @@ fn ready<H: ComposerHost>(host: &mut H, id: ComposerId, going: Going, asked: Ask
     };
     let problem = match writing.draft.outgoing(account) {
         Ok(_) => None,
-        Err(Unsendable::NotFrom(_)) => {
-            // It moves to the account's own address, and says so: the person sends it from there.
-            following::follow_accounts(host);
-            return None;
-        }
+        Err(Unsendable::NotFrom(address)) => Some(not_from(&address)),
         Err(Unsendable::NoRecipients) => {
             let then = Some(Field::To);
             Some(Alert { then, ..Alert::new("Couldn’t Send", "Add at least one recipient.") })
@@ -202,6 +198,12 @@ fn ready<H: ComposerHost>(host: &mut H, id: ComposerId, going: Going, asked: Ask
         host.discard_draft(&draft.id, filed);
     }
     Some(draft)
+}
+
+/// What says that nothing goes from `address`, the one the person chose.
+fn not_from(address: &str) -> Alert {
+    let message = format!("{address} isn’t one of this account’s addresses. Choose another in From, then send it.");
+    Alert::new("From Address Unavailable", message)
 }
 
 /// The first of To, Cc and Bcc holding an entry that names no address a server would take.

@@ -284,11 +284,9 @@ pub fn account_removed<H: ComposerHost>(host: &mut H, account: AccountId) {
     following::account_removed(host, account);
 }
 
-/// Moves each composer on from what the accounts no longer offer: ask it once an account is added
-/// or edited, or its server lists its mailboxes or the addresses it sends from. An address its
-/// account no longer sends from gives way to the account's own, saying so; a message kept nowhere is
-/// kept in its account's Drafts once there is one, or goes to the first account that has one, its
-/// own gone. True when a composer changed.
+/// Keeps each message kept nowhere, once an account can: in its account's Drafts, or, its own gone,
+/// in those of the first account that has one. Ask it once an account is added, or its server lists
+/// its mailboxes. True when a composer changed.
 pub fn follow_accounts<H: ComposerHost>(host: &mut H) -> bool {
     following::follow_accounts(host)
 }

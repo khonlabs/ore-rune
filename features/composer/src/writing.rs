@@ -421,8 +421,8 @@ impl Writing {
         }
     }
 
-    /// Goes from `email` of `account` because the account or address it went from went: what
-    /// changes is kept at once ([`Event::Changed`]).
+    /// Goes from `email` of `account` because the account it went from went: what changes is kept at
+    /// once ([`Event::Changed`]).
     pub(crate) fn moved_to(&mut self, account: &Account, email: &str) -> Effect {
         if self.go_from(account, email) { self.saving.step(Event::Changed) } else { Effect::None }
     }

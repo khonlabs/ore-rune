@@ -28,7 +28,9 @@ const PREVIEW_LEN: usize = 200;
 pub struct Draft {
     pub id: DraftId,
     pub account: AccountId,
-    /// The address it goes from: the account's own, or one of its aliases.
+    /// The address it goes from: the account's own, or one of its aliases. One the account doesn't
+    /// send from, removed since or not listed yet, stays what the person chose, and nothing goes from
+    /// it ([`Unsendable::NotFrom`]).
     pub from: String,
     /// Addresses as typed, separated by commas.
     pub to: String,
@@ -60,8 +62,8 @@ pub struct Draft {
 /// Why a draft can't be sent as it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Unsendable {
-    /// Its account sends from this address, the one it goes from, no more: an alias removed since
-    /// it was written. It never goes from another than the one the person chose.
+    /// Its account doesn't send from this address, the one it goes from: an alias removed since it
+    /// was written, or not listed yet. It never goes from another than the one the person chose.
     NotFrom(String),
     /// It goes to no one.
     NoRecipients,
@@ -110,8 +112,9 @@ impl Draft {
     }
 
     /// Draft `id`, going on with `message`, a draft written elsewhere, from `account`: addressed as
-    /// it was filed, saying `text` and carrying `files`, as read from its body. Ore placed no
-    /// signature in it, so none follows a change of account.
+    /// it was filed, from the address it was written from even where the account doesn't send from
+    /// that, saying `text` and carrying `files`, as read from its body. Ore placed no signature in it,
+    /// so none follows a change of account.
     pub fn take_up(
         id: DraftId,
         message: &Message,
@@ -119,11 +122,11 @@ impl Draft {
         text: &str,
         files: Vec<OutgoingAttachment>,
     ) -> Self {
-        let from = if account.can_send_from(&message.from.email) { &message.from.email } else { &account.email };
+        let from = message.from.email.trim();
         Self {
             id,
             account: account.id,
-            from: from.clone(),
+            from: if from.is_empty() { account.default_sender().email } else { from.to_owned() },
             to: written(&message.to),
             cc: written(&message.cc),
             bcc: written(&message.bcc),
@@ -210,7 +213,7 @@ impl Draft {
         self.enclosure.clone_from(&answer.enclosure);
     }
 
-    /// Sends it from `email` of `account`, or from the account's own address when the account
+    /// Sends it from `email` of `account`, or from the address its new mail goes from when the account
     /// doesn't send from that. Moving to another account swaps in its signature, unless the person
     /// changed the one Ore placed.
     pub fn send_from(&mut self, account: &Account, email: &str) {
@@ -226,7 +229,7 @@ impl Draft {
             self.account = account.id;
         }
         let email = email.trim();
-        self.from = if account.can_send_from(email) { email.to_owned() } else { account.email.clone() };
+        self.from = if account.can_send_from(email) { email.to_owned() } else { account.default_sender().email };
     }
 
     /// The addresses typed in `field` (its To, Cc or Bcc), leaving out what names none: who the

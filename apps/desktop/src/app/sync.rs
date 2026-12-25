@@ -408,8 +408,8 @@ impl App {
             self.follow_successors();
         }
         let calendared = self.poll_calendars(at, tx);
-        // A server's list of the addresses an account sends from may have taken away a composer's,
-        // and what it says of its Drafts the draft one writes.
+        // A server's list of an account's mailboxes may bring the Drafts a composer waits to be kept in,
+        // and what it says of its Drafts take the draft one writes.
         let followed = polled.changed && (composer::follow_accounts(self) | composer::follow_drafts(self));
         let mut changed = polled.changed | read | calendared | followed;
         for Downloaded { message, body } in polled.downloaded {

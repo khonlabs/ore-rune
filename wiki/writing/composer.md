@@ -70,10 +70,13 @@ sources:
       composer ที่ยัง `Preparing` คำตอบหรือ draft ของเมลของมันปิด เพราะสิ่งที่จะเริ่มจากไปกับ account — เว้นแต่ผู้ใช้พิมพ์ไว้แล้ว
       ซึ่งไปต่อเป็นข้อความใหม่ (`start::go_on_without`); Forward ที่ยังรอไฟล์ของเมล
       ของมัน (แม้ส่งจาก account อื่น) เลิกรอ ส่งได้โดยไม่มีไฟล์เหล่านั้น และบอกในข้อความเดียวกัน
-    - `composer::follow_accounts(host)` หลัง `edit_account` และ sync poll ที่เปลี่ยน store: address ที่ account ไม่ส่งจากแล้ว
-      (alias ที่เอาออก หรือรายชื่อ send-as ใหม่ของ Gmail) → address ของ account เอง + "From Address Unavailable"; ข้อความที่ไม่มีที่เก็บ
+    - `composer::follow_accounts(host)` หลัง sync poll ที่เปลี่ยน store: ข้อความที่ไม่มีที่เก็บ
       → account แรกที่มี Drafts (account ที่เพิ่งเพิ่มมีเมื่อ server list mailbox แล้ว) และคำถามก่อนปิดหายไป; เรียกซ้ำโดยไม่มีอะไร
-      หายไม่เปลี่ยนอะไร
+      มาใหม่ไม่เปลี่ยนอะไร
+    - address ที่ account ไม่ส่งจาก (alias ที่เอาออก, หรือ draft จากที่อื่นซึ่งใช้ alias ที่ Ore ยังไม่ได้ list) ยังเป็นที่ผู้ใช้เลือก: `Draft::from`
+      ไม่เปลี่ยนเองเลย จึงไม่มีทางไปในนามอื่นหรือถูกเก็บทับในนามอื่น. ว่ามันส่งไม่ได้อ่านจาก account ทุกครั้ง (`fields::is_from_unavailable`): แถว From
+      แสดงมันพร้อมคำเตือนแม้ account มี address เดียว (การ์ดใต้ conversation กางแถวผู้รับออกให้เห็น), กด Send แล้วบอก "From Address Unavailable";
+      เลือก address อื่น หรือ alias กลับมาในรายการ ก็ส่งได้
   - **draft ที่ไปจาก Drafts โดยไม่ใช่ composer ของมัน (`following::follow_drafts`)** — ส่ง ลบ หรือเขียนทับจากเครื่องอื่นขณะ composer
     เปิดอยู่: ถ้าเก็บต่อเงียบ ๆ draft ที่จบไปแล้วจะกลับมา และกด Send คือส่งซ้ำ. `Writing::filed` คือเมลที่ draft file ไว้ (ที่ save ล่าสุดคืนมา
     หรือ draft ที่เขียนที่อื่นที่ take up มา); เมลนั้นไม่ใช่ draft แล้ว (`MailStore::is_draft`: อยู่ใน Drafts และไม่อยู่ใน Trash — Gmail ยังติด

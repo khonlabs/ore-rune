@@ -23,10 +23,8 @@ use super::notices::Notice;
 impl App {
     pub(crate) fn edit_account(&mut self, id: AccountId, edit: AccountEdit) {
         if let Err(err) = self.store.edit_account(id, edit) {
-            return self.report(err);
+            self.report(err);
         }
-        // An alias taken away may be what a composer writes from.
-        composer::follow_accounts(self);
     }
 
     /// Blocks `email` for account `id`, or unblocks it, and says so.

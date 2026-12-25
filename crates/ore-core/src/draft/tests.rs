@@ -357,6 +357,24 @@ fn a_draft_taken_up_from_elsewhere_goes_on_as_it_was_filed() {
 }
 
 #[test]
+fn a_draft_taken_up_from_elsewhere_keeps_the_address_it_was_written_from() {
+    let store = crate::fixture::demo();
+    let filed = store.messages_in(crate::Scope::Mailbox(crate::fixture::PERSONAL_DRAFTS))[0];
+    let mut message = store.message(filed).unwrap().clone();
+    let mut account = store.account(message.account).unwrap().clone();
+    message.from = std::sync::Arc::new(Address::new("Nok", "sales@example.com"));
+    let taken = Draft::take_up(id(), &message, &account, "Friday works!", Vec::new());
+    assert_eq!(taken.from, "sales@example.com", "though the account doesn't send from it, now or yet");
+    assert_eq!(taken.outgoing(&account), Err(Unsendable::NotFrom("sales@example.com".to_owned())));
+    account.aliases = vec![SenderAlias::new("sales@example.com")];
+    assert_eq!(taken.outgoing(&account).map(|going| going.from.email), Ok("sales@example.com".to_owned()));
+
+    message.from = std::sync::Arc::new(Address::email(""));
+    let taken = Draft::take_up(id(), &message, &account, "Friday works!", Vec::new());
+    assert_eq!(taken.from, account.default_sender().email, "one that names none goes from where new mail does");
+}
+
+#[test]
 fn the_persons_own_text_is_told_from_the_signature_and_the_quote() {
     let mut draft = Draft::start(id(), &reply(), &home());
     type_text(&mut draft, "Friday works.");
