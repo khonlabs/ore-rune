@@ -1,4 +1,5 @@
-//! iCloud's server, as it is known to differ from what RFC 3501 has a client expect. It has no MOVE and
+//! iCloud's server, as people report it to differ from what RFC 3501 has a client expect; none of it was
+//! tried against iCloud itself. It has no MOVE and
 //! marks no mailbox for its use. It says VANISHED of mail that goes, where no client enabled QRESYNC. A
 //! search of its that finds nothing goes unanswered but for its outcome, and one that finds something finds
 //! mail deleted a while ago with it, of which a FETCH says nothing. It describes a message's structure

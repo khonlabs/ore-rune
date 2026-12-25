@@ -73,7 +73,8 @@ Archive, Drafts, Junk, Sent, Trash ที่ไม่มีมาด้วย (`
 ## server ใน memory ของเทสต์ (`testing`)
 
 `TestServer::icloud()` (`testing/icloud.rs`) ตอบอย่างที่คนรายงานว่า iCloud ตอบ เพราะไม่มี iCloud จริงให้ลอง: ชื่อ mailbox ของมัน, ไม่มี MOVE กับ SPECIAL-USE,
-VANISHED แทน EXPUNGE, SEARCH ที่ยังเจอเมลที่ลบไปแล้ว หรือไม่ตอบ `* SEARCH` เลยเมื่อไม่เจอ และ BODYSTRUCTURE ที่ผิดรูปอย่างของมัน; มีรอบสุ่มของตัวเอง (`in_step/imap`).
+VANISHED แทน EXPUNGE, SEARCH ที่ยังเจอเมลที่ลบไปแล้ว หรือไม่ตอบ `* SEARCH` เลยเมื่อไม่เจอ และ BODYSTRUCTURE ที่มี `"` โดยไม่ escape
+([ที่คนเจอใน ENVELOPE ของมัน](https://developer.apple.com/forums/thread/731802)) หรือขาด parameter; มีรอบสุ่มของตัวเอง (`in_step/imap`).
 
 `testing::TestServer` (`bare(prefix)` = account ใหม่ที่มีแค่ Inbox): IMAP server ใน memory ที่เก็บ mailbox, UID, flag, mod-sequence จริง และพูดกับ `Client`
 ตัวเดียวกับของจริงผ่าน connection ใน memory (เอา capability ออกได้ทีละตัว, ตัด connection ที่ command ถัดไปหรือหลังทำ command

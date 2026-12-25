@@ -16,7 +16,7 @@ IDLE (RFC 2177) บอกข่าวของ mailbox เดียวต่อ 
 - **เริ่ม**: ต่อบน thread ของ watch, ลงทะเบียน `HangUp` กับ `WatchHandle`, LIST หา Inbox (ชื่อตามที่ server สะกด ตรงกับ scope ของ session) แล้ว
   EXAMINE ซึ่งไม่แตะ `\Recent` และเปลี่ยนอะไรไม่ได้
 - **ข่าวแรกไม่ต้องรอ**: บอกข่าวของ Inbox ทันทีหนึ่งครั้ง เพราะเมลที่มาระหว่าง pass อ่านกับ watch เริ่มอยู่ในนั้นแล้ว IDLE จะไม่บอก
-- **รอ**: รอบละไม่เกิน 9 นาที ก่อน 30 นาทีที่ server รอ client ที่เงียบ และก่อน router ลืม connection. EXISTS, EXPUNGE, VANISHED (iCloud บอกแบบนี้เมื่อเมลถูกลบ
+- **รอ**: รอบละไม่เกิน 9 นาที ก่อน 30 นาทีที่ server รอ client ที่เงียบ และก่อน router ลืม connection. EXISTS, EXPUNGE, VANISHED (มีคนรายงานว่า iCloud บอกแบบนี้เมื่อเมลถูกลบ
   ทั้งที่ไม่มีใครเปิด QRESYNC), FETCH คือข่าว; อย่างอื่น
   (`OK Still here` ของ Dovecot, RECENT) แค่จบรอบ
 - **จบ**: error → `Failed(failure(error))`; ถูกหยุดระหว่างรอ → `Stopped` ไม่ใช่ error ของ connection ที่ถูกวางสาย
