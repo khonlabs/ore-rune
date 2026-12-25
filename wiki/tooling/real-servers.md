@@ -3,11 +3,12 @@ sources:
   - scripts/mail-servers.sh
   - crates/ore-sync/src/in_step.rs
   - crates/ore-sync/src/smtp/real.rs
+  - crates/ore-sync/src/imap/real.rs
 ---
 
 # ลองกับ mail server จริง และรอบที่สุ่ม (`scripts/mail-servers.sh`, `ore_sync::in_step`)
 
-เกี่ยวข้อง: [IMAP](../sync/imap.md), [คุยกับ mail server](../accounts/connections.md), [สิ่งที่ขอ server](../sync/requests.md)
+เกี่ยวข้อง: [IMAP](../sync/imap.md), [อ่านเมลจาก IMAP](../sync/imap-reading.md), [คุยกับ mail server](../accounts/connections.md), [สิ่งที่ขอ server](../sync/requests.md)
 
 server ใน memory ที่เทสต์ใช้พูดอย่างที่เรา*คิด*ว่า server พูด จึงพิสูจน์ได้แค่ว่าโค้ดตรงกับความเข้าใจของเรา. ที่พิสูจน์ความเข้าใจนั้นมีสองอย่าง
 
@@ -18,6 +19,11 @@ server ใน memory ที่เทสต์ใช้พูดอย่าง�
 ทางเดียวกับของจริงทุกชั้นรวม TLS. `scripts/mail-servers.sh test` เปิดแล้วรันเทสต์ที่ต้องใช้มัน (`#[ignore]`, ชื่อมี `real`). สองตัวนี้ต่างกันพอให้เห็นว่าอะไรเป็นของ IMAP อะไรเป็นของ
 server ตัวหนึ่ง: ลำดับ response, ตัวคั่นชั้น, namespace, `HIGHESTMODSEQ` ที่บอกเองหรือต้องขอ. เมลที่ส่งผ่าน Postfix ทั้งสอง port (`smtp/real`) ต้องถึงกล่อง
 ของผู้รับทุกคนฉบับเดียวตรงทุก byte และไม่บอกชื่อผู้รับ Bcc. ที่ไม่มีให้ลอง: iCloud, Yahoo, Exchange, Gmail และ API ทุกตัว
+
+`imap::real` ให้สองตัวนี้ถือ folder กับเมลที่พิลึกเท่าที่คนและโปรแกรมทำได้ (`imap/real/awkward.rs`) แล้วเทียบว่าที่ list จากคำของ server ตรงกับที่อ่านได้จากเมลทั้งฉบับ.
+ที่ server บอกได้ไม่ครบมีสามอย่าง ซึ่งเปิดเมลแล้วจึงเห็น: part ที่ซ้อนลึกกว่าที่ Ore ตามลงไป, multipart ที่ไม่มีอะไรแบ่ง และ header ยาวสองล้านตัวที่ Cyrus เก็บแค่ต้น.
+อีกสองเทสต์ให้เครื่องอื่นทำงานพร้อมกัน: อ่าน mailbox ขณะที่มันถูกเปลี่ยนพันกว่าครั้ง (คำสั่งหนึ่งจึงเจอเมลที่เพิ่งหายหรือเพิ่งมากลางคำตอบ) แล้วต้องจบตรงกับ server และ watch ต้องได้ยิน
+ทั้งเมลที่เข้า ที่อ่าน ที่ย้าย และดาวใน mailbox ที่มันไม่ได้รออยู่
 
 ## รอบที่สุ่ม
 

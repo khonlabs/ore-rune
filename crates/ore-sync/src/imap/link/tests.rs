@@ -98,6 +98,16 @@ fn a_server_that_lets_go_as_it_refuses_is_asked_again_on_a_new_connection() {
 }
 
 #[test]
+fn a_connection_that_serves_nothing_any_more_is_let_go_and_another_made() {
+    let server = TestServer::new();
+    let mut session = server.session();
+    session.mailboxes().unwrap();
+    server.turn_down("LIST", &["BAD User is authenticated but not connected."]);
+    session.mailboxes().unwrap();
+    assert_eq!(server.connections(), 2);
+}
+
+#[test]
 fn a_server_that_asks_ore_to_slow_down_isnt_asked_again_at_once() {
     let server = TestServer::new();
     let mut session = server.session();

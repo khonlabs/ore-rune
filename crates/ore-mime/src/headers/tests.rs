@@ -55,6 +55,17 @@ fn reads_values_with_parameters() {
 }
 
 #[test]
+fn a_content_type_that_names_no_type_is_plain_text() {
+    for raw in
+        [None, Some(""), Some(";;; what"), Some("text"), Some("text/"), Some("/plain"), Some("plain; charset=utf-8")]
+    {
+        assert_eq!(Params::content_type(raw).value, "text/plain", "{raw:?}");
+    }
+    assert_eq!(Params::content_type(Some("Text/HTML")).value, "text/html");
+    assert_eq!(Params::content_type(Some("; name=a.pdf")).get("name"), Some("a.pdf"), "what it names is still a file");
+}
+
+#[test]
 fn reads_rfc2231_values() {
     let extended = Params::parse(&format!("attachment; filename*=UTF-8''{THAI_PERCENT}"));
     assert_eq!(extended.value, "attachment");

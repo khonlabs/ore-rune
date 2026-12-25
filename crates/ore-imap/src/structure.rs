@@ -125,7 +125,10 @@ fn single(cursor: &mut Cursor<'_>) -> Result<Structure, Error> {
             disposition = disposition_of(cursor)?;
         }
     }
-    let mime_type = format!("{kind}/{subtype}");
+    // Of a Content-Type that names no type, a server may say so by an empty string: it is
+    // `text/plain` as one left out is (RFC 2045 §5.2).
+    let mime_type =
+        if kind.is_empty() || subtype.is_empty() { "text/plain".into() } else { format!("{kind}/{subtype}") };
     Ok(Structure::Single(Single { mime_type, params, id, encoding, size, disposition }))
 }
 

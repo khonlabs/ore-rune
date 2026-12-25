@@ -15,8 +15,10 @@ use crate::command::{Command, Piece};
 use crate::response::{self, Code, Condition, Data, Response, State};
 use crate::{Error, reader};
 
-/// The largest literal a server that took LITERAL- (RFC 7888) takes unasked.
-const LITERAL_MINUS: usize = 4096;
+/// The largest literal sent before the server is ready for it, in bytes: what one that offers
+/// LITERAL- takes. One that offers LITERAL+ would read a larger one to its end only to refuse it, or
+/// close the connection instead of saying why (RFC 7888 §4).
+const UNASKED: usize = 4096;
 
 /// A conversation with a server over `S`.
 pub struct Client<S: Read + Write> {
@@ -44,6 +46,14 @@ impl Answer {
             _ => None,
         });
         on_the_way.chain(self.done.code.as_ref())
+    }
+
+    /// What the server said no to on the way, giving `code` for it, though the command was done.
+    pub(crate) fn warned(&self, code: &Code) -> Option<&State> {
+        self.data.iter().find_map(|item| match item {
+            Data::State(state) if state.condition == Condition::No && state.code.as_ref() == Some(code) => Some(state),
+            _ => None,
+        })
     }
 }
 
@@ -119,6 +129,19 @@ impl<S: Read + Write> Client<S> {
             self.run(&Command::new("CAPABILITY"))?;
         }
         Ok(&self.capabilities)
+    }
+
+    /// Tells a server that takes it which program this is (ID, RFC 2971): `name`, in `version`. What
+    /// it answers changes nothing, a no included.
+    pub fn identify(&mut self, name: &str, version: &str) -> Result<(), Error> {
+        if !self.offers("ID") {
+            return Ok(());
+        }
+        let fields = format!("(\"name\" \"{name}\" \"version\" \"{version}\" \"vendor\" \"{name}\")");
+        match self.run(&Command::new("ID").arg(&fields)) {
+            Ok(_) | Err(Error::Refused(_) | Error::Rejected(_)) => Ok(()),
+            Err(error) => Err(error),
+        }
     }
 
     /// Asks the server to make the connection private, and gives the connection back to be made
@@ -202,7 +225,7 @@ impl<S: Read + Write> Client<S> {
 
     /// Whether a literal of `size` bytes goes without waiting for the server to be ready.
     fn takes_unasked(&self, size: usize) -> bool {
-        self.offers("LITERAL+") || (self.offers("LITERAL-") && size <= LITERAL_MINUS)
+        size <= UNASKED && (self.offers("LITERAL+") || self.offers("LITERAL-"))
     }
 
     /// Reads until the server is ready for more of the command under `tag` or gives its outcome,

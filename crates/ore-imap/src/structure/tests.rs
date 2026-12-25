@@ -139,6 +139,14 @@ fn what_servers_write_loosely_is_read_as_they_mean_it() {
 }
 
 #[test]
+fn a_part_whose_type_a_server_cannot_say_is_plain_text() {
+    // Dovecot, of `Content-Type: ;;; what` and of `Content-Type: text`.
+    for written in [r#"("" "" NIL NIL NIL "7bit" 8)"#, r#"("text" "" NIL NIL NIL "7bit" 8 1 NIL NIL NIL NIL)"#] {
+        assert_eq!(single(&read(written).unwrap()).mime_type, "text/plain", "{written}");
+    }
+}
+
+#[test]
 fn parts_nested_past_any_mail_program_are_refused() {
     let leaf = r#"("TEXT" "PLAIN" NIL NIL NIL "7BIT" 1 1)"#;
     let deep = format!("{}{leaf}{}", "(".repeat(40), r#" "MIXED")"#.repeat(40));

@@ -120,6 +120,17 @@ impl Params {
         Self::from_attributes(plain[..end].to_lowercase(), params)
     }
 
+    /// The Content-Type `raw`, `None` where a part has no such field. One that isn't there is
+    /// `text/plain`, and so is one that names no type or only half of one (RFC 2045 §5.2); its
+    /// parameters stay, so that what it names is still a file.
+    pub fn content_type(raw: Option<&str>) -> Self {
+        let mut content_type = Self::parse(raw.unwrap_or("text/plain; charset=us-ascii"));
+        if !content_type.value.split_once('/').is_some_and(|(kind, subtype)| !kind.is_empty() && !subtype.is_empty()) {
+            "text/plain".clone_into(&mut content_type.value);
+        }
+        content_type
+    }
+
     /// Resolves already split, unquoted `name`/`value` pairs, as an IMAP BODYSTRUCTURE lists them.
     ///
     /// RFC 2231 §4: the extended form (`filename*=`) says what the plain one (`filename=`) can only

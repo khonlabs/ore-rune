@@ -33,6 +33,10 @@ use super::pass::{Pass, Settled};
 
 /// How many messages one change set lists at most.
 pub(super) const BATCH: usize = 50;
+/// How many UIDs below the oldest read so far older mail is looked for among before all of them are:
+/// naming what a mailbox of a hundred thousand messages has takes most of a megabyte, and a batch is
+/// near more often than not.
+const NEAR: u32 = 1_000;
 /// How much of a text part a preview is read from: enough for a full preview in any script and
 /// any transfer encoding; HTML more, for the markup before its first words.
 const PREVIEW_TEXT: usize = 4 * 1024;
@@ -137,11 +141,17 @@ pub(super) fn older_batch<D: Dial>(link: &mut Link<D>, cursor: &mut Cursor) -> R
     if cursor.reached_end() {
         return Ok(Vec::new());
     }
-    let range = format!("UID 1:{} UNDELETED", cursor.oldest - 1);
-    let mut below = link.run(|client| client.uid_search(&range))?.uids;
-    below.retain(|&uid| uid < cursor.oldest);
-    below.sort_unstable();
-    below.dedup();
+    let last = cursor.oldest - 1;
+    let mut below = Vec::new();
+    for first in [last.saturating_sub(NEAR).max(1), 1] {
+        below = link.run(|client| client.uid_search_in(&UidSet::between(first, last), "UNDELETED"))?.uids;
+        below.sort_unstable();
+        below.dedup();
+        // More than a batch of them says that there is more below it.
+        if first == 1 || below.len() > BATCH {
+            break;
+        }
+    }
     let batch = below.split_off(below.len().saturating_sub(BATCH));
     cursor.oldest = match (below.is_empty(), batch.first()) {
         (false, Some(&oldest)) => oldest,
@@ -175,12 +185,7 @@ pub(super) fn matching<D: Dial>(
     uids: &UidSet,
     criteria: &str,
 ) -> Result<HashSet<u32>, ServerError> {
-    let mut matching = HashSet::new();
-    for set in uids.per_command() {
-        let found = link.run(|client| client.uid_search(&format!("UID {set} {criteria}")))?.uids;
-        matching.extend(found.into_iter().filter(|&uid| set.contains(uid)));
-    }
-    Ok(matching)
+    Ok(link.run(|client| client.uid_search_in(uids, criteria))?.uids.into_iter().collect())
 }
 
 /// The messages `references` names, read again: for each mailbox, a change set with each one the
@@ -207,7 +212,9 @@ pub(super) fn refetch<D: Dial>(link: &mut Link<D>, references: &[RemoteRef]) -> 
     Ok(sets)
 }
 
-/// The whole of the message `reference` names, as its RFC 5322 source.
+/// The whole of the message `reference` names, as its RFC 5322 source. No message is without a
+/// byte: a server that gives none of one lost it, or has it deleted from elsewhere (RFC 2180
+/// §4.1.3), and what Ore knows of the message is more than that.
 pub(super) fn source<D: Dial>(link: &mut Link<D>, reference: &RemoteRef) -> Result<Vec<u8>, ServerError> {
     let gone = || ServerError::Refused("The server no longer has that message.".to_owned());
     let name = Name::of(reference).ok_or_else(gone)?;
@@ -216,7 +223,11 @@ pub(super) fn source<D: Dial>(link: &mut Link<D>, reference: &RemoteRef) -> Resu
         return Err(gone());
     }
     let fetched = link.run(|client| client.uid_fetch(&UidSet::of([name.uid]), "(UID BODY.PEEK[])", None))?;
-    fetched.into_iter().find_map(|fetch| fetch.into_body("")).ok_or_else(gone)
+    let source = fetched.into_iter().find_map(|fetch| fetch.into_body("")).ok_or_else(gone)?;
+    if source.is_empty() {
+        return Err(ServerError::Refused("The server has nothing of that message.".to_owned()));
+    }
+    Ok(source)
 }
 
 /// The messages `uids` names in `mailbox`, chosen under `validity`, as a list shows them, filed
@@ -270,9 +281,11 @@ fn described<D: Dial>(link: &mut Link<D>, uids: &[u32], extra: &str) -> Result<V
     };
     let set = UidSet::of(uids.iter().copied());
     let mut fetched = fetch_each(link, &set, &items(" BODYSTRUCTURE", ""))?;
-    let asked = fetched.len();
+    // An answer cut short may have had more to say of a message told of in another.
+    let is_cut_short = fetched.iter().any(Fetch::is_cut_short);
     fetched.retain(|fetch| !fetch.is_cut_short());
-    if fetched.len() < asked {
+    if is_cut_short {
+        fetched.retain(|fetch| header_block(fetch).is_some());
         let read: HashSet<u32> = fetched.iter().filter_map(Fetch::uid).collect();
         let unread = UidSet::of(set.uids().filter(|uid| !read.contains(uid)));
         // The type its header gives stands in for the tree: whether it carries files.

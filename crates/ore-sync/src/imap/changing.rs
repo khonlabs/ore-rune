@@ -15,11 +15,18 @@ use super::names::{Name, by_mailbox};
 use super::outline;
 use super::reading::{header_block, matching};
 
+/// The flag a message leaves its mailbox by.
+const DELETED: &str = "\\Deleted";
+
+/// What the person hears of a mailbox that doesn't keep what they did to its mail, as one another
+/// person shares to be read. Its server needn't refuse it: Dovecot answers OK and does nothing.
+const READ_ALONE: &str = "You can read the mail in this mailbox, but not change it that way.";
+
 /// Does what `call` asks of each message it names, mailbox by mailbox: the messages it moved,
 /// each with its new name, where the server says. A message named under a UIDVALIDITY that no
 /// longer holds, or in a mailbox that is gone, or gone itself, is passed over: the next sync says
-/// what became of it. One in a mailbox the server has and won't have chosen refuses the call.
-/// `retried`: the call may have been done in part already.
+/// what became of it. One in a mailbox the server has and won't have chosen, or that doesn't keep
+/// what is asked, refuses the call. `retried`: the call may have been done in part already.
 pub(super) fn perform<D: Dial>(
     link: &mut Link<D>,
     call: &Call,
@@ -50,7 +57,8 @@ pub(super) fn perform<D: Dial>(
 }
 
 /// Does `work` on the messages of `set` in `mailbox`, chosen as `selected`, moving them to
-/// `target` if that is elsewhere: the messages it moved, as [`perform`] gives them.
+/// `target` if that is elsewhere: the messages it moved, as [`perform`] gives them. The mailbox
+/// keeps all of it, or none of it is done.
 fn perform_in<D: Dial>(
     link: &mut Link<D>,
     work: &Work,
@@ -60,15 +68,26 @@ fn perform_in<D: Dial>(
     target: Option<&RemoteMailboxId>,
     copies: &mut Copies,
 ) -> Result<Vec<(RemoteRef, RemoteRef)>, ServerError> {
+    let target = target.filter(|target| *target != mailbox);
     let Work::Change(change) = work else {
+        allowed(selected, Flags::empty(), true)?;
         return link.run(|client| client.uid_expunge(&set)).map(|()| Vec::new());
     };
-    store(link, &set, Store::Add, outline::kept(change.set, selected))?;
-    store(link, &set, Store::Remove, outline::kept(change.clear, selected))?;
-    match target.filter(|target| *target != mailbox) {
+    let (added, removed) = (outline::kept(change.set, selected), outline::kept(change.clear, selected));
+    allowed(selected, added.union(removed), target.is_some())?;
+    store(link, &set, Store::Add, added)?;
+    store(link, &set, Store::Remove, removed)?;
+    match target {
         Some(target) => move_to(link, mailbox, selected.uid_validity, set, target, copies),
         None => Ok(Vec::new()),
     }
+}
+
+/// Refuses a change to `flags`, or one by which mail `leaves` the mailbox chosen as `selected`,
+/// where that says it doesn't keep it.
+fn allowed(selected: &Selected, flags: Flags, leaves: bool) -> Result<(), ServerError> {
+    let mut asked = outline::flag_names(flags).into_iter().chain(leaves.then_some(DELETED));
+    if asked.all(|flag| selected.keeps(flag)) { Ok(()) } else { Err(ServerError::Refused(READ_ALONE.to_owned())) }
 }
 
 /// Does `work` on the messages of `set` in `mailbox`, chosen under `validity`. A server refuses

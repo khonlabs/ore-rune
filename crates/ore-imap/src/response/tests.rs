@@ -99,7 +99,7 @@ fn codes_ore_doesnt_read_are_named_and_passed_over() {
     let Data::State(state) = untagged("* NO [BADCHARSET (UTF-8 US-ASCII)] Unknown charset\r\n") else {
         panic!("a state")
     };
-    assert_eq!(state.code, Some(Code::Other("BADCHARSET".into())));
+    assert_eq!(state.code, Some(Code::BadCharset));
     assert_eq!(state.text, "Unknown charset");
     let Data::State(state) = untagged("* OK [REFERRAL imap://other/] go there\r\n") else { panic!("a state") };
     assert_eq!(state.code, Some(Code::Other("REFERRAL".into())));
@@ -320,12 +320,33 @@ fn spaces_a_list_shouldnt_have_are_passed_over() {
 }
 
 #[test]
+fn spaces_a_line_shouldnt_have_are_passed_over() {
+    let numbers = |numbers: &[u32], modseq| Data::Search { numbers: numbers.to_vec(), modseq };
+    assert_eq!(untagged("* SEARCH  4  9 \r\n"), numbers(&[4, 9], None));
+    assert_eq!(untagged("* SEARCH 4  (MODSEQ  12) \r\n"), numbers(&[4], Some(12)));
+    assert_eq!(untagged("* 3 EXISTS \r\n"), Data::Exists(3));
+    assert_eq!(
+        untagged("* CAPABILITY  IMAP4rev1  IDLE \r\n"),
+        Data::Capability(vec!["IMAP4rev1".into(), "IDLE".into()])
+    );
+    let Data::List(mailbox) = untagged("* LIST () \"/\" INBOX \r\n") else { panic!("a mailbox") };
+    assert_eq!(mailbox.name, b"INBOX");
+}
+
+#[test]
+fn a_mailbox_that_keeps_no_mod_sequences_says_none() {
+    // RFC 7162 §3.1.7: such a mailbox stands at 0.
+    let Data::Status(status) = untagged("* STATUS Old (MESSAGES 2 HIGHESTMODSEQ 0)\r\n") else { panic!("a status") };
+    assert_eq!((status.messages, status.highest_modseq), (Some(2), None));
+}
+
+#[test]
 fn a_code_ore_cant_follow_goes_by_its_name_and_costs_nothing_else() {
     let state = |line: &str| tagged(line).1;
     let known = state("a1 OK [COPYUID 7 * 9:*] Moved\r\n");
     assert_eq!((known.condition, known.code), (Condition::Ok, Some(Code::Other("COPYUID".into()))));
     let carrying = state("a1 NO [BADCHARSET (\"a]b\" {)] No\r\n");
-    assert_eq!((carrying.code, carrying.text), (Some(Code::Other("BADCHARSET".into())), "No".to_owned()));
+    assert_eq!((carrying.code, carrying.text), (Some(Code::BadCharset), "No".to_owned()));
     let unopened = state("a1 NO [] Not now\r\n");
     assert_eq!((unopened.code, unopened.text), (None, "[] Not now".to_owned()), "no code is text");
 }

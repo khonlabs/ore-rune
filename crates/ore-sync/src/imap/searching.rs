@@ -11,6 +11,9 @@
 
 use std::collections::HashSet;
 
+use jiff::ToSpan;
+use jiff::civil::Date;
+use jiff::tz::Offset;
 use ore_core::search::{Field, list_id};
 use ore_core::{
     ChangeSet, Header, Reached, RemoteMailboxId, RemoteRef, SearchHits, SearchPage, SearchQuery, ServerError,
@@ -278,18 +281,19 @@ fn search_mailbox<D: Dial>(
 }
 
 /// `query` as IMAP search keys, but for what it asks of files: each group of terms one key, of ORs
-/// between them. Dates are the days they fall on in `tz`, the closest IMAP comes. Refused for a
-/// file's name beside another term in one group: what has either, neither the server nor what it
-/// says of a message can tell.
+/// between them. A server is asked for whole days, in a time zone it doesn't say: for every day that
+/// could hold mail of the time asked for, the store keeping to the time itself. Refused for a file's
+/// name beside another term in one group: what has either, neither the server nor what it says of a
+/// message can tell.
 fn keys(query: &SearchQuery, now: Timestamp, tz: &ore_core::TimeZone) -> Result<Vec<SearchKey>, ServerError> {
     let mut keys = Vec::new();
     for group in query.clauses.iter().filter(|group| !files::is_of_names(group)) {
         let mut terms = group.iter().rev().map(|term| {
             let value = term.value.clone();
             let key = match term.field {
-                Field::Any => SearchKey::Text(value),
+                Field::Any => either(ANYWHERE, &value),
                 Field::From => SearchKey::From(value),
-                Field::To => SearchKey::To(value),
+                Field::To => either(RECIPIENTS, &value),
                 Field::Cc => SearchKey::Cc(value),
                 Field::Bcc => SearchKey::Bcc(value),
                 Field::Subject => SearchKey::Subject(value),
@@ -302,9 +306,9 @@ fn keys(query: &SearchQuery, now: Timestamp, tz: &ore_core::TimeZone) -> Result<
         let key = terms.try_fold(last?, |later, term| Ok(SearchKey::Or(Box::new(term?), Box::new(later))))?;
         keys.push(key);
     }
-    let day = |bound: ore_core::search::DateBound| bound.resolve(now, tz).map(|at| at.to_zoned(tz.clone()).date());
-    keys.extend(query.after.and_then(day).map(SearchKey::Since));
-    keys.extend(query.before.and_then(day).map(SearchKey::Before));
+    let at = |bound: ore_core::search::DateBound| bound.resolve(now, tz);
+    keys.extend(query.after.and_then(at).map(|at| SearchKey::Since(day(at, WESTERNMOST))));
+    keys.extend(query.before.and_then(at).map(|at| SearchKey::Before(day(at, EASTERNMOST).saturating_add(1.day()))));
     keys.extend(query.unread.map(|unread| if unread { SearchKey::Unseen } else { SearchKey::Seen }));
     keys.extend(query.flagged.map(|flagged| if flagged { SearchKey::Flagged } else { SearchKey::Unflagged }));
     keys.extend(query.larger.map(SearchKey::Larger));
@@ -312,8 +316,36 @@ fn keys(query: &SearchQuery, now: Timestamp, tz: &ore_core::TimeZone) -> Result<
     Ok(keys)
 }
 
+/// The key that looks for a word in one place.
+type LookIn = fn(String) -> SearchKey;
+
+/// Where the store looks for a word that says no place, but for the names of files, which some
+/// servers find in the body and some don't. TEXT looks through all of the header, where every server
+/// on a message's way wrote its own name and a signature of letters at random: `google`, or a bank's
+/// three letters, would find mail that has nothing to do with them.
+const ANYWHERE: [LookIn; 6] =
+    [SearchKey::Subject, SearchKey::From, SearchKey::To, SearchKey::Cc, SearchKey::Bcc, SearchKey::Body];
+
+/// Who the store takes a message to be to.
+const RECIPIENTS: [LookIn; 3] = [SearchKey::To, SearchKey::Cc, SearchKey::Bcc];
+
+/// `word` in any of `places`.
+fn either<const N: usize>(places: [LookIn; N], word: &str) -> SearchKey {
+    let keys = places.into_iter().map(|place| place(word.to_owned()));
+    keys.rev().reduce(|later, key| SearchKey::Or(Box::new(key), Box::new(later))).unwrap_or(SearchKey::All)
+}
+
+/// The time zones farthest behind UTC and ahead of it.
+const WESTERNMOST: Offset = jiff::tz::offset(-12);
+const EASTERNMOST: Offset = jiff::tz::offset(14);
+
+/// The day it is at `at` in `zone`.
+fn day(at: Timestamp, zone: Offset) -> Date {
+    zone.to_datetime(at).date()
+}
+
 /// Why a search for mail with a file of some name or with something else isn't made.
 const EITHER: &str = "IMAP servers can’t look for a file’s name or something else at once. Search for each alone.";
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

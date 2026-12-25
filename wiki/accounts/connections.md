@@ -32,14 +32,15 @@ sources:
     `NonExistent`/`OverQuota`/`ServerBug`, ของ Gmail เอง `Throttled`; `[LIMIT]` คือที่ Yahoo ตอบเมื่อถามถี่ไป); ที่ไม่รู้จัก หรือรู้จักแต่ค่าข้างในอ่านไม่ออก = `Other(ชื่อ)`
     เพราะ code เป็นแค่คำอธิบาย คำตอบที่ตามมายังใช้ได้ และวงเล็บที่ไม่ได้เปิด code เป็นข้อความธรรมดา;
     list ซ้อนไม่เกิน 32 ชั้น, ค่าใน list ติดกันได้หรือห่างกันหลายช่องว่างได้ (address ใน envelope และ part ของ multipart ติดกัน,
-    บาง server เว้นเกิน); ชื่อ mailbox เก็บเป็น bytes ตามที่ server เขียน (ใช้ส่งกลับ),
+    บาง server เว้นเกิน; ช่องว่างเกินระหว่างเลขของ SEARCH หรือท้ายบรรทัดก็ข้าม); ชื่อ mailbox เก็บเป็น bytes ตามที่ server เขียน (ใช้ส่งกลับ),
     `decode_name` (modified UTF-7) ไว้แสดงเท่านั้น; BODYSTRUCTURE → `Structure` (`structure`: Multipart | Single — ชนิด,
     parameter เป็น bytes ตามที่ส่งมา, Content-ID, transfer encoding, ขนาด, `Disposition`; ซ้อนไม่เกิน 24 ชั้น, ข้ามโครงของเมลที่แนบมา
     และ extension data, ทนช่องว่างระหว่าง part และ encoding เป็น NIL); item ใดก็ตามของ FETCH ที่อ่านไม่ออก = `FetchItem::Unreadable`
     และ response นั้นจบตรงนั้น (`Fetch::is_cut_short`: ไม่รู้ว่ามันจบตรงไหน) — เสียแค่เมลฉบับนั้น ไม่ใช่ connection เพราะ response ถูกอ่าน
     มาทั้งก้อนแล้ว: ถ้าถือว่าทั้งคำตอบ Garbled เมลฉบับเดียวจะทำให้ mailbox นั้น sync ไม่ผ่านตลอดไป; INTERNALDATE ที่ผิดรูปข้ามไปเฉย ๆ
   - **ส่ง** (`command`) — argument ของ Ore เองส่งตามนั้น, string quote ได้ก็ quote ไม่งั้นเป็น literal; literal รอ server พร้อม
-    (`+`) เว้นแต่ server รับเลย (LITERAL+, หรือ LITERAL- ไม่เกิน 4 KiB); server ปฏิเสธก่อน literal → ไม่ส่งต่อ (ข้อความไม่ไปเปล่า ๆ);
+    (`+`) เว้นแต่ไม่เกิน 4 KiB และ server รับเลย (LITERAL+ หรือ LITERAL-); ที่ใหญ่กว่ารอเสมอ เพราะ server ที่ไม่เอาต้องอ่านจนจบก่อนปฏิเสธ หรือตัด
+    connection โดยไม่บอกเหตุ (RFC 7888 §4); server ปฏิเสธก่อน literal → ไม่ส่งต่อ (ข้อความไม่ไปเปล่า ๆ);
     literal ของ `Command` ยืมจากผู้เรียก ไม่ copy
   - **`append`** — ถามขีดจำกัดก่อน upload (RFC 7889): `APPENDLIMIT=<n>` ใน capability คือของทั้ง server, `APPENDLIMIT` เปล่า →
     `STATUS <mailbox> (APPENDLIMIT)` (NIL = ไม่จำกัด, 0 = ไม่รับเลย), ไม่มี → ไม่ถาม. ใหญ่เกิน = `MessageTooLarge { size, limit }` ที่บอกทั้งสอง
@@ -53,16 +54,23 @@ sources:
   - **UID** — `UidSet` เป็น range ขึ้นเสมอ; "ตั้งแต่ n" เขียน `n:4294967295` ไม่ใช่ `n:*` (ที่ได้เมลใหม่สุดแม้เก่ากว่า n);
     ชุดที่ยาวถูกแบ่งที่เดียว (`UidSet::per_command`: ไม่เกิน 300 range ต่อ command ให้บรรทัดไม่เกิน 8 KB ที่ทุก server อ่าน — RFC 7162
     §4) ทุก command ที่เอ่ยถึง UID; `uid_fetch` เก็บเฉพาะ UID ที่ขอ (ข่าวของเมลอื่นที่มาระหว่างทางข้ามไป) และรวม FETCH หลายก้อนของเมลเดียว;
-    `uid_move` = MOVE หรือ COPY → `\Deleted` → UID EXPUNGE (ไม่มี UIDPLUS → EXPUNGE ทั้ง mailbox อย่าง client อื่น) คืน `Moved`
-    ทุกก้อนที่ server บอก
+    `uid_move` = MOVE หรือ COPY → `\Deleted` → UID EXPUNGE คืน `Moved` ทุกก้อนที่ server บอก. ไม่มี UIDPLUS → EXPUNGE ได้แต่ทั้ง
+    mailbox จึงปลด `\Deleted` ของฉบับที่เครื่องอื่นทำไว้ก่อน แล้วใส่คืนทีหลัง (RFC 4549 §4.2.4): ไม่งั้นลบฉบับเดียวแล้วของคนอื่นหายถาวรไปด้วย
   - **IDLE** (`client/idle`, RFC 2177) — `idle(renew)` หรือ `idle_while(stretch)` ที่รอทีละช่วงและถามก่อนแต่ละช่วงว่าจะ
     รอต่อไหม: ไม่มี IDLE ใน capability → Unsupported; รอ `+` แล้วรอ untagged data ใด ๆ หรือความเงียบจนครบเวลา (ดูด้วย `fill_buf`
     ใต้ read timeout ก่อนกิน byte ไหน จึงไม่ตัด response กลางทาง) → `DONE` → tagged OK; คืน data ที่ได้ยิน (capability ที่มา
     ระหว่างทางเรียนรู้ด้วย); server จบ IDLE เองก็รับ; BYE ระหว่างรอ → `LetGo` พร้อมเหตุผลทันที (server ปล่อยแล้ว ไม่ส่ง DONE)
-  - **mailbox** (`mailbox`) — `list_matching(pattern)`, `select`, `examine` (SELECT แบบดูอย่างเดียว)
-  - **mailbox เป็นอย่างไรโดยไม่เลือก** — `Status` (จำนวน, ยังไม่อ่าน, UIDNEXT, UIDVALIDITY, HIGHESTMODSEQ ถ้ามี CONDSTORE): `status(mailbox)`
+  - **mailbox** (`mailbox`) — `list`, `select`, `examine` (SELECT แบบดูอย่างเดียว)
+  - **server ที่ทำให้ครั้งละกี่ฉบับ** (MESSAGELIMIT, [RFC 9738](https://www.rfc-editor.org/rfc/rfc9738.html);
+    [Yahoo กับ AOL](https://senders.yahooinc.com/static/Yahoo_Aol%20IMAP%20Pagination%20and%20Mail%20Sync-7564bd8d996168f4b38eee1440784515.pdf) ครั้งละพัน)
+    — ตอบ `OK` ทั้งที่ทำแค่ฉบับใหม่สุดเท่านั้น แล้วบอกใน `[MESSAGELIMIT 1000 23221]` ว่าลงไปถึง UID ไหน ไม่ว่า client จะรู้จัก code นี้หรือไม่. อ่านข้ามไป = เมลที่มันไม่ได้ดูหายจาก Ore
+    และ flag ที่มันไม่ได้ติดถูกนับว่าติดแล้ว. `Client::run_on` ซึ่งทุก command ที่เอ่ยถึง UID กับทุก SEARCH ผ่าน จึงขอส่วนที่เหลือซ้ำจนครบ และให้ผลแต่ละก้อนพร้อม UID ที่ก้อนนั้นเป็นของ
+    (COPY ที่ได้บางฉบับจึงลบต้นฉบับเฉพาะที่ copy แล้ว); ไม่บอกว่าถึงไหน หรือไม่คืบหน้า → `Refused`
+  - **mailbox เป็นอย่างไรโดยไม่เลือก** — `Status` (จำนวน, ยังไม่อ่าน, UIDNEXT, UIDVALIDITY, HIGHESTMODSEQ ถ้ามี CONDSTORE;
+    0 = mailbox นั้นไม่เก็บ mod-sequence, RFC 7162 §3.1.7): `status(mailbox)`
     ถามที่เดียวด้วย STATUS, `statuses(mailboxes)` ถามหลายที่: LIST-STATUS (RFC 5819) = command เดียวได้ทุก mailbox, server ที่ไม่มีหรือ
-    ไม่ยอมถูกถาม STATUS ทีละอัน; ที่ไม่ยอมบอกข้ามไป. ข่าวของ mailbox ที่เลือกอยู่ซึ่งมาระหว่างนั้น server บอกครั้งเดียว จึงคืนมาด้วย
+    ไม่ยอมถูกถาม STATUS ทีละอัน และคำตอบใช้ชื่อที่ถามไป เพราะ server อาจสะกดคืนเป็นของมันเอง (`INBOX` เป็นตัวใหญ่เล็กอย่างไรก็ได้ —
+    Yahoo ให้ `Inbox` ใน LIST); ที่ไม่ยอมบอกข้ามไป. ข่าวของ mailbox ที่เลือกอยู่ซึ่งมาระหว่างนั้น server บอกครั้งเดียว จึงคืนมาด้วย
     (`Statuses::meanwhile`); mailbox ที่เลือกอยู่เองถามด้วยการเลือกใหม่ เพราะ RFC 3501 ไม่ให้หวังข่าวจาก STATUS ของมัน
   - **mailbox ใหม่** — `prefix()` ถาม NAMESPACE (RFC 2342) ว่าชื่อของ account ขึ้นต้นด้วยอะไร (Courier และ Dovecot บางเครื่องรับแค่ `INBOX.…`);
     ไม่มี ไม่ยอมบอก หรืออ่านไม่ออก = ไม่มี prefix. `create` = CREATE แล้ว SUBSCRIBE เพราะ client อื่นมักแสดงเฉพาะที่ subscribe ไว้

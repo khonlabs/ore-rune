@@ -70,8 +70,12 @@ pub enum Code {
     SignInRefused,
     /// The server can't do it now, but may later (UNAVAILABLE, INUSE).
     Unavailable,
-    /// The account asked for more than the server gives it for now (LIMIT).
+    /// What was asked is past a limit of the server's (LIMIT): how much it keeps, or, as Yahoo says
+    /// it, how often it is asked.
     Limit,
+    /// The server takes only so many messages at a time, the newest first, and did what was asked
+    /// down to this UID (MESSAGELIMIT, RFC 9738): none when it doesn't say how far.
+    MessageLimit(Option<u32>),
     /// What was named doesn't exist (NONEXISTENT, TRYCREATE).
     NonExistent,
     /// The account is out of space (OVERQUOTA), or, as Gmail says it, of what it lets one ask.
@@ -80,6 +84,8 @@ pub enum Code {
     Throttled,
     /// The server failed at a bug of its own (SERVERBUG).
     ServerBug,
+    /// The server searches for no words in the charset they came in (BADCHARSET).
+    BadCharset,
     /// Any other code, its name in capitals.
     Other(String),
 }
@@ -131,7 +137,7 @@ pub struct Status {
     pub unseen: Option<u32>,
     pub uid_next: Option<u32>,
     pub uid_validity: Option<u32>,
-    /// The mod-sequence of its latest change (CONDSTORE).
+    /// The mod-sequence of its latest change (CONDSTORE): none too of a mailbox that keeps none.
     pub highest_modseq: Option<u64>,
     /// The largest message it takes, in bytes (APPENDLIMIT); none too where it has no limit.
     pub append_limit: Option<u64>,
@@ -285,6 +291,7 @@ pub(crate) fn parse(received: Received) -> Result<Response, Error> {
         cursor.space()?;
         Response::Tagged { tag, state: state(&mut cursor)? }
     };
+    cursor.spaces();
     if cursor.at_end() { Ok(response) } else { Err(cursor.garbled("the line’s end")) }
 }
 
@@ -402,10 +409,15 @@ fn known(cursor: &mut Cursor<'_>, name: &str) -> Result<Code, Error> {
         "AUTHENTICATIONFAILED" | "AUTHORIZATIONFAILED" | "EXPIRED" => Code::SignInRefused,
         "UNAVAILABLE" | "INUSE" => Code::Unavailable,
         "LIMIT" => Code::Limit,
+        "MESSAGELIMIT" => Code::MessageLimit(cursor.attempt(|cursor| {
+            spaced(cursor, Cursor::number)?;
+            spaced(cursor, Cursor::number32)
+        })),
         "NONEXISTENT" | "TRYCREATE" => Code::NonExistent,
         "OVERQUOTA" => Code::OverQuota,
         "THROTTLED" => Code::Throttled,
         "SERVERBUG" => Code::ServerBug,
+        "BADCHARSET" => Code::BadCharset,
         _ => Code::Other(name.to_owned()),
     })
 }
@@ -443,6 +455,10 @@ fn list_item(cursor: &mut Cursor<'_>) -> Result<ListItem, Error> {
     let name = cursor.astring()?;
     // LIST-EXTENDED may follow with its own data, which Ore doesn't read.
     while cursor.eat(b' ') {
+        cursor.spaces();
+        if cursor.at_end() {
+            break;
+        }
         cursor.skip_value()?;
     }
     Ok(ListItem { attributes, delimiter, name })
@@ -474,13 +490,13 @@ fn status(cursor: &mut Cursor<'_>) -> Result<Status, Error> {
             "UNSEEN" => status.unseen = Some(cursor.number32()?),
             "UIDNEXT" => status.uid_next = Some(cursor.number32()?),
             "UIDVALIDITY" => status.uid_validity = Some(cursor.number32()?),
-            "HIGHESTMODSEQ" => status.highest_modseq = Some(cursor.number()?),
+            // A mailbox that keeps none stands at 0 (RFC 7162 §3.1.7).
+            "HIGHESTMODSEQ" => status.highest_modseq = Some(cursor.number()?).filter(|&modseq| modseq > 0),
             "APPENDLIMIT" => status.append_limit = if cursor.eat_word(b"NIL") { None } else { Some(cursor.number()?) },
             _ => cursor.skip_value()?,
         }
         cursor.spaces();
     }
-    cursor.spaces();
     Ok(status)
 }
 
@@ -488,6 +504,7 @@ fn search(cursor: &mut Cursor<'_>) -> Result<Data, Error> {
     let mut numbers = Vec::new();
     let mut modseq = None;
     while cursor.eat(b' ') {
+        cursor.spaces();
         if cursor.at_end() {
             break;
         }
@@ -495,6 +512,7 @@ fn search(cursor: &mut Cursor<'_>) -> Result<Data, Error> {
             if !cursor.eat_word(b"MODSEQ ") {
                 return Err(cursor.garbled("MODSEQ"));
             }
+            cursor.spaces();
             modseq = Some(cursor.number()?);
             cursor.expect(b')')?;
         } else {

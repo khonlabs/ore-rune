@@ -121,12 +121,14 @@ fn without_move_another_message_of_the_same_id_isnt_taken_for_a_copy() {
 
 #[test]
 fn deleting_for_good_takes_only_what_it_names() {
-    let server = notes(3);
-    // Marked deleted by another device, which leaves it to be expunged.
-    server.set_flags("INBOX", 3, &["\\Deleted"]);
-    let renamed = server.session().perform(&call(Work::DeleteForever, &[named("INBOX", 101, 1)], 1)).renamed();
-    assert_eq!(renamed, Ok(Vec::new()));
-    assert_eq!(server.uids("INBOX"), [2, 3]);
+    for server in [notes(3), notes(3).without("UIDPLUS")] {
+        // Marked deleted by another device, which leaves it to be expunged.
+        server.set_flags("INBOX", 3, &["\\Deleted"]);
+        let asked = call(Work::DeleteForever, &[named("INBOX", 101, 1)], 1);
+        assert_eq!(server.session().perform(&asked).renamed(), Ok(Vec::new()));
+        assert_eq!(server.uids("INBOX"), [2, 3]);
+        assert_eq!(flags(&server, "INBOX", 3), ["\\Deleted"]);
+    }
 }
 
 #[test]
@@ -167,6 +169,25 @@ fn a_flag_the_mailbox_doesnt_keep_isnt_asked_of_it() {
     let done = server.session().perform(&call(work, &[named("INBOX", 101, 1)], 1)).renamed();
     assert_eq!(done, Ok(Vec::new()));
     assert_eq!(flags(&server, "INBOX", 1), ["\\Seen"]);
+}
+
+#[test]
+fn a_change_a_mailbox_wont_keep_is_refused_not_taken_as_made() {
+    for server in [notes(1), notes(1).without("MOVE")] {
+        // Shared with the person to read, as Dovecot says it: whatever else is asked, it answers OK.
+        server.keep_flags("INBOX", &["\\Seen"]);
+        let mut session = server.session();
+        let mut perform = |work: Work| session.perform(&call(work, &[named("INBOX", 101, 1)], 1)).renamed();
+        let star = change(Flags::FLAGGED, Flags::empty(), None);
+        let trash = change(Flags::empty(), Flags::empty(), Some(Refile::To(vec![mailbox("Trash")])));
+        for work in [star, trash, Work::DeleteForever] {
+            let done = perform(work.clone());
+            assert!(matches!(done, Err(ServerError::Refused(_))), "{work:?}: {done:?}");
+        }
+        assert_eq!(perform(change(Flags::SEEN, Flags::empty(), None)), Ok(Vec::new()), "what it keeps is done");
+        assert_eq!(flags(&server, "INBOX", 1), ["\\Seen"]);
+        assert!(server.uids("Trash").is_empty(), "a copy is left nowhere");
+    }
 }
 
 #[test]

@@ -10,6 +10,7 @@
 mod commands;
 mod connection;
 pub(crate) mod gmail;
+mod manner;
 mod structure;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -78,6 +79,10 @@ struct State {
     arriving: Option<Arriving>,
     /// What the names of the account's own mailboxes start with.
     prefix: &'static str,
+    /// It says what it says as another server might ([`manner`]).
+    speaks_freely: bool,
+    /// How many messages a command is done to at most.
+    at_a_time: Option<usize>,
 }
 
 /// Mail that arrives in the Inbox as a command is answered.
@@ -246,6 +251,8 @@ impl TestServer {
             way: Way::default(),
             arriving: None,
             prefix: "",
+            speaks_freely: false,
+            at_a_time: None,
         };
         Self { state: Arc::new(Mutex::new(state)) }
     }
@@ -266,6 +273,19 @@ impl TestServer {
     /// does that hasn't told the connection yet (RFC 2180).
     pub(crate) fn refusing_the_gone(self) -> Self {
         self.lock().refuses_gone = true;
+        self
+    }
+
+    /// The same server, saying all it says as another server might ([`manner`]).
+    pub(crate) fn speaking_freely(self) -> Self {
+        self.lock().speaks_freely = true;
+        self
+    }
+
+    /// The same server, doing what a command asks to no more than `most` messages, the newest, and
+    /// saying how far that went (MESSAGELIMIT, RFC 9738).
+    pub(crate) fn taking_at_a_time(self, most: usize) -> Self {
+        self.lock().at_a_time = Some(most);
         self
     }
 
@@ -303,6 +323,11 @@ impl TestServer {
     /// Files `source` in `mailbox` flagged `flags`, as mail arriving or filed elsewhere: its UID.
     pub(crate) fn deliver(&self, mailbox: &str, source: &str, flags: &[&str]) -> u32 {
         self.lock().deliver(mailbox, source, flags)
+    }
+
+    /// Files `source` in `mailbox`, having come at `date`: its UID.
+    pub(crate) fn deliver_at(&self, mailbox: &str, source: &str, date: Timestamp) -> u32 {
+        self.lock().file(mailbox, Vec::new(), Some(date), source.as_bytes().to_vec())
     }
 
     /// Makes `mailbox` list as well, marked with `attributes`.

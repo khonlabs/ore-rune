@@ -6,8 +6,9 @@ use ore_core::{
 };
 use ore_mime::builder::{self, Purpose};
 
-use super::ImapTransport;
+use super::real::awkward;
 use super::testing::{Held, PASSWORD, TestDial, TestServer, USERNAME, keeping, mailbox, named, note, scope};
+use super::{Dial, ImapTransport};
 use crate::demo::tests::{draft_save, note as sent_note};
 use crate::smtp::testing::{TestSmtp, TestSubmission};
 use crate::{Session, Transport};
@@ -37,6 +38,25 @@ fn the_server_lists_its_mailboxes_each_for_what_it_is_for_and_reads_them_in_turn
 fn a_server_is_read_a_mailbox_at_a_time() {
     let synced = TestServer::new().session().sync(&SyncScope::Account, &SyncState::default());
     assert!(matches!(synced, Err(ServerError::Refused(_))), "{synced:?}");
+}
+
+#[test]
+fn mail_is_listed_the_same_whatever_words_its_server_says_it_in() {
+    let mail = awkward::mail();
+    let listed = |server: TestServer| {
+        let mut device = server.dial(keeping(Some(PASSWORD))).dial().unwrap();
+        for (_, source) in &mail {
+            device.append(b"INBOX", &["\\Seen"], None, source).unwrap();
+        }
+        let mut held = Held::default();
+        held.sync_through(&mut server.session(), &scope("INBOX"));
+        held.messages
+    };
+    let (plain, free) = (listed(TestServer::new()), listed(TestServer::new().speaking_freely()));
+    for (uid, (what, _)) in (1..).zip(&mail) {
+        let name = named("INBOX", 101, uid);
+        assert_eq!(plain.get(&name), free.get(&name), "{what}");
+    }
 }
 
 const ACCOUNT: AccountId = AccountId(1);

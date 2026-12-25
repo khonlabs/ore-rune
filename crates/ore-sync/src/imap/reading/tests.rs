@@ -88,6 +88,25 @@ fn older_mail_is_read_back_a_batch_at_a_time_down_to_the_first() {
 }
 
 #[test]
+fn older_mail_is_looked_for_near_what_was_read_before_everywhere() {
+    let (server, mut held) = read_through(2_000);
+    let mut session = server.session();
+    let mut searches = |held: &mut Held| {
+        server.take_commands();
+        let back = held.older(&mut session, &scope("INBOX"));
+        let asked = server.take_commands().into_iter().filter(|command| command.starts_with("UID SEARCH")).collect();
+        (uids(&back.upserts), asked)
+    };
+    let near = "UID SEARCH UID 800:1800 UNDELETED".to_owned();
+    assert_eq!(searches(&mut held), ((1_751..=1_800).collect(), vec![near]));
+
+    // Most of what was near is gone since: the rest is further down.
+    (741..=1_740).for_each(|uid| server.expunge("INBOX", uid));
+    let asked = ["UID SEARCH UID 750:1750 UNDELETED", "UID SEARCH UID 1:1750 UNDELETED"].map(str::to_owned);
+    assert_eq!(searches(&mut held), ((701..=740).chain(1_741..=1_750).collect(), asked.to_vec()));
+}
+
+#[test]
 fn nothing_older_is_read_from_a_mailbox_numbered_afresh_or_never_read() {
     let (server, mut held) = read_through(230);
     server.renumber("INBOX");
@@ -534,4 +553,33 @@ fn a_message_is_read_whole_by_name() {
     assert_eq!(session.source(&named("INBOX", 101, 2)), gone);
     assert_eq!(session.source(&named("INBOX", 99, 1)), gone, "numbered afresh since");
     assert_eq!(session.source(&named("Gone", 7, 1)), gone);
+}
+
+#[test]
+fn a_message_the_server_gives_nothing_of_isnt_read_as_an_empty_one() {
+    let server = TestServer::new();
+    server.deliver("INBOX", "", &[]);
+    let nothing = Err(ServerError::Refused("The server has nothing of that message.".to_owned()));
+    assert_eq!(server.session().source(&named("INBOX", 101, 1)), nothing);
+}
+
+#[test]
+fn a_mailbox_of_more_than_the_server_looks_through_at_a_time_loses_none_of_its_mail() {
+    let server = TestServer::new().taking_at_a_time(10);
+    for n in 1..=25 {
+        server.deliver("INBOX", &note(n), &[]);
+    }
+    let mut session = server.session();
+    let mut held = Held::default();
+    held.sync_through(&mut session, &scope("INBOX"));
+    assert_eq!(held.messages.len(), 25);
+
+    server.deliver("INBOX", &note(26), &[]);
+    server.set_flags("INBOX", 2, &["\\Flagged"]);
+    held.sync_through(&mut session, &scope("INBOX"));
+    assert_eq!(held.messages.len(), 26, "one not looked through isn’t gone");
+    assert_eq!(held.messages[&named("INBOX", 101, 2)].flags, Flags::FLAGGED);
+
+    let survey = session.survey(&held.state).unwrap().expect("an IMAP server says");
+    assert_eq!(survey.standings.len(), 26);
 }

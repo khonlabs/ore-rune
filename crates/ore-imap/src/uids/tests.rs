@@ -53,3 +53,16 @@ fn a_set_may_go_on_from_a_uid_however_new() {
     assert_eq!(UidSet::of([3, 4]).and_from(9).to_string(), "3:4,9:4294967295");
     assert_eq!(UidSet::default().and_from(0).to_string(), "1:4294967295");
 }
+
+#[test]
+fn a_set_splits_where_a_server_stopped() {
+    let set = UidSet::of([1, 2, 5, 6, 7, 9]);
+    let parts = |uid| {
+        let (older, newer) = set.split_at(uid);
+        (older.to_string(), newer.to_string())
+    };
+    assert_eq!(parts(6), ("1:2,5".to_owned(), "6:7,9".to_owned()));
+    assert_eq!(parts(3), ("1:2".to_owned(), "5:7,9".to_owned()));
+    assert_eq!(parts(1), (String::new(), "1:2,5:7,9".to_owned()));
+    assert_eq!(parts(10), ("1:2,5:7,9".to_owned(), String::new()));
+}
