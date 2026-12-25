@@ -28,8 +28,9 @@ sources: cite them by path or URL, don't copy them in. Pages are in Thai, with c
 
 ## Commands
 
-- `cargo run` — opens Ore on your mail; `cargo run -- --demo` opens the demo accounts in memory instead, one of them
-  kept in step with a server in memory.
+- `cargo run --profile release-quick` — opens Ore on your mail (a debug build can stop at a check of Rune's own,
+  [`wiki/tooling/rune.md`](wiki/tooling/rune.md)); `cargo run -- --demo` opens the demo accounts in memory instead, one of
+  them kept in step with a server in memory.
 - `cargo test --workspace` — domain, formatting and headless UI tests.
 - `cargo clippy --workspace --all-targets -- -D warnings`
 - `scripts/arch-check.sh` — layer, pin, naming, unsafe and file-size rules.

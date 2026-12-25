@@ -10,6 +10,8 @@ mod quitting;
 pub(crate) mod room;
 mod unopened;
 mod view;
+#[cfg(test)]
+mod wandering_tests;
 
 pub(crate) use keys::{asking, on_key, shortcuts};
 #[cfg(test)]

@@ -6,12 +6,12 @@ Ore, a local-first desktop mail client, rebuilt in Rust on [Rune](https://github
 
 - Rust 1.99.1 (installed automatically from `rust-toolchain.toml`)
 - macOS, Windows or Linux (Linux: `libxkbcommon-dev libwayland-dev`)
-- Optional: `cargo install --git https://github.com/anomalyco/rune --rev 2dbc911bc05c131f40a56a0d7cef424e5b948df0 rune-cli` for `rune dev`
+- Optional: `cargo install --git https://github.com/anomalyco/rune --rev fe9b5cfd5409a32d66958d3ecad4645197ae2c75 rune-cli` for `rune dev`
 
 ## Develop
 
 ```sh
-cargo run                       # open Ore on your mail
+cargo run --profile release-quick  # open Ore on your mail; a debug build can stop at a check of Rune's own
 cargo run -- --demo             # the demo accounts in memory, one syncing with a server in memory: your mail is left alone
 rune dev                        # live patching / watch-and-restart
 cargo test --workspace
