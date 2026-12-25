@@ -121,11 +121,36 @@ impl Response {
     }
 }
 
+/// What a web service answered a request of an upload it takes in parts ([`Http::upload`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Progress {
+    pub response: Response,
+    /// Where the upload is taken, once the service opened it (`Location`).
+    pub place: Option<String>,
+    /// How many of its bytes the service has, from the first on; none when it says it has none
+    /// (`Range`).
+    pub taken: Option<u64>,
+}
+
+impl From<Response> for Progress {
+    fn from(response: Response) -> Self {
+        Self { response, place: None, taken: None }
+    }
+}
+
 /// What sends requests to web services: [`Web`], or a stand-in where nothing may go out.
 pub trait Http: Send + Sync {
     /// The service's answer to `request`, whatever its status. An error only where nothing came:
     /// no connection, an address that isn't secure, an answer longer than the request takes.
     fn send(&self, request: &Request) -> Result<Response, FetchError>;
+
+    /// The service's answer to `request`, one of an upload it takes in parts, which may break off
+    /// and go on: what [`send`](Self::send) gives, with what it says of the upload. That it lacks
+    /// some of it yet (308) is an answer like any other, though a redirect elsewhere. A stand-in
+    /// that takes no such upload says nothing of one.
+    fn upload(&self, request: &Request) -> Result<Progress, FetchError> {
+        self.send(request).map(Progress::from)
+    }
 
     /// The service's answer to `request` as it comes, each piece handed to `hear` when it
     /// arrives: the status it answered with, once the answer ended. `hear` says whether to go
@@ -145,23 +170,18 @@ pub trait Http: Send + Sync {
 
 impl Http for Web {
     fn send(&self, request: &Request) -> Result<Response, FetchError> {
-        let mut response = self.ask(request)?;
-        let status = response.status().as_u16();
-        let said = |name| response.headers().get(name).and_then(|value| value.to_str().ok());
-        let content_type = said(http::header::CONTENT_TYPE).map(str::to_owned);
-        let retry_after = said(http::header::RETRY_AFTER).and_then(seconds);
-        let refused = status >= 400;
-        let body = match whole(response.body_mut(), request.takes) {
-            Ok(body) => body,
-            // Turned down is turned down, though the words it came with broke off.
-            Err(_) if refused => Vec::new(),
-            Err(error) => return Err(error),
-        };
-        Ok(Response { status, content_type, retry_after, body })
+        read(self.ask(request, Redirects::Followed)?, request.takes)
+    }
+
+    fn upload(&self, request: &Request) -> Result<Progress, FetchError> {
+        let answer = self.ask(request, Redirects::Heard)?;
+        let place = said(&answer, http::header::LOCATION).map(str::to_owned);
+        let taken = said(&answer, http::header::RANGE).and_then(end);
+        Ok(Progress { response: read(answer, request.takes)?, place, taken })
     }
 
     fn listen(&self, request: &Request, hear: &mut dyn FnMut(&[u8]) -> bool) -> Result<u16, FetchError> {
-        let mut response = self.ask(request)?;
+        let mut response = self.ask(request, Redirects::Followed)?;
         let status = response.status().as_u16();
         hand_over(response.body_mut().with_config().limit(request.takes).reader(), hear)?;
         Ok(status)
@@ -170,6 +190,32 @@ impl Http for Web {
     fn let_go(&self) {
         self.renew();
     }
+}
+
+/// `answer`, read whole, of at most `most` bytes.
+fn read(mut answer: http::Response<Body>, most: u64) -> Result<Response, FetchError> {
+    let status = answer.status().as_u16();
+    let content_type = said(&answer, http::header::CONTENT_TYPE).map(str::to_owned);
+    let retry_after = said(&answer, http::header::RETRY_AFTER).and_then(seconds);
+    let refused = status >= 400;
+    let body = match whole(answer.body_mut(), most) {
+        Ok(body) => body,
+        // Turned down is turned down, though the words it came with broke off.
+        Err(_) if refused => Vec::new(),
+        Err(error) => return Err(error),
+    };
+    Ok(Response { status, content_type, retry_after, body })
+}
+
+/// What the header field `name` of `answer` says, when it is there.
+fn said(answer: &http::Response<Body>, name: http::HeaderName) -> Option<&str> {
+    answer.headers().get(name).and_then(|value| value.to_str().ok())
+}
+
+/// How many bytes a range from the first one comes to: `bytes=0-42`, or `0-42`, is 43.
+fn end(range: &str) -> Option<u64> {
+    let last = range.trim().trim_start_matches("bytes=").strip_prefix("0-")?;
+    last.parse::<u64>().ok()?.checked_add(1)
 }
 
 /// The time a header field gives in whole seconds: none where it gives a date, which no service Ore
@@ -216,7 +262,7 @@ fn hand_over(mut answer: impl Read, hear: &mut dyn FnMut(&[u8]) -> bool) -> Resu
 
 impl Web {
     /// Makes `request`: the service's answer, its body not yet read.
-    fn ask(&self, request: &Request) -> Result<http::Response<Body>, FetchError> {
+    fn ask(&self, request: &Request, redirects: Redirects) -> Result<http::Response<Body>, FetchError> {
         let method = match request.method {
             Method::Get => http::Method::GET,
             Method::Post => http::Method::POST,
@@ -234,8 +280,22 @@ impl Web {
             builder = builder.header(*name, value.as_str());
         }
         let built = builder.body(&request.body[..]).map_err(|err| FetchError::Unreachable(err.to_string()))?;
-        Ok(agent.run(agent.configure_request(built).timeout_per_read(Some(request.quiet)).build())?)
+        let asked = agent.configure_request(built).timeout_per_read(Some(request.quiet));
+        let asked = match redirects {
+            Redirects::Followed => asked,
+            Redirects::Heard => asked.max_redirects(0),
+        };
+        Ok(agent.run(asked.build())?)
     }
+}
+
+/// What a redirect in answer to a request comes to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Redirects {
+    /// The request goes where it says.
+    Followed,
+    /// It is the answer.
+    Heard,
 }
 
 /// Which agent a request goes through.

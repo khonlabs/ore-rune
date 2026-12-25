@@ -82,6 +82,11 @@ impl AccessTokens {
         Self { client, http, keep: Box::new(keep), clock, held: Mutex::default() }
     }
 
+    /// What time it is, by the clock tokens run out by.
+    pub fn now(&self) -> Timestamp {
+        (self.clock)()
+    }
+
     /// An access token for a request now: the one held while it lasts, or one traded for the
     /// refresh token kept. Whatever keeps one from being had stops everything asked for the account
     /// ([`ServerError::stops_all`]), never the one request alone: that says nothing of what was asked.
@@ -94,7 +99,7 @@ impl AccessTokens {
 
     fn held_or_traded(&self) -> Result<Secret, ServerError> {
         let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
-        let now = (self.clock)();
+        let now = self.now();
         if let Some(current) = &held.current
             && now + MARGIN < current.expires
         {
@@ -127,7 +132,7 @@ impl AccessTokens {
             }
             Err(error) => {
                 if matches!(error, ServerError::SignInRefused(_)) {
-                    held.refused = Some(Refused { refresh, why: error.clone(), at: (self.clock)() });
+                    held.refused = Some(Refused { refresh, why: error.clone(), at: self.now() });
                 }
                 Err(error)
             }

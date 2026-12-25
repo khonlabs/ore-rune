@@ -1,5 +1,7 @@
 //! (Tests only.) What the Gmail in memory answers each request: the API under the account's
-//! mailbox, its uploads of whole messages, and batches of requests, as Gmail answers them.
+//! mailbox, and batches of requests, as Gmail answers them.
+
+use std::cmp::Reverse;
 
 use ore_core::Timestamp;
 use ore_mime::part;
@@ -7,24 +9,37 @@ use ore_net::{Method, Response};
 use serde_json::{Value, json};
 
 use super::finding::finds;
+use super::spec::Asked;
 use super::{JSON, Kept, Kind, Record, State};
 use crate::gmail::labels::{DRAFT, SENT, SPAM, TRASH};
 use crate::web::testing::Query;
 
-const HOST: &str = "https://gmail.googleapis.com";
+pub(super) const HOST: &str = "https://gmail.googleapis.com";
+
+/// The most requests one batch holds
+/// (<https://developers.google.com/workspace/gmail/api/guides/batch>).
+const MOST_AT_ONCE: usize = 100;
 
 /// What Gmail answers a request.
-struct Reply {
-    status: u16,
+#[derive(Clone)]
+pub(super) struct Reply {
+    pub status: u16,
     /// None for an answer with nothing in it (204).
     json: Option<Value>,
+}
+
+impl From<Reply> for Response {
+    fn from(reply: Reply) -> Self {
+        let body = reply.json.map(|json| json.to_string().into_bytes()).unwrap_or_default();
+        Self { status: reply.status, content_type: Some(JSON.to_owned()), retry_after: None, body }
+    }
 }
 
 fn ok(json: Value) -> Reply {
     Reply { status: 200, json: Some(json) }
 }
 
-fn refused(status: u16, message: &str) -> Reply {
+pub(super) fn refused(status: u16, message: &str) -> Reply {
     Reply { status, json: Some(json!({ "error": { "code": status, "message": message } })) }
 }
 
@@ -43,15 +58,11 @@ pub(super) fn answer(
     if path == "/batch/gmail/v1" {
         return batch(state, content_type.unwrap_or_default(), body);
     }
-    let reply = if let Some(rest) = path.strip_prefix("/upload/gmail/v1/users/me") {
-        upload(state, rest, &query, content_type.unwrap_or_default(), body)
-    } else if let Some(rest) = path.strip_prefix("/gmail/v1/users/me") {
-        mailbox(state, method, rest, &query, body)
-    } else {
-        refused(404, "No such service.")
-    };
-    let body = reply.json.map(|json| json.to_string().into_bytes()).unwrap_or_default();
-    Response { status: reply.status, content_type: Some(JSON.to_owned()), retry_after: None, body }
+    let asked = Asked::of(method, url, content_type, body).unwrap_or_else(|why| panic!("{method:?} {url}: {why}"));
+    let Some(rest) = path.strip_prefix("/gmail/v1/users/me") else { return refused(404, "No such service.").into() };
+    let Reply { status, json } = mailbox(state, method, rest, &query, body);
+    let json = if status < 300 { asked.given(json) } else { json };
+    Reply { status, json }.into()
 }
 
 fn mailbox(state: &mut State, method: Method, path: &str, query: &Query, body: &[u8]) -> Reply {
@@ -113,7 +124,7 @@ fn list(state: &State, query: &Query) -> Reply {
         .filter(|(_, kept)| finds(search, kept))
         .filter(|(id, _)| !state.passed_over.contains(*id))
         .collect();
-    hits.sort_by(|a, b| b.1.received.cmp(&a.1.received).then_with(|| b.0.cmp(a.0)));
+    hits.sort_by_cached_key(|(id, kept)| (!state.listed_first.contains(*id), Reverse((kept.received, (*id).clone()))));
     let (from, size) = (query.number("pageToken").unwrap_or(0), query.number("maxResults").unwrap_or(100));
     let page: Vec<Value> =
         hits.iter().skip(from).take(size).map(|(id, kept)| json!({ "id": id, "threadId": kept.thread })).collect();
@@ -179,9 +190,13 @@ fn relabelling(state: &State, body: &[u8]) -> Result<(Value, Vec<String>, Vec<St
 fn history(state: &State, query: &Query) -> Reply {
     let start = query.number("startHistoryId").map_or(0, |start| start as u64);
     if start < state.forgotten {
-        return not_found();
+        return if state.takes_forgotten_for_invalid { refused(400, "Invalid startHistoryId") } else { not_found() };
     }
-    let records: Vec<&Record> = state.history.iter().filter(|record| record.id > start).collect();
+    let records: Vec<&Record> = state
+        .history
+        .iter()
+        .filter(|record| record.id > start && state.shown_to.is_none_or(|shown| record.id <= shown))
+        .collect();
     let (from, size) = match query.number("pageToken") {
         None if state.first_page_empty => (0, 0),
         from => (from.unwrap_or(0), query.number("maxResults").unwrap_or(100)),
@@ -221,6 +236,7 @@ fn drafts(state: &State, query: &Query) -> Reply {
     let listed: Vec<(&String, &String)> = state
         .drafts
         .iter()
+        .filter(|(_, message)| !state.passed_over.contains(*message))
         .filter(|(_, message)| {
             spam_and_trash || !state.messages[*message].labels.iter().any(|label| label == SPAM || label == TRASH)
         })
@@ -242,35 +258,31 @@ fn drafts(state: &State, query: &Query) -> Reply {
     ok(answer)
 }
 
-/// A whole message sent in, as `multipart/related`: what to do with it, then the message.
-fn upload(state: &mut State, path: &str, query: &Query, content_type: &str, body: &[u8]) -> Reply {
-    if query.get("uploadType") != Some("multipart") {
-        return refused(400, "Upload type not supported.");
+/// Does with `source`, a whole message, what it came to `path` for, as `metadata` says.
+pub(super) fn take_in(state: &mut State, path: &str, metadata: &Value, source: Vec<u8>) -> Reply {
+    if let Some(message) = state.deleted_before_upload.take() {
+        state.delete(&message);
     }
-    let entity = [b"Content-Type: ", content_type.as_bytes(), b"\r\n\r\n", body].concat();
-    let root = part::parse(&entity);
-    let [metadata, message] = root.children.as_slice() else { return refused(400, "Expected two parts.") };
-    let Ok(metadata) = serde_json::from_slice::<Value>(&metadata.body) else { return refused(400, "Invalid JSON.") };
-    let source = message.body.to_vec();
     let received = Timestamp::from_second(1_800_000_000 + i64::try_from(state.next).unwrap_or(0)).unwrap();
-    let thread_asked =
-        |thread: &Value| thread.as_str().filter(|t| state.messages.values().any(|k| k.thread == *t)).map(str::to_owned);
-    match path {
-        "/messages/send" => {
-            let thread = thread_asked(&metadata["threadId"]).unwrap_or_else(|| state.name("t"));
-            let source = state.renamed(&source);
-            let id = state.add(source, vec![SENT.to_owned()], received, thread);
-            state.describe(&id, "minimal").map_or_else(not_found, ok)
-        }
-        "/drafts" => {
-            let thread = thread_asked(&metadata["message"]["threadId"]).unwrap_or_else(|| state.name("t"));
-            let id = state.add(source, vec![DRAFT.to_owned()], received, thread);
-            let draft = state.name("r");
-            state.drafts.insert(draft.clone(), id.clone());
-            ok(json!({ "id": draft, "message": state.describe(&id, "minimal") }))
-        }
-        _ => refused(404, "No such upload."),
+    let (label, asked) = match path {
+        "/messages/send" => (SENT, &metadata["threadId"]),
+        "/drafts" => (DRAFT, &metadata["message"]["threadId"]),
+        _ => return refused(404, "No such upload."),
+    };
+    let thread = match asked.as_str() {
+        None => state.name("t"),
+        Some(thread) if state.threads.contains_key(thread) => thread.to_owned(),
+        Some(_) => return not_found(),
+    };
+    let source = if label == SENT { state.renamed(&source) } else { source };
+    let id = state.add(source, vec![label.to_owned()], received, thread);
+    let kept = state.describe(&id, "minimal").unwrap_or_default();
+    if label == SENT {
+        return ok(kept);
     }
+    let draft = state.name("r");
+    state.drafts.insert(draft.clone(), id);
+    ok(json!({ "id": draft, "message": kept }))
 }
 
 /// A batch: each part a request, answered by a part holding its answer. Each finds the messages
@@ -279,6 +291,7 @@ fn upload(state: &mut State, path: &str, query: &Query, content_type: &str, body
 fn batch(state: &mut State, content_type: &str, body: &[u8]) -> Response {
     let entity = [b"Content-Type: ", content_type.as_bytes(), b"\r\n\r\n", body].concat();
     let root = part::parse(&entity);
+    assert!(root.children.len() <= MOST_AT_ONCE, "a batch of {}", root.children.len());
     let mut answers = Vec::new();
     state.before_batch = Some(state.messages.iter().map(|(id, kept)| (id.clone(), kept.labels.clone())).collect());
     for asked in &root.children {

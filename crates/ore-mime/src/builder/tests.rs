@@ -420,8 +420,5 @@ fn a_message_knows_its_size_before_it_is_written() {
         let bytes = built.bytes();
         assert_eq!((built.size(), bytes.capacity()), (bytes.len(), bytes.len()), "{}", text(&built));
         assert!(bytes.starts_with(&built.header()));
-        let mut request = b"before".to_vec();
-        built.write(&mut request);
-        assert_eq!(request, [b"before".as_slice(), &bytes].concat());
     }
 }

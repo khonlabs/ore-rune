@@ -8,6 +8,10 @@ use std::time::Duration;
 /// the minute an API counts over.
 pub(crate) const LONGEST_HOLD: Duration = Duration::from_secs(64);
 
+/// The longest a request waits for the API to take more again, before the account's syncing is told
+/// to ([`ServerError::RateLimited`](ore_core::ServerError::RateLimited)).
+pub(crate) const LONGEST_WAIT: Duration = LONGEST_HOLD.saturating_add(Duration::from_secs(1));
+
 /// The longest a refusal holds them back for the API's word on how long having proved too short: it is
 /// asked again as soon as it may take more.
 const LONGEST_PAST_ITS_WORD: Duration = Duration::from_secs(16);

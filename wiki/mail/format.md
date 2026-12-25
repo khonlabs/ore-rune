@@ -29,8 +29,8 @@ grapheme ที่มี combining mark นับแสน) — test ของ�
   ผ่าน `single_line`/`addr_spec` ก่อนลง header และทุกบรรทัดไม่เกิน 998 octets; บรรทัดที่มี encoded word ไม่เกิน 76 (RFC 2047 §2:
   `<address>` จึงขึ้นบรรทัดของตัวเอง). id ใน `In-Reply-To`/`References` ที่ไปตามที่เป็นไม่ได้ (นอก ASCII, ยาวเกิน 250) ไม่ไปเลย:
   ตัดตัวอักษรออกแล้วมันเป็น id ของเมลอื่น
-  - **`Built`** ถือ part ไว้เป็นต้นไม้ (`builder/entity.rs`) ที่ยืมไฟล์มา ไม่ใช่ bytes: `bytes()` / `write()` เขียนครั้งเดียวลง buffer
-    ที่รู้ขนาดก่อน (`size()`), Gmail เขียนลง body ของ request เลย, Outlook หยิบไฟล์และรูปออกก่อน (`take_files`, `take_pictures`)
+  - **`Built`** ถือ part ไว้เป็นต้นไม้ (`builder/entity.rs`) ที่ยืมไฟล์มา ไม่ใช่ bytes: `bytes()` เขียนครั้งเดียวลง buffer
+    ที่รู้ขนาดก่อน (`size()`) ซึ่ง Gmail ใช้เป็น body ของ request เลย, Outlook หยิบไฟล์และรูปออกก่อน (`take_files`, `take_pictures`)
     จึงไม่เคย encode มัน. ไฟล์ 100 MB ส่งทาง SMTP ใช้ memory เพิ่ม 137 MB (ตัวข้อความ) ทาง Outlook 4 MB. สำเนาของผู้ส่ง (Sent, และที่
     ให้ Gmail กับ Outlook ซึ่งเอา Bcc ออกเองตอนส่ง) คือ `senders_copy()` ที่มี `Bcc:` พร้อมชื่อ
   - HTML กับรูปที่มันแสดงเป็น `multipart/related; type="text/html"` (RFC 2387 §3.1 บังคับให้บอกว่า part หลักเป็นชนิดไหน)

@@ -3,7 +3,7 @@ use std::time::Duration;
 use ore_net::{FetchError, Method};
 use serde::Deserialize;
 
-use super::testing::{Kept, Scripted, answer, authorization, kept_tokens, tokens};
+use super::testing::{Kept, Scripted, answer, authorization, kept_tokens, refusing, tokens};
 use super::*;
 use crate::quota::TRIES;
 use crate::quota::testing::Stopwatch;
@@ -102,6 +102,65 @@ fn a_request_turned_down_for_asking_too_much_every_time_fails_after_the_last_try
     assert_eq!(stopwatch.waits().len(), TRIES as usize - 1);
 }
 
+/// The API turning a request down for asking too much, `until` when it says.
+fn limited(until: &str) -> Response {
+    refusing(429, "rateLimitExceeded", &format!("User-rate limit exceeded.  Retry after {until}"))
+}
+
+#[test]
+fn an_api_that_says_when_it_may_be_asked_again_is_left_alone_until_then() {
+    // The tests' clock stands at 2027-01-15T08:00:00Z.
+    let in_seconds = Response { retry_after: Some(Duration::from_secs(9)), ..answer(429, "{}") };
+    let api =
+        Scripted::answering(vec![limited("2027-01-15T08:00:40Z"), answer(200, "{}"), in_seconds, answer(200, "{}")]);
+    let (google, stopwatch) = timed(&api);
+    assert_eq!(google.send(get(), 1).unwrap().status, 200);
+    assert_eq!(google.send(get(), 1).unwrap().status, 200);
+    assert_eq!(stopwatch.waits(), [40, 9].map(Duration::from_secs));
+
+    let api = Scripted::answering(vec![limited("2027-01-15T07:59:00Z"), answer(200, "{}")]);
+    let (google, stopwatch) = timed(&api);
+    google.send(get(), 1).unwrap();
+    assert_eq!(stopwatch.waits(), [Duration::from_secs(1)], "a moment gone by says nothing");
+}
+
+#[test]
+fn an_api_not_to_be_asked_for_long_is_asked_nothing_more_until_then() {
+    let api = Scripted::answering(vec![limited("2027-01-15T08:05:00Z"), answer(200, "{}")]);
+    let (google, stopwatch) = timed(&api);
+    let slow = Err(ServerError::RateLimited("Tasks asked Ore to slow down for a while.".to_owned()));
+    assert_eq!(google.send(get(), 1), slow);
+    assert_eq!(google.send(get(), 1), slow);
+    assert_eq!((api.asked().len(), stopwatch.waits().len()), (1, 0), "asked once, and waited out by no one");
+    stopwatch.pass(Duration::from_secs(5 * 60));
+    assert_eq!(google.send(get(), 1).unwrap().status, 200);
+
+    // An hour by this computer's clock, which may be an hour behind.
+    let api = Scripted::answering(vec![limited("2027-01-15T09:00:00Z"), answer(200, "{}")]);
+    let (google, stopwatch) = timed(&api);
+    assert_eq!(google.send(get(), 1), slow);
+    stopwatch.pass(LONGEST_ASKED);
+    assert_eq!(google.send(get(), 1).unwrap().status, 200, "tried before long");
+}
+
+#[test]
+fn an_account_that_sent_too_much_mail_is_held_back_from_nothing_else() {
+    let sent = refusing(
+        429,
+        "rateLimitExceeded",
+        "User-rate limit exceeded.  Retry after 2027-01-16T08:00:00Z (Mail sending)",
+    );
+    let api = Scripted::answering(vec![sent, answer(200, "{}")]);
+    let (google, stopwatch) = timed(&api);
+    let response = google.upload(get(), 1).unwrap().response;
+    assert_eq!(
+        google.found(response),
+        Err(ServerError::RateLimited("Tasks lets this account send no more mail for now.".to_owned()))
+    );
+    assert_eq!(google.send(get(), 1).unwrap().status, 200);
+    assert_eq!((api.asked().len(), stopwatch.waits().len()), (2, 0), "nor is it asked to send again at once");
+}
+
 #[test]
 fn every_way_to_the_api_for_an_account_spends_from_one_allowance_of_its_quota() {
     let api = Scripted::answering(vec![answer(200, "{}"); 3]);
@@ -170,6 +229,13 @@ fn only_what_the_api_says_of_the_request_itself_refuses_it() {
         r#"{"error":{"code":403,"message":"Tasks API has not been used.","details":[{"reason":"SERVICE_DISABLED"}]}}"#;
     assert!(refusal(403, disabled).stops_all());
 
+    let aborted = r#"{"error":{"code":409,"message":"The operation was aborted.","status":"ABORTED"}}"#;
+    let said_before = r#"{"error":{"code":409,"message":"Aborted.","errors":[{"reason":"aborted"}]}}"#;
+    assert_eq!(refusal(409, aborted), ServerError::Unavailable("The operation was aborted.".to_owned()));
+    assert_eq!(refusal(409, said_before), ServerError::Unavailable("Aborted.".to_owned()), "it met another");
+    let taken = r#"{"error":{"code":409,"message":"Already exists.","errors":[{"reason":"duplicate"}]}}"#;
+    assert_eq!(refusal(409, taken), ServerError::Refused("Already exists.".to_owned()));
+
     let timeout = r#"{"error":{"code":408,"message":"Request timed out."}}"#;
     assert_eq!(refusal(408, timeout), ServerError::Unavailable("Request timed out.".to_owned()));
     for (status, said) in [(400, "<html>Blocked</html>"), (403, ""), (407, "Proxy"), (409, "{}"), (451, "{")] {
@@ -199,11 +265,27 @@ fn a_page_in_the_apis_place_is_no_answer_of_its() {
     let api = Scripted::answering(vec![page(200), page(502), answer(204, "")]);
     let google = google(&api);
     assert!(
-        matches!(google.ask(get(), 1), Err(SendError::TurnedBack(ServerError::Unavailable(_)))),
+        matches!(google.upload(get(), 1), Err(SendError::TurnedBack(ServerError::Unavailable(_)))),
         "it never got there"
     );
-    assert_eq!(google.ask(get(), 1).unwrap().status, 502, "Google's own pages say it is down");
-    assert_eq!(google.ask(get(), 1).unwrap().status, 204, "nothing to say is an answer");
+    assert_eq!(google.upload(get(), 1).unwrap().response.status, 502, "Google's own pages say it is down");
+    assert_eq!(google.upload(get(), 1).unwrap().response.status, 204, "nothing to say is an answer");
+}
+
+#[test]
+fn what_an_api_says_of_an_upload_is_no_page_though_it_calls_itself_one() {
+    let page = |status, body: &[u8]| Response {
+        status,
+        content_type: Some("text/html; charset=UTF-8".to_owned()),
+        retry_after: None,
+        body: body.to_vec(),
+    };
+    let at = |place: &str, response| Progress { response, place: Some(place.to_owned()), taken: None };
+    assert!(is_of_an_upload(&at("https://tasks.googleapis.com/upload/1", page(200, b""))));
+    assert!(is_of_an_upload(&Progress { taken: Some(5), ..page(308, b"").into() }));
+    assert!(!is_of_an_upload(&page(200, b"").into()), "said by no one Ore asked");
+    assert!(!is_of_an_upload(&at("https://wifi.example/", page(302, b""))), "a network's own sign-in");
+    assert!(!is_of_an_upload(&at("https://wifi.example/", page(200, b"<html>"))));
 }
 
 #[test]
@@ -211,7 +293,7 @@ fn what_may_be_done_twice_waits_longer_for_its_answer() {
     let api = Scripted::answering(vec![answer(200, "{}"), answer(200, "{}")]);
     let google = google(&api);
     google.send(get(), 1).unwrap();
-    google.ask(get(), 1).unwrap();
+    google.upload(get(), 1).unwrap();
     let waits: Vec<_> = api.asked().iter().map(|request| request.quiet).collect();
     assert_eq!(waits, [ore_net::QUIET, ore_net::TAKING_IN], "given up on, a message sent would be in doubt");
 }
@@ -226,7 +308,7 @@ fn an_answer_that_never_came_may_have_been_done() {
     let google = google(&api);
     let lost = "Tasks’s answer never came: reset".to_owned();
     assert_eq!(
-        google.ask(Request::new(Method::Post, "https://tasks.googleapis.com/x"), 1).unwrap_err(),
+        google.upload(Request::new(Method::Post, "https://tasks.googleapis.com/x"), 1).unwrap_err(),
         SendError::Uncertain(lost.clone())
     );
     assert_eq!(google.send(get(), 1).unwrap_err(), ServerError::Unavailable(lost));

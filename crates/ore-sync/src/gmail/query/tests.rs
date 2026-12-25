@@ -1,7 +1,7 @@
 use ore_core::search::{DateBound, Field, Term};
 use ore_core::{SearchQuery, TimeZone, Timestamp};
 
-use super::{quoted, words};
+use super::{message_ids, quoted, words};
 
 fn at(second: i64) -> Timestamp {
     Timestamp::from_second(second).unwrap()
@@ -29,6 +29,18 @@ fn a_query_is_said_in_gmails_search_words() {
         "from:ploy@example.com {invoice receipt} subject:\"lunch plans\" -spam filename:report.pdf \
          after:1796058000 is:unread -is:starred has:attachment"
     );
+}
+
+#[test]
+fn mail_is_searched_for_by_message_ids_of_any_shape() {
+    let search = |ids: &[&str]| message_ids(&ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>());
+    assert_eq!(search(&["a-1$x=y@example.com"]).unwrap(), "{rfc822msgid:a-1$x=y@example.com}");
+    assert_eq!(
+        search(&["{0F3A}@x", "\"a b\"@x", "a b@x"]).unwrap(),
+        "{rfc822msgid:\"{0F3A}@x\" rfc822msgid:\"a b@x\"}",
+        "Gmail has no way to search for a quote mark"
+    );
+    assert_eq!(search(&["\"a\"@x"]), None);
 }
 
 #[test]

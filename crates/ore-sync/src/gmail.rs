@@ -29,6 +29,7 @@ mod surveying;
 #[cfg(test)]
 pub(crate) mod testing;
 mod threads;
+mod uploading;
 mod watching;
 
 use std::sync::Arc;
@@ -128,8 +129,7 @@ impl Session for GmailSession {
     }
 
     fn perform(&mut self, call: &Call) -> Answered {
-        // Gmail never renames a message.
-        Answered::as_one(call, changing::perform(&self.api, &mut self.labels, call).map(|()| Vec::new()))
+        changing::perform(&self.api, &mut self.labels, call)
     }
 
     fn save_draft(&mut self, _: &DraftSave, message: &Built) -> Result<SavedCopy, ServerError> {

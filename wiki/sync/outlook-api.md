@@ -10,7 +10,7 @@ sources:
 
 # การถาม Microsoft Graph
 
-เกี่ยวข้อง: [Microsoft Graph](outlook.md), [ส่งผ่าน Outlook](outlook-sending.md), [Sync ต่อ account](account-sync.md), [Gmail API](gmail.md), [Sign in ผ่านเว็บ](../accounts/web-sign-in.md)
+เกี่ยวข้อง: [Microsoft Graph](outlook.md), [ส่งผ่าน Outlook](outlook-sending.md), [Sync ต่อ account](account-sync.md), [การถาม Gmail API](gmail-api.md), [Sign in ผ่านเว็บ](../accounts/web-sign-in.md)
 
 ทุกอย่างที่ Ore ขอ Outlook ไปทาง `Api` เดียว: access token, id ที่ไม่เปลี่ยนเมื่อเมลย้าย (`Prefer: IdType="ImmutableId"`), ประตูที่จำกัดจำนวน
 request และการแปลคำตอบ. session, transport, watch, การดาวน์โหลด และการค้นของ account เดียวกันใช้ `Api` clone เดียวกัน จึงใช้ประตูเดียวกัน

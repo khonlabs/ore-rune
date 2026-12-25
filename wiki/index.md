@@ -36,7 +36,10 @@
 - [สิ่งที่ขอ server](sync/requests.md) — การเปลี่ยนแบบ local-first: แสดงทันที ขอทีหลัง ถูกปฏิเสธแล้วย้อน
 - [รอบของ sync](sync/passes.md) — state machine ที่เมลและปฏิทินใช้ร่วม: ถามเมื่อไร ส่งก่อนอ่าน การล้มและหยุดพัก
 - [Sync ต่อ account](sync/account-sync.md) — สิ่งที่รอบของเมลทำเอง, `Session`, `Transport`, `Watch`, demo server
-- [Gmail API](sync/gmail.md) — session ของ Gmail: history, label, quota, batch, draft, ส่ง, ค้น และ send-as
+- [Gmail API](sync/gmail.md) — session ของ Gmail: label, การเปลี่ยนสถานะ ย้าย ลบ, ค้น และ Gmail ใน memory ที่ใช้ทดสอบ
+- [อ่านเมลจาก Gmail](sync/gmail-reading.md) — history พูดแค่ไหน, cursor, ตามให้ทันเมื่อ history หาย, survey และรู้ว่าอะไรเปลี่ยน
+- [ส่งผ่าน Gmail](sync/gmail-sending.md) — ส่ง, draft, conversation ของคำตอบ และ send-as
+- [การถาม Gmail API](sync/gmail-api.md) — คำตอบของ Google แปลว่าอะไร, quota ที่แบ่งกันทั้ง account และ batch
 - [Microsoft Graph](sync/outlook.md) — session ของ Outlook: เมลกับ draft เป็นอย่างไรที่นั่น และการเปลี่ยนสถานะ ย้าย ลบ
 - [อ่านเมลจาก Outlook](sync/outlook-reading.md) — delta พูดแค่ไหน, folder, รู้ว่าอะไรเปลี่ยน, survey และค้นด้วย KQL
 - [ส่งผ่าน Outlook](sync/outlook-sending.md) — ทุกฉบับเป็น draft ที่มีชื่อก่อนส่ง, ไปหรือยังรู้จากชื่อ และไฟล์ใหญ่

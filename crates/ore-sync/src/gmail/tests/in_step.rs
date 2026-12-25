@@ -44,6 +44,8 @@ enum Besides {
     Untold,
     /// Changes the history never says, which only a survey finds.
     Unsaid,
+    /// The history showing its records a while after its number has counted them.
+    Behind,
     /// Gmail forgetting its history, failing on a message at a time, and leaving one out of its
     /// lists.
     Trouble,
@@ -54,7 +56,7 @@ impl Besides {
     /// at both ends at once, and that some are found beside sync alone.
     fn changing(self) -> usize {
         match self {
-            Self::Labels | Self::Untold | Self::Unsaid | Self::Trouble => usize::MAX,
+            Self::Labels | Self::Untold | Self::Unsaid | Self::Behind | Self::Trouble => usize::MAX,
             Self::Bursts => 4,
             Self::Threads => 20,
         }
@@ -196,6 +198,14 @@ impl Run {
             3 if matches!(self.besides, Besides::Trouble | Besides::Threads) => {
                 self.log.push("there: the history forgotten".to_owned());
                 self.gmail.forget_history();
+            }
+            3 if self.besides == Besides::Behind => {
+                self.log.push("there: the history falls behind".to_owned());
+                self.gmail.let_history_fall_behind();
+            }
+            4 if self.besides == Besides::Behind => {
+                self.log.push("there: the history catches up".to_owned());
+                self.gmail.let_history_catch_up();
             }
             4 if self.besides == Besides::Trouble => {
                 self.log.push(format!("there: trouble with {id}"));
@@ -496,6 +506,11 @@ fn mail_found_beside_sync_ends_up_as_gmail_has_it() {
 #[test]
 fn mail_ends_up_as_gmail_has_it_whatever_trouble_gmail_has_in_between() {
     play(200, 12, Besides::Trouble);
+}
+
+#[test]
+fn changes_the_history_shows_late_are_read_once_it_does() {
+    play(200, 12, Besides::Behind);
 }
 
 #[test]

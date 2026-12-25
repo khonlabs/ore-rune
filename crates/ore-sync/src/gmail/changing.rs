@@ -15,7 +15,8 @@
 //!
 //! Deleting for good deletes a draft at once, as Gmail's own page discards one. Any other message
 //! goes to Trash, out of Spam and the Inbox, and Gmail empties Trash after 30 days: Ore isn't let
-//! delete mail itself (see [`SCOPES`](super::SCOPES)).
+//! delete mail itself (see [`SCOPES`](super::SCOPES)). The copy of a draft Ore lets go of is
+//! deleted only as a draft: once sent, it is mail the person has.
 //!
 //! A draft is kept in Gmail's own drafts, each save as a draft of its own rather than over the one
 //! before (`drafts.update`): Gmail would give it a new message id all the same, and write over what
@@ -26,20 +27,21 @@
 //! Gmail files what it sends in Sent itself, Bcc recipients named, under a Message-ID of its own in
 //! place of the one the message came with: its copy is known by the name its answer gives.
 
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::slice;
 
-use ore_core::{Call, Refile, RemoteMailboxId, RemoteRef, ServerError, Work};
+use ore_core::{Call, Change, Refile, RemoteMailboxId, RemoteRef, ServerError, Work};
 use ore_mime::builder::Built;
 use ore_mime::message::HeaderSummary;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::api::{Api, asked_again, cost, query, read};
-use super::labels::{self, INBOX, Label, Labels, SPAM, TRASH};
+use super::labels::{self, DRAFT, INBOX, Label, Labels, SPAM, TRASH};
 use super::messages::{self, Message};
-use crate::SendError;
+use super::query::message_ids;
+use super::uploading::upload;
+use crate::{Answered, Fate, SendError};
 
 /// How many drafts one page of them lists: the most Gmail lists at once.
 const DRAFTS_PAGE: &str = "500";
@@ -53,22 +55,54 @@ const EARLIER: usize = 20;
 
 /// Does what `call` asks of each message it names. `labels` are the account's: a message moved is
 /// taken out of every one of them it isn't moved to.
-pub(super) fn perform(api: &Api, labels: &mut Labels, call: &Call) -> Result<(), ServerError> {
-    let messages = match &call.work {
-        Work::Change(_) => Cow::Borrowed(&call.references),
-        Work::DeleteForever | Work::LetGo(_) => Cow::Owned(delete_drafts(api, &call.references)?),
+pub(super) fn perform(api: &Api, labels: &mut Labels, call: &Call) -> Answered {
+    let done = match &call.work {
+        Work::Change(change) => relabel(api, labels, change, &call.references),
+        Work::DeleteForever => delete(api, labels, &call.references),
+        Work::LetGo(_) => {
+            return match let_go(api, &call.references) {
+                Ok(each) => Answered { each, rest: None },
+                Err(why) => Answered { each: Vec::new(), rest: Some(why) },
+            };
+        }
     };
-    let relabel = Relabel::of(&call.work, labels.listed()?);
-    let refused = match relabel.make(api, &messages) {
-        Err(refused @ ServerError::Refused(_)) => refused,
-        made => return made,
+    // Gmail never renames a message.
+    Answered::as_one(call, done.map(|()| Vec::new()))
+}
+
+/// Makes `change` of each of `messages`.
+fn relabel(
+    api: &Api,
+    labels: &mut Labels,
+    change: &Change<RemoteMailboxId>,
+    messages: &[RemoteRef],
+) -> Result<(), ServerError> {
+    Relabel::of(change, labels.listed()?).put_on(api, labels, messages)
+}
+
+/// Deletes each of `messages` for good, as far as Gmail lets Ore: a draft at once, any other by way
+/// of Trash.
+fn delete(api: &Api, labels: &mut Labels, messages: &[RemoteRef]) -> Result<(), ServerError> {
+    let others = delete_drafts(api, messages)?;
+    let thrown_away = Relabel { add: vec![TRASH.to_owned()], remove: vec![SPAM.to_owned(), INBOX.to_owned()] };
+    thrown_away.put_on(api, labels, &others)
+}
+
+/// Deletes those of `messages`, copies of drafts, that are drafts still, and says what became of
+/// each: one that is there and is none any more was sent, and is no copy to throw away.
+fn let_go(api: &Api, messages: &[RemoteRef]) -> Result<Vec<(RemoteRef, Fate)>, ServerError> {
+    let others = delete_drafts(api, messages)?;
+    let fate = |there: Option<Message>| match there {
+        None => Fate::Gone,
+        Some(there) if there.carries(DRAFT) => {
+            Fate::Refused(ServerError::Garbled("Gmail has a draft it doesn’t list yet.".to_owned()))
+        }
+        Some(_) => Fate::Elsewhere,
     };
-    // Gmail turns down a request that names a label deleted since, whatever else it asks.
-    let still_there = relabel.clone().without_gone(labels.list()?);
-    if still_there == relabel || still_there.add != relabel.add {
-        return Err(refused);
-    }
-    still_there.make(api, &messages)
+    let there = messages::standing(api, &others)?.into_iter().map(fate);
+    let left: HashMap<&RemoteRef, Fate> = others.iter().zip(there).collect();
+    let fate = |message| (RemoteRef::clone(message), left.get(message).cloned().unwrap_or(Fate::DONE));
+    Ok(messages.iter().map(fate).collect())
 }
 
 /// What a call comes to at Gmail: the labels put on each message it names, and those taken off.
@@ -79,13 +113,7 @@ struct Relabel {
 }
 
 impl Relabel {
-    fn of(work: &Work, labels: &[Label]) -> Self {
-        let change = match work {
-            Work::DeleteForever | Work::LetGo(_) => {
-                return Self { add: vec![TRASH.to_owned()], remove: vec![SPAM.to_owned(), INBOX.to_owned()] };
-            }
-            Work::Change(change) => change,
-        };
+    fn of(change: &Change<RemoteMailboxId>, labels: &[Label]) -> Self {
         let (flags_on, flags_off) = labels::flag_labels(change.set, change.clear);
         let mut add: Vec<String> = flags_on.into_iter().map(str::to_owned).collect();
         let mut remove: Vec<String> = flags_off.into_iter().map(str::to_owned).collect();
@@ -120,6 +148,20 @@ impl Relabel {
             labels.retain(|label| listed.iter().any(|there| there.id == *label));
         }
         self
+    }
+
+    /// Makes it on those of `messages` Gmail still has, `labels` being the account's.
+    fn put_on(&self, api: &Api, labels: &mut Labels, messages: &[RemoteRef]) -> Result<(), ServerError> {
+        let refused = match self.make(api, messages) {
+            Err(refused @ ServerError::Refused(_)) => refused,
+            made => return made,
+        };
+        // Gmail turns down a request that names a label deleted since, whatever else it asks.
+        let still_there = self.clone().without_gone(labels.list()?);
+        if still_there == *self || still_there.add != self.add {
+            return Err(refused);
+        }
+        still_there.make(api, messages)
     }
 
     /// Makes it on those of `messages` Gmail still has, in as few requests as it takes.
@@ -166,20 +208,27 @@ pub(super) fn save_draft(api: &Api, message: &Built) -> Result<RemoteRef, Server
     struct Draft {
         message: Message,
     }
-    let thread = thread_of(api, message)?.map_or_else(|| json!({}), |thread| json!({ "threadId": thread }));
-    let answer = api.upload("/drafts", &json!({ "message": thread }), message, cost::NEW_DRAFT).map_err(asked_again)?;
+    let keep = |thread: Value| upload(api, "/drafts", &json!({ "message": thread }), message, cost::NEW_DRAFT);
+    let answer = in_its_conversation(api, message, keep).map_err(asked_again)?;
     let draft: Draft = read(&answer)?;
     Ok(RemoteRef::new(draft.message.id))
 }
 
 /// Deletes for good those of `messages` that are drafts, in Trash or not. Gives the rest: other
-/// mail, and what Gmail has no more.
+/// mail, a draft sent in the meantime, and what Gmail has no more.
 fn delete_drafts(api: &Api, messages: &[RemoteRef]) -> Result<Vec<RemoteRef>, ServerError> {
-    let drafts = drafts(api, messages)?;
-    for draft in drafts.values() {
-        api.delete(&format!("/drafts/{draft}"), cost::DELETE_DRAFT)?;
+    let mut drafts = drafts(api, messages)?;
+    let mut others = Vec::new();
+    for message in messages {
+        let is_deleted = match drafts.remove(message) {
+            Some(draft) => api.delete(&format!("/drafts/{draft}"), cost::DELETE_DRAFT)?,
+            None => false,
+        };
+        if !is_deleted {
+            others.push(message.clone());
+        }
     }
-    Ok(messages.iter().filter(|message| !drafts.contains_key(message)).cloned().collect())
+    Ok(others)
 }
 
 /// The id of the draft each of `messages` is the message of, for those that are: Gmail deletes a
@@ -218,12 +267,29 @@ fn drafts(api: &Api, messages: &[RemoteRef]) -> Result<HashMap<RemoteRef, String
 /// Has Gmail send `message` to its envelope's recipients, those its To and Cc don't name as Bcc,
 /// in the conversation of the message it answers: the name Gmail keeps its copy under.
 pub(super) fn send(api: &Api, message: &Built) -> Result<Option<RemoteRef>, SendError> {
-    let thread = thread_of(api, message).map_err(SendError::TurnedBack)?;
-    let metadata = thread.map_or_else(|| json!({}), |thread| json!({ "threadId": thread }));
-    let answer = api.upload("/messages/send", &metadata, &message.senders_copy(), cost::SEND)?;
+    let copy = message.senders_copy();
+    let send = |thread: Value| upload(api, "/messages/send", &thread, &copy, cost::SEND);
+    let answer = in_its_conversation(api, message, send)?;
     // It went, whatever the answer reads as: one that can't be read only leaves the copy unnamed.
     let kept: Option<Message> = read(&answer).ok();
     Ok(kept.map(|kept| RemoteRef::new(kept.id)))
+}
+
+/// What `hand_over` comes to, told how Gmail names the conversation `message` joins. Turned down with
+/// one, it is asked again with none: the conversation may be gone since it was found, and Gmail
+/// says so as of anything else wrong. What Gmail turned down it didn't do.
+fn in_its_conversation(
+    api: &Api,
+    message: &Built,
+    hand_over: impl Fn(Value) -> Result<Vec<u8>, SendError>,
+) -> Result<Vec<u8>, SendError> {
+    if let Some(thread) = thread_of(api, message).map_err(SendError::TurnedBack)? {
+        match hand_over(json!({ "threadId": thread })) {
+            Err(SendError::TurnedBack(ServerError::Refused(_))) => {}
+            answered => return answered,
+        }
+    }
+    hand_over(json!({}))
 }
 
 /// The conversation of the message `message` answers, found by the Message-ID its In-Reply-To names,
@@ -244,9 +310,7 @@ fn thread_of(api: &Api, message: &Built) -> Result<Option<String>, ServerError> 
 
 /// The conversation of the newest message Gmail has of those whose Message-IDs are `ids`.
 fn conversation_of(api: &Api, ids: &[String]) -> Result<Option<String>, ServerError> {
-    let named: Vec<String> = ids.iter().map(|id| format!("rfc822msgid:{id}")).collect();
-    // Any of the words in braces will do.
-    let search = format!("{{{}}}", named.join(" "));
+    let Some(search) = message_ids(ids) else { return Ok(None) };
     let listing = messages::list(api, &[("q", &search), ("includeSpamTrash", "true"), ("maxResults", "1")])?;
     Ok(listing.messages.into_iter().find_map(|message| message.thread_id))
 }

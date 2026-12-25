@@ -46,8 +46,6 @@ pub struct Built {
     /// draft, which names them itself.
     bcc: Option<String>,
     body: Entity,
-    /// A boundary nothing in it holds.
-    boundary: String,
 }
 
 /// `message` as it goes out for `purpose`, dated and named by `stamp`.
@@ -92,35 +90,22 @@ pub fn build(message: &OutgoingMessage, purpose: Purpose, stamp: Stamp) -> Built
     let mut boundaries = Boundaries { unique: stamp.unique, made: 0 };
     let mut body = body(message, &mut boundaries);
     body.end_line();
-    let boundary = boundaries.next();
     let bcc = if is_draft { None } else { bcc_field(message) };
-    Built { message_id, envelope: Envelope { from, recipients }, fields, bcc, body, boundary }
+    Built { message_id, envelope: Envelope { from, recipients }, fields, bcc, body }
 }
 
 impl Built {
     /// The message as its server is handed it: RFC 5322 bytes ending in a line break.
     pub fn bytes(&self) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(self.size());
-        self.write(&mut bytes);
+        self.write_header(&mut bytes);
+        self.body.write_content(&mut bytes);
         bytes
-    }
-
-    /// Writes its [`bytes`](Self::bytes) at the end of `out`, for a request that carries more than
-    /// the message.
-    pub fn write(&self, out: &mut Vec<u8>) {
-        self.write_header(out);
-        self.body.write_content(out);
     }
 
     /// How many [`bytes`](Self::bytes) it is, without writing any.
     pub fn size(&self) -> usize {
         entity::fields_size(&self.fields) + self.body.size()
-    }
-
-    /// A boundary nothing in the message holds, for a request that carries the message between
-    /// others, as one part of its own body.
-    pub fn boundary(&self) -> &str {
-        &self.boundary
     }
 
     /// Its header block alone, as its [`bytes`](Self::bytes) start.
