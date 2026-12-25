@@ -702,6 +702,38 @@ fn a_forward_carries_each_picture_once_in_its_page_or_as_a_file() {
 }
 
 #[test]
+fn a_forward_carries_the_pictures_of_a_page_too_deep_to_go_with_it_as_files() {
+    let page = "<p>The full plan</p><img src=\"cid:My%20Logo@x\">";
+    let deep = format!("{}{page}{}", "<div>".repeat(600), "</div>".repeat(600));
+    let server = keeping(&ILLUSTRATED.replace(page, &deep));
+    let (mut rt, woken) = synced(&server);
+
+    answer_plans(&mut rt, &woken, Answer::Forward);
+    assert_eq!(rt.state.dock.enclosures().count(), 0, "no page: it goes as text");
+    assert!(shows(&rt, "logo.png") && shows(&rt, "beach.jpg"), "{:?}", texts(&rt));
+}
+
+#[test]
+fn a_forward_of_mail_its_server_cant_give_says_its_files_arent_there_and_asks_before_it_goes() {
+    let server = keeping_plans();
+    let (mut rt, woken) = synced(&server);
+    server.fail_with(Some(ServerError::Unavailable("No connection.".to_owned())));
+
+    answer_plans(&mut rt, &woken, Answer::Forward);
+    assert!(shows(&rt, "Forward Incomplete"));
+    let said = "only its preview is included, and its files couldn’t be attached.";
+    assert!(texts(&rt).iter().any(|text| text.contains(said)), "{:?}", texts(&rt));
+    click(&mut rt, &woken, "composer-1-alert-ok");
+    type_text(&mut rt, "ploy@ore.example,");
+    let outgoing = rt.state.store.outbox().count();
+    click(&mut rt, &woken, "composer-1-send");
+    assert!(texts(&rt).iter().any(|text| text.contains("Send an incomplete forward?")), "{:?}", texts(&rt));
+    assert_eq!(rt.state.store.outbox().count(), outgoing);
+    click(&mut rt, &woken, "composer-1-incomplete-confirm");
+    assert_eq!(rt.state.store.outbox().count(), outgoing + 1, "the person said it may");
+}
+
+#[test]
 fn an_answer_to_mail_its_server_cant_give_starts_from_its_preview_and_says_so() {
     let server = keeping_plans();
     let (mut rt, woken) = synced(&server);

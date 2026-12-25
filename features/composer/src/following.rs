@@ -13,12 +13,13 @@
 //! with what it holds, rather than put back what the person was done with, or send it a second time.
 //! Back in Drafts by itself, the person having undone deleting it, it is gone on with unasked.
 
-use ore_core::{Account, AccountId, MailStore, MailboxRole, MessageId};
+use ore_core::{Account, AccountId, MailStore, MailboxRole, Message, MessageId};
 
 use crate::answering::Carrying;
 use crate::asking::{Alert, Asking, stop_asking, tell_anew};
 use crate::autosave::{Effect, Event};
 use crate::dock::{Composer, ComposerId, Opened};
+use crate::left_out::{LeftOut, Missing};
 use crate::{ComposerHost, save, start};
 
 /// Moves the composers writing from `account`, which is being removed, to the first account that
@@ -38,9 +39,10 @@ pub(crate) fn account_removed<H: ComposerHost>(host: &mut H, account: AccountId)
         let Some(writing) = composer.writing() else { continue };
         let moves = writing.draft.account == account;
         let answers_it = composer.answers().is_some_and(|message| is_of(store, message, account));
-        let loses_files = composer.carrying == Carrying::Asked && answers_it;
-        if moves || loses_files {
-            staying_open.push((composer.id, moves, loses_files));
+        let awaits_files = composer.carrying == Carrying::Asked && answers_it;
+        if moves || awaits_files {
+            let has_files = || composer.answers().and_then(|id| store.message(id)).is_some_and(Message::has_files);
+            staying_open.push((composer.id, moves, awaits_files.then(has_files)));
         }
     }
     let moved = match &staying {
@@ -52,9 +54,14 @@ pub(crate) fn account_removed<H: ComposerHost>(host: &mut H, account: AccountId)
                  it in."
             .to_owned(),
     };
-    for (id, moves, loses_files) in staying_open {
-        if loses_files && let Some(composer) = host.dock_mut().composer_mut(id) {
-            composer.carrying = Carrying::Carried(Vec::new());
+    for (id, moves, awaited) in staying_open {
+        let loses_files = awaited == Some(true);
+        if awaited.is_some()
+            && let Some(composer) = host.dock_mut().composer_mut(id)
+        {
+            let missing = if loses_files { Missing::Unnamed } else { Missing::Nothing };
+            let left_out = LeftOut { text: false, files: missing };
+            composer.carrying = Carrying::Carried { files: Vec::new(), left_out };
         }
         if moves && let Some(staying) = &staying {
             move_to(host, id, staying);
@@ -63,7 +70,9 @@ pub(crate) fn account_removed<H: ComposerHost>(host: &mut H, account: AccountId)
         let message = match (moves, loses_files) {
             (true, true) => format!("{moved} {without}"),
             (true, false) => moved.clone(),
-            (false, _) => format!("The account of the message this one forwards has been removed. {without}"),
+            (false, true) => format!("The account of the message this one forwards has been removed. {without}"),
+            // It goes on whole.
+            (false, false) => continue,
         };
         tell_anew(host, id, Alert::new("Account Removed", message));
     }

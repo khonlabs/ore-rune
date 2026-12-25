@@ -15,6 +15,7 @@ use crate::asking::{Alert, tell};
 use crate::autosave::{Effect, Event};
 use crate::dock::{ComposerId, Opened, Seat, Stage};
 use crate::files::{self, Place};
+use crate::left_out::{LeftOut, Missing};
 use crate::preparing::{Given, Preparing};
 use crate::writing::{Field, Writing};
 use crate::{ComposerHost, following, inline, save};
@@ -50,8 +51,8 @@ pub struct Original {
     pub says: Option<Says>,
     /// Its files, when they were asked for.
     pub files: Vec<OutgoingAttachment>,
-    /// The names of its files that couldn't be read.
-    pub missing: Vec<String>,
+    /// Its files that couldn't be read.
+    pub missing: Missing,
 }
 
 /// What a message says, as a composer starts from it.
@@ -74,10 +75,23 @@ pub struct Enclosing {
     pub images: Vec<InlineImage>,
 }
 
+impl Says {
+    /// Whether it holds the picture of Content-ID `id`, as Ore sends it.
+    pub fn shows(&self, id: &str) -> bool {
+        let holds = |images: &[InlineImage]| images.iter().any(|image| image.content_id == id);
+        match self {
+            Self::Enclosed(enclosing) => holds(&enclosing.images),
+            Self::Draft(said) => {
+                holds(&said.pictures) || said.enclosure.as_ref().is_some_and(|enclosure| holds(&enclosure.images))
+            }
+        }
+    }
+}
+
 impl Original {
     /// Whether all that was asked for was read: what is missing may yet come from its server.
     pub fn is_whole(&self) -> bool {
-        self.says.is_some() && self.missing.is_empty()
+        self.says.is_some() && self.missing == Missing::Nothing
     }
 
     /// What it says, to enclose in an answer.
@@ -89,8 +103,9 @@ impl Original {
     }
 }
 
-/// How a composer starts: what it writes, and what there is to tell of what it started without.
-type Started = (Writing, Option<Alert>);
+/// How a composer starts: what it writes, what it carries of a message it forwards, and what there is to
+/// tell of what it started without.
+type Started = (Writing, Carrying, Option<Alert>);
 
 /// Opens a composer for `request`, or brings forward the one already open for it. False when
 /// there is nothing to write from: no account, or no message to answer.
@@ -212,11 +227,7 @@ pub(crate) fn read<H: ComposerHost>(host: &mut H, id: ComposerId, original: Orig
         Opened::New => return,
     };
     match started {
-        Some((writing, alert)) => {
-            let carrying = match opened_for {
-                Opened::Answer(_, Answer::Forward) => Carrying::Carried(writing.draft.files.clone()),
-                Opened::Answer(..) | Opened::Edit(_) | Opened::New => Carrying::Nothing,
-            };
+        Some((writing, carrying, alert)) => {
             // It goes on apart from the draft it was opened for: opening that again opens that one.
             let is_apart = matches!(opened_for, Opened::Edit(_)) && writing.filed.is_none();
             if let Some(composer) = host.dock_mut().composer_mut(id) {
@@ -331,15 +342,16 @@ fn answered(
     prefill.body = saying;
     let account = store.account(prefill.account?)?;
     let mut draft = Draft::start(id, &prefill, account);
-    let alert = match answer {
-        Answer::Reply | Answer::ReplyAll => enclosing.is_none().then(reply_incomplete),
+    let (carrying, alert) = match answer {
+        Answer::Reply | Answer::ReplyAll => (Carrying::Nothing, enclosing.is_none().then(reply_incomplete)),
         Answer::Forward => {
-            let alert = forward_incomplete(enclosing.is_none(), &original.missing);
-            draft.files = original.files;
-            alert
+            let left_out = LeftOut { text: enclosing.is_none(), files: original.missing };
+            let alert = left_out.alert();
+            draft.files.clone_from(&original.files);
+            (Carrying::Carried { files: original.files, left_out }, alert)
         }
     };
-    Some((Writing::new(draft, None), alert))
+    Some((Writing::new(draft, None), carrying, alert))
 }
 
 /// The draft written elsewhere `message` is, taken up as draft `id` with what `original` read of
@@ -356,10 +368,10 @@ fn taken_up(store: &MailStore, message: MessageId, id: DraftId, original: Origin
     };
     let is_reduced = said.is_reduced;
     let draft = Draft::take_up(id, found, account, *said, original.files);
-    if !original.missing.is_empty() {
-        return Some((Writing::new(draft, None), Some(draft_incomplete(&original.missing))));
-    }
-    Some((Writing::new(draft, Some(message)), is_reduced.then(formatting_not_kept)))
+    let incomplete = original.missing.draft_alert();
+    let filed = incomplete.is_none().then_some(message);
+    let alert = incomplete.or_else(|| is_reduced.then(formatting_not_kept));
+    Some((Writing::new(draft, filed), Carrying::Nothing, alert))
 }
 
 /// A message from `account`, else the first account, that says `saying` alone, and `alert` over it;
@@ -367,22 +379,7 @@ fn taken_up(store: &MailStore, message: MessageId, id: DraftId, original: Origin
 fn blank(store: &MailStore, account: Option<AccountId>, id: DraftId, saying: String, alert: Alert) -> Option<Started> {
     let prefill = Prefill { body: saying, ..Prefill::default() };
     let draft = Draft::start(id, &prefill, writes_from(store, account)?);
-    Some((Writing::new(draft, None), Some(alert)))
-}
-
-/// What a forward says it left out: the original's text, read only as far as its preview, or its
-/// files that couldn't be read.
-pub(crate) fn forward_incomplete(text_missing: bool, missing: &[String]) -> Option<Alert> {
-    let said = match (text_missing, missing.is_empty()) {
-        (false, true) => return None,
-        (true, true) => "The original message couldn’t be read in full, so only its preview is included.".to_owned(),
-        (false, false) => format!("Couldn’t attach {} from the original message.", format::quoted(missing)),
-        (true, false) => format!(
-            "The original message couldn’t be read in full, so only its preview is included, and {} couldn’t be attached.",
-            format::quoted(missing)
-        ),
-    };
-    Some(Alert::new("Forward Incomplete", format!("{said} Check your connection, then forward it again.")))
+    Some((Writing::new(draft, None), Carrying::Nothing, Some(alert)))
 }
 
 fn original_unavailable() -> Alert {
@@ -405,17 +402,6 @@ fn draft_unavailable() -> Alert {
         "Draft Unavailable",
         "The draft couldn’t be opened to edit, so this message starts empty. Check your connection, then open it \
          again.",
-    )
-}
-
-fn draft_incomplete(missing: &[String]) -> Alert {
-    let it = if missing.len() == 1 { "it" } else { "them" };
-    Alert::new(
-        "Draft Incomplete",
-        format!(
-            "Couldn’t open {}, so this is a copy of the draft without {it}. The draft itself stays in Drafts as it was.",
-            format::quoted(missing)
-        ),
     )
 }
 

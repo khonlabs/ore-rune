@@ -7,11 +7,11 @@
 //! sent goes to the outbox (`outbox.rs`). A `mailto:` link, from a message or from the system,
 //! opens a composer filled in as it asks.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 
 use ore_core::selection::Cause;
-use ore_core::{AccountId, Answer, Draft, DraftId, Message, MessageId, Platform, Prefill, Scope};
+use ore_core::{AccountId, Answer, Attachments, Draft, DraftId, MessageId, Platform, Prefill, Scope};
 use ore_feature_assistant::Drafted;
 use ore_feature_composer::{self as composer, ComposerId, FileBatch, Original, Reads, Request};
 use ore_feature_workspace::Shows;
@@ -187,9 +187,22 @@ impl App {
     /// written: what came from its server among it. False when the disk is gone, which the window
     /// hears.
     fn read_from_disk(&mut self, composer: ComposerId, message: MessageId, reads: Reads) -> bool {
-        let mut wanted = OriginalWanted { message, reads, listed: HashSet::new(), files: Vec::new() };
-        for file in self.store.message(message).into_iter().flat_map(Message::files) {
-            wanted.listed.extend(file.content_id.as_deref().map(content_id::normalized));
+        let known = self.store.message(message).map(|message| &message.attachments);
+        let mut wanted = OriginalWanted {
+            message,
+            reads,
+            listed: HashSet::new(),
+            files: Vec::new(),
+            unlisted: matches!(known, Some(Attachments::Unlisted { files: true })) && reads != Reads::Quoted,
+            pictures: HashMap::new(),
+        };
+        for file in known.into_iter().flat_map(Attachments::listed) {
+            let content_id = file.content_id.as_deref().map(content_id::normalized);
+            if file.inline {
+                wanted.pictures.extend(content_id.map(|id| (id, file.name.clone())));
+                continue;
+            }
+            wanted.listed.extend(content_id);
             if reads != Reads::Quoted {
                 wanted.files.push(FileWanted {
                     part: file.part.clone(),

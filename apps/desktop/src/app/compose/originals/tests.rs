@@ -1,5 +1,5 @@
 use ore_core::{MessageId, OutgoingAttachment};
-use ore_feature_composer::{Enclosing, Original, Reads, Says};
+use ore_feature_composer::{Enclosing, Missing, Original, Reads, Says};
 
 /// The composers' ids are numbers here, in the order they opened.
 type Originals = super::Originals<u64>;
@@ -23,13 +23,13 @@ fn whole() -> Original {
             mime_type: "application/pdf".to_owned(),
             data: b"%PDF".to_vec().into(),
         }],
-        missing: Vec::new(),
+        missing: Missing::Nothing,
     }
 }
 
 /// What the disk reads of a message whose body isn't: nothing of its text, nor of its files.
 fn bodiless() -> Original {
-    Original { missing: vec!["plan.pdf".to_owned()], ..Original::default() }
+    Original { missing: Missing::Named(vec!["plan.pdf".to_owned()]), ..Original::default() }
 }
 
 /// `originals` with `composer` opened on `message`, its files wanted.
@@ -52,7 +52,7 @@ fn a_message_whose_body_is_here_but_not_its_file_is_asked_of_its_server_once() {
     let composer = 1;
     let mut originals = Originals::default();
     opened(&mut originals, composer, PLANS);
-    let fileless = Original { files: Vec::new(), missing: vec!["plan.pdf".to_owned()], ..whole() };
+    let fileless = Original { files: Vec::new(), missing: Missing::Named(vec!["plan.pdf".to_owned()]), ..whole() };
     assert_eq!(originals.step(Event::Read(composer, fileless.clone())), [Effect::Download(PLANS)], "it has the file");
     originals.step(Event::Downloaded { message: PLANS, came: true });
     assert_eq!(originals.step(Event::Read(composer, whole())), [Effect::Start(composer, whole())]);

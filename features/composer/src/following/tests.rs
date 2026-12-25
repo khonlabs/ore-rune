@@ -221,24 +221,30 @@ fn a_message_kept_nowhere_is_kept_once_the_person_sends_it_from_an_account_with_
 
 #[test]
 fn a_forward_whose_original_goes_with_its_account_waits_for_its_files_no_longer() {
-    let mut host = Host::new();
-    let lunch = message(&host.store, "lunch@example.org");
-    let going = host.store.message(lunch).unwrap().account;
-    assert!(open(&mut host, Request::Answer(lunch, Answer::Reply)));
-    let id = host.dock.composers()[0].id;
-    crate::read(&mut host, id, quoting("Lunch?"));
-    crate::answering::switch(&mut host, id, Answer::Forward, 1.0);
-    assert!(host.dock.composers()[0].awaits_files());
+    for has_files in [true, false] {
+        let mut host = Host::new();
+        let inbox = host.store.messages_in(ore_core::Scope::Mailbox(fixture::WORK_INBOX));
+        let forwarded = inbox.into_iter().find(|&id| host.store.message(id).unwrap().has_files() == has_files).unwrap();
+        assert!(open(&mut host, Request::Answer(forwarded, Answer::Reply)));
+        let id = host.dock.composers()[0].id;
+        crate::read(&mut host, id, quoting("Lunch?"));
+        crate::answering::switch(&mut host, id, Answer::Forward, 1.0);
+        assert!(host.dock.composers()[0].awaits_files());
 
-    account_removed(&mut host, going);
-    host.store.remove_account(going).unwrap();
-    let (title, message) = said(&host, id);
-    assert_eq!(title, "Account Removed");
-    assert!(message.ends_with("It goes without the files of the message it forwards."), "{message}");
-    let written = host.dock.writing_mut(id).unwrap();
-    written.edit_mut(crate::Field::To).replace_text("ploy@ore.example".to_owned());
-    written.typed(crate::Field::To, 2.0);
-    assert!(!host.dock.is_preparing(id) && host.dock.can_send(id), "nothing more is to come");
+        account_removed(&mut host, fixture::WORK);
+        host.store.remove_account(fixture::WORK).unwrap();
+        let (title, message) = said(&host, id);
+        assert_eq!(title, "Account Removed");
+        let goes_without = message.ends_with("It goes without the files of the message it forwards.");
+        assert_eq!(goes_without, has_files, "{message}");
+        let written = host.dock.writing_mut(id).unwrap();
+        written.edit_mut(crate::Field::To).replace_text("ploy@ore.example".to_owned());
+        written.typed(crate::Field::To, 2.0);
+        assert!(!host.dock.is_preparing(id) && host.dock.can_send(id), "nothing more is to come");
+        crate::asking::stop_asking(&mut host, id);
+        send(&mut host, id);
+        assert_eq!(host.sent.is_empty(), has_files, "without them it goes once the person says so");
+    }
 }
 
 /// Opens a new message, kept as a draft, which then leaves Drafts: sent or deleted on the person's

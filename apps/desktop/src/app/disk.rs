@@ -46,7 +46,7 @@
 //! ([`Disk::close`]) saves the last changes and waits for the file to close, the one time the
 //! window waits on the disk: the app is going, and what isn't written then is lost.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -218,6 +218,11 @@ pub(crate) struct OriginalWanted {
     pub(crate) listed: HashSet<String>,
     /// The files to read with it.
     pub(crate) files: Vec<FileWanted>,
+    /// Whether it carries files its server lists only with the message whole, which isn't here yet.
+    pub(crate) unlisted: bool,
+    /// What each picture its page shows is called, by its Content-ID, normalized: one whose page goes
+    /// no further goes as a file.
+    pub(crate) pictures: HashMap<String, String>,
 }
 
 /// A file of a message to read whole for a composer: its part, and the name and type it goes out

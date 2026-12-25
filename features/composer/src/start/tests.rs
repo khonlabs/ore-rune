@@ -22,6 +22,11 @@ fn file(name: &str) -> OutgoingAttachment {
     OutgoingAttachment { name: name.to_owned(), mime_type: "text/plain".to_owned(), data: Arc::from(&b"hi"[..]) }
 }
 
+/// `file` alone couldn't be read.
+fn named(file: &str) -> Missing {
+    Missing::Named(vec![file.to_owned()])
+}
+
 #[test]
 fn a_new_message_starts_at_once_from_the_first_account_or_the_one_asked_for() {
     let mut host = Host::new();
@@ -104,7 +109,7 @@ fn a_forward_carries_the_files_read_and_says_which_it_left_behind() {
     let id = only(&host).0;
     assert_eq!(host.reads, [(id, lunch, Reads::Forwarded)], "with its files");
 
-    let original = Original { files: vec![file("menu.txt")], missing: vec!["map.pdf".to_owned()], ..quoting("Hey!") };
+    let original = Original { files: vec![file("menu.txt")], missing: named("map.pdf"), ..quoting("Hey!") };
     read(&mut host, id, original);
     let (_, writing, asking) = only(&host);
     assert_eq!(writing.unwrap().draft.files, [file("menu.txt")]);
@@ -114,6 +119,45 @@ fn a_forward_carries_the_files_read_and_says_which_it_left_behind() {
         message,
         "Couldn’t attach “map.pdf” from the original message. Check your connection, then forward it again."
     );
+}
+
+#[test]
+fn a_forward_that_left_something_behind_goes_only_once_the_person_says_so() {
+    let says = |text: bool, missing: Missing| {
+        let mut host = Host::new();
+        let lunch = message(&host.store, "lunch@example.org");
+        open(&mut host, Request::Answer(lunch, Answer::Forward));
+        let id = only(&host).0;
+        let read_of = if text { quoting("Hey!") } else { Original::default() };
+        read(&mut host, id, Original { missing, ..read_of });
+        crate::asking::stop_asking(&mut host, id);
+        host.dock.writing_mut(id).unwrap().draft.to = "ploy@ore.example".to_owned();
+        (host, id)
+    };
+    for (text, missing, title) in [
+        (true, named("map.pdf"), "Couldn’t attach “map.pdf” from the original message."),
+        (true, Missing::Unnamed, "Couldn’t attach the original message’s files."),
+        (false, Missing::Unnamed, "so only its preview is included, and its files couldn’t be attached."),
+        (false, Missing::Nothing, "so only its preview is included."),
+    ] {
+        let (mut host, id) = says(text, missing);
+        crate::leaving::send(&mut host, id);
+        assert!(host.sent.is_empty(), "it asks first");
+        assert!(matches!(only(&host).2, Some(Asking::SendIncomplete { .. })), "{:?}", only(&host).2);
+        let composer = host.dock.composer(id).unwrap();
+        let question = composer.carrying.left_out().unwrap().question(crate::leaving::Going::Now).unwrap();
+        assert!(question.said.ends_with(title), "{}", question.said);
+
+        // Cancelled, and asked for again, it asks again; told to, it goes.
+        crate::asking::stop_asking(&mut host, id);
+        crate::leaving::send(&mut host, id);
+        assert!(host.sent.is_empty());
+        crate::leaving::go_incomplete(&mut host, id);
+        assert_eq!(host.sent.len(), 1);
+    }
+    let (mut host, id) = says(true, Missing::Nothing);
+    crate::leaving::send(&mut host, id);
+    assert_eq!(host.sent.len(), 1, "a whole one goes at once");
 }
 
 #[test]
@@ -223,7 +267,7 @@ fn what_a_draft_written_elsewhere_loses_is_said() {
     let mut host = Host::new();
     open(&mut host, Request::Edit(elsewhere));
     let id = only(&host).0;
-    read(&mut host, id, Original { missing: vec!["a.txt".to_owned()], ..drafted("Hi") });
+    read(&mut host, id, Original { missing: named("a.txt"), ..drafted("Hi") });
     assert_eq!(alert_title(only(&host).2), Some("Draft Incomplete"));
 }
 
@@ -286,8 +330,7 @@ fn a_draft_written_elsewhere_whose_file_cant_be_read_keeps_that_file() {
     let elsewhere = message(&host.store, "lunch-re@example.com");
     open(&mut host, Request::Edit(elsewhere));
     let id = only(&host).0;
-    let original =
-        Original { files: vec![file("menu.pdf")], missing: vec!["contract.pdf".to_owned()], ..drafted("Hi") };
+    let original = Original { files: vec![file("menu.pdf")], missing: named("contract.pdf"), ..drafted("Hi") };
     read(&mut host, id, original.clone());
     let (_, writing, asking) = only(&host);
     let writing = writing.expect("a copy of it");
@@ -309,7 +352,7 @@ fn a_draft_written_elsewhere_whose_file_cant_be_read_keeps_that_file() {
     read(
         &mut host,
         again,
-        Original { files: vec![file("menu.pdf"), file("contract.pdf")], missing: vec![], ..original },
+        Original { files: vec![file("menu.pdf"), file("contract.pdf")], missing: Missing::Nothing, ..original },
     );
     assert_eq!(host.dock.writing(again).map(|writing| writing.filed), Some(Some(elsewhere)));
 }

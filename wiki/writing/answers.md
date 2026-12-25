@@ -3,6 +3,7 @@ sources:
   - crates/ore-core/src/compose.rs
   - crates/ore-core/src/subject.rs
   - crates/ore-mime/src/enclosing.rs
+  - features/composer/src/left_out.rs
 ---
 
 # ตอบและส่งต่อ (`ore_core::{compose, subject}`, `ore_mime::enclosing`)
@@ -42,6 +43,12 @@ sources:
   แสดงตามที่มันถูกเขียน: `Dock::enclosures()` คือที่ composer แสดงอยู่, app อ่านมันเป็น `Document` แบบ body ของ reader
   (`app/bodies/enclosed.rs`: สั้นอ่านบน frame, ยาวบน worker; รูปที่มันพกมา และรูปบนเว็บเมื่อผู้ใช้ตั้งให้โหลดเอง) แล้ว
   composer วาดด้วย `ore_page` (`composer-{n}-enclosed-body`, ลิงก์เป็นแค่คำ); ระหว่างอ่านแสดงแค่ head ไม่แสดง text แล้วเปลี่ยน
+- **Forward พาทุกอย่างของต้นทางไป หรือบอกว่าขาดอะไร** (`Reads::Forwarded` → `Original`):
+  - ไฟล์ที่ไม่อยู่ที่นี่ถูกขอจาก server ก่อน composer เริ่ม ทุกผู้ให้บริการทางเดียวกัน (`Originals`: ขอเมลทั้งฉบับหนึ่งครั้งแล้วอ่านใหม่).
+    Outlook ไม่บอกชื่อไฟล์จนกว่าจะได้เมลทั้งฉบับ (`Attachments::Unlisted`) จึงถือว่ายังไม่ครบแม้ไม่มีชื่อให้หา (`Missing::Unnamed`)
+  - รูปที่หน้าแสดงอยู่ แต่หน้านั้นไปด้วยไม่ได้ (ซ้อนลึกเกิน ไปเป็น text) → ไปเป็นไฟล์แนบใต้ชื่อของมัน (`Keeper::original`)
+  - ยังขาดอยู่ → "Forward Incomplete" ตอนเริ่ม และ Send ถามอีกครั้ง (`left_out.rs`, `Asking::SendIncomplete`) เพราะผู้รับดูไม่ออกว่ามีอะไรหาย.
+    ถามก่อนข้อสงสัยอื่นของ draft และถามครั้งเดียวเมื่อผู้ใช้ตอบว่าไปได้
 - ส่ง: `OutgoingMessage::plain()` = ข้อความของผู้ใช้ + `Enclosure::text()`; HTML = ข้อความของผู้ใช้ (`html` หรือ
   `enclosing::lines`) ตามด้วย `div.gmail_quote` (head แล้ว HTML เดิม, ใน `blockquote.gmail_quote` เมื่อเป็น Quote) และรูปที่
   HTML อ้างจริงเป็น multipart/related — ผู้รับเห็นเมลต้นทางตามที่มันถูกเขียน ไม่ใช่แค่ text. style ของเมลที่ห่ออยู่ใน `<head>` ของ

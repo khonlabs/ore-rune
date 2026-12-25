@@ -19,7 +19,7 @@ use rune_kit::{Button, ButtonVariant, DateTimeFieldState, Dialog};
 use crate::dock::ComposerId;
 use crate::files::opening;
 use crate::following::go_on_anyway;
-use crate::leaving::{Asked, Going, close_as_is, go, let_go};
+use crate::leaving::{Asked, Going, close_as_is, go, go_incomplete, let_go};
 use crate::writing::Field;
 use crate::{ComposerHost, discard, link, scheduling};
 
@@ -34,6 +34,8 @@ pub(crate) enum Asking {
     /// Whether to send a message that might not be what the person meant to send, as `going`
     /// says.
     SendAnyway { doubt: Doubt, going: Going },
+    /// Whether to send a forward as `going` says without what it left out of its message.
+    SendIncomplete { going: Going },
     /// Whether to throw the draft away.
     Discard,
     /// Whether to close a message kept nowhere: its account has no Drafts, or is gone with no other
@@ -157,6 +159,12 @@ pub(crate) fn overlays<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut V
         }
         Some(Asking::Alert(said)) => alert::<H>(id, said, scheme, layer),
         Some(Asking::SendAnyway { doubt, going }) => send_anyway(host, id, doubt, *going, scheme, layer),
+        Some(Asking::SendIncomplete { going }) => {
+            let left_out = host.dock().composer(id).and_then(|composer| composer.carrying.left_out());
+            if let Some(question) = left_out.and_then(|left_out| left_out.question(*going)) {
+                confirm::<H>(id, &question, |host, id, _| go_incomplete(host, id), stop_asking, scheme, layer);
+            }
+        }
         Some(Asking::PickTime(when)) => scheduling::dialog::<H>(id, when, &scheme.kit, layer),
         Some(Asking::Link(address)) => {
             if let Some(writing) = host.dock().writing(id) {
@@ -271,11 +279,7 @@ fn send_anyway<H: ComposerHost>(
             format!("You wrote “{said}” in your message, but there are no files attached."),
         ),
     };
-    let act = match going {
-        Going::Now => "Send Anyway",
-        Going::At(_) => "Schedule Anyway",
-    };
-    let go_ahead = Button::new(act).on_press(move |host: &mut H| {
+    let go_ahead = Button::new(going.anyway()).on_press(move |host: &mut H| {
         stop_asking(host, id);
         go(host, id, going, Asked::Anyway);
     });
