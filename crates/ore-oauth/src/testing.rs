@@ -15,6 +15,7 @@ pub(crate) fn client() -> Client {
         id: "ore-desktop".to_owned(),
         secret: None,
         scopes: vec!["openid".to_owned(), "mail".to_owned()],
+        mail_scope: Some("mail".to_owned()),
     }
 }
 

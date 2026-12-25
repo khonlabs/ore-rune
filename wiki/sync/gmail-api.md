@@ -25,7 +25,7 @@ account เดียวกันถือ clone เดียวกัน จึ�
 |---|---|
 | 401 | token ใช้ไม่ได้แล้ว: แลกใหม่แล้วขออีกครั้งเดียว (`AccessTokens::rejected`) → `SignInRefused` |
 | 403 `insufficientPermissions` / `ACCESS_TOKEN_SCOPE_INSUFFICIENT` (ใน `errors` หรือ `details`) | ขออีกครั้งเฉพาะเมื่อผู้ใช้ sign in ใหม่หลังได้ token นั้น (`AccessTokens::renewed_since`: token ของการ sign in ก่อนหน้าไม่มีสิ่งที่เพิ่งอนุญาต) → `SignInRefused` |
-| 403 ที่ไม่ให้ Ore เข้า account เลย (`SHUT_OUT`: ผู้ดูแล domain, API ที่ไม่เปิดให้ client) | `SignInRefused` |
+| 403 ที่ไม่ให้ Ore เข้า account เลย (`SHUT_OUT`: ผู้ดูแล domain, API ที่ไม่เปิดให้ client) | `Unavailable` ด้วยคำของ Google: sign in ใหม่ไม่เปลี่ยนอะไร |
 | 429, 403 `rateLimitExceeded` / `userRateLimitExceeded` … | เร็วเกินไป: ทั้ง account รอ แล้วขอใหม่ (ด้านล่าง) |
 | 429 ที่ข้อความมี `(Mail sending)` | ส่งเมลเกินจำนวนของวัน: `RateLimited` ของเมลฉบับนั้น ไม่ขอซ้ำทันที และอย่างอื่นไปต่อตามปกติ |
 | 409 `ABORTED` | ชนกับการเปลี่ยนอื่นที่ทำพร้อมกัน ไม่ใช่คำตัดสินของคำขอนี้: `Unavailable`. 409 อื่น (`duplicate` ของปฏิทิน) = ปฏิเสธ |

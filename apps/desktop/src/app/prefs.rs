@@ -23,6 +23,7 @@ use ore_ui::keys::Keymap;
 use ore_ui::prose::TextScale;
 use rune::prefs::{Prefs, PrefsError};
 
+use super::alerts::KeptAlerts;
 use super::layout::Layout;
 use super::wake::Wake;
 use super::workspace::KeptWorkspace;
@@ -55,6 +56,8 @@ const UNREAD_BADGE: &str = "app-icon.unread-count";
 /// "off", "primary" or "all"; an earlier Ore kept whether it told of new mail at all.
 const NOTIFY_NEW_MAIL: &str = "notifications.new-mail";
 const EVENT_ALERTS: &str = "notifications.event-alerts";
+/// How far the alerts before events had come, as `alerts::KeptAlerts` writes it.
+const ALERTS: &str = "notifications.alerts";
 const SINGLE_KEYS: &str = "shortcuts.single-keys";
 /// The shortcuts whose keys the person changed, by their names, as `Keymap::written` writes them.
 const KEYMAP: &str = "shortcuts.keys";
@@ -115,6 +118,8 @@ pub(crate) enum Preference {
     Layout(Layout),
     /// Its tabs and their panes as it closed.
     Workspace(KeptWorkspace),
+    /// How far the alerts before events have come.
+    Alerts(KeptAlerts),
     /// How they set up the assistant.
     Ai(Change),
 }
@@ -132,6 +137,7 @@ pub(crate) struct Kept {
     pub(crate) keymap: Keymap,
     pub(crate) text_scale: TextScale,
     pub(crate) workspace: KeptWorkspace,
+    pub(crate) alerts: Option<KeptAlerts>,
     pub(crate) calendar_view: Kind,
     pub(crate) calendar_choices: CalendarChoices,
     pub(crate) layout: Layout,
@@ -182,6 +188,7 @@ impl Kept {
             keymap: Keymap::read(prefs.get(KEYMAP).unwrap_or_default()),
             text_scale: prefs.get(TEXT_SCALE).map(TextScale::nearest).unwrap_or_default(),
             workspace: prefs.get(TABS).unwrap_or_default(),
+            alerts: prefs.get(ALERTS),
             calendar_view: prefs.get::<String>(CALENDAR_VIEW).and_then(|name| Kind::named(&name)).unwrap_or_default(),
             calendar_choices: calendar_choices(prefs),
             layout: Layout::kept(prefs.get(WINDOW_FRAME), prefs.get(SIDEBAR_WIDTH), prefs.get(SIDEBAR_SHOWN)),
@@ -376,6 +383,7 @@ impl Writer {
                 .and_then(|()| prefs.set(SIDEBAR_WIDTH, &layout.sidebar_width))
                 .and_then(|()| prefs.set(SIDEBAR_SHOWN, &layout.sidebar_shown)),
             Preference::Workspace(tabs) => prefs.set(TABS, &tabs),
+            Preference::Alerts(alerts) => prefs.set(ALERTS, &alerts),
             Preference::Ai(Change::Provider(provider)) => prefs.set(AI_PROVIDER, provider.map_or("", Provider::name)),
             Preference::Ai(Change::Model(provider, model)) => prefs.set(&ai_model(provider), &model),
             Preference::Ai(Change::Key(provider, kept)) => prefs.set(&ai_key(provider), &kept),

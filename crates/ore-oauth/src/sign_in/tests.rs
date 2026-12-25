@@ -10,16 +10,14 @@ use crate::form;
 use crate::testing::{Server, answer, client};
 
 /// The browser, sent back from the page as the service sends it: to the address it was given,
-/// with `pairs`, the page's own state added unless `forged`.
-fn come_back(page: &str, pairs: &[(&str, &str)], forged: bool) {
+/// with `pairs` and the page's own state.
+fn come_back(page: &str, pairs: &[(&str, &str)]) {
     let query = page.split_once('?').unwrap().1;
     let asked = form::decode(query);
     let given = |name: &str| asked.iter().find(|(key, _)| key == name).unwrap().1.clone();
     let mut pairs = pairs.to_vec();
     let state = given("state");
-    if !forged {
-        pairs.push(("state", &state));
-    }
+    pairs.push(("state", &state));
     let redirect = given("redirect_uri");
     let mut stream = TcpStream::connect(redirect.trim_start_matches("http://")).unwrap();
     write!(stream, "GET /?{} HTTP/1.1\r\n\r\n", form::encode(&pairs)).unwrap();
@@ -32,15 +30,11 @@ fn granted(claims: &str, refresh: Option<&str>) -> String {
     format!(r#"{{"access_token":"ya29.a","id_token":"{id}"{refresh}}}"#)
 }
 
-fn sign_in(
-    token_server: &Server,
-    pairs: &'static [(&'static str, &'static str)],
-    forged: bool,
-) -> Result<Granted, SignInError> {
+fn sign_in(token_server: &Server, pairs: &'static [(&'static str, &'static str)]) -> Result<Granted, SignInError> {
     let sign_in = SignIn::begin(client(), Purpose::Renew("nok@ore.example")).unwrap();
     let page = sign_in.page().to_owned();
     assert!(page.starts_with("https://accounts.example/authorize?") && page.contains("login_hint=nok%40ore.example"));
-    let browser = thread::spawn(move || come_back(&page, pairs, forged));
+    let browser = thread::spawn(move || come_back(&page, pairs));
     let granted = sign_in.finish(token_server);
     browser.join().unwrap();
     granted
@@ -50,7 +44,7 @@ fn sign_in(
 fn a_sign_in_comes_back_with_who_signed_in_and_their_refresh_token() {
     let server =
         Server::answering(vec![answer(200, &granted(r#"{"email":"nok@ore.example","name":"Nok"}"#, Some("1//0g")))]);
-    let granted = sign_in(&server, &[("code", "4/0Ab")], false).unwrap();
+    let granted = sign_in(&server, &[("code", "4/0Ab")]).unwrap();
     assert_eq!((granted.refresh.expose(), granted.access.expose()), ("1//0g", "ya29.a"));
     let signed_in = granted.clone().signed_in(granted.identity).unwrap();
     assert_eq!(
@@ -70,17 +64,26 @@ fn a_sign_in_comes_back_with_who_signed_in_and_their_refresh_token() {
 #[test]
 fn a_sign_in_that_cant_keep_the_account_signed_in_or_say_whose_it_is_fails() {
     let server = Server::answering(vec![answer(200, &granted(r#"{"email":"nok@ore.example"}"#, None))]);
-    assert_eq!(sign_in(&server, &[("code", "4/0Ab")], false), Err(SignInError::NoRefreshToken));
+    assert_eq!(sign_in(&server, &[("code", "4/0Ab")]), Err(SignInError::NoRefreshToken));
     let server = Server::answering(vec![answer(200, &granted(r#"{"sub":"1"}"#, Some("1//0g")))]);
-    let granted = sign_in(&server, &[("code", "4/0Ab")], false).unwrap();
+    let granted = sign_in(&server, &[("code", "4/0Ab")]).unwrap();
     assert!(matches!(granted.clone().signed_in(granted.identity), Err(SignInError::Refused(_))));
 }
 
 #[test]
-fn a_declined_or_forged_answer_trades_nothing() {
+fn a_sign_in_that_doesnt_let_ore_at_the_mail_is_none() {
+    let scoped = |scope: &str| {
+        let tokens = format!(r#"{{"access_token":"ya29.a","refresh_token":"1//0g","scope":"{scope}"}}"#);
+        sign_in(&Server::answering(vec![answer(200, &tokens)]), &[("code", "4/0Ab")])
+    };
+    assert_eq!(scoped("openid calendar"), Err(SignInError::NoMail("Example")));
+    assert!(scoped("calendar mail openid").is_ok());
+}
+
+#[test]
+fn a_declined_answer_trades_nothing() {
     let server = Server::answering(Vec::new());
-    assert_eq!(sign_in(&server, &[("error", "access_denied")], false), Err(SignInError::Declined));
-    assert_eq!(sign_in(&server, &[("code", "4/0Ab")], true), Err(SignInError::Mismatched));
+    assert_eq!(sign_in(&server, &[("error", "access_denied")]), Err(SignInError::Declined));
     assert!(server.asked().is_empty());
 }
 

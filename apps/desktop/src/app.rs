@@ -370,7 +370,7 @@ impl App {
             keys: Keys::start(keychain, wake.clone()),
             notifications: Notifications::start(notifier, wake.clone()),
             phone: phone::through(dialer, wake.clone()),
-            alerts: Alerts::default(),
+            alerts: Alerts::restored(kept.alerts),
             account_sheet: Sheet::default(),
             settings: Settings::default(),
             choices: kept.choices,
@@ -434,8 +434,8 @@ impl App {
 
     /// Keeps every draft being written as it stands, saved at once, finishes what is under way, has
     /// the servers take what changed and was written here, saves what came of it and closes the mail
-    /// file, waiting for that, keeps how the window is laid out and puts in place an update
-    /// downloaded: the window is going, or the app quitting.
+    /// file, waiting for that, keeps how the window is laid out and how far the alerts had come, and puts
+    /// in place an update downloaded: the window is going, or the app quitting.
     pub(crate) fn close(&mut self, tx: &mut Tx) {
         // What Settings has written, first: the composers then follow it as they are left.
         self.close_settings();
@@ -453,6 +453,7 @@ impl App {
         self.keep_chats();
         self.disk.close(self.store.take_changes(), self.calendars.take_changes());
         self.keep_layout();
+        self.keep_alerts();
         self.preferences.close();
         // Last, once all else is kept: an update downloaded goes in for the next launch.
         self.install_on_quit();

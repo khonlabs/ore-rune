@@ -6,10 +6,11 @@
 //! its APIs, which is put in the store's terms ([`ServerError`]) in the words of the API asked
 //! ([`Service`]).
 //!
-//! People choose what of all Ore asks they allow when they sign in. An account signed in before
-//! Ore asked for something, or without allowing it, is turned down asking for it: what can't work
-//! without it waits for the person to sign in again, and allow it ([`ServerError::SignInRefused`]);
-//! what only adds to it, like the calendar's settings, goes without.
+//! People choose what of all Ore asks they allow when they sign in, and a sign-in that doesn't let
+//! Ore at their mail is none. An account signed in before Ore asked for something else, or without
+//! allowing it, is turned down asking for it: what can't work without it waits for the person to
+//! sign in again, and allow it ([`ServerError::SignInRefused`]); what only adds to it, like the
+//! calendar's settings, goes without.
 //!
 //! Each API gives each person's account a quota, so many units a minute: every request of the
 //! account's spends its cost from the one allowance all of them share, waiting for room when there
@@ -48,6 +49,8 @@ const AUTHORIZE: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN: &str = "https://oauth2.googleapis.com/token";
 /// Where Google ends a grant.
 const REVOKE: &str = "https://oauth2.googleapis.com/revoke";
+/// What lets Ore read, send and file the person's mail.
+const MAIL_SCOPE: &str = "https://www.googleapis.com/auth/gmail.modify";
 /// What Ore asks Google to let it do: say who signed in, and by what name; read, send and file
 /// their mail (mail deleted from Gmail goes to its Trash, which Gmail empties itself); see and
 /// change the events on their calendars, and which calendars are in their list and how they show;
@@ -57,7 +60,7 @@ const SCOPES: [&str; 8] = [
     "openid",
     "email",
     "profile",
-    "https://www.googleapis.com/auth/gmail.modify",
+    MAIL_SCOPE,
     "https://www.googleapis.com/auth/calendar.events",
     "https://www.googleapis.com/auth/calendar.calendarlist",
     "https://www.googleapis.com/auth/calendar.settings.readonly",
@@ -79,6 +82,7 @@ pub fn client(id: String, secret: Option<String>) -> Client {
         id,
         secret,
         scopes: SCOPES.map(str::to_owned).to_vec(),
+        mail_scope: Some(MAIL_SCOPE.to_owned()),
     }
 }
 
@@ -301,7 +305,7 @@ impl Google {
                 self.service.allows
             )),
             403 if said.as_ref().is_some_and(Said::shuts_out) => {
-                ServerError::SignInRefused(why(format!("{name} doesn’t let Ore in to this account.")))
+                ServerError::Unavailable(why(format!("{name} doesn’t let Ore in to this account.")))
             }
             413 => ServerError::Refused(why(format!("{name} takes nothing so large."))),
             408 | 500.. => ServerError::Unavailable(why(format!("{name} isn’t answering right now ({status})."))),

@@ -24,11 +24,21 @@ pub struct Tokens {
     /// What trades for the next access token: handed out with the first, and again where the
     /// server replaces it.
     pub refresh: Option<Secret>,
+    /// What the person let Ore do, where the server says: all that was asked where it doesn't
+    /// (RFC 6749 §5.1).
+    pub scopes: Option<Vec<String>>,
     /// Who signed in, where the server says (OpenID Connect).
     pub identity: Identity,
     /// The directory the account is kept in, where the service keeps several and its ID token
     /// names it: a Microsoft tenant.
     pub tenant: Option<String>,
+}
+
+impl Tokens {
+    /// Whether they let Ore do what `scope` names.
+    pub fn allow(&self, scope: &str) -> bool {
+        self.scopes.as_ref().is_none_or(|scopes| scopes.iter().any(|allowed| allowed == scope))
+    }
 }
 
 /// Who signed in, as the server's ID token says. Read for what it says about the account, and only
@@ -95,6 +105,7 @@ struct Answer {
     access_token: Option<String>,
     expires_in: Option<i64>,
     refresh_token: Option<String>,
+    scope: Option<String>,
     id_token: Option<String>,
     error: Option<String>,
     /// Microsoft's: what the refusal comes to, where `error` says too little.
@@ -124,6 +135,7 @@ fn read(service: &str, response: &Response) -> Result<Tokens, ServerError> {
         access: Secret::new(access),
         lasts: answer.expires_in.map_or(DEFAULT_LIFETIME, |seconds| SignedDuration::from_secs(seconds.max(0))),
         refresh: answer.refresh_token.map(Secret::new),
+        scopes: answer.scope.map(|scope| scope.split_whitespace().map(str::to_owned).collect()),
         identity: claims.identity(),
         tenant: claims.tid,
     })

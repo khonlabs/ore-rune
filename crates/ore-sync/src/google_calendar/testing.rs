@@ -3,6 +3,7 @@
 //! calendar's events ([`events`]) as Google Calendar writes them, numbers every change, and answers
 //! the API's requests as Google Calendar does, as far as Ore asks:
 //!
+//! - It is asked only what the real one's discovery document says it can be ([`discovery`]).
 //! - It says why it turns a request down in Google's words ([`refusing`]), and takes no event the
 //!   real one wouldn't ([`checks`]).
 //! - A list's pages show what there is as each is asked for, and end with a sync token that says
@@ -17,6 +18,7 @@
 //! What tests do to it stands for other devices and other people.
 
 mod checks;
+mod discovery;
 mod events;
 
 use std::collections::BTreeMap;
@@ -173,10 +175,11 @@ pub(crate) fn session_through(http: Arc<dyn Http>) -> GoogleCalendarSession {
 
 impl Http for GoogleCalendar {
     fn send(&self, request: &Request) -> Result<Response, FetchError> {
-        let mut state = self.lock();
-        if let Some(traded) = token_server(request, &mut state.trades) {
+        if let Some(traded) = token_server(request, &mut self.lock().trades) {
             return Ok(traded);
         }
+        discovery::holds(request);
+        let mut state = self.lock();
         state.asked.push(request.clone());
         if let Some(failure) = state.failures.iter().position(|(method, _)| *method == request.method) {
             return Ok(state.failures.remove(failure).1);

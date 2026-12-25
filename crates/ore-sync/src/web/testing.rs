@@ -37,7 +37,7 @@ impl Query {
 
     /// The query written again, `name` set to `value`.
     pub fn with(&self, name: &str, value: &str) -> String {
-        let pairs = self.0.iter().filter(|(key, _)| key != name).map(|(key, value)| (key.as_str(), value.as_str()));
+        let pairs = self.pairs().filter(|(key, _)| *key != name);
         let encode = |text: &str| utf8_percent_encode(text, NON_ALPHANUMERIC).to_string();
         let written = pairs.chain([(name, value)]).map(|(key, value)| format!("{}={}", encode(key), encode(value)));
         written.collect::<Vec<_>>().join("&")

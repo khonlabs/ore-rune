@@ -14,7 +14,8 @@ const THROTTLED: [&str; 4] = ["rateLimitExceeded", "userRateLimitExceeded", "dai
 const NOT_ALLOWED: [&str; 2] = ["insufficientPermissions", "ACCESS_TOKEN_SCOPE_INSUFFICIENT"];
 
 /// Why Google turns down all a client asks of an account, whatever it is: the account's
-/// administrator lets no such app in, or the client isn't one of the API's.
+/// administrator lets no such app in, or the client isn't one of the API's. Signing in again
+/// changes neither, so the account waits, as for a service that is down, and says why.
 const SHUT_OUT: [&str; 3] = ["domainPolicy", "accessNotConfigured", "SERVICE_DISABLED"];
 
 /// Why Google gives a request up over another at the same thing at once, which it may not meet

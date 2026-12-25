@@ -16,8 +16,10 @@ mod web;
 
 pub use web::{Offer, Renewal, Service, WebSignIn, already_in, signed_in};
 
+use std::net::IpAddr;
+
 use crate::account::names_a_mailbox;
-use crate::address::same_email;
+use crate::address::{self, same_email};
 use crate::{
     Account, AccountId, MailStore, Organization, Protocol, Provider, Secret, Security, Server, ServerError, Servers,
     single_line,
@@ -319,20 +321,7 @@ fn icloud(email: &str) -> (Tries, Tries) {
 /// The server of `protocol` the person described in `entered`, signed in to as `email` when they
 /// named no one else.
 fn server(entered: &EnteredServer, protocol: Protocol, email: &str) -> Result<Server, Problem> {
-    let name = protocol.name();
-    let host = entered.host.trim();
-    if host.is_empty() {
-        let example = example_host(protocol);
-        return Err(Problem::new(Field::Host(protocol), format!("Enter the {name} server, such as {example}.")));
-    }
-    if host.contains(|c: char| c.is_whitespace() || c == '/') {
-        let example = example_host(protocol);
-        return Err(Problem::new(Field::Host(protocol), format!("Enter only the server’s name, such as {example}.")));
-    }
-    // A bracketed IPv6 address holds colons of its own.
-    if !host.starts_with('[') && host.contains(':') {
-        return Err(Problem::new(Field::Host(protocol), "Enter the port in its own field."));
-    }
+    let host = host(entered.host.trim(), protocol)?;
     let port = entered.port.trim();
     let port = if port.is_empty() {
         entered.security.usual_port(protocol)
@@ -340,7 +329,7 @@ fn server(entered: &EnteredServer, protocol: Protocol, email: &str) -> Result<Se
         match port.parse::<u16>() {
             Ok(port) if port > 0 => port,
             _ => {
-                let why = format!("The {name} port is a number from 1 to 65535.");
+                let why = format!("The {} port is a number from 1 to 65535.", protocol.name());
                 return Err(Problem::new(Field::Port(protocol), why));
             }
         }
@@ -348,6 +337,29 @@ fn server(entered: &EnteredServer, protocol: Protocol, email: &str) -> Result<Se
     let username = entered.username.trim();
     let username = if username.is_empty() { email } else { username };
     Ok(Server::new(host, port, entered.security, username))
+}
+
+/// The server of `protocol` the person typed as `typed`, by the name it is looked up by and its
+/// certificate names it by: in ASCII, a name in letters of any other script as its A-labels (RFC
+/// 9525 §2.3), and an address without the brackets one of IPv6 is written in beside a port.
+fn host(typed: &str, protocol: Protocol) -> Result<String, Problem> {
+    let problem = |why: String| Problem::new(Field::Host(protocol), why);
+    let (name, example) = (protocol.name(), example_host(protocol));
+    if typed.is_empty() {
+        return Err(problem(format!("Enter the {name} server, such as {example}.")));
+    }
+    let bare = typed.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')).unwrap_or(typed);
+    if let Ok(address) = bare.parse::<IpAddr>() {
+        return Ok(address.to_string());
+    }
+    if typed.contains(':') && !typed.contains('/') {
+        return Err(problem("Enter the port in its own field.".to_owned()));
+    }
+    // One in ASCII is the network's to judge: a name on it may hold what a domain's may not.
+    let ascii = if typed.is_ascii() { Some(typed.to_owned()) } else { address::to_ascii(typed) };
+    ascii
+        .filter(|host| !host.contains(|c: char| c.is_whitespace() || matches!(c, '/' | '[' | ']')))
+        .ok_or_else(|| problem(format!("Enter only the server’s name, such as {example}.")))
 }
 
 fn example_host(protocol: Protocol) -> &'static str {

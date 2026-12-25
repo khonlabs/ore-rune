@@ -351,3 +351,50 @@ DTSTART;TZID=Far:20261206T200000\r\nRRULE:FREQ=WEEKLY\r\nEND:VEVENT\r\nEND:VCALE
     let repeats = crate::describe::invitation_repeats(&invitation);
     assert_eq!(repeats.as_deref(), Some("Weekly on Sunday"), "Monday in Bangkok already");
 }
+
+#[test]
+fn an_exchange_invitation_reads_its_zone_named_in_words_and_its_guests_named_by_address() {
+    let zone = "\"(UTC+07:00) Bangkok, Hanoi, Jakarta\"";
+    let text = format!(
+        "BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nPRODID:Microsoft Exchange Server 2010\r\nVERSION:2.0\r\n\
+BEGIN:VTIMEZONE\r\nTZID:(UTC+07:00) Bangkok\\, Hanoi\\, Jakarta\r\n\
+BEGIN:STANDARD\r\nDTSTART:16010101T000000\r\nTZOFFSETFROM:+0700\r\nTZOFFSETTO:+0700\r\nEND:STANDARD\r\n\
+BEGIN:DAYLIGHT\r\nDTSTART:16010101T000000\r\nTZOFFSETFROM:+0700\r\nTZOFFSETTO:+0700\r\nEND:DAYLIGHT\r\n\
+END:VTIMEZONE\r\n\
+BEGIN:VEVENT\r\nORGANIZER;CN=Ploy Srisuk;SENT-BY=\"mailto:desk@example.com\":mailto:ploy@example.com\r\n\
+ATTENDEE;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE;CN='nok@example.\r\n com':MAILTO:nok@example.com\r\n\
+RRULE:FREQ=WEEKLY;UNTIL=20270301T020000Z;INTERVAL=1;BYDAY=MO;WKST=SU\r\n\
+EXDATE;TZID={zone}:20261214T090000,20261221T090000\r\n\
+UID:040000008200E00074C5B7101A82E008\r\nSUMMARY;LANGUAGE=en-US:Planning\r\n\
+DTSTART;TZID={zone}:20261207T090000\r\nDTEND;TZID={zone}:20261207T093000\r\nSEQUENCE:0\r\n\
+X-MICROSOFT-CDO-ALLDAYEVENT:FALSE\r\n\
+X-MICROSOFT-ONLINEMEETINGINFORMATION:{{\"OnlineMeetingChannelId\":null}}\r\n\
+BEGIN:VALARM\r\nDESCRIPTION:REMINDER\r\nTRIGGER;RELATED=START:-PT15M\r\nACTION:DISPLAY\r\nEND:VALARM\r\n\
+END:VEVENT\r\nEND:VCALENDAR\r\n"
+    );
+    let invitation = Invitation::read(&text, &TimeZone::UTC).unwrap();
+    assert_eq!(invitation.time, EventTime::timed(at("2026-12-07T02:00:00Z"), at("2026-12-07T02:30:00Z"), None));
+    assert_eq!((invitation.title.as_str(), invitation.is_series()), ("Planning", true));
+    assert_eq!(invitation.organizer.as_ref().unwrap().email.as_deref(), Some("ploy@example.com"));
+    assert_eq!(invitation.attendees[0].display_name(), "nok@example.com");
+
+    let everywhere = text
+        .replace("(UTC+07:00) Bangkok\\, Hanoi\\, Jakarta", "tzone://Microsoft/Utc")
+        .replace(zone, "\"tzone://Microsoft/Utc\"")
+        .replace("+0700", "+0000");
+    let invitation = Invitation::read(&everywhere, &bangkok()).unwrap();
+    assert_eq!(invitation.time, EventTime::timed(at("2026-12-07T09:00:00Z"), at("2026-12-07T09:30:00Z"), None));
+}
+
+#[test]
+fn people_an_icloud_file_names_by_its_own_paths_are_known_by_the_email_beside() {
+    let text = with_event(
+        "ATTENDEE;CN=Nok;CUTYPE=INDIVIDUAL;EMAIL=nok@example.com;PARTSTAT=ACCEPTED:/aMTY3/principal/\r\n\
+ORGANIZER;CN=Anna;EMAIL=anna@example.com:/aMTY4/principal/\r\nDTSTART:20261207T090000Z\r\n",
+    );
+    let invitation = Invitation::read(&text, &bangkok()).unwrap();
+    let organizer =
+        invitation.organizer.as_ref().map(|organizer| (organizer.display_name(), organizer.email.as_deref()));
+    assert_eq!(organizer, Some(("Anna", Some("anna@example.com"))));
+    assert_eq!(invitation.guest(["nok@example.com"]).map(|guest| guest.response), Some(Response::Accepted));
+}
