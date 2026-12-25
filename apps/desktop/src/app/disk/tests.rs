@@ -557,9 +557,11 @@ fn a_message_may_go_only_once_it_is_written_that_it_does() {
 
     free(&path);
     save(&mut disk, fixture::demo().take_changes());
-    assert!(disk.note(going.clone()));
-    let answer = disk.finished_by(rune::time::now() + Duration::from_secs(10));
-    assert!(matches!(answer, Some(Done::Noted(ids)) if ids == going));
+    assert!(disk.note(going.clone()) && disk.is_failing());
+    let mut next = || disk.finished_by(rune::time::now() + Duration::from_secs(10));
+    assert!(matches!(next(), Some(Done::SavedAgain)));
+    assert!(matches!(next(), Some(Done::Noted(ids)) if ids == going));
+    assert!(!disk.is_failing());
 }
 
 #[test]

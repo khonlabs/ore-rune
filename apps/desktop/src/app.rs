@@ -97,7 +97,9 @@ use outbox::{Departures, Mailer};
 pub(crate) use outside::Outside;
 use phone::Phone;
 use prefs::{Preference, Preferences};
-pub(crate) use quitting::{Quitting, Unfinished};
+#[cfg(test)]
+pub(crate) use quitting::Waiting;
+pub(crate) use quitting::{Quitting, Unfinished, Until};
 pub(crate) use random::random_number;
 use random::{random_bytes, stamp};
 pub(crate) use scenes::SCENES;
@@ -438,8 +440,12 @@ impl App {
     /// Keeps every draft being written as it stands, saved at once, finishes what is under way, has
     /// the servers take what changed and was written here, saves what came of it and closes the mail
     /// file, waiting for that, keeps how the window is laid out and how far the alerts had come, and puts
-    /// in place an update downloaded: the window is going, or the app quitting.
+    /// in place an update downloaded: the window is going, or the app quitting. Told of both, Ore closes
+    /// once: what came after would be kept nowhere.
     pub(crate) fn close(&mut self, tx: &mut Tx) {
+        if self.disk.is_closed() {
+            return;
+        }
         // What Settings has written, first: the composers then follow it as they are left.
         self.close_settings();
         composer::leave_all(self);

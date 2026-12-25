@@ -30,8 +30,7 @@ impl App {
 
     /// Takes in what the disk finished. True when what the window shows changed.
     pub(super) fn take_disk(&mut self, tx: &mut Tx) -> bool {
-        let finished: Vec<Done> = self.disk.finished().collect();
-        finished.into_iter().fold(false, |changed, done| self.take_done(done, tx) | changed)
+        self.disk.finished().into_iter().fold(false, |changed, done| self.take_done(done, tx) | changed)
     }
 
     /// Puts what the mail file held in place of the empty stores the window opened with, and the
@@ -85,13 +84,12 @@ impl App {
                 self.tell(format!("Couldn’t save your changes: {why}. Ore keeps them and tries again."));
                 false
             }
-            Done::Noted(going) => {
-                self.hand_over(going);
-                false
-            }
+            // Quitting looks at it by itself.
+            Done::SavedAgain => false,
+            Done::Noted(going) => self.hand_over(going),
             Done::Unnoted(going, why) => {
                 self.hold_back(going, &format!("Ore couldn’t save it on this computer first: {why}."));
-                false
+                true
             }
             Done::Body(message, Ok(Some(body))) => self.body_here(message, body),
             Done::Body(message, Ok(None)) => self.body_missing(message),

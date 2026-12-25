@@ -53,7 +53,7 @@ fn faces(source: Arc<dyn LogoSource>) -> (Avatars, Disk, Wake, Receiver<()>) {
 fn show(avatars: &mut Avatars, disk: &mut Disk, woken: &Receiver<()>, domains: &[&str]) {
     let now = ore_ui::format::now();
     loop {
-        let finished: Vec<Done> = disk.finished().collect();
+        let finished = disk.finished();
         for done in finished {
             if let Done::Logo(domain, kept) = done {
                 avatars.recalled(domain, kept, disk, now);

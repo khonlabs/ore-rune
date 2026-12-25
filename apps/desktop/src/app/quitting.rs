@@ -1,9 +1,10 @@
 //! Quitting Ore: the one place that knows what still has to finish first. What a composer would lose
 //! is asked about by it; then the messages on their way, those that wait for another try tried once
-//! more among them, and the files being saved are waited for, as long as they take. The window goes on as
-//! it was at first, for most are done in a moment, and then says what Ore waits for, with a way to quit
-//! at once and one not to quit. A message that still can't go is asked about: it would wait for Ore to be
-//! opened again, and the person may count on it having gone.
+//! more among them, the copies of those that went, for Sent on their servers, and the files being saved are
+//! waited for, as long as they take. The window goes on as it was at first, for most are done in a moment,
+//! and then says what Ore waits for, with a way to quit at once and one not to quit. A message that still
+//! can't go is asked about: it would wait for Ore to be opened again, and the person may count on it having
+//! gone. So is what a disk full or failing doesn't have: it would be lost.
 //!
 //! Logging out and shutting down don't wait: the system goes on without Ore soon enough, and Ore
 //! gives what is under way the little time there is as it closes ([`App::finish_under_way`]). What
@@ -15,7 +16,7 @@
 
 use std::time::Duration;
 
-use ore_core::{Draft, Phase, Queued, Stage, display_subject};
+use ore_core::{Draft, Phase, Queued, display_subject};
 use ore_feature_composer::{self as composer, Quit};
 use ore_ui::format;
 use rune::{QuitReason, QuitResponse, Tx};
@@ -38,7 +39,8 @@ pub(crate) enum Quitting {
     Waiting { says_at: f64 },
     /// The window says what isn't finished.
     Saying,
-    /// Messages can't go yet, and none does while Ore is closed: the window asks whether to quit.
+    /// Messages can't go yet, and none does while Ore is closed, or what changed can't be saved: the window
+    /// asks whether to quit.
     Asking,
     /// Something went wrong meanwhile, which a notice says: the system has yet to hear that Ore
     /// stays.
@@ -53,8 +55,8 @@ pub(crate) enum Remains {
     Nothing,
     /// Something is under way, and done soon.
     UnderWay,
-    /// Nothing is under way, but messages wait to be tried again later.
-    Waiting,
+    /// Nothing is under way, but messages wait to be tried again later, or the disk to be written to.
+    Stuck,
 }
 
 /// What moves quitting on.
@@ -68,7 +70,7 @@ pub(crate) enum Event {
     Told,
     /// The person quits without waiting.
     QuitNow,
-    /// The person doesn't quit after all.
+    /// Ore stays after all, as the person has it, or as what it was to quit for came to nothing.
     Stay,
 }
 
@@ -90,8 +92,8 @@ impl Quitting {
             | (Self::Waiting { .. } | Self::Saying | Self::Asking, Event::Looked(Remains::Nothing, _)) => {
                 (Self::No, Effect::GoOn)
             }
-            (_, Event::Asked(Remains::Waiting, _))
-            | (Self::Waiting { .. } | Self::Saying, Event::Looked(Remains::Waiting, _)) => (Self::Asking, Effect::None),
+            (_, Event::Asked(Remains::Stuck, _))
+            | (Self::Waiting { .. } | Self::Saying, Event::Looked(Remains::Stuck, _)) => (Self::Asking, Effect::None),
             (Self::No | Self::Failed, Event::Asked(Remains::UnderWay, now)) => {
                 (Self::Waiting { says_at: now + QUIET_SECS }, Effect::None)
             }
@@ -99,9 +101,8 @@ impl Quitting {
             (_, Event::Asked(Remains::UnderWay, _)) => (Self::Saying, Effect::None),
             (Self::Waiting { says_at }, Event::Looked(_, now)) if now >= says_at => (Self::Saying, Effect::None),
             (Self::Waiting { .. } | Self::Saying | Self::Asking, Event::Told) => (Self::Failed, Effect::None),
-            (Self::Failed, Event::Looked(..)) | (Self::Waiting { .. } | Self::Saying | Self::Asking, Event::Stay) => {
-                (Self::No, Effect::CallOff)
-            }
+            // The system waits for a word however quitting stands, and the next quit starts anew.
+            (Self::Failed, Event::Looked(..)) | (_, Event::Stay) => (Self::No, Effect::CallOff),
             (Self::Waiting { .. } | Self::Saying | Self::Asking, Event::QuitNow) => (Self::Now, Effect::GoOn),
             (still, _) => (still, Effect::None),
         };
@@ -120,23 +121,45 @@ impl Quitting {
     }
 }
 
-/// What quitting now would cut short, or leave until Ore is opened again.
+/// What quitting now would cut short, leave until Ore is opened again, or lose.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Unfinished {
     /// The subjects of the messages on their way.
     pub(crate) sending: Vec<String>,
+    /// The subjects of the messages that went, whose copies are being filed in Sent on their servers.
+    pub(crate) filing: Vec<String>,
     /// The names of the files being saved.
     pub(crate) saving: Vec<String>,
-    /// The subjects of the messages that can't go yet, or may not have gone.
-    pub(crate) waiting: Vec<String>,
+    /// The messages that can't go yet, or may not have gone.
+    pub(crate) waiting: Vec<Waiting>,
+    /// Whether what changed can't be written to the disk, these messages among it.
+    pub(crate) is_unsaved: bool,
+}
+
+/// A message left in the Outbox, by its subject.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Waiting {
+    pub(crate) subject: String,
+    pub(crate) until: Until,
+}
+
+/// What a message left in the Outbox waits for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Until {
+    /// Its next try.
+    Tried,
+    /// The person to sign in to its account again.
+    SignedIn,
+    /// Ore to find out whether it went.
+    FoundOut,
 }
 
 impl Unfinished {
     fn remains(&self) -> Remains {
-        if !self.sending.is_empty() || !self.saving.is_empty() {
+        if [&self.sending, &self.filing, &self.saving].iter().any(|under_way| !under_way.is_empty()) {
             Remains::UnderWay
-        } else if !self.waiting.is_empty() {
-            Remains::Waiting
+        } else if !self.waiting.is_empty() || self.is_unsaved {
+            Remains::Stuck
         } else {
             Remains::Nothing
         }
@@ -158,6 +181,8 @@ impl App {
         }
         if self.quitting != Quitting::Now {
             self.send_all();
+            // Room may have been made for it since.
+            self.disk.save_again();
         }
         let event = Event::Asked(self.unfinished().remains(), tx.clock());
         if self.quitting.step(event) == Effect::GoOn {
@@ -175,13 +200,15 @@ impl App {
     pub(super) fn follow_quit(&mut self, now: f64, tx: &mut Tx) -> bool {
         match composer::quit_answered(self) {
             Some(Quit::GoOn) => tx.request_quit(),
-            Some(Quit::Stay) => tx.cancel_quit(),
+            Some(Quit::Stay) => self.stay(tx),
             None => {}
         }
         if self.quitting == Quitting::No {
             return false;
         }
         let before = self.quitting;
+        // The copy of a message that went meanwhile: Ore isn't there later to file it.
+        self.store.end_holds(format::now());
         self.step_quitting(Event::Looked(self.unfinished().remains(), now), tx);
         self.quitting != before
     }
@@ -200,7 +227,10 @@ impl App {
         match self.quitting.step(event) {
             Effect::None => {}
             Effect::GoOn => tx.request_quit(),
-            Effect::CallOff => tx.cancel_quit(),
+            Effect::CallOff => {
+                self.leave_update();
+                tx.cancel_quit();
+            }
         }
     }
 
@@ -209,7 +239,7 @@ impl App {
         self.quitting.step(Event::Told);
     }
 
-    /// What quitting now would cut short, or leave until Ore is opened again.
+    /// What quitting now would cut short, leave until Ore is opened again, or lose.
     pub(crate) fn unfinished(&self) -> Unfinished {
         let now = format::now();
         let subject = |draft: &Draft| display_subject(&draft.subject).to_owned();
@@ -223,14 +253,24 @@ impl App {
         // What waits for the person, or for a time they chose, they know of.
         let waiting =
             still.into_iter().filter(|queued| matches!(queued.phase, Phase::Retrying { .. } | Phase::Settling { .. }));
-        // One that went is done once its copy is in Sent on its server.
-        let filing = self.store.sent_copies().filter(|copy| matches!(copy.stage, Stage::Asked { .. }));
-        let sending = going.into_iter().map(|queued| &queued.draft).chain(filing.map(|copy| &copy.draft));
+        let waiting = waiting.map(|queued| Waiting {
+            subject: subject(&queued.draft),
+            until: match &queued.phase {
+                _ if self.departures.is_barred(queued.id) => Until::SignedIn,
+                phase if phase.maybe_sent() => Until::FoundOut,
+                _ => Until::Tried,
+            },
+        });
+        // One its server wouldn't take is filed when Ore opens again: nothing is lost by it.
+        let filing = self.store.sent_copies().filter(|copy| copy.stage.due().is_none_or(|due| due <= now));
         let saving = self.files.transfers().saving().chain(self.sources.saving());
         Unfinished {
-            sending: sending.map(subject).collect(),
+            sending: going.into_iter().map(|queued| subject(&queued.draft)).collect(),
+            filing: filing.map(|copy| subject(&copy.draft)).collect(),
             saving: saving.map(str::to_owned).collect(),
-            waiting: waiting.map(|queued| subject(&queued.draft)).collect(),
+            waiting: waiting.collect(),
+            // Without an account there is no mail to lose.
+            is_unsaved: self.disk.is_failing() && !self.store.accounts().is_empty(),
         }
     }
 

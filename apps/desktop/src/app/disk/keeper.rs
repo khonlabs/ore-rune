@@ -216,6 +216,9 @@ impl Keeper {
         }
         let was_failing = self.failing.is_some();
         self.failing = failed.map(|err| err.to_string());
+        if was_failing && self.failing.is_none() {
+            self.answer(Done::SavedAgain);
+        }
         match &self.failing {
             None if removing => self.scrub(),
             None => {}

@@ -26,11 +26,21 @@ const OVERDUE: SignedDuration = SignedDuration::from_mins(15);
 enum Told {
     /// That it is being sent.
     Sending,
-    /// That it hasn't gone, as `said`.
-    Failing { how: Failing, said: String },
+    /// That it hasn't gone, or may not have.
+    Failing(Stands),
 }
 
-/// How a message that hasn't gone fails, each worse than the one before.
+/// How a message stands that isn't known to have gone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Stands {
+    how: Failing,
+    /// Whether it may have gone all the same, which no one can say.
+    maybe_sent: bool,
+    /// What tells the person so.
+    said: String,
+}
+
+/// How a message that isn't known to have gone fails, each worse than the one before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Failing {
     /// A try came to nothing; Ore keeps trying.
@@ -49,7 +59,7 @@ enum Event {
     /// They have it sent.
     Sent,
     /// A try came to nothing, which leaves it so.
-    Failed { how: Failing, said: String },
+    Failed(Stands),
     /// It went.
     Went,
 }
@@ -72,16 +82,16 @@ fn step(told: &mut Option<Told>, event: Event) -> Tell {
     let (next, tell) = match (told.take(), event) {
         (_, Event::Sent) => (Some(Told::Sending), Tell::Sending),
         // They know of worse, which only their dealing with it, or its going, ends.
-        (Some(Told::Failing { how, said }), Event::Failed { how: now, .. }) if how > now => {
-            (Some(Told::Failing { how, said }), Tell::Nothing)
+        (Some(Told::Failing(before)), Event::Failed(now)) if before.how > now.how => {
+            (Some(Told::Failing(before)), Tell::Nothing)
         }
-        (Some(Told::Failing { how, .. }), Event::Failed { how: now, said }) if how == now => {
-            let tell = if how == Failing::Late { Tell::LateStill(said.clone()) } else { Tell::Nothing };
-            (Some(Told::Failing { how, said }), tell)
+        (Some(Told::Failing(before)), Event::Failed(now)) if before.how == now.how => {
+            let tell = if now.how == Failing::Late { Tell::LateStill(now.said.clone()) } else { Tell::Nothing };
+            (Some(Told::Failing(now)), tell)
         }
-        (_, Event::Failed { how, said }) => {
-            let tell = if how == Failing::Late { Tell::Late(said.clone()) } else { Tell::Trouble };
-            (Some(Told::Failing { how, said }), tell)
+        (_, Event::Failed(now)) => {
+            let tell = if now.how == Failing::Late { Tell::Late(now.said.clone()) } else { Tell::Trouble };
+            (Some(Told::Failing(now)), tell)
         }
         (None, Event::Went) => (None, Tell::Nothing),
         (Some(_), Event::Went) => (None, Tell::Sent),
@@ -110,72 +120,96 @@ impl Departures {
         tell
     }
 
-    /// What says of the messages that can't go, or haven't for long, that they haven't.
+    /// What says of the messages that can't go, or haven't for long, that they haven't, or may not have.
     fn trouble(&self) -> Option<Trouble> {
-        let mut troubled = self.0.values().filter_map(|told| match told {
-            Told::Failing { how: how @ (Failing::Overdue | Failing::Barred(_) | Failing::Unsent), said } => {
-                Some((*how, said))
-            }
-            Told::Sending | Told::Failing { how: Failing::Late, .. } => None,
+        let troubled = self.0.values().filter_map(|told| match told {
+            Told::Failing(stands) if stands.how > Failing::Late => Some(stands),
+            Told::Sending | Told::Failing(_) => None,
         });
-        let (how, said) = troubled.next()?;
-        let barred = |how| if let Failing::Barred(account) = how { Some(account) } else { None };
-        let others: Vec<Failing> = troubled.map(|(how, _)| how).collect();
-        let barred = barred(how).filter(|account| others.iter().all(|how| *how == Failing::Barred(*account)));
-        let said = match (others.len() + 1, barred) {
-            (1, _) => said.clone(),
-            (count, None) => format!("{count} messages haven’t been sent."),
-            (count, Some(_)) => format!("{count} messages haven’t been sent. Reconnect their account, and they go."),
+        let troubled: Vec<&Stands> = troubled.collect();
+        let first = *troubled.first()?;
+        let barred = if let Failing::Barred(account) = first.how { Some(account) } else { None };
+        let barred = barred.filter(|account| troubled.iter().all(|stands| stands.how == Failing::Barred(*account)));
+        let maybe_sent = troubled.iter().filter(|stands| stands.maybe_sent).count();
+        let said = match (troubled.len(), barred) {
+            (1, _) => first.said.clone(),
+            (count, None) => unsent(count - maybe_sent, maybe_sent),
+            (count, Some(_)) => {
+                let goes = if maybe_sent == 0 { "they go" } else { "Ore goes on with them" };
+                format!("{} Reconnect their account, and {goes}.", unsent(count - maybe_sent, maybe_sent))
+            }
         };
         Some(Trouble { said, barred })
+    }
+
+    /// Whether the person was told that message `id` waits for them to sign in to its account again.
+    pub(crate) fn is_barred(&self, id: OutboxId) -> bool {
+        matches!(self.0.get(&id), Some(Told::Failing(Stands { how: Failing::Barred(_), .. })))
     }
 
     /// The messages the person was told wait for them to sign in to `account` again.
     fn barred_from(&self, account: AccountId) -> Vec<OutboxId> {
         let is_barred =
-            |told: &Told| matches!(told, Told::Failing { how: Failing::Barred(from), .. } if *from == account);
+            |told: &Told| matches!(told, Told::Failing(Stands { how: Failing::Barred(from), .. }) if *from == account);
         self.0.iter().filter(|(_, told)| is_barred(told)).map(|(id, _)| *id).collect()
+    }
+}
+
+/// "2 messages haven’t been sent, and 1 may not have been.": how many didn't go, and how many no one can say
+/// went.
+fn unsent(not_sent: usize, maybe_sent: usize) -> String {
+    let messages = |count: usize| format::counted(count, "message", "messages");
+    let havent = if not_sent == 1 { "hasn’t" } else { "haven’t" };
+    match (not_sent, maybe_sent) {
+        (_, 0) => format!("{} {havent} been sent.", messages(not_sent)),
+        (0, _) => format!("{} may not have been sent.", messages(maybe_sent)),
+        _ => format!("{} {havent} been sent, and {maybe_sent} may not have been.", messages(not_sent)),
     }
 }
 
 /// How `queued`, a try of which came to nothing, stands at `now`, and what says so: none when it goes on
 /// at once, or has yet to be tried.
-fn failing(queued: &Queued, now: Timestamp) -> Option<(Failing, String)> {
+fn failing(queued: &Queued, now: Timestamp) -> Option<Stands> {
     let subject = display_subject(&queued.draft.subject);
     let maybe_sent = queued.phase.maybe_sent();
     let (error, goes_on) = match &queued.phase {
         Phase::Held { .. } | Phase::Scheduled { .. } | Phase::Preparing { .. } | Phase::Sending { .. } => return None,
-        Phase::Unsent { error, .. } if maybe_sent => {
-            return Some((Failing::Unsent, format!("“{subject}” may not have been sent. {error}")));
+        Phase::Unsent { error, .. } => {
+            let said = match maybe_sent {
+                true => format!("“{subject}” may not have been sent. {error}"),
+                false => format!("Couldn’t send “{subject}”. {error}"),
+            };
+            return Some(Stands { how: Failing::Unsent, maybe_sent, said });
         }
-        Phase::Unsent { error, .. } => return Some((Failing::Unsent, format!("Couldn’t send “{subject}”. {error}"))),
         Phase::Settling { error, .. } => (error, "Ore finds out while it’s open."),
         Phase::Retrying { error, .. } => (error, "Ore keeps trying while it’s open."),
     };
-    let hasnt = if maybe_sent { "may not have been sent" } else { "hasn’t been sent" };
     let is_overdue = now.duration_since(queued.stamp.date) >= OVERDUE;
     let how = if is_overdue { Failing::Overdue } else { Failing::Late };
-    Some((how, format!("“{subject}” {hasnt} yet. {error} {goes_on}")))
+    let said = format!("“{subject}” {} yet. {error} {goes_on}", hasnt_been_sent(maybe_sent));
+    Some(Stands { how, maybe_sent, said })
+}
+
+fn hasnt_been_sent(maybe_sent: bool) -> &'static str {
+    if maybe_sent { "may not have been sent" } else { "hasn’t been sent" }
 }
 
 /// How `queued` stands, whose account's server doesn't let Ore in, and what says so: none when it doesn't
 /// wait for that.
-fn barred(queued: &Queued) -> Option<(Failing, String)> {
-    let subject = display_subject(&queued.draft.subject);
-    let said = match &queued.phase {
-        Phase::Retrying { error, .. } => {
-            format!("“{subject}” hasn’t been sent yet. {error} Reconnect its account, and it goes.")
-        }
-        Phase::Settling { error, .. } => {
-            format!("“{subject}” may not have been sent yet. {error} Reconnect its account, and Ore finds out.")
-        }
+fn barred(queued: &Queued) -> Option<Stands> {
+    let (error, goes_on) = match &queued.phase {
+        Phase::Retrying { error, .. } => (error, "it goes"),
+        Phase::Settling { error, .. } => (error, "Ore finds out"),
         Phase::Held { .. }
         | Phase::Scheduled { .. }
         | Phase::Preparing { .. }
         | Phase::Sending { .. }
         | Phase::Unsent { .. } => return None,
     };
-    Some((Failing::Barred(queued.account()), said))
+    let (subject, maybe_sent) = (display_subject(&queued.draft.subject), queued.phase.maybe_sent());
+    let hasnt = hasnt_been_sent(maybe_sent);
+    let said = format!("“{subject}” {hasnt} yet. {error} Reconnect its account, and {goes_on}.");
+    Some(Stands { how: Failing::Barred(queued.account()), maybe_sent, said })
 }
 
 impl App {
@@ -193,13 +227,13 @@ impl App {
     /// becomes of it.
     pub(super) fn tell_failed(&mut self, id: OutboxId) {
         let failing = self.store.queued(id).and_then(|queued| failing(queued, format::now()));
-        self.tell_failing(failing.into_iter().map(|(how, said)| (id, how, said)).collect());
+        self.tell_failing(failing.into_iter().map(|stands| (id, stands)).collect());
     }
 
     /// Tells the person that all that waits to go from `account` waits for them to sign in to it again.
     pub(super) fn tell_barred(&mut self, account: AccountId) {
         let waiting = self.store.outbox().filter(|queued| queued.account() == account);
-        let barred = waiting.filter_map(|queued| barred(queued).map(|(how, said)| (queued.id, how, said)));
+        let barred = waiting.filter_map(|queued| barred(queued).map(|stands| (queued.id, stands)));
         self.tell_failing(barred.collect());
     }
 
@@ -210,18 +244,17 @@ impl App {
         }
     }
 
-    /// The mail opened: tells the person of what goes now, having waited for Ore to open, and of what
-    /// can't go until they deal with it.
+    /// The mail opened: what waited for another try has one now, as nothing it failed for need still be so,
+    /// and the person is told of what goes, of what Ore finds out about, and of what can't go until they deal
+    /// with it. What they took for sent yesterday isn't to go today without a word.
     pub(crate) fn tell_left_unsent(&mut self) {
         self.departures = Departures::default();
+        self.try_all_again();
         let now = format::now();
-        let going = self.store.outbox().filter(|queued| self.store.is_going(queued.id, now));
-        for id in going.map(|queued| queued.id).collect::<Vec<_>>() {
-            self.tell_sending(id, None);
-        }
-        let unsent = self.store.outbox().filter(|queued| matches!(queued.phase, Phase::Unsent { .. }));
-        for id in unsent.map(|queued| queued.id).collect::<Vec<_>>() {
-            self.tell_failed(id);
+        let left: Vec<(OutboxId, bool)> =
+            self.store.outbox().map(|queued| (queued.id, self.store.is_going(queued.id, now))).collect();
+        for (id, is_going) in left {
+            if is_going { self.tell_sending(id, None) } else { self.tell_failed(id) }
         }
     }
 
@@ -268,11 +301,12 @@ impl App {
 
     /// Tells the person of messages that fail so, as they are said to: in one word of those that can't go,
     /// or haven't for long.
-    fn tell_failing(&mut self, failed: Vec<(OutboxId, Failing, String)>) {
+    fn tell_failing(&mut self, failed: Vec<(OutboxId, Stands)>) {
         let before = self.departures.trouble();
         let mut worst = None;
-        for (id, how, said) in failed {
-            match self.departures.step(id, Event::Failed { how, said }) {
+        for (id, stands) in failed {
+            let how = stands.how;
+            match self.departures.step(id, Event::Failed(stands)) {
                 Tell::Late(why) => self.notices.say(Notice::Late { message: id, why }),
                 Tell::LateStill(why) => self.notices.revise(Notice::Late { message: id, why }),
                 Tell::Trouble => {

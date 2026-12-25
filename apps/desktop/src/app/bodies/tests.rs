@@ -51,7 +51,7 @@ impl Setup {
     /// What the window does each frame: takes in the bodies the disk read, then refreshes.
     fn refresh(&mut self, shown: &[MessageId], allows_web: bool) -> bool {
         let mut changed = false;
-        let finished: Vec<Done> = self.disk.finished().collect();
+        let finished = self.disk.finished();
         for done in finished {
             if let Done::Body(message, body) = done {
                 changed |= self.bodies.arrived(message, body.unwrap());

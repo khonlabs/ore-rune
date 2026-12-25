@@ -101,6 +101,8 @@ pub(crate) enum Done {
     /// A save failed, why; it's tried again with the next one, and by the clock. Said once, when
     /// saving starts to fail, not again for every save that fails after it.
     SaveFailed(String),
+    /// What failed saves left is written: saving works again.
+    SavedAgain,
     /// These messages may go to their servers: that they are on their way is written.
     Noted(Vec<OutboxId>),
     /// These messages may not go yet: that they are on their way couldn't be written, for this reason.
@@ -140,6 +142,8 @@ pub(crate) struct Disk {
     finished: Receiver<Done>,
     /// The messages that wait to go to their servers for the disk to have them on their way.
     noting: Vec<OutboxId>,
+    /// Whether what changed isn't written, and can't be for now, or at all: it is lost should Ore quit.
+    is_failing: bool,
     /// How many finds have been asked for, shared with the thread: a find that is no longer the
     /// last by its turn is skipped.
     finds: Arc<AtomicU64>,
@@ -251,7 +255,7 @@ impl Disk {
         let finds = Arc::new(AtomicU64::new(0));
         let again = SaveAgain::through(&jobs, again);
         let mut keeper = Keeper::new(again, answers.clone(), wake, finds.clone());
-        let disk = Self { jobs: Some(jobs), finished, noting: Vec::new(), finds };
+        let disk = Self { jobs: Some(jobs), finished, noting: Vec::new(), is_failing: false, finds };
         if let Err(err) = rune::task::serve("ore-disk", inbox, move |job| keeper.run(job)) {
             let why = format!("Ore couldn’t start the thread that keeps your mail: {err}.");
             // The receiving end is this disk's own, so it is there to take it.
@@ -278,6 +282,19 @@ impl Disk {
         if !mail.is_empty() || !calendars.is_empty() {
             self.send(Job::Save(Box::new(mail), calendars));
         }
+    }
+
+    /// Tries once more now to write what failed saves left, where they left anything; it comes as
+    /// [`Done::SavedAgain`] once it is.
+    pub(crate) fn save_again(&mut self) {
+        if self.is_failing {
+            self.send(Job::Save(Box::default(), CalendarChanges::default()));
+        }
+    }
+
+    /// Whether what changed isn't written, and can't be for now, or at all.
+    pub(crate) fn is_failing(&self) -> bool {
+        self.is_failing
     }
 
     /// Says when `going`, messages whose servers are to have them, may go to them: once what was
@@ -371,17 +388,37 @@ impl Disk {
     }
 
     /// What the disk finished since the last look.
-    pub(crate) fn finished(&mut self) -> impl Iterator<Item = Done> {
-        let Self { finished, noting, .. } = self;
-        finished.try_iter().inspect(|done| let_go_of_noted(noting, done))
+    pub(crate) fn finished(&mut self) -> Vec<Done> {
+        let finished: Vec<Done> = self.finished.try_iter().collect();
+        finished.iter().for_each(|done| self.heed(done));
+        finished
     }
 
     /// The next thing the disk finishes, waited for until `deadline`: Ore is closing.
     pub(crate) fn finished_by(&mut self, deadline: Instant) -> Option<Done> {
         let left = deadline.checked_duration_since(rune::time::now())?;
         let done = self.finished.recv_timeout(left).ok()?;
-        let_go_of_noted(&mut self.noting, &done);
+        self.heed(&done);
         Some(done)
+    }
+
+    /// Keeps up with what `done` says of the messages that wait for the disk, and of whether it writes.
+    fn heed(&mut self, done: &Done) {
+        match done {
+            Done::Noted(going) => self.noting.retain(|id| !going.contains(id)),
+            Done::Unnoted(going, _) => {
+                self.noting.retain(|id| !going.contains(id));
+                self.is_failing = true;
+            }
+            Done::SaveFailed(_) | Done::Failed(_) => self.is_failing = true,
+            Done::SavedAgain => self.is_failing = false,
+            _ => {}
+        }
+    }
+
+    /// Whether [`close`](Self::close) was asked for: nothing is kept any more.
+    pub(crate) fn is_closed(&self) -> bool {
+        self.jobs.is_none()
     }
 
     /// Writes the stores' final changes and closes the file, waiting up to [`CLOSE_WAIT`] for
@@ -389,10 +426,11 @@ impl Disk {
     /// again does nothing.
     pub(crate) fn close(&mut self, mail: Changes, calendars: CalendarChanges) {
         self.save(mail, calendars);
-        if !self.send(Job::Close) {
+        let closes = self.send(Job::Close);
+        self.jobs = None;
+        if !closes {
             return;
         }
-        self.jobs = None;
         let deadline = rune::time::now() + CLOSE_WAIT;
         while let Some(left) = deadline.checked_duration_since(rune::time::now()) {
             match self.finished.recv_timeout(left) {
@@ -407,13 +445,6 @@ impl Disk {
     /// of which the window hears as [`Done::Failed`].
     fn send(&self, job: Job) -> bool {
         self.jobs.as_ref().is_some_and(|jobs| jobs.send(job).is_ok())
-    }
-}
-
-/// The messages `done` answers for wait for the disk no more.
-fn let_go_of_noted(noting: &mut Vec<OutboxId>, done: &Done) {
-    if let Done::Noted(going) | Done::Unnoted(going, _) = done {
-        noting.retain(|id| !going.contains(id));
     }
 }
 

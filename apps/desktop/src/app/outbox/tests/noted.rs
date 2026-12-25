@@ -88,23 +88,39 @@ fn closing_starts_on_no_message_it_has_too_little_time_for() {
     assert!(rt.state.store.is_going(id, format::now()));
 }
 
-/// A window on the mail file at `path`, with an account that sends through `server`.
-fn on_file(path: &Path, server: &Server) -> (Runtime<App>, Receiver<()>) {
+/// A window on the mail file at `path`, with an account that sends through `server`, which keeps no
+/// copy of what it sends.
+pub(super) fn on_file(path: &Path, server: &Server) -> (Runtime<App>, Receiver<()>) {
+    on_file_of(path, server, Provider::Imap(fixture::servers()), &[MailboxRole::Drafts])
+}
+
+/// A window on the mail file at `path`, with an account of `provider`'s that sends through `server`,
+/// and has `mailboxes`.
+pub(super) fn on_file_of(
+    path: &Path,
+    server: &Server,
+    provider: Provider,
+    mailboxes: &[MailboxRole],
+) -> (Runtime<App>, Receiver<()>) {
     let outside = Outside::memory(Arc::new(FakeWeb::default()), None);
     let mut app = App::on_file(path.to_owned(), outside).syncing_with(Box::new(server.clone()));
     app.choices.undo_send = Duration::ZERO;
     let (mut rt, woken) = window(app);
     settle(&mut rt, &woken);
     if rt.state.store.accounts().is_empty() {
-        let account = Account::new(HOME, Provider::Imap(fixture::servers()), "me@home.example", "Me");
-        let drafts = Mailbox::new(MailboxId(1), HOME, MailboxRole::Drafts, "Drafts");
-        rt.update(|app, _| app.store.add_account(account, vec![drafts]).unwrap());
+        let account = Account::new(HOME, provider, "me@home.example", "Me");
+        let named = |(id, &role)| Mailbox::new(MailboxId(id), HOME, role, format!("{role:?}"));
+        let mailboxes = (1..).zip(mailboxes).map(named).collect();
+        rt.update(|app, _| app.store.add_account(account, mailboxes).unwrap());
         settle(&mut rt, &woken);
     }
     (rt, woken)
 }
 
-const HOME: AccountId = AccountId(1);
+pub(super) const HOME: AccountId = AccountId(1);
+
+/// Has a mail file take no message on its way out, as a full disk doesn't.
+const FULL: &str = "CREATE TRIGGER full BEFORE INSERT ON outbox BEGIN SELECT RAISE(ABORT, 'disk full'); END";
 
 /// Runs `statement` on the mail file at `path`, as nothing of Ore's would.
 fn meddle(path: &Path, statement: &str) {
@@ -117,7 +133,7 @@ fn a_message_a_full_disk_cant_keep_isnt_sent_until_it_can() {
     let path = folder.path().join("Mail.sqlite");
     let server = Server::default();
     let (mut rt, woken) = on_file(&path, &server);
-    meddle(&path, "CREATE TRIGGER full BEFORE INSERT ON outbox BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+    meddle(&path, FULL);
     rt.update(|app, _| {
         let draft = note_from(app, HOME, "Contract");
         app.send(draft);
@@ -137,6 +153,83 @@ fn a_message_a_full_disk_cant_keep_isnt_sent_until_it_can() {
 
     let (rt, _woken) = on_file(&path, &server);
     assert_eq!((rt.state.store.outbox().count(), server.taken().len()), (0, 1), "and once alone");
+}
+
+#[test]
+fn the_outbox_shows_a_message_the_disk_turned_back_as_it_stands() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let (mut rt, woken) = on_file(&path, &Server::default());
+    meddle(&path, FULL);
+    rt.update(|app, _| {
+        let draft = note_from(app, HOME, "Contract");
+        app.send(draft);
+    });
+    settle(&mut rt, &woken);
+    click(&mut rt, &woken, "outbox-button");
+    assert!(rt.find("outbox-1-send").is_some(), "Try Now");
+    rt.update(|app, _| app.store.hurry_outbox(HOME, format::now()));
+    settle(&mut rt, &woken);
+    assert!(matches!(only_queued(&rt.state).1, Phase::Retrying { tries: 2, .. }));
+    assert!(rt.find("outbox-1-send").is_some(), "tried again, and turned back again");
+}
+
+#[test]
+fn quitting_asks_over_what_a_full_disk_doesnt_have_until_there_is_room() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let server = Server::default();
+    let (mut rt, woken) = on_file(&path, &server);
+    meddle(&path, FULL);
+    rt.update(|app, _| {
+        let draft = note_from(app, HOME, "Contract");
+        app.send(draft);
+    });
+    settle(&mut rt, &woken);
+    assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Defer);
+    settle(&mut rt, &woken);
+    assert!(shows(&rt, "Quit without saving?"));
+    assert!(shows(&rt, "“Contract” isn’t sent if you quit, and may be lost, with what you changed last."));
+    rt.click("quit-stay");
+    rt.frame(1.0 / 60.0);
+
+    // It is tried once more as they quit again.
+    meddle(&path, "DROP TRIGGER full");
+    assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Defer);
+    settle(&mut rt, &woken);
+    assert_eq!(server.taken().len(), 1);
+    assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Quit);
+}
+
+#[test]
+fn quitting_asks_over_changes_the_disk_doesnt_have_with_nothing_to_send() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let (mut rt, woken) = on_file(&path, &Server::default());
+    meddle(&path, "CREATE TRIGGER full BEFORE INSERT ON message BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+    rt.update(|app, _| {
+        let draft = note_from(app, HOME, "Contract");
+        app.store.save_draft(draft, None, stamp(format::now())).unwrap();
+    });
+    until_disk(&mut rt, &woken, true);
+    assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Defer);
+    rt.frame(1.0 / 60.0);
+    assert!(shows(&rt, "What you changed last is lost if you quit."));
+    rt.click("quit-stay");
+    rt.frame(1.0 / 60.0);
+    meddle(&path, "DROP TRIGGER full");
+    rt.request_quit(QuitReason::User);
+    until_disk(&mut rt, &woken, false);
+    assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Quit, "saved after all");
+}
+
+/// Runs frames until the disk can't save, `failing`, or can again.
+fn until_disk(rt: &mut Runtime<App>, woken: &Receiver<()>, failing: bool) {
+    rt.frame(1.0 / 60.0);
+    while rt.state.disk.is_failing() != failing {
+        woken.recv_timeout(Duration::from_secs(10)).expect("the disk answers");
+        rt.frame(1.0 / 60.0);
+    }
 }
 
 #[test]

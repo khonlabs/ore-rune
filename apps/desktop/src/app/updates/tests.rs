@@ -1,4 +1,5 @@
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
 
 use ore_feature_settings::{Last, UpdatesOffer, UpdatesPhase as Phase};
 use ore_update::{
@@ -101,9 +102,13 @@ impl Platform for Refused {
 }
 
 fn refusing(waker: Waker) -> UpdaterService {
+    asking_to_quit(Arc::new(|_, reply| reply(QuitDecision::Approved)), waker)
+}
+
+/// An updater whose update won't go in, asking Ore to quit for it through `quit`.
+fn asking_to_quit(quit: QuitRequester, waker: Waker) -> UpdaterService {
     let copy = Copy { version: VERSION.to_owned(), updates: std::env::temp_dir().join("ore-test-updates") };
-    let approve: QuitRequester = Arc::new(|_, reply| reply(QuitDecision::Approved));
-    ore_update::start_with(&copy, Box::new(|| Some(Arc::new(Refused) as Arc<dyn Platform>)), approve, waker)
+    ore_update::start_with(&copy, Box::new(|| Some(Arc::new(Refused) as Arc<dyn Platform>)), quit, waker)
 }
 
 #[test]
@@ -122,4 +127,23 @@ fn an_update_that_wont_go_in_on_restart_tells_the_person_why_and_ore_stays() {
         told.iter().any(|words| words.contains("the Applications folder is read-only")),
         "the person hears why: {told:?}"
     );
+}
+
+#[test]
+fn a_person_who_has_ore_stay_isnt_told_that_the_update_didnt_go_in() {
+    let (asked, answers) = mpsc::channel();
+    let quit: QuitRequester = Arc::new(move |_, reply| asked.send(reply).unwrap());
+    let mut app = demo();
+    app.offer_updates(|waker| asking_to_quit(quit, waker));
+    let (mut rt, woken) = window(app);
+    rt.update(|app, _| app.check_for_updates());
+    settle(&mut rt, &woken);
+    rt.update(|app, _| app.install_update());
+    let reply = answers.recv_timeout(Duration::from_secs(10)).expect("the updater asks Ore to quit");
+
+    rt.update(|app, tx| app.stay(tx));
+    reply(QuitDecision::Cancelled);
+    settle(&mut rt, &woken);
+    assert_eq!(told(&rt), [], "they know");
+    assert_eq!(rt.state.updates_offer(), Some(UpdatesOffer::Restart("9.0.0")), "still there to take");
 }

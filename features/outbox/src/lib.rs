@@ -77,7 +77,8 @@ impl Entry<'_> {
     fn kind(&self) -> Kind {
         match self {
             Self::Message(queued) => match queued.phase {
-                Phase::Unsent { .. } => Kind::Unsent,
+                Phase::Unsent { maybe_sent: false, .. } => Kind::Unsent,
+                Phase::Unsent { maybe_sent: true, .. } => Kind::Doubtful,
                 Phase::Scheduled { .. } => Kind::Scheduled,
                 Phase::Settling { .. } => Kind::Checking,
                 Phase::Held { .. } | Phase::Preparing { .. } | Phase::Sending { .. } | Phase::Retrying { .. } => {
@@ -94,6 +95,8 @@ impl Entry<'_> {
 enum Kind {
     /// A message not sent, nothing trying it again until the person asks.
     Unsent,
+    /// A message that may have gone, which Ore can't find out: the person says what becomes of it.
+    Doubtful,
     /// A draft its server refused, kept here until the person opens or discards it.
     Unsaved,
     /// A message that may have gone, as Ore finds out.
@@ -109,6 +112,7 @@ impl Kind {
     fn look(self, k: &Kit) -> Look {
         let (glyph, tint, help) = match self {
             Self::Unsent => (&icons::WARNING, k.c.warning.icon, "Messages that couldn’t be sent"),
+            Self::Doubtful => (&icons::WARNING, k.c.warning.icon, "Messages that may not have been sent"),
             Self::Unsaved => (&icons::WARNING, k.c.warning.icon, "Drafts that couldn’t be saved on the server"),
             Self::Checking => (&icons::CLOCK, k.c.icon_muted, "Messages that may have been sent, being checked"),
             Self::Trying => (&icons::CLOCK, k.c.icon_muted, "Messages waiting to be sent"),
@@ -121,6 +125,7 @@ impl Kind {
     fn names(self) -> (&'static str, &'static str) {
         match self {
             Self::Unsent => ("1 Unsent Message", "Unsent Messages"),
+            Self::Doubtful => ("1 Message to Check", "Messages to Check"),
             Self::Unsaved => ("1 Draft Not Saved", "Drafts Not Saved"),
             Self::Checking => ("1 Message Being Checked", "Messages Being Checked"),
             Self::Trying => ("1 Message Waiting to Send", "Messages Waiting to Send"),
@@ -136,9 +141,10 @@ struct Look {
     help: &'static str,
 }
 
-/// What the Outbox lists, most pressing first: the messages waiting for the person, the drafts
-/// their servers refused (newest first), the messages that may have gone, those still being tried,
-/// then those scheduled, the soonest first; the rest of the messages in the order they were sent.
+/// What the Outbox lists, most pressing first: the messages waiting for the person, those not sent
+/// before those that may have been, the drafts their servers refused (newest first), the messages
+/// Ore checks, those still being tried, then those scheduled, the soonest first; the rest of the
+/// messages in the order they were sent.
 pub fn waiting(store: &MailStore) -> Vec<Entry<'_>> {
     let mut entries: Vec<Entry<'_>> = store
         .outbox()
@@ -154,15 +160,16 @@ pub fn waiting(store: &MailStore) -> Vec<Entry<'_>> {
     entries
 }
 
-/// What waits, as the button's name: "2 Unsent Messages", "1 Draft Not Saved", "1 Message Being
-/// Checked", "1 Message Waiting to Send", "1 Scheduled Message", or those there are, together.
+/// What waits, as the button's name: "2 Unsent Messages", "1 Message to Check", "1 Draft Not Saved",
+/// "1 Message Being Checked", "1 Message Waiting to Send", "1 Scheduled Message", or those there are,
+/// together.
 pub fn title(waiting: &[Entry<'_>]) -> String {
     counts(waiting).join(", ")
 }
 
 /// What waits, most pressing first.
 fn counts(waiting: &[Entry<'_>]) -> Vec<String> {
-    [Kind::Unsent, Kind::Unsaved, Kind::Checking, Kind::Trying, Kind::Scheduled]
+    [Kind::Unsent, Kind::Doubtful, Kind::Unsaved, Kind::Checking, Kind::Trying, Kind::Scheduled]
         .into_iter()
         .map(|kind| (kind, waiting.iter().filter(|entry| entry.kind() == kind).count()))
         .filter(|&(_, count)| count > 0)

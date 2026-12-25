@@ -15,12 +15,12 @@ notice และ notification ที่บอกว่าเมลไม่ไ�
 
 ## เรียงตามใครต้องทำอะไร (`Kind`)
 
-ที่รอผู้ใช้อยู่บนสุด ที่ไปเองได้อยู่ล่าง
+ที่รอผู้ใช้อยู่บนสุด ที่ไปเองได้อยู่ล่าง. ฉบับที่*อาจไปแล้ว*เป็นชนิดของมันเอง (`Doubtful`, "1 Message to Check") ไม่ถูกนับเป็น Unsent: จำนวนที่ปุ่มบอกคือสิ่งที่ผู้ใช้เชื่อโดยไม่เปิดดู
 
 | | แถวบอก | ปุ่ม |
 |---|---|---|
 | เมลที่ไม่ได้ส่ง (`Unsent`) | เหตุผลของ server | Send Again · Edit · Discard… |
-| …ที่อาจไปแล้ว (`maybe_sent`) | ว่าอาจไปแล้ว และเหตุผลล่าสุด | เพิ่ม Show Sent เมื่อ server เก็บสำเนาเอง, Mark as Sent เมื่อไม่เก็บ (iCloud, IMAP อื่น: `keeps_sent`) |
+| …ที่อาจไปแล้ว (`Doubtful`) | ว่าอาจไปแล้ว และเหตุผลล่าสุด | เพิ่ม Show Sent เมื่อ server เก็บสำเนาเอง, Mark as Sent เมื่อไม่เก็บ (iCloud, IMAP อื่น: `keeps_sent`) |
 | draft ที่ไม่ได้ save | เหตุผลของ server | Open · Discard… |
 | เมลที่ Ore กำลังถามว่าไปหรือยัง (`Settling`) | "Checking whether it was sent…" | ไม่มี |
 | เมลที่ Ore ยังลองอยู่ (`Retrying`) | เหตุผล และเวลาที่จะลองใหม่ (`format::time_of_day`) | Try Now · Edit · Discard… |
@@ -34,8 +34,8 @@ notice และ notification ที่บอกว่าเมลไม่ไ�
 - **`maybe_sent` บอกอยู่แม้ตอนที่ Ore ลองอีกครั้งเอง** — ฉบับที่อาจถึงไปแล้วครั้งหนึ่งไม่กลับเป็น "ยังไม่ไป" เพราะ try ถัดไปล้ม
 - draft ที่รอเพราะต่อ server ไม่ได้ชั่วคราวไม่อยู่ในรายการ: สถานะของ account ใน sidebar บอกอยู่แล้ว และมันไปเองเมื่อ server กลับมา
 - ไอคอนของปุ่มเตือนเมื่อสิ่งแรกรอผู้ใช้ ไม่งั้นนาฬิกา, label คือจำนวนที่สำคัญสุด, accessible name คือทั้งหมด
-  ("1 Unsent Message, 1 Draft Not Saved, 2 Messages Waiting to Send, 1 Scheduled Message")
-- popover ของ rune-kit (Escape ปิด): ประโยคที่บอกสิ่งที่ทุกแถวมีร่วมกันครั้งเดียว แล้วแต่ละแถว: หัวเรื่อง ผู้รับ เหตุผล ปุ่ม และคลิปกับขนาดรวมของไฟล์เมื่อมีไฟล์ เพราะไฟล์ใหญ่
+  ("1 Unsent Message, 1 Message to Check, 1 Draft Not Saved, 2 Messages Waiting to Send, 1 Scheduled Message")
+- popover ของ rune-kit (Escape ปิด): ประโยคที่บอกสิ่งที่ทุกแถวมีร่วมกันครั้งเดียว ตามที่มีจริงในรายการ (`summary`: ไม่ได้ส่ง, หาไม่พบว่าไปหรือยัง, หรือทั้งสอง) แล้วแต่ละแถว: หัวเรื่อง ผู้รับ เหตุผล ปุ่ม และคลิปกับขนาดรวมของไฟล์เมื่อมีไฟล์ เพราะไฟล์ใหญ่
   คือเหตุที่ server ไม่รับหรือส่งช้าบ่อยที่สุด
 
 ## state machine (`Outbox`)

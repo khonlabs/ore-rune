@@ -131,11 +131,17 @@ impl App {
     /// Has all that can go do so now: Ore is quitting, and no one is left to take a message back, nor is
     /// Ore there to try one again later.
     pub(super) fn send_all(&mut self) {
+        self.try_all_again();
+        self.store.end_holds(format::now());
+    }
+
+    /// Has all that waits for another try have it now: Ore opens or quits, and is there for it at no other
+    /// time than between the two.
+    fn try_all_again(&mut self) {
         let now = format::now();
         for account in self.store.accounts().iter().map(|account| account.id).collect::<Vec<_>>() {
             self.store.hurry_outbox(account, now);
         }
-        self.store.end_holds(now);
     }
 
     /// Ore is closing: gives what is to go until `deadline`, one message after another, so what came of it
@@ -305,11 +311,10 @@ impl App {
         }
     }
 
-    /// Has the servers of messages `ids` asked for the step each is at.
-    pub(super) fn hand_over(&mut self, ids: Vec<OutboxId>) {
-        for id in ids {
-            self.ask_for(id, format::now());
-        }
+    /// Has the servers of messages `ids` asked for the step each is at. True when one couldn't be, and stands
+    /// otherwise by it.
+    pub(super) fn hand_over(&mut self, ids: Vec<OutboxId>) -> bool {
+        ids.into_iter().fold(false, |moved, id| !self.ask_for(id, format::now()) | moved)
     }
 
     /// Asks no server for the step messages `ids` are at after all, for `why`: they are tried again later.
@@ -323,21 +328,25 @@ impl App {
 
     /// Has the mailer ask the server of message `id`, in the outbox or out of it, for what is next for
     /// it at `at`. When it can't be asked (the message can't go as it reads, or nothing would send it
-    /// now), what comes of that is taken in at once.
-    fn ask_for(&mut self, id: OutboxId, at: Timestamp) {
-        let Some(errand) = Errand::of(&self.store, id) else { return };
+    /// now), what comes of that is taken in at once, and this is false.
+    fn ask_for(&mut self, id: OutboxId, at: Timestamp) -> bool {
+        let Some(errand) = Errand::of(&self.store, id) else { return true };
         let report = match errand {
             Ok(errand) => {
                 // Never missing: an account removed takes its outbox with it.
-                let Some(account) = self.store.account(errand.account) else { return };
+                let Some(account) = self.store.account(errand.account) else { return true };
                 match self.syncs.transport(account) {
-                    Ok(transport) => return self.mailer.run(Job { errand, transport }),
+                    Ok(transport) => {
+                        self.mailer.run(Job { errand, transport });
+                        return true;
+                    }
                     Err(why) => errand.failed(why),
                 }
             }
             Err(report) => report,
         };
         self.take_in(report, at);
+        false
     }
 }
 

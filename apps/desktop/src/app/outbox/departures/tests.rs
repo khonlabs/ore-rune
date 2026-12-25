@@ -7,7 +7,12 @@ const DATE: Timestamp = fixture::DAY0;
 const WORK: AccountId = fixture::WORK;
 
 fn failed(how: Failing) -> Event {
-    Event::Failed { how, said: format!("{how:?}") }
+    Event::Failed(Stands { how, maybe_sent: false, said: format!("{how:?}") })
+}
+
+/// One that may have gone all the same.
+fn doubted(how: Failing) -> Event {
+    Event::Failed(Stands { how, maybe_sent: true, said: format!("{how:?}") })
 }
 
 /// What the person is told as `events` happen to one message.
@@ -41,7 +46,7 @@ fn a_message_that_fails_is_told_of_anew_only_as_it_gets_worse() {
 
 #[test]
 fn why_a_message_fails_is_kept_as_it_now_is() {
-    let because = |how, why: &str| Event::Failed { how, said: why.to_owned() };
+    let because = |how, why: &str| Event::Failed(Stands { how, maybe_sent: false, said: why.to_owned() });
     let late = [because(Failing::Late, "No connection."), because(Failing::Late, "Server busy.")];
     assert_eq!(told_of(late), [Tell::Late("No connection.".to_owned()), Tell::LateStill("Server busy.".to_owned())]);
 
@@ -63,6 +68,25 @@ fn messages_that_cant_go_are_told_of_together() {
     assert_eq!(trouble(&departures).as_deref(), Some("2 messages haven’t been sent."));
     departures.step(OutboxId(1), Event::Sent);
     assert_eq!(trouble(&departures).as_deref(), Some("Overdue"));
+}
+
+#[test]
+fn messages_that_may_have_gone_arent_said_not_to_have() {
+    let mut departures = Departures::default();
+    for id in [1, 2] {
+        departures.step(OutboxId(id), doubted(Failing::Unsent));
+    }
+    assert_eq!(trouble(&departures).as_deref(), Some("2 messages may not have been sent."));
+    departures.step(OutboxId(3), failed(Failing::Overdue));
+    let both = "1 message hasn’t been sent, and 2 may not have been.";
+    assert_eq!(trouble(&departures).as_deref(), Some(both));
+
+    let mut departures = Departures::default();
+    departures.step(OutboxId(1), failed(Failing::Barred(WORK)));
+    departures.step(OutboxId(2), doubted(Failing::Barred(WORK)));
+    let said =
+        "1 message hasn’t been sent, and 1 may not have been. Reconnect their account, and Ore goes on with them.";
+    assert_eq!(trouble(&departures).as_deref(), Some(said));
 }
 
 #[test]
@@ -91,7 +115,8 @@ fn what_is_said_of_a_message_says_why_and_what_becomes_of_it() {
     let stage = Stage::first(DATE);
     let settling = Phase::Settling { tries: 1, maybe_sent: false, name: None, error: error(), looks: None, stage };
     let unsent = |maybe_sent| Phase::Unsent { tries: 1, error: error(), maybe_sent, left: Left::Nothing };
-    let said = |phase, minutes| failing(&queued(phase), DATE + SignedDuration::from_mins(minutes));
+    let told = |stands: Option<Stands>| stands.map(|stands| (stands.how, stands.said));
+    let said = |phase, minutes| told(failing(&queued(phase), DATE + SignedDuration::from_mins(minutes)));
 
     let late = "“Lunch” hasn’t been sent yet. No connection. Ore keeps trying while it’s open.";
     assert_eq!(said(retrying(false), 1), Some((Failing::Late, late.to_owned())));
@@ -106,9 +131,11 @@ fn what_is_said_of_a_message_says_why_and_what_becomes_of_it() {
     assert_eq!(said(unsent(true), 0), Some((Failing::Unsent, lost.to_owned())));
     assert_eq!(said(Phase::Held { until: DATE }, 99), None);
 
-    let barred = |phase| barred(&queued(phase));
+    let barred = |phase| told(barred(&queued(phase)));
     let signed_out = "“Lunch” hasn’t been sent yet. No connection. Reconnect its account, and it goes.";
     assert_eq!(barred(retrying(false)), Some((Failing::Barred(WORK), signed_out.to_owned())));
+    let doubted = "“Lunch” may not have been sent yet. No connection. Reconnect its account, and it goes.";
+    assert_eq!(barred(retrying(true)), Some((Failing::Barred(WORK), doubted.to_owned())));
     let asked = "“Lunch” may not have been sent yet. No connection. Reconnect its account, and Ore finds out.";
     assert_eq!(barred(settling), Some((Failing::Barred(WORK), asked.to_owned())));
     assert_eq!(barred(unsent(false)), None);

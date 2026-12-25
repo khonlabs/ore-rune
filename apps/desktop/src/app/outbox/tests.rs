@@ -16,7 +16,7 @@ use ore_mime::builder::Built;
 use ore_sync::demo::DemoServer;
 use ore_sync::{CalendarSession, Prepared, ReadyMessage, SendError, Session, Sought, Transport, Unfinished, Watch};
 use ore_ui::format;
-use rune::{Key, Mods, Runtime};
+use rune::{Key, Mods, QuitReason, QuitResponse, Runtime};
 
 use crate::app::fake_web::FakeWeb;
 use crate::app::outside::Outside;
@@ -442,6 +442,64 @@ fn what_couldnt_be_sent_as_ore_closed_is_told_of_as_it_opens() {
     let said = said(&rt);
     let [lost] = &said[..] else { panic!("one notice: {said:?}") };
     assert!(lost.starts_with("“Lunch” may not have been sent. "), "{lost}");
+}
+
+#[test]
+fn what_waited_for_another_try_as_ore_closed_goes_as_it_opens_and_is_told_of() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let server = Server::default();
+    let on_file = || noted::on_file(&path, &server);
+    let (mut rt, woken) = on_file();
+    let unreachable = |tries| {
+        let error = SendError::TurnedBack(ServerError::Unavailable("No connection.".to_owned()));
+        server.script().answers = vec![error; tries].into();
+    };
+    unreachable(9);
+    rt.update(|app, _| {
+        let draft = note_from(app, noted::HOME, "Contract");
+        app.send(draft);
+    });
+    settle(&mut rt, &woken);
+    assert_eq!(rt.request_quit(QuitReason::SessionEnd), QuitResponse::Quit, "the system goes on without Ore");
+    rt.update(|app, tx| app.close(tx));
+    assert!(matches!(only_queued(&rt.state).1, Phase::Retrying { .. }));
+
+    let (mut rt, _woken) = on_file();
+    let late = "“Contract” hasn’t been sent yet. No connection. Ore keeps trying while it’s open.";
+    assert_eq!(said(&rt), [late], "tried at once, and told of");
+    rt.update(|app, tx| app.close(tx));
+    assert!(server.taken().is_empty());
+
+    unreachable(0);
+    let (rt, _woken) = on_file();
+    assert_eq!((server.taken().len(), rt.state.store.outbox().count()), (1, 0));
+    let went = "“Contract” was sent. Its account has no Sent mailbox, so no copy of it was kept.";
+    assert_eq!(said(&rt), [went], "and once it goes");
+}
+
+#[test]
+fn what_may_have_gone_as_ore_closed_is_told_of_as_it_opens() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
+    let server = Server::default();
+    let mailboxes = [MailboxRole::Drafts, MailboxRole::Sent];
+    let on_file = || noted::on_file_of(&path, &server, Provider::Gmail, &mailboxes);
+    let (mut rt, woken) = on_file();
+    server.refuse_next(SendError::Uncertain("The connection dropped.".to_owned()));
+    rt.update(|app, _| {
+        let draft = note_from(app, noted::HOME, "Contract");
+        app.send(draft);
+    });
+    settle(&mut rt, &woken);
+    rt.update(|app, tx| app.close(tx));
+    let phase = only_queued(&rt.state).1;
+    assert!(matches!(phase, Phase::Settling { .. }), "{phase:?}");
+
+    let (rt, _woken) = on_file();
+    assert!(matches!(only_queued(&rt.state).1, Phase::Settling { .. }));
+    let found_out = "“Contract” may not have been sent yet. The connection dropped. Ore finds out while it’s open.";
+    assert_eq!(said(&rt), [found_out]);
 }
 
 #[test]
@@ -938,6 +996,36 @@ fn closing_files_the_copy_of_what_it_sends_before_ore_goes() {
     rt.update(|app, tx| app.close(tx));
     assert_eq!((server.taken().len(), server.filed().len()), (1, 1), "in Sent on their phone too, not days later");
     assert!(copies(&rt.state).is_empty(), "and its answer is kept");
+}
+
+#[test]
+fn quitting_waits_for_the_copy_of_a_message_that_went_and_closing_waits_no_more() {
+    let server = Server::default();
+    let (mut rt, woken) = sending_from_personal(&server);
+    send_from_personal(&mut rt, &woken, "Site photos");
+    assert_eq!((server.taken().len(), server.filed().len()), (1, 0), "its server has the time to file one itself");
+
+    assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Defer);
+    let unfinished = rt.state.unfinished();
+    assert_eq!((unfinished.sending.len(), &unfinished.filing[..]), (0, &["Site photos".to_owned()][..]), "it went");
+    settle(&mut rt, &woken);
+    assert_eq!((server.filed().len(), copies(&rt.state)), (1, vec![]));
+    assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Quit);
+}
+
+#[test]
+fn ore_told_twice_that_it_closes_closes_once() {
+    let server = Server::default();
+    let (mut rt, woken) = sending_from_personal(&server);
+    rt.update(|app, tx| app.close(tx));
+    assert!(rt.state.disk.is_closed());
+    rt.update(|app, tx| {
+        let draft = note_from(app, fixture::PERSONAL, "Too late");
+        app.send(draft);
+        app.close(tx);
+    });
+    assert!(server.taken().is_empty(), "nothing would know that it went");
+    drop(woken);
 }
 
 #[test]

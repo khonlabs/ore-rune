@@ -41,27 +41,33 @@ fn about(waiting: &[Entry<'_>], k: &Kit) -> El {
 /// servers refused, messages scheduled.
 pub(crate) fn summary(waiting: &[Entry<'_>]) -> String {
     let has = |kind: Kind| waiting.iter().any(|entry| entry.kind() == kind);
-    let messages = match (has(Kind::Unsent), has(Kind::Trying)) {
-        (true, true) => Some(
-            "Messages that weren’t sent wait here until you send them again, change them or discard them. \
-             Ore keeps trying to send the others.",
-        ),
-        (true, false) => {
-            Some("These messages weren’t sent. They wait here until you send them again, change them or discard them.")
-        }
-        (false, true) => Some("These messages haven’t gone yet. Ore keeps trying to send them."),
+    let trying = has(Kind::Trying);
+    let left = match (has(Kind::Unsent), has(Kind::Doubtful)) {
+        (true, false) if trying => Some("Messages that weren’t sent"),
+        (true, false) => Some("These messages weren’t sent. They"),
+        (false, true) if trying => Some("Messages that may not have been sent"),
+        (false, true) => Some("Ore can’t find out whether these messages were sent. They"),
+        (true, true) => Some("Messages that weren’t sent, or may not have been,"),
         (false, false) => None,
+    };
+    let messages = match (left, trying) {
+        (Some(left), _) => {
+            let others = if trying { " Ore keeps trying to send the others." } else { "" };
+            Some(format!("{left} wait here until you send them again, change them or discard them.{others}"))
+        }
+        (None, true) => Some("These messages haven’t gone yet. Ore keeps trying to send them.".to_owned()),
+        (None, false) => None,
     };
     let checking = has(Kind::Checking).then_some(
         "When a server doesn’t say whether it took a message, Ore finds out, and sends it again only if it didn’t go.",
     );
-    let drafts = has(Kind::Unsaved).then_some(match messages.or(checking) {
+    let drafts = has(Kind::Unsaved).then_some(match messages.as_deref().or(checking) {
         Some(_) => "Drafts that couldn’t be saved on the server are kept on this computer until you open or discard them.",
         None => "These drafts couldn’t be saved on the server. They’re kept on this computer until you open or discard them.",
     });
     let scheduled = has(Kind::Scheduled)
         .then_some("Scheduled messages go at their time if Ore is open then, or as soon as it opens after.");
-    messages.into_iter().chain(checking).chain(drafts).chain(scheduled).collect::<Vec<_>>().join(" ")
+    messages.as_deref().into_iter().chain(checking).chain(drafts).chain(scheduled).collect::<Vec<_>>().join(" ")
 }
 
 /// One message: what it is, why it hasn't gone, and its buttons.
@@ -72,9 +78,8 @@ fn message<H: OutboxHost>(store: &MailStore, queued: &Queued, k: &Kit) -> El {
         Phase::Unsent { .. } => (&icons::WARNING, k.c.warning.icon, "Not sent"),
         Phase::Scheduled { .. } => (&icons::CLOCK, k.c.icon_muted, "Scheduled"),
         Phase::Settling { .. } => (&icons::CLOCK, k.c.icon_muted, "Checking whether it was sent"),
-        Phase::Held { .. } | Phase::Preparing { .. } | Phase::Sending { .. } | Phase::Retrying { .. } => {
-            (&icons::CLOCK, k.c.icon_muted, "Waiting to send")
-        }
+        Phase::Preparing { .. } | Phase::Sending { .. } => (&icons::CLOCK, k.c.icon_muted, "Sending"),
+        Phase::Held { .. } | Phase::Retrying { .. } => (&icons::CLOCK, k.c.icon_muted, "Waiting to send"),
     };
     let buttons = message_buttons::<H>(store, queued, &key, k);
     entry(store, &queued.draft, &key, state, why(store, queued, k), buttons, k)

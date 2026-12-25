@@ -70,22 +70,30 @@ fn the_person_can_quit_without_waiting_or_stay() {
 }
 
 #[test]
+fn quitting_without_waiting_is_for_that_once() {
+    let mut quitting = Quitting::Now;
+    assert_eq!(quitting.step(Event::Stay), Effect::CallOff, "a composer asks, or the update doesn't go in");
+    assert_eq!(quitting.step(Event::Asked(Remains::UnderWay, 9.0)), Effect::None, "the next time, it waits again");
+    assert_eq!(quitting, Quitting::Waiting { says_at: 10.0 });
+}
+
+#[test]
 fn messages_that_cant_go_yet_are_asked_about() {
     let mut quitting = Quitting::Waiting { says_at: 6.0 };
-    assert_eq!(quitting.step(Event::Looked(Remains::Waiting, 5.5)), Effect::None);
+    assert_eq!(quitting.step(Event::Looked(Remains::Stuck, 5.5)), Effect::None);
     assert_eq!(quitting, Quitting::Asking, "tried once more, and not gone");
     assert_eq!(quitting.step(Event::Looked(Remains::UnderWay, 21.0)), Effect::None);
     assert_eq!(quitting, Quitting::Asking, "a try made meanwhile doesn't take the question away");
     assert_eq!(quitting.step(Event::Looked(Remains::Nothing, 22.0)), Effect::GoOn, "but its going answers it");
 
     let mut quitting = Quitting::No;
-    assert_eq!(quitting.step(Event::Asked(Remains::Waiting, 5.0)), Effect::None);
+    assert_eq!(quitting.step(Event::Asked(Remains::Stuck, 5.0)), Effect::None);
     assert_eq!(quitting, Quitting::Asking);
     assert_eq!(quitting.step(Event::Asked(Remains::UnderWay, 9.0)), Effect::None);
     assert_eq!(quitting, Quitting::Saying, "quitting again tries them again");
-    assert_eq!(quitting.step(Event::Looked(Remains::Waiting, 9.5)), Effect::None);
+    assert_eq!(quitting.step(Event::Looked(Remains::Stuck, 9.5)), Effect::None);
     assert_eq!(quitting.step(Event::QuitNow), Effect::GoOn);
-    assert_eq!(quitting.step(Event::Asked(Remains::Waiting, 9.6)), Effect::GoOn);
+    assert_eq!(quitting.step(Event::Asked(Remains::Stuck, 9.6)), Effect::GoOn);
 }
 
 /// Ore with a message just sent, to be taken back for a while yet, from an account whose server
@@ -192,7 +200,7 @@ fn ore_asks_before_it_quits_over_a_message_that_cant_go_yet() {
     let_go.send(()).unwrap();
     until(&mut rt, &woken, |rt| rt.state.quitting == Quitting::Asking);
     rt.frame(1.0 / 60.0);
-    assert!(rt.find(ASKS).is_some() && shows(&rt, "Quit before your message is sent?"));
+    assert!(rt.find(ASKS).is_some() && shows(&rt, "Quit with a message in the Outbox?"));
     let late = "“Plans for Friday” hasn’t been sent yet. No connection. Ore keeps trying while it’s open.";
     assert_eq!(said(&rt), [late], "and why");
     rt.click("quit-stay");
@@ -225,6 +233,27 @@ fn quitting_tries_a_message_that_waits_for_another_try_once_more() {
     until(&mut rt, &woken, |rt| rt.state.quitting == Quitting::No);
     assert_eq!(server.taken().len(), 1);
     assert!(quits(&mut rt));
+}
+
+#[test]
+fn what_ore_asks_over_a_message_is_true_as_its_next_try_comes() {
+    let server = Server::default();
+    server.refuse_next(no_connection());
+    let (mut rt, woken, let_go) = sending_to_a_quiet_server(&server);
+    assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Defer);
+    let_go.send(()).unwrap();
+    until(&mut rt, &woken, |rt| rt.state.quitting == Quitting::Asking);
+    rt.frame(1.0 / 60.0);
+    assert!(shows(&rt, "“Plans for Friday” hasn’t been sent, and Ore can’t send it until you open Ore again."));
+
+    rt.update(|app, _| app.store.hurry_outbox(fixture::WORK, format::now()));
+    until(&mut rt, &woken, |rt| !rt.state.unfinished().sending.is_empty());
+    rt.frame(1.0 / 60.0);
+    assert!(shows(&rt, "“Plans for Friday” is on its way now, and may not go if you quit."));
+    let_go.send(()).unwrap();
+    until(&mut rt, &woken, |rt| rt.state.quitting == Quitting::No);
+    assert_eq!(server.taken().len(), 1);
+    assert!(quits(&mut rt), "its going answers what Ore asked");
 }
 
 /// Ore as the person saves a file to `to`, which the disk doesn't come to yet.

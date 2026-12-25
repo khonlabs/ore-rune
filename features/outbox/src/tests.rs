@@ -274,6 +274,18 @@ fn the_list_says_once_what_its_messages_have_in_common() {
 }
 
 #[test]
+fn a_message_that_may_have_gone_isnt_counted_among_those_that_didnt() {
+    let mut store = store();
+    lost(&mut store, "Lunch", "ploy@ore.example");
+    assert_eq!(title(&waiting(&store)), "1 Message to Check");
+    assert!(list::summary(&waiting(&store)).starts_with("Ore can’t find out whether these messages were sent. They"));
+    sent(&mut store, "Plan", "pim@ore.example", refused());
+    assert_eq!(title(&waiting(&store)), "1 Unsent Message, 1 Message to Check");
+    let both = list::summary(&waiting(&store));
+    assert!(both.starts_with("Messages that weren’t sent, or may not have been, wait here"), "{both}");
+}
+
+#[test]
 fn the_list_shows_why_each_message_hasnt_gone_unsent_first() {
     let mut store = store();
     let notes = sent(&mut store, "Notes", "Ploy Srisuk <ploy@ore.example>", later());
