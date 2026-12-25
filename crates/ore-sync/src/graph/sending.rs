@@ -16,20 +16,23 @@ use ore_mime::builder::Built;
 
 use super::api::{Api, segment};
 use super::making::{self, Kept};
-use crate::{Prepared, SendError, Settled, Unfinished};
+use crate::{Prepared, SendError, Settled, Sought, Unfinished};
 
 /// The folders a message is looked for in, by the names Graph has for them.
 const DRAFTS: &str = "drafts";
 const SENT: &str = "sentitems";
 
+/// Why a message can neither be taken away nor made again yet.
+const STILL_SENDING: &str = "Outlook is still sending it.";
+
 /// Puts `message` together as a draft, naming its Bcc recipients, once what an earlier try left of it
 /// is taken away.
-pub(super) fn prepare(api: &Api, message: &Built, left: &Left) -> Result<Prepared, Unfinished> {
+pub(super) fn prepare(api: &Api, message: &Built, left: &Left, sought: &Sought) -> Result<Prepared, Unfinished> {
     let fitted = making::fit(message.senders_copy()).map_err(SendError::TurnedBack)?;
     if *left != Left::Nothing
-        && let Some(receipt) = gone_since(api, left, &message.message_id).map_err(for_now)?
+        && let Some(kept) = is_kept(api, left, sought).map_err(for_now)?
     {
-        return Ok(Prepared::Went(receipt));
+        return Ok(kept);
     }
     making::make(api, &RemoteMailboxId::new(DRAFTS), &fitted).map(Prepared::Ready)
 }
@@ -68,30 +71,50 @@ pub(super) fn settle(api: &Api, draft: &RemoteRef, message_id: &str) -> Result<S
     })
 }
 
-/// Takes away what `left` says there is of the message with Message-ID `message_id` among the drafts,
-/// known by its name or not: what it went as, where it turns out to have been sent.
-pub(super) fn clear(api: &Api, left: &Left, message_id: &str) -> Result<Option<Receipt>, ServerError> {
+/// What became of a message whose drafts were taken away.
+enum Cleared {
+    /// Nothing is left of it.
+    Away,
+    /// It went, as this.
+    Went(Receipt),
+    /// Outlook is sending it, and keeps it until it has.
+    Going,
+}
+
+/// Takes away what `left` says there is of the message with Message-ID `message_id` among the drafts, which
+/// isn't to be sent any more. One that went stays.
+pub(super) fn clear(api: &Api, left: &Left, message_id: &str) -> Result<(), ServerError> {
+    match take_away(api, left, message_id)? {
+        Cleared::Away | Cleared::Went(_) => Ok(()),
+        Cleared::Going => Err(ServerError::Refused(STILL_SENDING.to_owned())),
+    }
+}
+
+/// Takes away what `left` says there is of the message with Message-ID `message_id` among the drafts, known
+/// by its name or not.
+fn take_away(api: &Api, left: &Left, message_id: &str) -> Result<Cleared, ServerError> {
     let mut drafts: Vec<RemoteRef> = left.name().cloned().into_iter().collect();
     // One whose answer never came goes by its Message-ID alone, and may be beside one with a name.
     drafts.extend(making::identified(api, DRAFTS, message_id)?.into_iter().filter(|found| left.name() != Some(found)));
-    let mut went = None;
+    let mut cleared = Cleared::Away;
     for draft in drafts {
-        match making::delete(api, &draft)? {
-            Kept::Mail { message_id: its } => went = Some(receipt(&draft, its, message_id)),
-            Kept::Going => return Err(ServerError::Refused("Outlook is still sending it.".to_owned())),
-            Kept::Draft | Kept::Nothing => {}
+        match (making::delete(api, &draft)?, &cleared) {
+            (Kept::Mail { message_id: its }, _) => cleared = Cleared::Went(receipt(&draft, its, message_id)),
+            (Kept::Going, Cleared::Away) => cleared = Cleared::Going,
+            (Kept::Going | Kept::Draft | Kept::Nothing, _) => {}
         }
     }
-    Ok(went)
+    Ok(cleared)
 }
 
-/// Takes away what `left` says there is of the message with Message-ID `message_id`, for another to
-/// be made: what it went as, where it did after all.
-fn gone_since(api: &Api, left: &Left, message_id: &str) -> Result<Option<Receipt>, ServerError> {
-    Ok(match clear(api, left, message_id)? {
-        Some(went) => Some(went),
-        None => found_in_sent(api, message_id)?,
-    })
+/// Takes away what `left` says there is of the message `sought`, for another to be made: what keeps it from
+/// that, having gone after all, or being sent yet, unless it goes in doubt.
+fn is_kept(api: &Api, left: &Left, sought: &Sought) -> Result<Option<Prepared>, ServerError> {
+    match take_away(api, left, &sought.message_id)? {
+        Cleared::Went(receipt) => Ok(Some(Prepared::Went(receipt))),
+        Cleared::Going if !sought.goes_in_doubt => Ok(Some(Prepared::Untold(STILL_SENDING.to_owned()))),
+        Cleared::Going | Cleared::Away => Ok(found_in_sent(api, &sought.message_id)?.map(Prepared::Went)),
+    }
 }
 
 /// The copy in Sent of the message with Message-ID `message_id`, for one its name doesn't lead to.

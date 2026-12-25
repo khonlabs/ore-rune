@@ -47,6 +47,8 @@ enum State {
 pub(super) enum Stopped {
     /// It did nothing with it, and takes no more of it at that place, for this reason: another is needed.
     Lost(String),
+    /// It turned it down at that place, which says so from then on.
+    TurnedDown(ServerError),
     /// As this says. The place may take the message yet.
     Failed(SendError),
 }
@@ -55,6 +57,7 @@ impl From<Stopped> for SendError {
     fn from(stopped: Stopped) -> Self {
         match stopped {
             Stopped::Lost(why) => Self::TurnedBack(ServerError::Unavailable(why)),
+            Stopped::TurnedDown(why) => Self::TurnedBack(why),
             Stopped::Failed(why) => why,
         }
     }
@@ -206,12 +209,10 @@ fn step(state: &mut State, answer: Answer, size: usize) -> Effect {
         (State::Putting { from, tries }, Answer::Failed(why)) => ask(state, from, tries, Stopped::Failed(why)),
         // What its metadata names is gone.
         (State::Putting { from: 0, tries: 0 }, Answer::Gone) => {
-            Effect::Finish(Err(Stopped::Failed(SendError::TurnedBack(ServerError::Refused(NOWHERE.to_owned())))))
+            Effect::Finish(Err(Stopped::TurnedDown(ServerError::Refused(NOWHERE.to_owned()))))
         }
         (State::Putting { .. }, Answer::Gone) => Effect::Finish(Err(lost("Gmail let go of the message on its way."))),
-        (State::Putting { .. }, Answer::TurnedDown(why)) => {
-            Effect::Finish(Err(Stopped::Failed(SendError::TurnedBack(why))))
-        }
+        (State::Putting { .. }, Answer::TurnedDown(why)) => Effect::Finish(Err(Stopped::TurnedDown(why))),
         (State::Asking { from, tries, failed }, Answer::Failed(_)) => ask(state, from, tries, failed),
         // It says nothing of the message.
         (State::Asking { failed, .. }, Answer::Gone | Answer::TurnedDown(_)) => Effect::Finish(Err(failed)),

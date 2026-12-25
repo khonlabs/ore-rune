@@ -43,7 +43,7 @@ pub trait Transport: Send {
 
     /// Has the server get `message`, built to be sent, ready to go by a name it gives it, once what an
     /// earlier try left of it there, `left`, is dealt with, and looked for as `sought` where that try may
-    /// have gone. It sends nothing: failed, or never answered, the message hasn't gone.
+    /// have gone. It sends nothing: failed, or never answered, the message hasn't gone in this one.
     fn prepare(&mut self, _message: &Built, _left: &Left, _sought: &Sought) -> Result<Prepared, Unfinished> {
         Err(SendError::TurnedBack(not_its_way()).into())
     }
@@ -94,6 +94,9 @@ pub struct Sought {
     pub since: Timestamp,
     /// The account's Sent there, where Ore knows of one.
     pub sent: Option<RemoteMailboxId>,
+    /// Whether the person had it sent again knowing that it may have gone: it goes though the server can't
+    /// say, and stays only where the server says that it went.
+    pub goes_in_doubt: bool,
 }
 
 impl Sought {
@@ -111,6 +114,9 @@ pub enum Prepared {
     Ready(RemoteRef),
     /// It has gone already, in an earlier try: there is nothing to send.
     Went(Receipt),
+    /// The server was asked whether it went in an earlier try, and can't say, for this reason: it isn't to
+    /// go in doubt.
+    Untold(String),
 }
 
 /// What a server says became of a message it was asked to send.

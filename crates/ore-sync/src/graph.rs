@@ -184,8 +184,8 @@ impl Transport for GraphTransport {
         sending::found_in_sent(&self.api, &sought.message_id)
     }
 
-    fn prepare(&mut self, message: &Built, left: &Left, _: &Sought) -> Result<Prepared, Unfinished> {
-        sending::prepare(&self.api, message, left)
+    fn prepare(&mut self, message: &Built, left: &Left, sought: &Sought) -> Result<Prepared, Unfinished> {
+        sending::prepare(&self.api, message, left, sought)
     }
 
     fn send_ready(&mut self, message: &ReadyMessage<'_>) -> Result<Receipt, Unfinished> {
@@ -199,7 +199,7 @@ impl Transport for GraphTransport {
     }
 
     fn clear(&mut self, left: &Left, message_id: &str) -> Result<(), ServerError> {
-        sending::clear(&self.api, left, message_id).map(drop)
+        sending::clear(&self.api, left, message_id)
     }
 }
 

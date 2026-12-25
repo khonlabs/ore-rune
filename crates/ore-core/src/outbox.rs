@@ -69,6 +69,10 @@ const LOOKS_AT_ONE_GOING: u32 = 29;
 /// person: a day's worth. Nothing of it can be changed or saved until then.
 const LOOKS_UNANSWERED: u32 = 32;
 
+/// How many tries, over half an hour, a message waits through for a server that can't say whether an
+/// earlier one went.
+const TRIES_UNTOLD: u32 = 8;
+
 /// How long Ore leaves a server that took a message before it files the copy in Sent: some file one
 /// themselves a moment later, as Zoho's and Exchange's do, which is found there by then.
 pub const COPY_WAIT: SignedDuration = SignedDuration::from_secs(10);
@@ -352,6 +356,10 @@ pub enum Failure {
     /// Lost on its way, the server's answer never coming: it may have arrived, unless it was only
     /// being made ready.
     Uncertain(String),
+    /// Not made ready, as the server was asked whether an earlier try went and can't say. Asked again, later
+    /// each time, and left to the person when it can't for long ([`TRIES_UNTOLD`]): only they have a message
+    /// go in doubt.
+    Untold(String),
 }
 
 impl Failure {
@@ -582,6 +590,8 @@ fn unprepared(tries: u32, maybe_sent: bool, left: Left, why: Failure, now: Times
             Phase::Retrying { at, tries, error, maybe_sent, left }
         }
         Failure::Refused(error) => Phase::Unsent { tries, error, maybe_sent, left },
+        Failure::Untold(error) if tries < TRIES_UNTOLD => Phase::Retrying { at, tries, error, maybe_sent, left },
+        Failure::Untold(error) => Phase::Unsent { tries, error, maybe_sent: true, left },
     }
 }
 
@@ -600,7 +610,7 @@ fn undelivered(
     };
     let at = now + failed.why.wait(tries);
     match failed.why {
-        Failure::Later(error) | Failure::SignIn(error) => {
+        Failure::Later(error) | Failure::SignIn(error) | Failure::Untold(error) => {
             Phase::Retrying { at, tries, error, maybe_sent, left: left(Left::Ready, name) }
         }
         Failure::Refused(error) => Phase::Unsent { tries, error, maybe_sent, left: left(Left::Spoiled, name) },

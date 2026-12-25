@@ -4,7 +4,7 @@
 //! ([`Errand::run`]), and what came of it ([`Report`]), which the store keeps, saying what is left to do
 //! ([`Report::keep`]).
 
-use ore_core::outbox::{Look, Unclear};
+use ore_core::outbox::{Failure, Look, Unclear};
 use ore_core::{
     AccountId, Left, Leftover, MailStore, MailboxRole, OutboxId, OutgoingMessage, Phase, Queued, Receipt,
     RemoteMailboxId, RemoteRef, SentCopy, ServerError, Stage, Stamp, StoreError, Timestamp, display_subject,
@@ -77,6 +77,8 @@ enum Came {
     Went(Receipt),
     /// It didn't go, or may not have, in this try.
     Failed(Unfinished),
+    /// It didn't go in this try, as its server can't say whether it did in an earlier one, for this reason.
+    Untold(String),
     /// The server was asked what became of it, and doesn't say it went; or why it couldn't be.
     Sought(Result<Look, ServerError>),
     /// Its copy is in Sent on the server, or why it isn't.
@@ -129,7 +131,7 @@ impl Errand {
         let account = store.account(queued.account())?;
         let sought = || {
             let sent = store.mailbox_with_role(account.id, MailboxRole::Sent).and_then(|sent| sent.remote.clone());
-            Sought { message_id: queued.message_id(account), since: queued.given, sent }
+            Sought { message_id: queued.message_id(account), since: queued.given, sent, goes_in_doubt: false }
         };
         // The store took it only as it can go: a Settings change since could still leave it short.
         let written = || {
@@ -140,9 +142,10 @@ impl Errand {
         // said to come to, and whatever is kept of it: a look more keeps the message from going twice.
         let is_first_try = |tries: u32| tries == 1 && !store.is_reopened(queued.id);
         let ask = match &queued.phase {
-            Phase::Preparing { tries, left, .. } => {
+            Phase::Preparing { tries, maybe_sent, left } => {
                 let left = if is_first_try(*tries) { left.clone() } else { left.clone().unheard() };
-                written().map(|written| Ask::Prepare { written, left, sought: sought() })
+                let sought = Sought { goes_in_doubt: *maybe_sent, ..sought() };
+                written().map(|written| Ask::Prepare { written, left, sought })
             }
             Phase::Sending { name: Some(name), tries, .. } => {
                 let (name, message_id) = (name.clone(), queued.message_id(account));
@@ -196,6 +199,7 @@ impl Errand {
             Ask::Prepare { written, left, sought } => match transport.prepare(&written.built(), left, sought) {
                 Ok(Prepared::Ready(name)) => Came::Ready(name),
                 Ok(Prepared::Went(receipt)) => Came::Went(receipt),
+                Ok(Prepared::Untold(why)) => Came::Untold(why),
                 Err(unfinished) => Came::Failed(unfinished),
             },
             Ask::SendReady { name, message_id, asked_before, written } => {
@@ -298,7 +302,7 @@ impl Report {
         match &self.came {
             Came::Failed(unfinished) => unfinished.why.wants_sign_in(),
             Came::Sought(Err(error)) | Came::Filed(Err(error)) | Came::Cleared(Err(error)) => error.wants_sign_in(),
-            Came::Ready(_) | Came::Went(_) | Came::Sought(Ok(_)) => false,
+            Came::Ready(_) | Came::Went(_) | Came::Untold(_) | Came::Sought(Ok(_)) => false,
             Came::Filed(Ok(())) | Came::Cleared(Ok(())) | Came::Unasked => false,
         }
     }
@@ -325,6 +329,7 @@ impl Report {
                 subject.filter(|_| !is_kept).map_or(Upshot::Settled, Upshot::Uncopied)
             }
             Came::Failed(unfinished) => waits(store.not_delivered(id, unfinished, at)),
+            Came::Untold(why) => waits(store.not_delivered(id, Failure::Untold(why), at)),
             Came::Sought(sought) => waits(store.not_settled(id, sought.unwrap_or_else(unmade), at)),
             Came::Filed(Ok(())) => {
                 store.copy_filed(id);

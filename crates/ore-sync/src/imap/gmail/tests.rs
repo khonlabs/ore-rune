@@ -82,6 +82,7 @@ fn what_gmail_sent_is_found_in_its_sent_by_the_message_id_it_came_with() {
         message_id: built.message_id.clone(),
         since: draft_save().stamp.date,
         sent: Some(RemoteMailboxId::new("[Gmail]/Sent Mail")),
+        goes_in_doubt: false,
     };
     let source = String::from_utf8(built.senders_copy().bytes()).unwrap();
     // In All Mail, but a draft, or one that speaks of it, isn't it.

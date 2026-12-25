@@ -7,10 +7,11 @@ use super::{Prepared, ReadyMessage, SendError, Sought, Transport, Unfinished};
 
 /// `message` made ready by a server that names it first, nothing of it being there yet: its name.
 pub(crate) fn prepared(transport: &mut dyn Transport, message: &Built) -> Result<RemoteRef, Unfinished> {
-    let sought = Sought { message_id: message.message_id.clone(), since: Timestamp::UNIX_EPOCH, sent: None };
+    let (message_id, since) = (message.message_id.clone(), Timestamp::UNIX_EPOCH);
+    let sought = Sought { message_id, since, sent: None, goes_in_doubt: false };
     match transport.prepare(message, &Left::Nothing, &sought)? {
         Prepared::Ready(name) => Ok(name),
-        Prepared::Went(receipt) => panic!("it went before it was sent: {receipt:?}"),
+        other => panic!("nothing was there before: {other:?}"),
     }
 }
 

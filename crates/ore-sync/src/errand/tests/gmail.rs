@@ -213,3 +213,23 @@ fn a_message_gmail_never_tells_of_nor_lists_waits_for_the_person_and_is_looked_f
     ore.work();
     ore.went_once("found as it was to go again");
 }
+
+/// Gmail can't describe one of the messages in Sent, so it can't say whether that is this one, which Ore, closed
+/// since it was sent, is to make sure of.
+#[test]
+fn a_message_gmail_cant_say_went_waits_for_the_person_and_goes_once_they_have_it_go_again() {
+    let mut ore = opens(false);
+    let other = crate::gmail::testing::message("Me <me@gmail.com>", "Other", "other@x");
+    let other = ore.world.gmail.put(&other, &["SENT"], at(-60));
+    ore.world.gmail.fail_on(&other);
+    let id = ore.send(Vec::new());
+    ore.reopen();
+    ore.go_on();
+    let Some(Phase::Unsent { error, maybe_sent: true, .. }) = ore.phase() else { panic!("{:?}", ore.phase()) };
+    assert_eq!((error.as_str(), ore.world.sent().len()), ("Backend Error", 1), "it hasn't gone in doubt");
+    assert!(ore.now > at(1_200) && ore.now < at(3_600), "nor kept the person waiting for long: {}", ore.now);
+
+    assert!(ore.store.send_now(id, ore.now));
+    ore.work();
+    assert_eq!((ore.phase(), ore.world.sent().len()), (None, 2));
+}

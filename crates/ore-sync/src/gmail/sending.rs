@@ -42,9 +42,18 @@ struct Place {
     digest: u64,
     /// Whether it is to join the conversation of the message it answers.
     joins: bool,
-    /// Whether Gmail turned it down there: it may be for that conversation, gone since it was found, as
-    /// Gmail says so as of anything else wrong.
-    turned_down: bool,
+    /// What Gmail turned down there, for good: it says so again however often that place is asked, whatever
+    /// has changed since.
+    turned_down: Option<TurnedDown>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+enum TurnedDown {
+    /// The message: it may be for the conversation it was to join, gone since it was found, as Gmail says so
+    /// as of anything else wrong.
+    Message,
+    /// The account, just then: it had sent too much, or was to sign in again.
+    Account,
 }
 
 impl Place {
@@ -80,18 +89,19 @@ pub(super) fn prepare(
         senders::confirm(api, from).map_err(SendError::TurnedBack)?;
     }
     if *left != Left::Nothing
-        && let Some(receipt) = gone_since(api, left, sought).map_err(for_now)?
+        && let Some(kept) = is_kept(api, left, sought).map_err(for_now)?
     {
-        return Ok(Prepared::Went(receipt));
+        return Ok(kept);
     }
-    let was_turned_down = left.name().and_then(Place::of).is_some_and(|place| place.joins && place.turned_down);
-    let thread = if was_turned_down { None } else { thread_of(api, message).map_err(SendError::TurnedBack)? };
+    let was_turned_down = |place: Place| place.joins && place.turned_down == Some(TurnedDown::Message);
+    let goes_alone = left.name().and_then(Place::of).is_some_and(was_turned_down);
+    let thread = if goes_alone { None } else { thread_of(api, message).map_err(SendError::TurnedBack)? };
     let copy = message.senders_copy();
     let open = |thread: Option<&str>| {
         let metadata = thread.map_or_else(|| json!({}), |thread| json!({ "threadId": thread }));
         let url = api.open_upload("/messages/send", &metadata, copy.size(), cost::SEND)?;
         let (size, digest) = (copy.size(), fnv_1a(&copy.bytes()));
-        Ok(Place { url, size, digest, joins: thread.is_some(), turned_down: false })
+        Ok(Place { url, size, digest, joins: thread.is_some(), turned_down: None })
     };
     let place = match open(thread.as_deref()) {
         Err(ServerError::Refused(_)) if thread.is_some() => open(None),
@@ -114,8 +124,16 @@ pub(super) fn send(api: &Api, message: &ReadyMessage<'_>) -> Result<Receipt, Unf
     match uploading::go_on(api, &place.url, &copy) {
         Ok(said) => Ok(receipt(&said, message.message_id)),
         Err(Stopped::Lost(why)) => Err(spoiled(&why)),
-        Err(Stopped::Failed(SendError::TurnedBack(ServerError::Refused(why)))) if place.joins => {
-            Err(Unfinished::spoiled(&why, Place { turned_down: true, ..place }.name()))
+        Err(Stopped::TurnedDown(why)) => {
+            let joins = place.joins;
+            let turned_down = if why.stops_all() { TurnedDown::Account } else { TurnedDown::Message };
+            let left = Left::Spoiled(Place { turned_down: Some(turned_down), ..place }.name());
+            // Without that conversation it may do.
+            let why = match why {
+                ServerError::Refused(why) if joins => ServerError::Unavailable(why),
+                why => why,
+            };
+            Err(Unfinished { why: SendError::TurnedBack(why), left: Some(left) })
         }
         Err(Stopped::Failed(why)) => Err(why.into()),
     }
@@ -123,47 +141,83 @@ pub(super) fn send(api: &Api, message: &ReadyMessage<'_>) -> Result<Receipt, Unf
 
 /// What became of the message `sought`, which Gmail was handed at the place `name` says.
 pub(super) fn settle(api: &Api, name: &RemoteRef, sought: &Sought) -> Result<Settled, ServerError> {
-    let at_its_place = match Place::of(name) {
-        Some(place) => uploading::standing(api, &place.url, place.size).map(|standing| match standing {
-            Standing::Done(said) => Settled::Went(receipt(&said, &sought.message_id)),
-            Standing::UpTo(taken) if taken < place.size => Settled::Unsent,
-            Standing::UpTo(_) => Settled::Going,
-            Standing::Gone => Settled::Nothing,
-        }),
-        None => Ok(Settled::Nothing),
-    };
+    let at_its_place = at_its_place(api, name, sought);
     if let Ok(Settled::Went(_)) = at_its_place {
         return at_its_place;
     }
     // Whatever the place says short of that it went, or doesn't, a copy in Sent says so.
-    find_sent(api, sought)?.map_or(at_its_place, |receipt| Ok(Settled::Went(receipt)))
+    match look_in_sent(api, sought) {
+        Ok(InSent::Copy(receipt)) => Ok(Settled::Went(receipt)),
+        // What the place knows for sure is so whether or not Sent can be read.
+        Ok(InSent::Undescribed(why)) | Err(why) if !matches!(at_its_place, Ok(Settled::Unsent | Settled::Going)) => {
+            Err(why)
+        }
+        Ok(InSent::Nothing | InSent::Undescribed(_)) | Err(_) => at_its_place,
+    }
+}
+
+/// What the place `name` says became of the message `sought`, which Gmail was handed there.
+fn at_its_place(api: &Api, name: &RemoteRef, sought: &Sought) -> Result<Settled, ServerError> {
+    let Some(place) = Place::of(name) else { return Ok(Settled::Nothing) };
+    if place.turned_down.is_some() {
+        return Ok(Settled::Unsent);
+    }
+    Ok(match uploading::standing(api, &place.url, place.size)? {
+        Standing::Done(said) => Settled::Went(receipt(&said, &sought.message_id)),
+        Standing::UpTo(taken) if taken < place.size => Settled::Unsent,
+        Standing::UpTo(_) => Settled::Going,
+        Standing::Gone => Settled::Nothing,
+    })
+}
+
+/// What Sent has of a message looked for there.
+enum InSent {
+    Copy(Receipt),
+    Nothing,
+    /// Not among the messages Gmail describes: it may be one that Gmail can't, for this reason.
+    Undescribed(ServerError),
 }
 
 /// What Gmail has in Sent of the message `sought`.
-pub(super) fn find_sent(api: &Api, sought: &Sought) -> Result<Option<Receipt>, ServerError> {
+fn look_in_sent(api: &Api, sought: &Sought) -> Result<InSent, ServerError> {
     let mut labels = Labels::new(api.clone());
+    let mut undescribed = None;
     let sent = messages::sent_since(api, (sought.since - APART).as_second())?;
     // The oldest first: it went soon after it was sent, whenever it is looked for.
     for ids in sent.rchunks(AT_ONCE) {
         let listed = messages::listed(api, &mut labels, ids)?;
         if let Some(copy) = listed.headers.into_iter().find(|header| header.is_called(&sought.message_id)) {
-            return Ok(Some(sought.receipt(copy)));
+            return Ok(InSent::Copy(sought.receipt(copy)));
         }
-        // It may be one that Gmail couldn't describe.
-        if let Some((_, why)) = listed.failed.into_iter().next() {
-            return Err(why);
-        }
+        undescribed = undescribed.or(listed.failed.into_iter().next().map(|(_, why)| why));
     }
-    Ok(None)
+    Ok(undescribed.map_or(InSent::Nothing, InSent::Undescribed))
 }
 
-/// What the message `sought` went as, where an earlier try did that left `left`.
-fn gone_since(api: &Api, left: &Left, sought: &Sought) -> Result<Option<Receipt>, ServerError> {
-    let Some(name) = left.name() else { return find_sent(api, sought) };
-    match settle(api, name, sought)? {
-        Settled::Went(receipt) => Ok(Some(receipt)),
-        Settled::Going => Err(ServerError::Unavailable("Gmail is still sending it.".to_owned())),
-        Settled::Unsent | Settled::Draft | Settled::Nothing => Ok(None),
+/// The copy Gmail has in Sent of the message `sought`. Fails where one that Gmail can't describe may be it.
+pub(super) fn find_sent(api: &Api, sought: &Sought) -> Result<Option<Receipt>, ServerError> {
+    match look_in_sent(api, sought)? {
+        InSent::Copy(receipt) => Ok(Some(receipt)),
+        InSent::Nothing => Ok(None),
+        InSent::Undescribed(why) => Err(why),
+    }
+}
+
+/// What keeps the message `sought` from being made ready, an earlier try having left `left`: that it went
+/// then, or that Gmail can't say whether it did, unless it goes in doubt. None where it didn't go.
+fn is_kept(api: &Api, left: &Left, sought: &Sought) -> Result<Option<Prepared>, ServerError> {
+    let at_its_place = left.name().map_or(Ok(Settled::Nothing), |name| at_its_place(api, name, sought));
+    if let Ok(Settled::Went(receipt)) = at_its_place {
+        return Ok(Some(Prepared::Went(receipt)));
+    }
+    let untold = |why: String| (!sought.goes_in_doubt).then_some(Prepared::Untold(why));
+    match (at_its_place, look_in_sent(api, sought)) {
+        (_, Ok(InSent::Copy(receipt))) => Ok(Some(Prepared::Went(receipt))),
+        (Ok(Settled::Unsent), _) => Ok(None),
+        (_, Err(why)) => Err(why),
+        (Ok(Settled::Going), _) => Ok(untold("Gmail is still sending it.".to_owned())),
+        (Err(why), _) | (_, Ok(InSent::Undescribed(why))) => Ok(untold(why.to_string())),
+        (Ok(_), Ok(InSent::Nothing)) => Ok(None),
     }
 }
 

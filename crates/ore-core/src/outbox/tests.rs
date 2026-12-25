@@ -306,6 +306,27 @@ fn a_message_that_couldnt_be_made_ready_hasnt_gone_whatever_came_of_the_try() {
 }
 
 #[test]
+fn a_message_its_server_cant_say_went_before_waits_half_an_hour_then_for_the_person() {
+    let untold = || Failure::Untold("Backend Error".to_owned()).into();
+    let mut phase = preparing(1, false, Left::Spoiled(name()));
+    let (mut now, mut asked) = (0, 1);
+    while let (Phase::Retrying { at: again, maybe_sent: false, .. }, _) =
+        stepped(phase.clone(), Event::Failed(untold(), at(now)))
+    {
+        now = again.duration_since(at(0)).as_secs();
+        asked += 1;
+        phase = preparing(asked, false, Left::Spoiled(name()));
+    }
+    assert!((30 * 60..60 * 60).contains(&now), "asked {asked} times over {now} s");
+
+    let (given_up, _) = stepped(phase, Event::Failed(untold(), at(now)));
+    let error = "Backend Error".to_owned();
+    assert_eq!(given_up, Phase::Unsent { tries: asked, error, maybe_sent: true, left: Left::Spoiled(name()) });
+    let (again, _) = stepped(given_up, Event::SendNow(at(now)));
+    assert_eq!(stepped(again, Event::Tick(at(now))).0, preparing(asked + 1, true, Left::Spoiled(name())));
+}
+
+#[test]
 fn a_draft_turned_back_for_now_is_sent_again_by_its_name_and_one_refused_is_made_anew() {
     let (waiting, _) = stepped(sending(1, false), Event::Failed(later("Server busy."), at(0)));
     assert_eq!(stepped(waiting, Event::Tick(at(15))), (sending(2, false), Effect::HandOver));

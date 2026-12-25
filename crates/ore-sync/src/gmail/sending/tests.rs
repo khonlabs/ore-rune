@@ -52,7 +52,7 @@ fn sent(gmail: &Gmail) -> Vec<String> {
 
 /// `message` as it is looked for.
 fn sought(message: &Built) -> Sought {
-    Sought { message_id: message.message_id.clone(), since: date(0), sent: None }
+    Sought { message_id: message.message_id.clone(), since: date(0), sent: None, goes_in_doubt: false }
 }
 
 /// Whether nothing went, only for now, leaving what was there before.
@@ -241,11 +241,57 @@ fn a_message_that_went_isnt_made_ready_again_whatever_is_left_of_it() {
         assert_eq!(receipt.kept_as, Some(kept.clone()));
     }
 
-    // Unless Gmail can't say.
-    gmail.fail_on(kept.as_str());
-    assert!(put_off(&transport.prepare(&message, &Left::Unnamed, &sought(&message)).unwrap_err()));
     gmail.cut_off(FetchError::Unreachable("offline".to_owned()));
     assert!(put_off(&transport.prepare(&message, &Left::Unnamed, &sought(&message)).unwrap_err()));
+}
+
+#[test]
+fn a_message_gmail_cant_say_went_goes_again_only_where_the_person_has_it_go_in_doubt() {
+    let gmail = Gmail::new();
+    let mut transport = transport(&gmail);
+    let message = note("me@gmail.com");
+    let name = prepared(&mut transport, &message).unwrap();
+    let in_doubt = Sought { goes_in_doubt: true, ..sought(&message) };
+
+    // Gmail can't describe one of the messages in Sent. The place says that it isn't this one, while it is there.
+    let other = gmail.put(&testing::message("Me <me@gmail.com>", "Other", "other@x"), &["SENT"], date(-60));
+    gmail.fail_on(&other);
+    assert_eq!(transport.settle(&name, &sought(&message)), Ok(Settled::Unsent));
+    let left = Left::Spoiled(name.clone());
+    assert!(matches!(transport.prepare(&message, &left, &sought(&message)), Ok(Prepared::Ready(_))));
+    gmail.forget_uploads();
+    for left in [left, Left::Unnamed] {
+        let untold = Ok(Prepared::Untold("Backend Error".to_owned()));
+        assert_eq!(transport.prepare(&message, &left, &sought(&message)), untold);
+        assert!(matches!(transport.prepare(&message, &left, &in_doubt), Ok(Prepared::Ready(_))));
+    }
+    gmail.heal();
+
+    // Gmail has it whole, and never says that it sent it.
+    let name = prepared(&mut transport, &message).unwrap();
+    gmail.break_uploads(std::iter::once(Break::Spared).chain(std::iter::repeat_n(Break::Stalled, 20)));
+    assert!(matches!(send_ready(&mut transport, &name, &message).unwrap_err().why, SendError::Uncertain(_)));
+    let left = Left::Spoiled(name);
+    let untold = Ok(Prepared::Untold("Gmail is still sending it.".to_owned()));
+    assert_eq!(transport.prepare(&message, &left, &sought(&message)), untold);
+    assert!(matches!(transport.prepare(&message, &left, &in_doubt), Ok(Prepared::Ready(_))));
+    gmail.heal();
+}
+
+#[test]
+fn a_place_that_turned_the_message_down_for_the_accounts_sake_doesnt_hold_it_back_after() {
+    let (gmail, original) = gmail_with_a_message();
+    let mut transport = transport(&gmail);
+    let reply = reply("Yes.");
+    let name = prepared(&mut transport, &reply).unwrap();
+    gmail.break_uploads([Break::Spared, Break::ForGood(429, "User-rate limit exceeded (Mail sending)")]);
+
+    let turned_down = send_ready(&mut transport, &name, &reply).unwrap_err();
+    assert!(matches!(turned_down.why, SendError::TurnedBack(ServerError::RateLimited(_))), "{turned_down:?}");
+    let left = turned_down.left.expect("another place is needed");
+    let Ok(Prepared::Ready(name)) = transport.prepare(&reply, &left, &sought(&reply)) else { panic!("ready to go") };
+    send_ready(&mut transport, &name, &reply).unwrap();
+    assert_eq!(gmail.thread_of(&sent(&gmail)[0]), gmail.thread_of(&original), "in its conversation still");
 }
 
 #[test]
