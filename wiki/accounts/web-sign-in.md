@@ -37,9 +37,11 @@ account ของ Google และ Microsoft sign in บนหน้าของ
   connection ที่ browser เปิดไว้ก่อนแต่ไม่ถามอะไรถูกปิดหลัง 1 s, ที่หายไปก่อนรับไม่จบการรอ;
   `Stopper::stop` จาก thread อื่น (ปุ่ม Cancel) → `Stopped`
 - **`exchange` / `refresh` / `revoke`** — form POST ไป token server (escape ทุกอย่างนอก unreserved ของ RFC 3986 ให้ `+ / =`
-  ใน token รอด); `Tokens { access, lasts (expires_in หรือ 1 ชม.), refresh, scopes, identity, tenant }` (`scopes` ไม่มี = ได้ทุกอย่างที่ขอ,
+  ใน token รอด); `refresh` บอก scope เดิมทั้งหมดเฉพาะที่ผู้ใช้ให้ทั้งหมดหรือไม่ให้เลย (`mail_scope` ไม่มี: Microsoft ซึ่ง[ไม่บอกแล้วเคยถูกอ่านเป็นขอ token ของอย่างอื่น](https://learn.microsoft.com/en-us/answers/questions/192699/confusing-error-message-on-failed-refresh-token-re));
+  Google ให้เลือกทีละอย่าง ขอเกินที่ให้ไว้จะถูกปฏิเสธ; `Tokens { access, lasts (expires_in หรือ 1 ชม.), refresh, scopes, identity, tenant }` (`scopes` ไม่มี = ได้ทุกอย่างที่ขอ,
   RFC 6749 §5.1); `Identity` (email, name) และ `tenant`
-  (claim `tid`: directory ที่ Microsoft เก็บ account) อ่านจาก ID token ที่มาจาก token server ตรง ๆ บน TLS
+  (directory ที่ Microsoft เก็บ account: claim `tid` ซึ่ง[เอกสารหนึ่ง](https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference)ว่าต้องขอ
+  scope `profile` ที่ Ore ไม่ได้ขอ, ไม่มีก็อ่านจาก `iss` ซึ่งมีเสมอ) อ่านจาก ID token ที่มาจาก token server ตรง ๆ บน TLS
   (OpenID Connect Core §3.1.3.7) ไม่ตรวจ signature และไม่ใช้ให้สิทธิ์อะไร;
   429 → `RateLimited`; ปฏิเสธด้วย `error` ของ OAuth → ตามชนิดของ `Refusal`; 401 ที่อ่านออกแต่ไม่มี `error` → `SignInRefused`;
   ที่เหลือ (5xx, หน้าเว็บที่มาแทนคำตอบ, 200 ที่ไม่มี token, ไม่มีคำตอบ) → `Unavailable` ไม่เคยบอกให้ sign in ใหม่ เพราะอาจไม่ใช่ service ที่ตอบ.
