@@ -149,6 +149,27 @@ fn a_message_that_breaks_off_goes_on_from_where_gmail_has_it_once_ore_opens_agai
 }
 
 #[test]
+fn a_message_is_found_in_sent_while_the_place_it_was_handed_over_at_fails() {
+    let mut ore = opens(false);
+    ore.world.gmail.break_uploads([Break::Spared, Break::After(usize::MAX)]);
+    ore.world.gmail.break_uploads(std::iter::repeat_n(Break::With(503), 500));
+    ore.send(Vec::new());
+    ore.go_on();
+    assert!(ore.now < at(60), "at the first look: {}", ore.now);
+    ore.went_once("found in Sent");
+}
+
+/// A search Gmail won't make says nothing of the message: threading is worth less than its going.
+#[test]
+fn a_reply_goes_though_gmail_wont_say_which_conversation_it_answers() {
+    let mut ore = opens(false);
+    ore.world.gmail.refuse_searches_by_message_id();
+    ore.send(Vec::new());
+    ore.go_on();
+    assert_eq!((ore.phase(), ore.world.sent().len()), (None, 1));
+}
+
+#[test]
 fn a_message_gmail_never_tells_of_nor_lists_waits_for_the_person_and_is_looked_for_as_it_goes_again() {
     let mut ore = opens(false);
     ore.world.gmail.break_uploads([Break::Spared, Break::After(usize::MAX), Break::Forgotten]);

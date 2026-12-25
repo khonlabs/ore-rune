@@ -123,17 +123,20 @@ pub(super) fn send(api: &Api, message: &ReadyMessage<'_>) -> Result<Receipt, Unf
 
 /// What became of the message `sought`, which Gmail was handed at the place `name` says.
 pub(super) fn settle(api: &Api, name: &RemoteRef, sought: &Sought) -> Result<Settled, ServerError> {
-    let standing = match Place::of(name) {
-        Some(place) => match uploading::standing(api, &place.url, place.size)? {
-            Standing::Done(said) => return Ok(Settled::Went(receipt(&said, &sought.message_id))),
+    let at_its_place = match Place::of(name) {
+        Some(place) => uploading::standing(api, &place.url, place.size).map(|standing| match standing {
+            Standing::Done(said) => Settled::Went(receipt(&said, &sought.message_id)),
             Standing::UpTo(taken) if taken < place.size => Settled::Unsent,
             Standing::UpTo(_) => Settled::Going,
             Standing::Gone => Settled::Nothing,
-        },
-        None => Settled::Nothing,
+        }),
+        None => Ok(Settled::Nothing),
     };
-    // Whatever the place says short of that it went, a copy in Sent says so.
-    Ok(find_sent(api, sought)?.map_or(standing, Settled::Went))
+    if let Ok(Settled::Went(_)) = at_its_place {
+        return at_its_place;
+    }
+    // Whatever the place says short of that it went, or doesn't, a copy in Sent says so.
+    find_sent(api, sought)?.map_or(at_its_place, |receipt| Ok(Settled::Went(receipt)))
 }
 
 /// What Gmail has in Sent of the message `sought`.

@@ -281,7 +281,8 @@ fn in_its_conversation(
 
 /// The conversation of the message `message` answers, found by the Message-ID its In-Reply-To names,
 /// else the last its References do; or, where Gmail doesn't have that message, of the newest it has
-/// of the others its References name.
+/// of the others its References name. None where Gmail won't look for one: the message goes, or is kept,
+/// all the same.
 pub(super) fn thread_of(api: &Api, message: &Built) -> Result<Option<String>, ServerError> {
     let summary = HeaderSummary::of_message(&message.header());
     let Some(answered) = summary.in_reply_to.or_else(|| summary.references.last().cloned()) else {
@@ -298,8 +299,11 @@ pub(super) fn thread_of(api: &Api, message: &Built) -> Result<Option<String>, Se
 /// The conversation of the newest message Gmail has of those whose Message-IDs are `ids`.
 fn conversation_of(api: &Api, ids: &[String]) -> Result<Option<String>, ServerError> {
     let Some(search) = message_ids(ids) else { return Ok(None) };
-    let listing = messages::list(api, &[("q", &search), ("includeSpamTrash", "true"), ("maxResults", "1")])?;
-    Ok(listing.messages.into_iter().find_map(|message| message.thread_id))
+    match messages::list(api, &[("q", &search), ("includeSpamTrash", "true"), ("maxResults", "1")]) {
+        Ok(listing) => Ok(listing.messages.into_iter().find_map(|message| message.thread_id)),
+        Err(ServerError::Refused(_)) => Ok(None),
+        Err(why) => Err(why),
+    }
 }
 
 #[cfg(test)]

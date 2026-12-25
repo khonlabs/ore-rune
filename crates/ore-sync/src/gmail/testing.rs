@@ -100,6 +100,8 @@ struct State {
     passed_over: BTreeSet<String>,
     /// The messages Gmail lists before all others, however old, by their ids.
     listed_first: BTreeSet<String>,
+    /// Whether Gmail turns down searches by Message-ID.
+    refuses_message_ids: bool,
     /// The message deleted as the next upload comes.
     deleted_before_upload: Option<String>,
     /// The uploads opened, by the names their places have.
@@ -163,6 +165,7 @@ impl Gmail {
             undescribed: BTreeSet::new(),
             passed_over: BTreeSet::new(),
             listed_first: BTreeSet::new(),
+            refuses_message_ids: false,
             deleted_before_upload: None,
             uploads: BTreeMap::new(),
             breaks: VecDeque::new(),
@@ -355,6 +358,11 @@ impl Gmail {
         self.lock().passed_over.insert(id.to_owned());
     }
 
+    /// Turns down every search by Message-ID from now on, until [`heal`](Self::heal).
+    pub fn refuse_searches_by_message_id(&self) {
+        self.lock().refuses_message_ids = true;
+    }
+
     /// Lists message `id` before all others from now on, however old it is, as Gmail's lists, newest
     /// first, now and then have an old one among the new.
     pub fn list_first(&self, id: &str) {
@@ -368,6 +376,7 @@ impl Gmail {
         state.undescribed.clear();
         state.passed_over.clear();
         state.listed_first.clear();
+        state.refuses_message_ids = false;
         state.shown_to = None;
         state.breaks.clear();
     }

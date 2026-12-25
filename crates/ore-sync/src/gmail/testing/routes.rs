@@ -115,6 +115,9 @@ fn thread(state: &State, id: &str, format: &str) -> Reply {
 fn list(state: &State, query: &Query) -> Reply {
     let spam_and_trash = query.get("includeSpamTrash") == Some("true");
     let search = query.get("q").unwrap_or_default();
+    if state.refuses_message_ids && search.contains("rfc822msgid:") {
+        return refused(400, "Invalid search");
+    }
     let label = query.get("labelIds");
     let mut hits: Vec<(&String, &Kept)> = state
         .messages
