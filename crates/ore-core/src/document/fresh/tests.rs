@@ -204,6 +204,25 @@ fn an_outlook_header_in_a_box_starts_the_history_with_the_box() {
 }
 
 #[test]
+fn a_line_drawn_in_plain_text_over_a_header_goes_with_it() {
+    let (shown, trimmed) = said(vec![
+        paragraph("Yes, tomorrow."),
+        paragraph("________________________________"),
+        paragraph("จาก: Ploy <ploy@ore.example>\nส่ง: 7 ธันวาคม 2569 9:00\nถึง: Nok"),
+        paragraph("Lunch?"),
+    ]);
+    assert_eq!((shown, trimmed), (vec!["Yes, tomorrow.".to_owned()], true));
+}
+
+#[test]
+fn a_trip_and_a_memo_are_what_the_sender_wrote() {
+    for says in ["From: Bangkok\nTo: Osaka\nDate: 23 November 2026", "To: All staff\nFrom: HR\nDate: 1 January 2027"] {
+        let (shown, trimmed) = said(vec![paragraph(says), paragraph("Gate opens at 9.")]);
+        assert_eq!((shown, trimmed), (vec![says.to_owned(), "Gate opens at 9.".to_owned()], false));
+    }
+}
+
+#[test]
 fn a_from_line_alone_is_just_text() {
     let (shown, trimmed) = said(vec![paragraph("From: the team, with thanks."), paragraph("See you all.")]);
     assert_eq!(shown, ["From: the team, with thanks.", "See you all."]);
@@ -244,9 +263,11 @@ fn the_signature_under_its_delimiter_is_left_out() {
 
 #[test]
 fn a_phone_signing_off_is_left_out() {
-    let (shown, trimmed) = said(vec![paragraph("On my way."), paragraph("Sent from my iPhone")]);
-    assert_eq!(shown, ["On my way."]);
-    assert!(trimmed);
+    for line in ["Sent from my iPhone", "ส่งจาก iPhone ของฉัน", "Sent from Outlook for iOS", "Von meinem iPhone gesendet"]
+    {
+        let (shown, trimmed) = said(vec![paragraph("On my way."), paragraph(line)]);
+        assert_eq!((shown, trimmed), (vec!["On my way.".to_owned()], true), "{line}");
+    }
 }
 
 #[test]

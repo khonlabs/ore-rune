@@ -4,11 +4,11 @@
 //!
 //! History is what follows the last thing the sender wrote: a run of quotes at the end, with the
 //! line that introduces them ("On Mon, 7 Dec 2026, Ploy wrote:"), or everything from a header
-//! Outlook writes over the message it answers or passes on ("From: … Sent: …", "-----Original
-//! Message-----", "---------- Forwarded message ---------"). A sign-off of a few words under the
+//! Outlook writes over the message it answers or passes on ("From: … Sent: …", in the languages
+//! [`header`] knows, "-----Original Message-----", "---------- Forwarded message ---------"). A sign-off of a few words under the
 //! quotes ("Ploy", "Thanks,\nNok") stays, below what the sender wrote. Quotes between what the
 //! sender wrote stay: they are what each answer answers. The signature is what follows its delimiter, a line
-//! of "-- ", or a last line such as "Sent from my iPhone".
+//! of "-- ", or a last line such as "Sent from my iPhone", in the phone's own language.
 //!
 //! A box the page draws around them doesn't hide them: a box of nothing but quotes is a quote, as
 //! a page that designs its quotes draws one around them, and a box that opens with a header starts
@@ -20,14 +20,41 @@
 //! What is left out is kept, in the order the document has it ([`Fresh::left_out`]): a reader shows
 //! the history and the signature where they were, under a toggle, as Gmail shows trimmed content.
 
+mod header;
+
 use super::blocks::visit;
 use super::{Block, Document};
 
-/// The longest line read as the one that introduces quoted history, in characters.
-const MAX_INTRODUCTION: usize = 300;
-
-/// The lines a mail program writes to start the message passed on or answered under its own.
-const MARKERS: [&str; 3] = ["original message", "forwarded message", "begin forwarded message:"];
+/// What the line a phone closes its mail with starts with, as iPhones, Galaxys and Outlook write it.
+const PHONES: [&str; 27] = [
+    "Sent from my ",
+    "Sent from Outlook for ",
+    "Get Outlook for ",
+    "ส่งจาก iPhone",
+    "ส่งจาก iPad",
+    "ส่งจาก Outlook",
+    "รับ Outlook สำหรับ",
+    "ดาวน์โหลด Outlook สำหรับ",
+    "Von meinem iP",
+    "Von meinem Samsung",
+    "Gesendet von Outlook für",
+    "Envoyé de mon iP",
+    "Envoyé à partir de Outlook",
+    "Enviado desde mi iP",
+    "Enviado do iP",
+    "Enviado do meu iP",
+    "Inviato da iP",
+    "Verstuurd vanaf mijn iP",
+    "Skickat från min iP",
+    "Отправлено с iP",
+    "Đã gửi từ iP",
+    "iPhoneから送信",
+    "iPadから送信",
+    "发自我的iPhone",
+    "发自我的 iPhone",
+    "從我的iPhone傳送",
+    "나의 iPhone에서 보냄",
+];
 
 /// The most lines, characters a line and words a line a sign-off under quoted history has.
 const SIGN_OFF: (usize, usize, usize) = (2, 40, 4);
@@ -197,8 +224,13 @@ fn history(blocks: &[Block]) -> Option<(Cut, Option<usize>)> {
 /// The first block of the run of lines across the page and blank paragraphs that ends right
 /// before block `n`, or `n`.
 fn before_rules(blocks: &[Block], n: usize) -> usize {
+    let is_rule = |block: &Block| match block {
+        Block::Rule => true,
+        Block::Paragraph(text) => header::is_ruled(text.content()),
+        _ => false,
+    };
     let mut start = n;
-    while start > 0 && (matches!(blocks[start - 1], Block::Rule) || is_blank(&blocks[start - 1])) {
+    while start > 0 && (is_rule(&blocks[start - 1]) || is_blank(&blocks[start - 1])) {
         start -= 1;
     }
     start
@@ -208,29 +240,12 @@ fn before_rules(blocks: &[Block], n: usize) -> usize {
 /// that opens with one.
 fn header_in(block: &Block) -> Option<usize> {
     match block {
-        Block::Paragraph(text) => header_start(text.content()),
+        Block::Paragraph(text) => header::start(text.content()),
         Block::Frame(frame) => {
             frame.blocks.iter().find(|block| !is_blank(block)).and_then(header_in).filter(|&at| at == 0)
         }
         _ => None,
     }
-}
-
-/// Where a header over another message starts in `content`, at a line's start: a marker line
-/// ("-----Original Message-----"), or "From:" with "Sent:" or "Date:" on a line after it.
-fn header_start(content: &str) -> Option<usize> {
-    let lines: Vec<(usize, &str)> = lines(content).collect();
-    let last_dated = lines.iter().rposition(|(_, line)| line.starts_with("Sent:") || line.starts_with("Date:"));
-    lines.iter().enumerate().find_map(|(n, &(at, line))| {
-        let line = line.trim();
-        if line.len() <= MAX_INTRODUCTION {
-            let marker = line.trim_matches(|c: char| c == '-' || c.is_whitespace()).to_lowercase();
-            if MARKERS.contains(&marker.as_str()) {
-                return Some(at);
-            }
-        }
-        (line.starts_with("From:") && last_dated.is_some_and(|dated| dated > n)).then_some(at)
-    })
 }
 
 /// Where the quotes that end `blocks` start, with the line that introduces them, and the sign-off
@@ -306,7 +321,7 @@ fn introduction(content: &str) -> Option<usize> {
     let lines: Vec<(usize, &str)> = lines(content).collect();
     let &(at, last) = lines.last()?;
     let last = last.trim();
-    let introduces = (last.ends_with(':') || last.ends_with('：')) && last.chars().count() <= MAX_INTRODUCTION;
+    let introduces = (last.ends_with(':') || last.ends_with('：')) && last.chars().count() <= header::MAX_LINE;
     if !introduces {
         return None;
     }
@@ -335,7 +350,7 @@ fn signature(blocks: &[Block], end: Cut) -> Option<Cut> {
         }
         let Block::Paragraph(text) = blocks.get(last.checked_sub(1)?)? else { return None };
         let line = text.content().trim();
-        let phone = ["Sent from my ", "Get Outlook for "].iter().any(|start| line.starts_with(start));
+        let phone = PHONES.iter().any(|start| line.starts_with(start));
         (phone && !line.contains('\n') && end.at == 0).then(|| Cut::whole(last - 1))
     })
 }
