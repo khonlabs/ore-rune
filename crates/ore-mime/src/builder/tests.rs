@@ -167,14 +167,15 @@ fn hostile_values_stay_within_998_octets_and_round_trip() {
     let message = OutgoingMessage {
         from: Address::new("N".repeat(1_000), "me@icloud.com"),
         subject: format!("Re: {}", "x".repeat(1_200)),
+        text: format!("{}\0\u{b}", "w".repeat(1_200)),
         in_reply_to: Some(format!("{}@x.com", "i".repeat(1_000))),
         attachments: vec![file(&format!("{}.pdf", "ร".repeat(150)), "application/pdf", &[1])],
         ..outgoing("jane@x.com")
     };
     let built = sent(&message);
-    assert!(built.bytes().is_ascii());
-    assert_lines_within_998(&built.bytes());
     let bytes = built.bytes();
+    assert!(bytes.iter().all(|byte| matches!(byte, b'\r' | b'\n' | b' '..=b'~')), "nothing a server refuses");
+    assert_lines_within_998(&bytes);
     let parsed = ParsedMessage::parse(&bytes);
     let summary = parsed.summary();
     assert_eq!(summary.subject, message.subject);
