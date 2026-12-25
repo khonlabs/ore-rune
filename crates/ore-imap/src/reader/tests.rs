@@ -25,6 +25,13 @@ fn each_response_is_read_to_its_line_end() {
 }
 
 #[test]
+fn a_blank_line_between_responses_is_passed_over() {
+    let read = responses(b"\r\n* OK ready\r\n\n\r\na1 OK done\r\n");
+    let lines: Vec<&[u8]> = read.iter().flatten().map(|response| &response.line[..]).collect();
+    assert_eq!(lines, [&b"* OK ready\r\n"[..], b"a1 OK done\r\n"]);
+}
+
+#[test]
 fn a_literal_is_read_apart_from_the_line_that_goes_on_after_it() {
     let wire = b"* 1 FETCH (BODY[] {12}\r\nHi\r\nthere!\r\n UID 7)\r\na1 OK\r\n";
     let read = responses(wire);

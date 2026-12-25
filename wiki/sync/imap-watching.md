@@ -16,7 +16,8 @@ IDLE (RFC 2177) บอกข่าวของ mailbox เดียวต่อ 
 - **เริ่ม**: ต่อบน thread ของ watch, ลงทะเบียน `HangUp` กับ `WatchHandle`, LIST หา Inbox (ชื่อตามที่ server สะกด ตรงกับ scope ของ session) แล้ว
   EXAMINE ซึ่งไม่แตะ `\Recent` และเปลี่ยนอะไรไม่ได้
 - **ข่าวแรกไม่ต้องรอ**: บอกข่าวของ Inbox ทันทีหนึ่งครั้ง เพราะเมลที่มาระหว่าง pass อ่านกับ watch เริ่มอยู่ในนั้นแล้ว IDLE จะไม่บอก
-- **รอ**: รอบละไม่เกิน 9 นาที ก่อน 30 นาทีที่ server รอ client ที่เงียบ และก่อน router ลืม connection. EXISTS, EXPUNGE, FETCH คือข่าว; อย่างอื่น
+- **รอ**: รอบละไม่เกิน 9 นาที ก่อน 30 นาทีที่ server รอ client ที่เงียบ และก่อน router ลืม connection. EXISTS, EXPUNGE, VANISHED (iCloud บอกแบบนี้เมื่อเมลถูกลบ
+  ทั้งที่ไม่มีใครเปิด QRESYNC), FETCH คือข่าว; อย่างอื่น
   (`OK Still here` ของ Dovecot, RECENT) แค่จบรอบ
 - **จบ**: error → `Failed(failure(error))`; ถูกหยุดระหว่างรอ → `Stopped` ไม่ใช่ error ของ connection ที่ถูกวางสาย
 
@@ -27,8 +28,8 @@ IDLE (RFC 2177) บอกข่าวของ mailbox เดียวต่อ 
 
 | server | ดูที่ไหน | เมื่อไร |
 |---|---|---|
-| มี LIST-STATUS (Dovecot, iCloud, Fastmail) | ทุก mailbox ที่ sync อ่าน ด้วยคำสั่งเดียว | ทุกสองช่วงของ `Pace` (30/90 s), เมื่อมี EXPUNGE ใน Inbox และเมื่อผู้ใช้กลับมาที่ Ore |
-| ไม่มี | เฉพาะที่มี role: ถามทีละที่ | หลัง EXPUNGE ใน Inbox เท่านั้น |
+| มี LIST-STATUS (Dovecot, iCloud, Fastmail) | ทุก mailbox ที่ sync อ่าน ด้วยคำสั่งเดียว | ทุกสองช่วงของ `Pace` (30/90 s), เมื่อเมลหายจาก Inbox และเมื่อผู้ใช้กลับมาที่ Ore |
+| ไม่มี | เฉพาะที่มี role: ถามทีละที่ | หลังเมลหายจาก Inbox เท่านั้น |
 
 - ดูครั้งแรกก่อน EXAMINE จึงไม่มีการเปลี่ยนไหนหล่นระหว่างสองอย่าง; ข่าวของ Inbox ที่แทรกมากับคำตอบ STATUS นับเป็นข่าวด้วย
 - เวลาที่รอนับรวมข้ามข่าวของ Inbox (`idle_while` ทีละ 1 s): ทุกข่าวจบ IDLE หนึ่งรอบ ถ้านับใหม่ทุกครั้ง Inbox ที่เมลเข้าถี่จะทำให้ที่อื่นไม่ถูกดูเลย

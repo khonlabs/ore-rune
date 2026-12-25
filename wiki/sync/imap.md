@@ -59,7 +59,8 @@ Exchange ที่ sign in ผ่านแต่ต่อถึงกล่อ�
 SPECIAL-USE ก่อน (`\Sent \Drafts \Archive \Junk \Trash \All \Flagged`), INBOX ตามชื่อ, แล้วชื่อที่ใช้กัน
 ทั่วไปที่ชั้นบนสุด (Sent Messages, Deleted Items, Spam …) ชื่อที่น่าจะใช่ที่สุดก่อน ไม่ใช่ที่ server list ก่อน: iCloud ไม่บอก SPECIAL-USE
 และ client อื่นมักทิ้ง "Sent" ของตัวเองไว้ข้าง "Sent Messages" จริง (iCloud รู้จาก `XAPPLELITERAL`: `Naming`); role ละไม่เกินหนึ่ง mailbox; `\Noselect`/`\NonExistent`/ชื่อที่
-ไม่ใช่ UTF-8 ข้าม; ไม่มี INBOX = Garbled; อ่านตามลำดับ Inbox, Sent, Drafts, Archive, ของผู้ใช้, Junk, Trash (All Mail กับ
+ไม่ใช่ UTF-8/ชื่อที่มีแต่ตัวคั่น ข้าม; ที่ server list ซ้ำ (`INBOX` กับ `Inbox` คือที่เดียวกัน) นับครั้งแรก: store ไม่รับรายชื่อที่มีซ้ำ
+ทั้ง account จึงจะหยุดเพราะบรรทัดเดียว; ไม่มี INBOX = Garbled; อ่านตามลำดับ Inbox, Sent, Drafts, Archive, ของผู้ใช้, Junk, Trash (All Mail กับ
 Flagged ไม่อ่าน: เป็นสำเนาของที่อื่น)
 
 ## mailbox ที่ account ยังไม่มี
@@ -70,6 +71,9 @@ Archive, Drafts, Junk, Sent, Trash ที่ไม่มีมาด้วย (`
 เพราะไม่ใช่ทุก server ที่ตอบ `[TRYCREATE]`. **สร้างเฉพาะที่เสนอไว้เท่านั้น**: folder ของผู้ใช้ที่หายไปถูกลบจากที่อื่น สร้างใหม่ = ขัดสิ่งที่ผู้ใช้สั่ง
 
 ## server ใน memory ของเทสต์ (`testing`)
+
+`TestServer::icloud()` (`testing/icloud.rs`) ตอบอย่างที่คนรายงานว่า iCloud ตอบ เพราะไม่มี iCloud จริงให้ลอง: ชื่อ mailbox ของมัน, ไม่มี MOVE กับ SPECIAL-USE,
+VANISHED แทน EXPUNGE, SEARCH ที่ยังเจอเมลที่ลบไปแล้ว หรือไม่ตอบ `* SEARCH` เลยเมื่อไม่เจอ และ BODYSTRUCTURE ที่ผิดรูปอย่างของมัน; มีรอบสุ่มของตัวเอง (`in_step/imap`).
 
 `testing::TestServer` (`bare(prefix)` = account ใหม่ที่มีแค่ Inbox): IMAP server ใน memory ที่เก็บ mailbox, UID, flag, mod-sequence จริง และพูดกับ `Client`
 ตัวเดียวกับของจริงผ่าน connection ใน memory (เอา capability ออกได้ทีละตัว, ตัด connection ที่ command ถัดไปหรือหลังทำ command

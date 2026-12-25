@@ -178,6 +178,16 @@ impl<S: Read + Write> Client<S> {
         }
     }
 
+    /// Runs `extended`, which asks more than `plain` does by an extension the server offers, or `plain`
+    /// where there is none, or where the server doesn't understand what it offers: no mailbox could be read
+    /// otherwise.
+    pub(crate) fn run_extended(&mut self, extended: Option<Command<'_>>, plain: &Command<'_>) -> Result<Answer, Error> {
+        match extended.map(|extended| self.run(&extended)) {
+            None | Some(Err(Error::Rejected(_))) => self.run(plain),
+            Some(answer) => answer,
+        }
+    }
+
     /// Sends `command`, each part of it once the server is ready for it.
     pub(crate) fn send(&mut self, command: &Command<'_>) -> Result<Sent, Error> {
         let mut underway = Underway { tag: self.next_tag(), data: Vec::new() };

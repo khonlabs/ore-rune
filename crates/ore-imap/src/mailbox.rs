@@ -41,11 +41,9 @@ impl<S: Read + Write> Client<S> {
     /// server says.
     pub fn list(&mut self) -> Result<Vec<ListItem>, Error> {
         self.capabilities()?;
-        let mut command = Command::new("LIST").string(b"").string(b"*");
-        if self.offers("LIST-EXTENDED") && self.offers("SPECIAL-USE") {
-            command = command.arg("RETURN (SPECIAL-USE)");
-        }
-        let answer = self.run(&command)?;
+        let list = || Command::new("LIST").string(b"").string(b"*");
+        let marked = self.offers("LIST-EXTENDED") && self.offers("SPECIAL-USE");
+        let answer = self.run_extended(marked.then(|| list().arg("RETURN (SPECIAL-USE)")), &list())?;
         Ok(answer
             .data
             .into_iter()
@@ -101,11 +99,8 @@ impl<S: Read + Write> Client<S> {
     fn choose(&mut self, verb: &str, mailbox: &[u8]) -> Result<Selected, Error> {
         self.capabilities()?;
         let condstore = self.offers("CONDSTORE");
-        let mut command = Command::new(verb).string(mailbox);
-        if condstore {
-            command = command.arg("(CONDSTORE)");
-        }
-        let answer = self.run(&command)?;
+        let choose = || Command::new(verb).string(mailbox);
+        let answer = self.run_extended(condstore.then(|| choose().arg("(CONDSTORE)")), &choose())?;
         let exists = answer.data.iter().rev().find_map(|item| match item {
             Data::Exists(count) => Some(*count),
             _ => None,

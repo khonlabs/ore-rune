@@ -79,8 +79,9 @@ pub(super) fn sync<D: Dial>(
     let mut is_settled = false;
     if pass.cursor.unlisted.is_empty() {
         if changes.reset {
-            changes.is_through = pass.is_said(&changes, &batch);
+            changes.is_through = pass.is_said(link, &changes, &batch)?;
         } else {
+            pass.check(link)?;
             is_settled = recheck(link, &mut changes, &pass, state)?;
         }
         pass.cursor.modseq.passed(pass.selected.highest_modseq);
@@ -177,10 +178,25 @@ pub(super) fn gone<D: Dial>(
     let unlisted: Vec<(&Name, RemoteRef)> =
         asked.iter().map(|name| (name, name.reference())).filter(|(_, name)| !listed.contains(name)).collect();
     let unsaid = UidSet::of(unlisted.iter().filter(|(name, _)| name.validity == validity).map(|(name, _)| name.uid));
-    if !matching(link, &unsaid, "UNDELETED")?.is_empty() {
+    if there(link, &unsaid)?.values().any(|&marked| !marked) {
         return Err(ServerError::Refused("The server won’t say what a message it has is.".to_owned()));
     }
     Ok(unlisted.into_iter().map(|(_, reference)| reference).collect())
+}
+
+/// Those of `uids` the chosen mailbox has now, each with whether it is marked to be deleted: by what it
+/// says of their flags, since a server may answer a search from an index that trails its mailboxes, as
+/// iCloud's finds mail deleted a while ago. One that won't say any flags is asked by search after all.
+pub(super) fn there<D: Dial>(link: &mut Link<D>, uids: &UidSet) -> Result<HashMap<u32, bool>, ServerError> {
+    let fetched = match link.run(|client| client.uid_fetch(uids, "(UID FLAGS)", None)) {
+        Err(ServerError::Refused(_)) => {
+            let kept = matching(link, uids, "UNDELETED")?.into_iter().map(|uid| (uid, false));
+            let marked = matching(link, uids, "DELETED")?.into_iter().map(|uid| (uid, true));
+            return Ok(marked.chain(kept).collect());
+        }
+        fetched => fetched?,
+    };
+    Ok(fetched.iter().filter_map(|fetch| Some((fetch.uid()?, outline::is_deleted(fetch)))).collect())
 }
 
 /// Those of `uids` the chosen mailbox has that `criteria`, Ore's own words, match.

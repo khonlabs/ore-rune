@@ -14,7 +14,7 @@ sources:
 
 ทีละ mailbox; mailbox ที่หายไป → `Gone`; ชื่อใต้ UIDVALIDITY เก่า → `Elsewhere` ทำเมื่อ[รู้ชื่อใหม่](names.md) เว้นการลบ ซึ่งเลิก (RFC 4549 §4.1: เลขเดิมอาจเป็นเมลอื่น); server ปฏิเสธ
 ทั้ง command เพราะเมลบางฉบับถูกลบหรือย้ายจากที่อื่นไปแล้ว (Dovecot, iCloud: "no longer exist") → ดูว่าฉบับไหนยังอยู่แล้วทำเฉพาะนั้น
-(`on_those_there`; อยู่ครบ = ปฏิเสธจริง, ไม่เหลือ = เสร็จแล้ว): ไม่งั้นหนึ่งฉบับที่หายทำให้ทุกฉบับที่เลือกเด้งกลับ; keyword ที่ mailbox
+(`on_those_there` ถาม flag ของแต่ละฉบับ ไม่ใช่ SEARCH ซึ่ง[ยังเจอฉบับที่ไม่มีแล้ว](imap-reading.md); อยู่ครบ = ปฏิเสธจริง, ไม่เหลือ = เสร็จแล้ว): ไม่งั้นหนึ่งฉบับที่หายทำให้ทุกฉบับที่เลือกเด้งกลับ; keyword ที่ mailbox
 ไม่เก็บ (`PERMANENTFLAGS`: `$Forwarded` บน iCloud) ไม่ขอ; flag ของระบบที่มันไม่เก็บ (`allowed`; RFC 3501 §7.1 — `\*` พูดถึง keyword เท่านั้น)
 และการย้ายหรือลบออกจาก mailbox ที่ไม่เก็บ `\Deleted` ปฏิเสธที่นี่ก่อนขอ: mailbox ที่คนอื่นแชร์ให้อ่านอย่างเดียว (ACL) บน Dovecot ตอบ OK
 ให้ STORE และ UID EXPUNGE แล้วไม่ทำอะไร ดาวและเมลที่ลบจึงดูเหมือนสำเร็จที่นี่ทั้งที่ server ไม่มี (Cyrus ตอบ `NO Permission denied` ตรง ๆ); STORE +/− flag แล้วย้ายเมื่อ `Refile::To` มีที่เดียว (labels/หลายที่ = Refused); ชื่อใหม่จาก COPYUID (UIDPLUS), ไม่มี = [ค้น](names.md); ไม่มี MOVE = COPY แล้วลบ (`copy_over`): server ไม่ยอมลบต้นฉบับ → ลบสำเนาคืนแล้วปฏิเสธ

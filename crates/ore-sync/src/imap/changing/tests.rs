@@ -202,6 +202,23 @@ fn a_message_taken_away_meanwhile_costs_the_rest_of_a_change_nothing() {
 }
 
 #[test]
+fn a_message_deleted_on_a_phone_costs_the_rest_of_a_change_nothing_though_a_search_finds_it_still() {
+    let server = TestServer::icloud().refusing_the_gone();
+    for n in 1..=2 {
+        server.deliver("INBOX", &note(n), &[]);
+    }
+    let mut session = server.session();
+    server.expunge("INBOX", 1);
+
+    let asked = [named("INBOX", 101, 1), named("INBOX", 101, 2)];
+    let renamed = session.perform(&call(read_and_archive(), &asked, 1)).renamed();
+    assert_eq!(renamed, Ok(vec![(asked[1].clone(), named("Archive", 104, 1))]));
+    assert_eq!((server.uids("INBOX").len(), server.uids("Archive")), (0, vec![1]));
+    let gone = session.perform(&call(read_and_archive(), &asked, 1)).renamed();
+    assert_eq!(gone, Ok(Vec::new()), "none of them is there any more");
+}
+
+#[test]
 fn a_flag_the_mailbox_doesnt_keep_isnt_asked_of_it() {
     let server = notes(1);
     server.keep_flags("INBOX", &["\\Seen", "\\Answered", "\\Deleted"]);

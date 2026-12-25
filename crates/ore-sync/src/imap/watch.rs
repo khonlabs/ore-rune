@@ -114,7 +114,7 @@ fn follow<S: Private + Wait>(
         if heard.iter().any(is_news) {
             news(scope.clone());
         }
-        let went = heard.iter().any(|data| matches!(data, Data::Expunge(_)));
+        let went = heard.iter().any(|data| matches!(data, Data::Expunge(_) | Data::Vanished(_)));
         let is_due = others.at_once && left(waited).is_none();
         if (went || is_due) && handle.ask() {
             waited = Duration::ZERO;
@@ -209,7 +209,7 @@ fn folders<S: Private>(client: &mut Client<S>) -> Result<(RemoteMailboxId, Other
 /// Whether the server said that something changed in the mailbox chosen: mail came or went, or flags
 /// changed.
 pub(super) fn is_news(data: &Data) -> bool {
-    matches!(data, Data::Exists(_) | Data::Expunge(_) | Data::Fetch(_))
+    matches!(data, Data::Exists(_) | Data::Expunge(_) | Data::Vanished(_) | Data::Fetch(_))
 }
 
 #[cfg(test)]
