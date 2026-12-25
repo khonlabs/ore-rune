@@ -51,6 +51,7 @@ fn a_repeat_on_its_first_days_day_follows_it_and_any_other_rule_stays() {
     assert_eq!(moved("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO", wednesday), "FREQ=WEEKLY;INTERVAL=2;BYDAY=WE", "its own too");
     assert_eq!(moved("FREQ=MONTHLY;INTERVAL=3;BYMONTHDAY=7", wednesday), "FREQ=MONTHLY;INTERVAL=3;BYMONTHDAY=9");
     assert_eq!(moved("FREQ=YEARLY;BYMONTH=12;BYMONTHDAY=7", date(2027, 1, 2)), "FREQ=YEARLY;BYMONTH=1;BYMONTHDAY=2");
+    assert_eq!(moved("FREQ=YEARLY;BYMONTHDAY=7", date(2027, 1, 2)), "FREQ=YEARLY;BYMONTHDAY=2");
     assert_eq!(moved("FREQ=YEARLY;BYMONTH=12;BYDAY=1MO", wednesday), "FREQ=YEARLY;BYMONTH=12;BYDAY=2WE");
     assert_eq!(
         moved("FREQ=YEARLY;BYMONTH=12", date(2027, 1, 2)),

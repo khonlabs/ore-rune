@@ -82,6 +82,8 @@ pub(crate) fn followed(rule: &Rule, old: Date, new: Date) -> Option<Rule> {
     let mut moved = rule.clone();
     match (rule.frequency, rule.months.as_slice()) {
         (Frequency::Weekly | Frequency::Monthly, []) => {}
+        // Its month is the first day's already.
+        (Frequency::Yearly, []) if rule.leaves_out_its_month() => {}
         (Frequency::Yearly, [month]) if *month == old.month() => moved.months = vec![new.month()],
         _ => return None,
     }
