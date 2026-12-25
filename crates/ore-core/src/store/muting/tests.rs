@@ -147,6 +147,20 @@ fn a_muted_message_another_device_moves_to_the_inbox_stays_there() {
     assert!(!in_inbox(&store, named(&store, HOME, "3")), "the answer skips the inbox");
 }
 
+/// As mail does that is written to the person and to a list they are on.
+#[test]
+fn an_answer_that_comes_twice_at_once_skips_the_inbox_both_times() {
+    let mut store = store();
+    arrive(&mut store, vec![written("1", None, 10)]);
+    let one = named(&store, HOME, "1");
+    mute(&mut store, &[one], true);
+    let again = Header { reference: reference("3"), ..written("2", Some("1"), 20) };
+    let applied = arrive(&mut store, vec![written("2", Some("1"), 20), again]);
+    let copies = ["2", "3"].map(|name| named(&store, HOME, name));
+    assert!(copies.iter().all(|copy| !in_inbox(&store, *copy)));
+    assert_eq!(applied.arrived, []);
+}
+
 /// A message another device moves is another by its server's word, and may be here before the one it was
 /// is gone.
 #[test]

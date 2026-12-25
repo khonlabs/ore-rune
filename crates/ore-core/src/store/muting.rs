@@ -31,7 +31,7 @@ impl MailStore {
                 || !self.is_muted(id)
                 || !self.lies_in(message, MailboxRole::Inbox)
                 || self.to_them_alone(message)
-                || self.was_here_before(message)
+                || self.was_here_before(message, &applied.inserted)
             {
                 continue;
             }
@@ -104,10 +104,11 @@ impl MailStore {
         Ok(())
     }
 
-    /// Whether `message` is one of its conversation that was here already, by the name its server had for
-    /// it where it was.
-    fn was_here_before(&self, message: &Message) -> bool {
-        let others = self.threads.members(message.thread).iter().filter(|other| **other != message.id);
+    /// Whether `message`, one of those that `came`, is one of its conversation that was here already, by the
+    /// name its server had for it where it was. One that came beside it is another copy of new mail.
+    fn was_here_before(&self, message: &Message, came: &[MessageId]) -> bool {
+        let others = self.threads.members(message.thread).iter();
+        let others = others.filter(|other| **other != message.id && !came.contains(other));
         let likeness = Likeness::of(message);
         others.filter_map(|other| self.message(*other)).any(|other| Likeness::of(other) == likeness)
     }
