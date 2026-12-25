@@ -279,3 +279,8 @@ LIST-STATUS จะทำให้ pass ที่เงียบเหลือ c
 การค้นบน server ของ Outlook ไม่เคยให้ผลแม้แต่ฉบับเดียว ทั้งที่เทสต์ทุกตัวผ่าน: Graph จำลองให้ immutable id กับ `$search` ซึ่งของจริงไม่ให้ และไม่บอก. Graph จำลองตอบแบบของจริงแล้ว (และล้มเมื่อการค้นขอ immutable id)
 และ Ore แปลง id ก่อนใช้ ([survey และการค้น](sync/outlook-reading.md#survey-และการค้น)). ไล่ทั้ง account เทียบเอกสารและสิ่งที่คนอื่นรายงานในรอบเดียวกัน: รายการที่ขาดกลางทาง, เมลเสียในรายการ, folder ที่กล่องไม่มี และ scope ตอนต่ออายุ token
 อยู่ใน[การถาม Graph](sync/outlook-api.md), [อ่านเมลจาก Outlook](sync/outlook-reading.md) และ [Sign in ผ่านเว็บ](accounts/web-sign-in.md)
+
+## [2026-12-25] query | Microsoft รับ redirect ของ Ore ไหม
+
+ไม่รับ: app registration ของ Ore (id ใน `.github/workflows/release.yml` ซึ่งเป็นตัวเดียวกับใน 0.38.1) ไม่มี `http://127.0.0.1` account ส่วนตัวจึงได้หน้า error ก่อนถึงช่องกรอกรหัสผ่าน และ account ที่ทำงานไม่ถูกส่งกลับมา.
+client ของ app อื่นที่ลง `127.0.0.1` ไว้ผ่านทั้งสองทางด้วย port ไหนก็ได้ โค้ดของ Ore จึงถูกแล้ว ที่ต้องแก้คือ registration ซึ่งแก้แล้วใช้ได้กับทุกรุ่นที่ออกไปแล้ว ([Sign in ผ่านเว็บ](accounts/web-sign-in.md) มีวิธีลงและวิธีถาม)
