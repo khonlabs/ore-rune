@@ -16,12 +16,14 @@ pub(crate) struct Cursor<'a> {
     at: usize,
     /// The literals not read yet, each by where in the line it comes ([`Received`](crate::reader::Received)).
     literals: Vec<(usize, Vec<u8>)>,
+    /// Whether what is read holds strings, numbers, NIL and lists alone ([`among_strings`](Self::among_strings)).
+    among_strings: bool,
 }
 
 impl<'a> Cursor<'a> {
     /// The start of a line that `literals` come in, as the reader set them apart.
     pub(crate) fn new(bytes: &'a [u8], literals: Vec<(usize, Vec<u8>)>) -> Self {
-        Self { bytes, at: 0, literals }
+        Self { bytes, at: 0, literals, among_strings: false }
     }
 
     pub(crate) fn peek(&self) -> Option<u8> {
@@ -72,6 +74,16 @@ impl<'a> Cursor<'a> {
         if read.is_none() {
             self.at = start;
         }
+        read
+    }
+
+    /// What `read` reads of a value that holds strings, numbers, NIL and lists alone, as a MIME tree
+    /// does: a quote in one of its strings the server left as it is (iCloud, of a name in quotes)
+    /// doesn't end the string where no such value follows.
+    pub(crate) fn among_strings<T>(&mut self, read: impl FnOnce(&mut Self) -> Result<T, Error>) -> Result<T, Error> {
+        self.among_strings = true;
+        let read = read(self);
+        self.among_strings = false;
         read
     }
 
@@ -138,16 +150,31 @@ impl<'a> Cursor<'a> {
 
     /// The rest of the line, as text.
     pub(crate) fn rest(&mut self) -> String {
+        String::from_utf8_lossy(self.rest_as_sent()).into_owned()
+    }
+
+    /// The rest of the line, in whatever charset the server wrote it.
+    pub(crate) fn rest_as_sent(&mut self) -> &'a [u8] {
         let rest = &self.bytes[self.at..];
         self.at = self.bytes.len();
         let rest = rest.strip_suffix(b"\n").unwrap_or(rest);
-        let rest = rest.strip_suffix(b"\r").unwrap_or(rest);
-        String::from_utf8_lossy(rest).into_owned()
+        rest.strip_suffix(b"\r").unwrap_or(rest)
     }
 
-    /// A parenthesized list of atoms (brackets allowed), as flags and attributes come.
-    pub(crate) fn atom_list(&mut self) -> Result<Vec<String>, Error> {
-        self.list_of(|cursor| cursor.astring_atom().map(str::to_owned))
+    /// A parenthesized list of flags, or of a mailbox's attributes, each as written: whatever it is
+    /// made of, up to a space or the list's end. A backslash starts another, as some servers run
+    /// them together (`\\Sent\\HasNoChildren`).
+    pub(crate) fn flag_list(&mut self) -> Result<Vec<String>, Error> {
+        self.list_of(|cursor| {
+            let start = cursor.at;
+            while cursor.peek().is_some_and(|byte| {
+                !matches!(byte, b' ' | b'(' | b')' | b'\r' | b'\n') && (byte != b'\\' || cursor.at == start)
+            }) {
+                cursor.at += 1;
+            }
+            let flag = String::from_utf8_lossy(&cursor.bytes[start..cursor.at]).into_owned();
+            if flag.is_empty() { Err(cursor.garbled("a flag")) } else { Ok(flag) }
+        })
     }
 
     /// A parenthesized list of atoms (brackets allowed) and strings, as the bytes each stands for:
@@ -217,11 +244,21 @@ impl<'a> Cursor<'a> {
         if self.eat(b'[') {
             self.section_to_bracket()?;
         }
-        if self.eat(b'<') {
-            self.number()?;
-            self.expect(b'>')?;
-        }
+        self.origin()?;
         if self.at == start { Err(self.garbled("a value")) } else { Ok(()) }
+    }
+
+    /// Passes over where the piece of a section that was sent starts, `<0>`, if that comes next: some
+    /// servers say how long a piece was asked too, `<0.4096>`.
+    pub(crate) fn origin(&mut self) -> Result<(), Error> {
+        if !self.eat(b'<') {
+            return Ok(());
+        }
+        self.number()?;
+        if self.eat(b'.') {
+            self.number()?;
+        }
+        self.expect(b'>')
     }
 
     /// What a section says, up to and past its `]`: `HEADER.FIELDS (DATE FROM)`, as written.
@@ -257,12 +294,23 @@ impl<'a> Cursor<'a> {
         Err(self.garbled("a code’s “]”"))
     }
 
+    /// Whether the quote that comes next ends its string. One with more right behind it, which no
+    /// value has, is part of the string, unescaped by the server.
+    fn ends_string(&self) -> bool {
+        let behind = &self.bytes[self.at + 1..];
+        match behind {
+            [] | [b')' | b']' | b'(' | b'\r' | b'\n', ..] => true,
+            [b' ', next @ ..] if self.among_strings => is_value_or_end(next),
+            [next, ..] => *next == b' ',
+        }
+    }
+
     fn quoted(&mut self) -> Result<Vec<u8>, Error> {
         self.expect(b'"')?;
         let mut bytes = Vec::new();
         loop {
             match self.peek() {
-                Some(b'"') => {
+                Some(b'"') if self.ends_string() => {
                     self.at += 1;
                     return Ok(bytes);
                 }
@@ -305,6 +353,19 @@ impl<'a> Cursor<'a> {
     pub(crate) fn garbled(&self, looked_for: &str) -> Error {
         let line = String::from_utf8_lossy(&self.bytes[..self.bytes.len().min(200)]);
         Error::Garbled(format!("Looked for {looked_for} at byte {} of “{}”.", self.at, line.trim_end()))
+    }
+}
+
+/// Whether `bytes`, past a string among strings, numbers, NIL and lists, go on with one of those or end
+/// the list.
+fn is_value_or_end(bytes: &[u8]) -> bool {
+    // Of lists, what the innermost starts with.
+    let start = bytes.iter().position(|byte| !matches!(byte, b' ' | b'(')).unwrap_or(bytes.len());
+    let bytes = &bytes[start..];
+    let word = bytes.iter().position(|&byte| !is_atom_char(byte)).map_or(bytes, |end| &bytes[..end]);
+    match bytes {
+        [] | [b'"' | b')' | b'{' | b'\r' | b'\n', ..] => true,
+        _ => !word.is_empty() && word.iter().all(u8::is_ascii_digit) || word.eq_ignore_ascii_case(b"NIL"),
     }
 }
 

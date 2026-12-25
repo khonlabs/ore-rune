@@ -71,9 +71,7 @@ pub(super) fn key(message_ids: &[String]) -> Option<SearchKey> {
     } else {
         ids[..1].iter().chain(&ids[ids.len() - (SEARCHED_IDS - 1)..]).copied().collect()
     };
-    let mut keys = asked.into_iter().flat_map(|id| FIELDS.map(|field| SearchKey::Header(field, id.clone()))).rev();
-    let last = keys.next()?;
-    Some(keys.fold(last, |later, key| SearchKey::Or(Box::new(key), Box::new(later))))
+    SearchKey::any(asked.into_iter().flat_map(|id| FIELDS.map(|field| SearchKey::Header(field, id.clone()))).collect())
 }
 
 /// The mailboxes sync reads but Trash and Junk, and the folders there, in the order it reads them.

@@ -14,7 +14,8 @@ IMAP ค้นได้ทีละ mailbox ด้วย key ของมัน�
 ## คำค้นเป็น key
 
 - กลุ่มคำละ key (OR ระหว่างคำในกลุ่ม): `FROM`/`CC`/`BCC`/`SUBJECT`, `list:` → `HEADER LIST-ID`, คำที่เอาออก → `NOT`; และ `UNSEEN`/`SEEN`,
-  `FLAGGED`/`UNFLAGGED`, `LARGER`/`SMALLER`. ทุกครั้งมี `UNDELETED`
+  `FLAGGED`/`UNFLAGGED`, `LARGER`/`SMALLER`. ทุกครั้งมี `UNDELETED`. OR ของ IMAP รับทีละสอง จึงซ้อนแบบแบ่งครึ่ง (`SearchKey::any`): ซ้อนเรียงกันไปแล้วลึกเกินที่
+  บาง server ยอม (Stalwart สิบชั้น) เมื่อหาหลายคำหรือหลาย Message-ID
 - **หาในที่เดียวกับที่ store หา** — คำที่ไม่บอกที่ = OR ของ `SUBJECT FROM TO CC BCC BODY`, `to:` = ผู้รับทุกแบบ (`TO CC BCC`). ไม่ใช้ `TEXT`: มันดูทั้ง header รวม `Received`
   และลายเซ็น DKIM ที่ server ระหว่างทางเขียน ค้น "google" จึงได้ทุกฉบับที่ผ่าน Google และชื่อธนาคารสามตัวอักษรได้เมลที่ลายเซ็นบังเอิญมีสามตัวนั้น (และ `-คำ` ก็ซ่อนมันไป).
   ชื่อไฟล์เจอจากคำธรรมดาเฉพาะบน server ที่นับ header ของ part เป็น body (Cyrus นับ, Dovecot ไม่); `filename:` เจอทุกที่

@@ -37,6 +37,29 @@ fn list_asks_for_special_uses_where_it_must() {
 }
 
 #[test]
+fn a_server_that_offers_what_it_does_not_understand_is_asked_plainly() {
+    let mut client = client(
+        "LIST-EXTENDED SPECIAL-USE CONDSTORE",
+        "a1 BAD Unknown argument\r\n\
+         * LIST () \"/\" INBOX\r\n\
+         a2 OK\r\n\
+         a3 BAD Unknown argument\r\n\
+         * 2 EXISTS\r\n\
+         * OK [UIDVALIDITY 1] ok\r\n\
+         a4 OK\r\n",
+    );
+    assert_eq!(client.list().unwrap().len(), 1);
+    assert_eq!(client.select(b"INBOX").unwrap().exists, 2);
+    assert_eq!(
+        sent(&client),
+        "a1 LIST \"\" \"*\" RETURN (SPECIAL-USE)\r\n\
+         a2 LIST \"\" \"*\"\r\n\
+         a3 SELECT \"INBOX\" (CONDSTORE)\r\n\
+         a4 SELECT \"INBOX\"\r\n"
+    );
+}
+
+#[test]
 fn select_says_what_the_mailbox_holds() {
     let mut client = client(
         "CONDSTORE",

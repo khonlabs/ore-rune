@@ -336,6 +336,17 @@ fn an_imap_account_on_a_server_with_words_of_its_own_ends_in_step() {
     });
 }
 
+/// In every weather: what iCloud says differently it says of mail other devices delete, and after a
+/// connection broke, as well.
+#[test]
+fn an_imap_account_on_icloud_ends_in_step() {
+    ends_in_step(150, STORMY, || {
+        let server = TestServer::icloud();
+        server.add_mailbox("Projects", &[]);
+        ImapElsewhere::new(server)
+    });
+}
+
 #[test]
 fn an_imap_account_on_a_server_that_takes_few_messages_at_a_time_ends_in_step() {
     ends_in_step(100, Weather { others: true, ..FAIR }, || {

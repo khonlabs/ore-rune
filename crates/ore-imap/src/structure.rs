@@ -2,6 +2,10 @@
 //! §9): what each part is and how large, without its bytes. Extension data Ore doesn't read (MD5,
 //! language, location) is passed over, and so is the tree inside an attached message, which is a
 //! file of its own.
+//!
+//! Servers write it loosely: iCloud leaves a space where a list ends or parameters would come, others
+//! leave out how many lines a text has, or what an attached message is. What a part is, how it is
+//! encoded and how large it is must be there; what is missing past that costs itself alone.
 
 use crate::Error;
 use crate::parse::Cursor;
@@ -56,7 +60,7 @@ pub struct Disposition {
 
 /// A body structure, at its opening parenthesis.
 pub(crate) fn structure(cursor: &mut Cursor<'_>) -> Result<Structure, Error> {
-    node(cursor, 0)
+    cursor.among_strings(|cursor| node(cursor, 0))
 }
 
 fn node(cursor: &mut Cursor<'_>, depth: usize) -> Result<Structure, Error> {
@@ -66,11 +70,18 @@ fn node(cursor: &mut Cursor<'_>, depth: usize) -> Result<Structure, Error> {
     cursor.expect(b'(')?;
     let structure = if cursor.peek() == Some(b'(') { multipart(cursor, depth)? } else { single(cursor)? };
     // What a newer server adds, Ore passes over.
-    while cursor.eat(b' ') {
+    while more(cursor) {
         cursor.skip_value()?;
     }
     cursor.expect(b')')?;
     Ok(structure)
+}
+
+/// Whether a list goes on, past the space before its next value.
+fn more(cursor: &mut Cursor<'_>) -> bool {
+    let is_apart = cursor.eat(b' ');
+    cursor.spaces();
+    is_apart && cursor.peek() != Some(b')')
 }
 
 /// Its parts, its subtype, then any parameters; past the opening parenthesis.
@@ -79,21 +90,18 @@ fn multipart(cursor: &mut Cursor<'_>, depth: usize) -> Result<Structure, Error> 
     // RFC 3501 runs the parts together; some servers put a space between them.
     while cursor.peek() == Some(b'(') {
         parts.push(node(cursor, depth + 1)?);
-        if cursor.looking_at(b" (") {
-            cursor.space()?;
-        }
+        cursor.spaces();
     }
-    cursor.space()?;
     let subtype = text(cursor.string()?).to_ascii_lowercase();
-    let params = if cursor.eat(b' ') { parameters(cursor)? } else { Vec::new() };
+    let params = if more(cursor) { parameters(cursor)? } else { Vec::new() };
     Ok(Structure::Multipart { subtype, params, parts })
 }
 
 /// Its type, fields and what its type adds, then its disposition; past the opening parenthesis.
 fn single(cursor: &mut Cursor<'_>) -> Result<Structure, Error> {
-    let kind = text(cursor.string()?).to_ascii_lowercase();
+    let kind = word(cursor)?;
     cursor.space()?;
-    let subtype = text(cursor.string()?).to_ascii_lowercase();
+    let subtype = word(cursor)?;
     cursor.space()?;
     let params = parameters(cursor)?;
     cursor.space()?;
@@ -105,24 +113,34 @@ fn single(cursor: &mut Cursor<'_>) -> Result<Structure, Error> {
     // A server that doesn't know the encoding may say NIL: the bytes are as they are.
     let encoding = cursor.nstring()?.map_or_else(|| "7bit".to_owned(), |encoding| text(encoding).to_ascii_lowercase());
     cursor.space()?;
-    let size = cursor.number()?;
+    let size = if cursor.eat_word(b"NIL") { 0 } else { cursor.number()? };
     if kind == "message" && matches!(subtype.as_str(), "rfc822" | "global") {
-        // The attached message's envelope, its own structure and its lines.
-        for _ in 0..3 {
+        // The attached message's envelope, its own structure and its lines: none of them where the server
+        // couldn't read it.
+        cursor.attempt(|cursor| {
+            for _ in 0..2 {
+                cursor.space()?;
+                cursor.skip_value()?;
+            }
             cursor.space()?;
-            cursor.skip_value()?;
-        }
+            cursor.number()
+        });
     } else if kind == "text" {
-        // Its lines.
-        cursor.space()?;
-        cursor.number()?;
+        // Its lines, which some servers don't count.
+        cursor.attempt(|cursor| {
+            cursor.space()?;
+            cursor.number()
+        });
     }
-    let mut disposition = None;
     // The MD5, which Ore doesn't check, then the disposition.
-    if cursor.eat(b' ') {
+    let mut disposition = None;
+    if more(cursor) {
         cursor.skip_value()?;
-        if cursor.eat(b' ') {
-            disposition = disposition_of(cursor)?;
+        if more(cursor) {
+            disposition = cursor.attempt(disposition_of);
+            if disposition.is_none() {
+                cursor.skip_value()?;
+            }
         }
     }
     // Of a Content-Type that names no type, a server may say so by an empty string: it is
@@ -132,16 +150,19 @@ fn single(cursor: &mut Cursor<'_>) -> Result<Structure, Error> {
     Ok(Structure::Single(Single { mime_type, params, id, encoding, size, disposition }))
 }
 
-/// `("attachment" ("filename" "a.pdf"))`, or NIL.
-fn disposition_of(cursor: &mut Cursor<'_>) -> Result<Option<Disposition>, Error> {
-    if cursor.eat_word(b"NIL") {
-        return Ok(None);
-    }
+/// A type or a subtype, in lowercase: empty for none.
+fn word(cursor: &mut Cursor<'_>) -> Result<String, Error> {
+    Ok(cursor.nstring()?.map(text).unwrap_or_default().to_ascii_lowercase())
+}
+
+/// `("attachment" ("filename" "a.pdf"))`.
+fn disposition_of(cursor: &mut Cursor<'_>) -> Result<Disposition, Error> {
     cursor.expect(b'(')?;
     let value = text(cursor.string()?).to_ascii_lowercase();
-    let params = if cursor.eat(b' ') { parameters(cursor)? } else { Vec::new() };
+    let params = if more(cursor) { parameters(cursor)? } else { Vec::new() };
+    cursor.spaces();
     cursor.expect(b')')?;
-    Ok(Some(Disposition { value, params }))
+    Ok(Disposition { value, params })
 }
 
 /// `("charset" "utf-8" "name" "a.pdf")`, or NIL for none.
@@ -150,14 +171,13 @@ fn parameters(cursor: &mut Cursor<'_>) -> Result<Parameters, Error> {
         return Ok(Vec::new());
     }
     cursor.expect(b'(')?;
+    cursor.spaces();
     let mut params = Vec::new();
     while !cursor.eat(b')') {
-        if !params.is_empty() {
-            cursor.space()?;
-        }
         let name = text(cursor.string()?);
         cursor.space()?;
         let value = cursor.nstring()?.unwrap_or_default();
+        cursor.spaces();
         params.push((name, value));
     }
     Ok(params)
