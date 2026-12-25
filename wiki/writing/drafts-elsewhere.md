@@ -2,6 +2,7 @@
 sources:
   - crates/ore-mime/src/document/taken_up.rs
   - features/composer/src/start.rs
+  - features/composer/src/elsewhere.rs
 ---
 
 # Draft ที่เขียนที่อื่น (`ore_mime::document::taken_up`, `Draft::take_up`)
@@ -26,4 +27,8 @@ sources:
 - หน้าที่ซ้อนลึกเกินอ่านครบ (`Tree::is_whole`) → ใช้ text (หรือคำของ HTML) และเตือน
 - **แทนต้นทางเฉพาะเมื่ออ่านได้ครบ** (`Original::is_whole`): body หรือไฟล์ที่ไม่อยู่ที่นี่ถูกขอจาก server ก่อนหนึ่งครั้ง ยังขาดอยู่ → composer เริ่มเป็นสำเนา
   ที่ไม่ผูกกับต้นทาง (`filed: None`) แล้วบอกว่าขาดอะไร; ต้นทางกับไฟล์ของมันอยู่ใน Drafts ตามเดิม และเปิดมันอีกครั้งคือเปิดตัวมัน ไม่ใช่สำเนา
+- **ถูกเขียนต่อที่อื่นขณะเปิดอยู่ที่นี่** (`features/composer/src/elsewhere.rs`) — ก่อน save แรก composer ยังถือข้อความที่อ่านมาเท่านั้น. server ส่วนใหญ่ให้ชื่อใหม่ ต้นทางจึงหายจาก Drafts
+  และ composer ถามว่าจะเขียนต่อไหม (`Asking::Left`). Outlook แก้ในที่ชื่อเดิม: มีแค่ version ที่บอก (`MailStore::draft_version`) save แรกจึงจะทับสิ่งที่เพิ่งเขียนบนโทรศัพท์เงียบ ๆ.
+  version ใหม่ → อ่านต้นทางอีกครั้งก่อน ระหว่างนั้นไม่ save ทับและส่งไม่ได้: พูดเหมือนเดิม (server แตะเอง, ติดดาว) → ไปต่อโดยไม่ถาม; พูดต่างและที่นี่ยังไม่ได้แก้
+  → แสดงฉบับใหม่; ต่างและแก้ทั้งสองที่ หรืออ่านไม่ได้ → เก็บทั้งสองฉบับแล้วถาม. หลัง save แรกเป็น draft ของ Ore ซึ่ง[สำเนาของมัน](../sync/draft-copies.md)ดูแลเรื่องนี้เอง
 - From เป็น address ที่มันถูกเขียนไว้ แม้ account ไม่ส่งจากนั้น ([ตอบและส่งต่อ](answers.md)); Ore ไม่ได้วาง signature ในนั้น จึงไม่มีให้ย้ายตาม account

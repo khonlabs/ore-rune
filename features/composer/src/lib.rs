@@ -30,6 +30,7 @@ mod assist;
 mod autosave;
 mod dock;
 mod dropping;
+mod elsewhere;
 mod enclosed;
 mod fields;
 mod files;
@@ -356,6 +357,7 @@ pub fn shortcuts(keymap: &Keymap) -> ShortcutGroup {
 /// ([`follow_accounts`]). True when it was kept.
 pub(crate) fn save<H: ComposerHost>(host: &mut H, id: ComposerId) -> bool {
     let somewhere = following::is_kept_somewhere(host, id);
+    elsewhere::part_if_moved_on(host, id);
     let Some(writing) = host.dock_mut().writing_mut(id).filter(|writing| writing.draft.has_content()) else {
         return false;
     };
@@ -363,7 +365,7 @@ pub(crate) fn save<H: ComposerHost>(host: &mut H, id: ComposerId) -> bool {
         let (draft, filed) = (writing.draft.clone(), writing.filed);
         let filed = host.save_draft(draft, filed).or(filed);
         if let Some(writing) = host.dock_mut().writing_mut(id) {
-            writing.filed = filed;
+            (writing.filed, writing.elsewhere) = (filed, None);
         }
     } else {
         let waits = writing.saving.step(Event::NowhereToKeep);

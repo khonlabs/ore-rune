@@ -958,6 +958,7 @@ fn a_draft_changed_elsewhere_in_place_is_read_anew() {
     let applied = store.apply_changes(HOME, upserts(drafts.clone(), vec![outlook_draft("2", true)])).unwrap();
     assert_eq!(applied, Applied::default(), "the message it was");
     assert!(store.message(draft).unwrap().has_files(), "the file attached to it since");
+    assert_eq!(store.draft_version(draft), Some(&DraftVersion::new("2")));
     assert!(store.may_read_more(draft));
     assert_eq!(store.take_changes().forgotten_bodies().collect::<Vec<_>>(), [draft]);
 

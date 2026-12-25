@@ -123,10 +123,16 @@ impl Composer {
         self.questions.is_telling()
     }
 
-    /// Whether Send is offered: someone is typed to send it to, and all it is to carry has come.
-    /// Sending says what is wrong with what is typed rather than staying off without a reason.
+    /// Whether another version of the draft it took up is being read ([`elsewhere`](crate::elsewhere)).
+    pub(crate) fn awaits_version(&self) -> bool {
+        self.writing().is_some_and(Writing::awaits_version)
+    }
+
+    /// Whether Send is offered: someone is typed to send it to, and all it is to carry has come, with
+    /// what was written meanwhile of a draft it took up. Sending says what is wrong with what is typed
+    /// rather than staying off without a reason.
     pub(crate) fn can_send(&self) -> bool {
-        self.writing().is_some_and(Writing::names_anyone) && !self.awaits_files()
+        self.writing().is_some_and(Writing::names_anyone) && !self.awaits_files() && !self.awaits_version()
     }
 
     /// Whether it holds anything of the person's own, that closing or leaving it would lose. An
@@ -225,7 +231,9 @@ impl Dock {
     /// Whether no composer waits for what the host reads for it: a message to start from, or files
     /// to attach.
     pub fn is_settled(&self) -> bool {
-        let settled = |composer: &Composer| composer.writing().is_some() && !composer.awaits_files();
+        let settled = |composer: &Composer| {
+            composer.writing().is_some() && !composer.awaits_files() && !composer.awaits_version()
+        };
         self.composers.iter().all(settled)
     }
 
@@ -242,10 +250,13 @@ impl Dock {
     }
 
     /// Whether composer `id` is open and waits for what the host reads of a message for it: the
-    /// message it answers, a draft written elsewhere, or the files of the one it now forwards.
+    /// message it answers, a draft written elsewhere or another version of it, or the files of the one
+    /// it now forwards.
     pub fn is_preparing(&self, id: ComposerId) -> bool {
         self.composer(id).is_some_and(|composer| {
-            matches!(composer.stage, Stage::Preparing(_)) || composer.carrying == Carrying::Asked
+            matches!(composer.stage, Stage::Preparing(_))
+                || composer.carrying == Carrying::Asked
+                || composer.awaits_version()
         })
     }
 

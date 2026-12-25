@@ -17,8 +17,8 @@ use std::sync::Arc;
 use jiff::Timestamp;
 
 use crate::{
-    Account, Attachment, Attachments, Body, Draft, DraftId, Flags, InlineImage, MailStore, MailboxId, MailboxRole,
-    MessageId, NewMessage, Organization, OutgoingAttachment, Stamp, StoreError, filename,
+    Account, Attachment, Attachments, Body, Draft, DraftId, DraftVersion, Flags, InlineImage, MailStore, MailboxId,
+    MailboxRole, MessageId, NewMessage, Organization, OutgoingAttachment, Stamp, StoreError, filename,
 };
 
 impl MailStore {
@@ -167,6 +167,13 @@ impl MailStore {
         let Some(found) = self.messages.get(&message) else { return false };
         let drafts = self.mailbox_with_role(found.account, MailboxRole::Drafts);
         drafts.is_some_and(|drafts| found.is_filed_in(drafts.id)) && !self.is_discarded(found)
+    }
+
+    /// Which version of `message`, a draft, its server has, where a draft written on elsewhere keeps its
+    /// name there ([`Provider::changes_drafts_in_place`](crate::Provider::changes_drafts_in_place)): none
+    /// of any other server's, whose name for it is another then.
+    pub fn draft_version(&self, message: MessageId) -> Option<&DraftVersion> {
+        self.servers.copy(message)?.version.as_ref()
     }
 
     /// Whether `message` is a draft written elsewhere: filed in its account's Drafts, with no

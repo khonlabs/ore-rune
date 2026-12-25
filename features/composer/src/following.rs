@@ -20,7 +20,7 @@ use crate::asking::{Alert, Asking, stop_asking, tell_anew};
 use crate::autosave::{Effect, Event};
 use crate::dock::{Composer, ComposerId, Opened};
 use crate::left_out::{LeftOut, Missing};
-use crate::{ComposerHost, save, start};
+use crate::{ComposerHost, elsewhere, save, start};
 
 /// Moves the composers writing from `account`, which is being removed, to the first account that
 /// stays and can keep drafts, keeping each there at once, and says so; with none, says that the
@@ -135,10 +135,13 @@ fn keep_unkept<H: ComposerHost>(host: &mut H) -> bool {
 /// asks nothing else, unless it holds nothing to go on with; and one whose draft is back there no
 /// longer ask. True when one began to ask or no longer does.
 pub(crate) fn follow_drafts<H: ComposerHost>(host: &mut H) -> bool {
+    elsewhere::follow(host);
     let store = host.store();
     let filed = host.dock().composers().iter().filter_map(|composer| {
         let writing = composer.writing().filter(|writing| keeps_drafts(store, writing.draft.account))?;
-        Some((composer.id, store.is_draft(writing.filed?)))
+        // One that takes the place of what it took up no more has left it for good.
+        let there = writing.filed.map_or(!writing.has_left(), |filed| store.is_draft(filed));
+        (!writing.awaits_version()).then_some((composer.id, there))
     });
     let mut changed = false;
     for (id, there) in filed.collect::<Vec<_>>() {

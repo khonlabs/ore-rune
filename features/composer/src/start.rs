@@ -5,8 +5,8 @@
 use std::path::PathBuf;
 
 use ore_core::{
-    Account, AccountId, Answer, Draft, DraftId, InlineImage, MailStore, MessageId, OutgoingAttachment, Prefill,
-    TakenUp, compose,
+    Account, AccountId, Answer, Draft, DraftId, DraftVersion, InlineImage, MailStore, MessageId, OutgoingAttachment,
+    Prefill, TakenUp, compose,
 };
 use ore_ui::format;
 
@@ -14,11 +14,12 @@ use crate::answering::{self, Carrying};
 use crate::asking::{Alert, tell};
 use crate::autosave::{Effect, Event};
 use crate::dock::{ComposerId, Opened, Seat, Stage};
+use crate::elsewhere::Elsewhere;
 use crate::files::{self, Place};
 use crate::left_out::{LeftOut, Missing};
 use crate::preparing::{Given, Preparing};
 use crate::writing::{Field, Writing};
-use crate::{ComposerHost, following, inline, save};
+use crate::{ComposerHost, elsewhere, following, inline, save};
 
 /// What a composer is opened for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -105,7 +106,7 @@ impl Original {
 
 /// How a composer starts: what it writes, what it carries of a message it forwards, and what there is to
 /// tell of what it started without.
-type Started = (Writing, Carrying, Option<Alert>);
+pub(crate) type Started = (Writing, Carrying, Option<Alert>);
 
 /// Opens a composer for `request`, or brings forward the one already open for it. False when
 /// there is nothing to write from: no account, or no message to answer.
@@ -146,7 +147,9 @@ pub(crate) fn open_saying<H: ComposerHost>(host: &mut H, request: Request, sayin
                 add_writing(host, Opened::Edit(message), Writing::new(draft, Some(message)));
             }
             None if host.store().message(message).is_some() => {
-                let id = host.dock_mut().add(Opened::Edit(message), Seat::Corner, Stage::Preparing(Box::default()));
+                let version = host.store().draft_version(message).cloned();
+                let preparing = Box::new(Preparing { version, ..Preparing::default() });
+                let id = host.dock_mut().add(Opened::Edit(message), Seat::Corner, Stage::Preparing(preparing));
                 host.read_message(id, message, Reads::Draft);
             }
             None => return false,
@@ -210,20 +213,23 @@ fn writes_from(store: &MailStore, named: Option<AccountId>) -> Option<&Account> 
 
 /// Starts composer `id`, waiting for what it starts from, with `original`, the host's reading of
 /// it, and what the person had it hold meanwhile ([`start`]); or has one the person made a
-/// forward of carry it ([`answering::carry`]). Nothing happens once it has started, waiting for
-/// nothing more, or closed.
+/// forward of carry it ([`answering::carry`]), or one that took a draft up see what was written there
+/// since ([`elsewhere::read`]). Nothing happens once it has started, waiting for nothing more, or closed.
 pub(crate) fn read<H: ComposerHost>(host: &mut H, id: ComposerId, original: Original) {
     let Some(composer) = host.dock().composer(id) else { return };
     if composer.carrying == Carrying::Asked {
         return answering::carry(host, id, original);
     }
+    if composer.awaits_version() {
+        return elsewhere::read(host, id, original);
+    }
     let Stage::Preparing(preparing) = &composer.stage else { return };
-    let (opened_for, saying) = (composer.opened_for, preparing.saying.clone());
+    let (opened_for, saying, version) = (composer.opened_for, preparing.saying.clone(), preparing.version.clone());
     let draft_id = host.new_draft_id();
     let store = host.store();
     let started = match opened_for {
         Opened::Answer(message, answer) => answered(store, message, answer, draft_id, original, saying),
-        Opened::Edit(message) => taken_up(store, message, draft_id, original),
+        Opened::Edit(message) => taken_up(store, message, draft_id, version, original),
         Opened::New => return,
     };
     match started {
@@ -355,12 +361,18 @@ fn answered(
 }
 
 /// The draft written elsewhere `message` is, taken up as draft `id` with what `original` read of
-/// it. Its first save takes that one's place, here and on the server, so it does so only when it
-/// holds all of it. A file of it that couldn't be read stays where it is: a copy starts without
+/// it in `version`. Its first save takes that one's place, here and on the server, so it does so only
+/// when it holds all of it, and that says no more by then ([`elsewhere`]). A file of it that couldn't be read stays where it is: a copy starts without
 /// it, apart from the draft, and says so. When its body can't be read, so does a blank message.
 /// What of how it was written goes no further is said before anything is saved: the draft stays as
 /// it is until the person changes it.
-fn taken_up(store: &MailStore, message: MessageId, id: DraftId, original: Original) -> Option<Started> {
+pub(crate) fn taken_up(
+    store: &MailStore,
+    message: MessageId,
+    id: DraftId,
+    version: Option<DraftVersion>,
+    original: Original,
+) -> Option<Started> {
     let found = store.message(message);
     let account = found.and_then(|found| store.account(found.account));
     let (Some(found), Some(account), Some(Says::Draft(said))) = (found, account, original.says) else {
@@ -371,7 +383,10 @@ fn taken_up(store: &MailStore, message: MessageId, id: DraftId, original: Origin
     let incomplete = original.missing.draft_alert();
     let filed = incomplete.is_none().then_some(message);
     let alert = incomplete.or_else(|| is_reduced.then(formatting_not_kept));
-    Some((Writing::new(draft, filed), Carrying::Nothing, alert))
+    let elsewhere = version.filter(|_| filed.is_some()).map(|version| Elsewhere::new(message, version, draft.clone()));
+    let mut writing = Writing::new(draft, filed);
+    writing.elsewhere = elsewhere.map(Box::new);
+    Some((writing, Carrying::Nothing, alert))
 }
 
 /// A message from `account`, else the first account, that says `saying` alone, and `alert` over it;

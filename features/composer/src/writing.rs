@@ -15,6 +15,7 @@ use rune::{RetainedRegion, TextEdit};
 use crate::answering::Carrying;
 use crate::assist::Assist;
 use crate::autosave::{Effect, Event, Saving};
+use crate::elsewhere::Elsewhere;
 use crate::files::coming::{Come, Coming, Spot};
 use crate::files::removed::{Removed, Says, Taken};
 use crate::files::{Place, Unattached};
@@ -125,6 +126,9 @@ pub(crate) struct Writing {
     /// draft written elsewhere it was taken up from, whose place its first save takes. None while it
     /// is in no Drafts.
     pub(crate) filed: Option<MessageId>,
+    /// The draft written elsewhere it was taken up from, while its first save is to take that one's
+    /// place and its server may have another version of it under the same name.
+    pub(crate) elsewhere: Option<Box<Elsewhere>>,
     to: TextEdit,
     cc: TextEdit,
     bcc: TextEdit,
@@ -183,6 +187,7 @@ impl Writing {
             body,
             draft,
             filed,
+            elsewhere: None,
             resume,
             asked_for_bcc: false,
             saving: Saving::Saved,
@@ -361,6 +366,16 @@ impl Writing {
     /// go on with it.
     pub(crate) fn has_left(&self) -> bool {
         matches!(self.saving, Saving::Left { .. })
+    }
+
+    /// Whether another version of the draft it took up is being read, before it may take its place.
+    pub(crate) fn awaits_version(&self) -> bool {
+        self.elsewhere.as_ref().is_some_and(|elsewhere| elsewhere.is_awaited)
+    }
+
+    /// It is a draft apart from the one it took up, whose place it takes no more.
+    pub(crate) fn part(&mut self) {
+        (self.filed, self.elsewhere) = (None, None);
     }
 
     /// Takes up what the person typed ahead of its start in `ahead`: it goes on in `field`, where they
