@@ -1,13 +1,16 @@
 use std::sync::Arc;
 
-use ore_core::{Flags, RemoteMailboxId, Rest, ServerError, SyncCursor};
+use ore_core::sync::mail::Event;
+use ore_core::{Draft, DraftId, Flags, Prefill, RemoteMailboxId, Rest, ServerError, Stamp, SyncCursor};
 use ore_net::FetchError;
 use serde_json::Value;
 
 use super::*;
 use crate::graph::cursor::FIRST_READ;
+use crate::graph::testing::in_step::{ACCOUNT, InStep};
 use crate::graph::testing::{Failure, Graph, account, at, message};
 use crate::session::learn;
+use crate::{Kept, Session, run};
 
 const INBOX: &str = "f-inbox";
 
@@ -506,6 +509,7 @@ fn a_folder_outlook_starts_no_round_of_is_told_of_once_what_came_to_it_is_in() {
 
     let brought = held.step(&graph).unwrap();
     assert!(brought.more() && brought.came.unwrap().iter().any(|new| new.as_str() == came));
+    assert!(matches!(brought.refused, Some(ServerError::Refused(why)) if why.contains("full")), "told with it");
     assert!(held.holds(&came));
     for _ in 0..2 {
         assert!(matches!(held.step(&graph), Err(ServerError::Refused(why)) if why.contains("full")));
@@ -514,6 +518,30 @@ fn a_folder_outlook_starts_no_round_of_is_told_of_once_what_came_to_it_is_in() {
     graph.heal();
     assert_eq!(held.cursor(), read_up_to, "and it goes on from where it was once there is room");
     assert_eq!(flags_said(&held.sync(&graph), &ids[1]), [(Flags::SEEN, Flags::empty())]);
+}
+
+/// The draft a message is sent as is one Ore lacks and never takes in: it is no news to read on for.
+#[test]
+fn a_folder_outlook_starts_no_round_of_isnt_read_on_and_on_for_a_message_on_its_way() {
+    let graph = Graph::new();
+    let mut ore = InStep::with(&graph);
+    let mut draft = Draft::start(DraftId::new("D-1"), &Prefill::default(), ore.store.account(ACCOUNT).unwrap());
+    draft.to = "ploy@example.com".to_owned();
+    let sent = ore.store.queue(draft, Stamp { date: ore.now, unique: 7 }, ore.now).unwrap();
+    ore.store.send_due(ore.now);
+    let id = graph.put(&message("Me <me@outlook.com>", "Lunch", "d@x"), "f-drafts", ore.now);
+    graph.set_draft(&id);
+    assert!(ore.store.prepared(sent, RemoteRef::new(id.as_str()), ore.now));
+    graph.fail(Failure::refusing(403, "ErrorQuotaExceeded").at("/messages/delta"));
+
+    let before = graph.asked().len();
+    let mut job = ore.syncing.handle(&mut ore.store, Event::Refresh, ore.now);
+    while let Some(next) = job {
+        let done = run(&mut ore.session as &mut dyn Session, next);
+        job = ore.syncing.finished(&mut ore.store, done, ore.now).job;
+        assert!(graph.asked().len() - before < 100, "Drafts is read again and again: {:?}", graph.asked_for());
+    }
+    assert_eq!(ore.id(&id), None, "it is in the outbox");
 }
 
 /// Graph names a message as one of the fields its rounds were started for changes: what was started for

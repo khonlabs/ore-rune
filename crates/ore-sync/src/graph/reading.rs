@@ -390,9 +390,10 @@ impl Reader<'_> {
         Ok(changes)
     }
 
-    /// What came to the folder lately, Graph giving no round of it for `why`, which is told once that is in:
-    /// a mailbox with no room left may have none for what a round is to go on from, and is read all the
-    /// same (<https://learn.microsoft.com/en-us/graph/api/mailfolder-delta>). The rounds go on from `cursor`.
+    /// What came to the folder lately, Graph giving no round of it for `why`, which is told with it: a
+    /// mailbox with no room left may have none for what a round is to go on from, and is read all the
+    /// same (<https://learn.microsoft.com/en-us/graph/api/mailfolder-delta>). The rounds go on from `cursor`
+    /// with the next pass.
     fn without_a_round(&self, cursor: Cursor, why: ServerError) -> Result<ChangeSet, ServerError> {
         let mut changes = ChangeSet::new(self.scope());
         match self.keep_up(&mut changes) {
@@ -400,9 +401,8 @@ impl Reader<'_> {
             Ok(_) if !changes.upserts.is_empty() => {}
             _ => return Err(why),
         }
-        let mut changes = self.left_at(changes, &cursor);
-        changes.reading = Reading::On { more: true };
-        Ok(changes)
+        let changes = self.left_at(changes, &cursor);
+        Ok(ChangeSet { reading: Reading::On { more: true }, refused: Some(why), ..changes })
     }
 
     /// The newest mail in the folder that Ore lacks, into `changes`: it came since the round under way

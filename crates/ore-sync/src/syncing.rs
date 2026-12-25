@@ -149,7 +149,7 @@ impl Kept for Syncing {
             Done::Synced(Ok(changes)) => {
                 let (scope, reading) = (changes.scope.clone(), changes.reading);
                 let rest = changes.rest(now);
-                match self.take(store, changes, now) {
+                match self.take(store, *changes, now) {
                     Ok(()) => {
                         if reading == (Reading::On { more: false }) {
                             store.settle_strays(self.account, &scope, now);

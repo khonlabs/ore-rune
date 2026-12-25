@@ -44,7 +44,7 @@ pub enum Done {
     Performed(Performed),
     Reread(Reread),
     /// A scope read on, or back for older mail.
-    Synced(Result<ChangeSet, ServerError>),
+    Synced(Result<Box<ChangeSet>, ServerError>),
 }
 
 /// The account's mailboxes as the server lists them, the scopes it is read by, and the addresses
@@ -155,8 +155,8 @@ pub fn run(session: &mut dyn Session, job: Job) -> Done {
         Job::List => Done::Listed(list(session)),
         Job::Perform { calls, saves } => Done::Performed(perform(session, calls, saves)),
         Job::Reread(references) => Done::Reread(reread(session, references)),
-        Job::Sync { scope, state } => Done::Synced(session.sync(&scope, &state)),
-        Job::Older { scope, state } => Done::Synced(session.older(&scope, &state)),
+        Job::Sync { scope, state } => Done::Synced(session.sync(&scope, &state).map(Box::new)),
+        Job::Older { scope, state } => Done::Synced(session.older(&scope, &state).map(Box::new)),
     }
 }
 

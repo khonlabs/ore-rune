@@ -566,7 +566,7 @@ fn read_part(mail: &[(&str, i64)], all_since: Option<Timestamp>) -> Done {
     changes.cursor = Some(SyncCursor::new("part"));
     changes.reading = Reading::On { more: true };
     changes.all_since = all_since;
-    Done::Synced(Ok(changes))
+    Done::Synced(Ok(Box::new(changes)))
 }
 
 #[test]
