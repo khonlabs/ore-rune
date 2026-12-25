@@ -1,8 +1,8 @@
 use crate::store::sync::tests::{HOME, WORK, at, header, home_listing, inbox, listed, name, named, reference, upserts};
 use crate::store::tests::{open_from, saved};
 use crate::{
-    Account, Directory, Draft, DraftId, DraftSave, Flags, Header, MailStore, Outcome, Prefill, Provider, SaveOutcome,
-    SyncScope, UploadTry, Work, fixture,
+    Account, Action, ChangeSet, Directory, Draft, DraftId, DraftSave, Flags, Header, MailIntent, MailStore, Outcome,
+    Prefill, Provider, RemoteRef, SaveOutcome, SyncScope, UploadTry, Work, fixture,
 };
 
 fn drafts() -> SyncScope {
@@ -83,6 +83,56 @@ fn what_is_in_doubt_is_so_for_an_account_that_is_here() {
     kept.beside.accounts.retain(|(account, _)| account.id != HOME);
     kept.beside.progress.clear();
     assert!(open_from(kept).is_err());
+}
+
+/// HOME's draft "D-1" as saved at `last`, uploaded as "D2", with the answer to a try at uploading it as
+/// saved at 0 lost: what that one left in Drafts, listed as "D1".
+fn saved_twice(last: i64) -> (MailStore, Header) {
+    let mut store = listed();
+    let draft = Draft::start(DraftId::new("D-1"), &Prefill::default(), store.account(HOME).unwrap());
+    store.save_draft(draft.clone(), None, fixture::stamp(at(0))).unwrap();
+    let lost = store.claim_saves(HOME, at(5)).remove(0);
+    store.answer_save(&lost, SaveOutcome::Later, at(6));
+    if last > 0 {
+        store.save_draft(draft, None, fixture::stamp(at(last))).unwrap();
+    }
+    let save = store.claim_saves(HOME, at(1_000)).remove(0);
+    store.answer_save(&save, SaveOutcome::Saved(reference("D2").into()), at(1_000));
+    let left = Header { received: at(0), ..copy_of("D1", &message_id_of(&lost), true) };
+    (store, left)
+}
+
+/// Each call `store` has for HOME's server, and what of.
+fn asks(store: &mut MailStore) -> Vec<(Work, Vec<RemoteRef>)> {
+    store.claim(HOME, at(2_000)).into_iter().map(|call| (call.work, call.references)).collect()
+}
+
+#[test]
+fn an_earlier_save_left_on_the_server_goes_with_the_draft() {
+    for (last, goes) in [(60, true), (0, false)] {
+        let (mut store, left) = saved_twice(last);
+        let gone = ChangeSet { vanished: vec![reference("D2")], ..upserts(drafts(), vec![left]) };
+        store.apply_changes(HOME, gone).unwrap();
+        assert_eq!(store.draft_message(&DraftId::new("D-1")), None, "it was deleted elsewhere");
+        let shows = store.message_named(HOME, &reference("D1")).is_some();
+        assert_eq!(shows, !goes, "what may be all there is of the last save stays");
+        let let_go = goes.then(|| (Work::LetGo(None), vec![reference("D1")]));
+        assert_eq!(asks(&mut store), Vec::from_iter(let_go));
+    }
+}
+
+#[test]
+fn a_save_left_on_the_server_is_no_draft_of_its_own_while_the_drafts_copy_may_be_moving() {
+    let (mut store, left) = saved_twice(0);
+    let id = named(&store, HOME, "D2");
+    store.apply(&MailIntent::one(Action::Trash, id), at(1_001)).unwrap();
+    assert_eq!(asks(&mut store).len(), 1);
+    store.lose_answers(HOME, at(2_000));
+    let moved = ChangeSet { vanished: vec![reference("D2")], ..upserts(drafts(), vec![left]) };
+    store.apply_changes(HOME, moved).unwrap();
+    assert_eq!(store.message_named(HOME, &reference("D1")), None);
+    assert_eq!(store.draft_message(&DraftId::new("D-1")), Some(id), "it is where the person put it");
+    assert_eq!(asks(&mut store), [(Work::LetGo(None), vec![reference("D1")])]);
 }
 
 /// HOME on a server that changes drafts in place, "D-1" written there and `tries` tries at uploading it

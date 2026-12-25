@@ -410,7 +410,9 @@ impl MailStore {
         let own = self.draft_message(draft).filter(|id| self.messages.get(id).is_some_and(|m| m.account == account));
         let Some(id) = own else { return stray };
         let copy = self.servers.copy(id);
-        if copy.is_some_and(|copy| copy.reference.as_ref().is_none_or(|name| !vanished.contains(name))) {
+        // One that may have been moved goes on where it went.
+        let is_gone = |name: &RemoteRef| vanished.contains(name) && !self.may_have_moved(account, id);
+        if copy.is_some_and(|copy| !copy.reference.as_ref().is_some_and(is_gone)) {
             return stray;
         }
         match self.servers.uploads.get(&id) {
@@ -418,6 +420,7 @@ impl MailStore {
             Some(_) if in_doubt => DraftsCopy::Of(id),
             // Saved here since, it is uploaded beside the one written elsewhere: neither is lost.
             Some(_) => DraftsCopy::Apart,
+            None if copy.is_some() && self.is_earlier_save(account, id, header) => DraftsCopy::Stray,
             // Written over elsewhere, it goes with the copy that was its own.
             None if copy.is_some() => DraftsCopy::Apart,
             // Its copy's name went stale, and this is its new one.
