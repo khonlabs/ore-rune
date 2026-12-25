@@ -77,16 +77,5 @@ sources:
     (คำตอบของ server) | MessageTooLarge (ข้อความที่จะ APPEND)
 - **`ore-smtp`** — `Client<S>` ส่งทีละ command รอ reply (`250-…` จนถึง `250 …`, บรรทัดไม่เกิน 4 KiB, ไม่เกิน 256 บรรทัด);
   EHLO ด้วย `[127.0.0.1]` (ไม่ใช่ `localhost` ที่บาง server นับเป็น spam); STARTTLS แบบเดียวกับ IMAP (ต้องมี, ไม่มี byte ค้าง,
-  EHLO ใหม่หลัง TLS); `sign_in` เฉพาะ `S: Private` (AUTH PLAIN ไม่งั้น AUTH LOGIN)
-  - **`send(from, recipients, message)`** — สิ่งที่รู้ว่าจะไม่ผ่านตรวจก่อนพูดอะไร: ไม่มีผู้รับ, address ที่จะทำให้ command ขาด
-    (ช่องว่าง, control, `<` `>`), address นอก ASCII บน server ที่ไม่มี SMTPUTF8 (builder ทำโดเมนเป็น A-label แล้ว จึงเหลือแค่ local part), ใหญ่กว่า SIZE ของ server (`TooLarge`),
-    ข้อความ 8-bit บน server ที่ไม่มี 8BITMIME (มี → `BODY=8BITMIME`, RFC 6152; `ore_sync::smtp` ส่ง `in_seven_bits()` แทนแต่แรก);
-    ผู้รับคนหนึ่งถูกปฏิเสธ = ไม่ส่งถึงใครเลย (`RecipientRefused` บอกว่าใคร) แล้ว RSET ให้ connection พร้อมข้อความถัดไป;
-    ผู้รับเกินที่ server รับต่อฉบับ (452 หรือ 552 หลังรับมาแล้วบางคน ที่ code หรือคำของมันบอกว่าเป็นเรื่องจำนวนผู้รับ:
-    `is_too_many_recipients`) = `TooManyRecipients { most }` ไม่ใช่ "ลองใหม่ทีหลัง" ที่ไม่มีวันผ่าน;
-    dot-stuffing + CRLF ทุกบรรทัด, SIZE นับตาม RFC 1870 (ไม่นับจุดที่เติม)
-  - **คำตอบหลังข้อความทั้งฉบับ** — รอได้ 10 นาที (`Wait`); ไม่มาหรืออ่านไม่ออก = `Uncertain` (server อาจรับไปแล้ว: outbox
-    ไม่ส่งซ้ำเอง); connection หลุดระหว่างส่งข้อความ = `Closed` (ข้อความไม่จบ server ทิ้ง ส่งใหม่ได้ปลอดภัย). ข้อความไปแล้ว
-    `quit` รอคำลาไม่เกิน `QUIT_TIMEOUT` (3 s): server ที่ไม่ลาไม่ถ่วงฉบับถัดไป
-  - **`Error`** — Closed | Refused(`Reply`: code บอกว่ารอแล้วอาจได้ `is_transient`, credential ไม่ผ่าน `refuses_sign_in`) |
-    RecipientRefused | TooManyRecipients | Unsupported | Unsendable | TooLarge | Garbled | Uncertain
+  EHLO ใหม่หลัง TLS); `sign_in` เฉพาะ `S: Private` (AUTH PLAIN ไม่งั้น AUTH LOGIN; บรรทัดที่เกิน 512 octets ส่งรหัสหลัง server ถาม).
+  การส่งข้อความและคำตอบแปลว่าอะไร: [ส่งผ่าน SMTP](../sync/smtp-sending.md)

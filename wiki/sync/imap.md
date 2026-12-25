@@ -5,7 +5,7 @@ sources:
 
 # Session IMAP (`ore_sync::imap`)
 
-เกี่ยวข้อง: [Sync ต่อ account](account-sync.md), [Gmail ผ่าน IMAP](gmail-imap.md), [คุยกับ mail server](../accounts/connections.md)
+เกี่ยวข้อง: [Sync ต่อ account](account-sync.md), [ส่งผ่าน SMTP](smtp-sending.md), [Gmail ผ่าน IMAP](gmail-imap.md), [คุยกับ mail server](../accounts/connections.md)
 
 `ImapSession<D: Dial>` คือ `Session` ของ account ที่เก็บเมลบน IMAP: อ่านทีละ mailbox (`SyncScope::Mailbox`; `Account` =
 Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (`names::Name`, อ่านจากขวาเพราะชื่อ mailbox มี `:` ได้) —
@@ -102,13 +102,6 @@ Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (
   ลองซ้ำ (connection หลุดหลัง APPEND หรือ `tries > 1`) → หาด้วย Message-ID ใน Drafts ก่อน: เก็บไว้แล้วก็ไม่ APPEND อีก; สำเนาที่มันแทนถูกลบทีหลังด้วย `perform`
   ของมันเอง ไม่ได้ลบในการเก็บ ลบไม่ได้จึงไม่ทำให้การเก็บล้ม; ใหญ่กว่าที่ server รับ (APPENDLIMIT, ดู
   [คุยกับ mail server](../accounts/connections.md)) → `Refused` ก่อน upload เหมือนสำเนาใน Sent
-- **ส่งเมล (`ImapTransport<S: Submission, D: Dial>`)** — `send` ผ่าน SMTP (`smtp::submit`): connection ใหม่ต่อฉบับ (Ore ส่งไม่
-  บ่อย, connection ที่เก็บไว้มีแต่จะเจอ server ที่ตัดทิ้ง) TLS หรือ STARTTLS ตาม `Servers.smtp` (`SmtpServer`), sign in ด้วย
-  `Credentials`, QUIT เมื่อ connection ยังคุยกันรู้เรื่อง (server ตอบรับ/ปฏิเสธ, ตรวจไม่ผ่านก่อนพูด); คำตอบ → `ServerError`:
-  หลุด → `Unavailable`, 530/534/535 → `SignInRefused`, 4xx (MAIL/RCPT/หลังข้อความ/AUTH 454) → `Unavailable`, 5xx/
-  Unsupported/Unsendable/TooLarge → `Refused`, อ่านไม่ออก → `Garbled`, ไม่มีคำตอบหลังข้อความ → `SendError::Uncertain`;
-  `file_sent` ผ่าน IMAP `Link` ของตัวเอง (ทำเมื่อ file ครั้งแรกแล้วเก็บไว้, หลุดทำใหม่ครั้งเดียว): SELECT Sent → หา Message-ID
-  (ตรวจ id ทั้งตัว) → ไม่มีจึง APPEND (ไม่มี Sent ก็สร้าง) สำเนาของผู้ส่ง (`Built::senders_copy`: มี Bcc) พร้อม `\Seen` ลงวันที่จาก Date
 - **watch (`ImapWatch<D: Dial>`)** — connection ของตัวเอง (dial เมื่อเริ่ม บน thread ของ watch), ลงทะเบียน `HangUp` กับ
   `WatchHandle`; LIST หา Inbox (ชื่อตามที่ server สะกด — ตรงกับ scope ของ session) และ mailbox อื่นที่ sync อ่าน →
   EXAMINE → บอกข่าวของ scope หนึ่งครั้ง (เมลที่มาระหว่าง pass อ่าน mailbox กับ watch เริ่มอยู่ในนั้นแล้ว IDLE ไม่บอก) →
@@ -127,6 +120,4 @@ Refused), ชื่อเมลบน server = `<mailbox>:<uidvalidity>:<uid>` (
   อ่านไม่ออก (`garble_structure`), มีปัญหากับเมลฉบับเดียว (`trouble`), นับ mod-sequence ถอยหลัง (`count_from`), เปลี่ยนรหัสผ่าน,
   ให้เลขใหม่, เป็นของ Gmail (`TestServer::gmail()`));
   สิ่งที่เกิดระหว่าง IDLE ตาม script: `while_idle([Idle::Deliver/Flag/Expunge/Label/Move/Quiet/Bye])` ทีละ IDLE, หมด script = วางสาย);
-  มี test รอบเต็มกับ `MailStore` จริง (archive ที่นี่ → call → ชื่อใหม่ → sync: เมลเดิมอยู่ใน Archive ฉบับเดียว);
-  `smtp::testing::TestSmtp`: SMTP server ใน memory (AUTH PLAIN, MAIL/RCPT/DATA, เก็บสิ่งที่รับ, ตอบขั้นไหนก็ได้แทนครั้งเดียว,
-  วางสายหลังข้อความ) พูดกับ `ore_smtp::Client` ตัวจริง
+  มี test รอบเต็มกับ `MailStore` จริง (archive ที่นี่ → call → ชื่อใหม่ → sync: เมลเดิมอยู่ใน Archive ฉบับเดียว)

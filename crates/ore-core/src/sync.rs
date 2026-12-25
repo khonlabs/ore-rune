@@ -30,7 +30,7 @@ use std::iter;
 use jiff::{SignedDuration, Timestamp};
 
 pub use pass::{Job, Order, Pass};
-pub use server_error::ServerError;
+pub use server_error::{ServerError, TurnedDown};
 
 use pass::{Kind, Reach, Streak};
 

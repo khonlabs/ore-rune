@@ -36,7 +36,7 @@ struct State {
     username: String,
     password: String,
     /// What a step answers in place of going on, once: by the command (`AUTH`, `MAIL`, `RCPT`,
-    /// `DATA`, or `.` for the line that ends the message), its reply line.
+    /// `DATA`, `.` for the line that ends the message, or nothing for the greeting), its reply line.
     instead: Vec<(&'static str, String)>,
     /// The connection hangs up once a whole message came, unanswered.
     hang_up_after_message: bool,
@@ -118,7 +118,7 @@ impl Submission for TestSubmission {
     fn dial(&mut self) -> Result<Client<Connection>, ServerError> {
         let password = self.credentials.password()?;
         let connection = Connection::new(self.server.state.clone());
-        let client = Client::greet(connection).map_err(super::failure)?;
+        let client = Client::greet(connection).map_err(super::unserved)?;
         sign_in(client, &self.username, &password)
     }
 }
@@ -138,11 +138,15 @@ pub(crate) struct Connection {
 
 impl Connection {
     fn new(state: Arc<Mutex<State>>) -> Self {
-        state.lock().unwrap_or_else(PoisonError::into_inner).connections += 1;
+        let greeting = {
+            let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+            state.connections += 1;
+            take_instead(&mut state, "").unwrap_or_else(|| "220 smtp.example.com ESMTP ready\r\n".to_owned())
+        };
         Self {
             state,
             sent: Vec::new(),
-            answers: b"220 smtp.example.com ESMTP ready\r\n".to_vec().into(),
+            answers: greeting.into_bytes().into(),
             from: None,
             recipients: Vec::new(),
             message: None,
@@ -217,11 +221,6 @@ impl Connection {
             "DATA" => {
                 self.message = Some(Vec::new());
                 "354 Go on\r\n".to_owned()
-            }
-            "RSET" => {
-                self.from = None;
-                self.recipients.clear();
-                "250 2.0.0 OK\r\n".to_owned()
             }
             "QUIT" => {
                 self.closed = true;

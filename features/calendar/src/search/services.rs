@@ -79,7 +79,10 @@ fn failure(name: &str, why: &ServerError) -> String {
             format!("Sign in to {name} again to search its older events.")
         }
         ServerError::Refused(why) => format!("{name} couldn’t be searched. {why}"),
-        ServerError::Garbled(why) => format!("Couldn’t search {name}: {why}"),
+        // A search is sent to no one: what only a message comes to is told as it stands.
+        ServerError::Garbled(_) | ServerError::RecipientsRefused(_) | ServerError::RecipientsPutOff(_) => {
+            format!("Couldn’t search {name}: {why}")
+        }
     }
 }
 

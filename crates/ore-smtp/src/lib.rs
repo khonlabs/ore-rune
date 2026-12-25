@@ -4,8 +4,8 @@
 //! sense of what the server answered.
 //!
 //! A [`Client`] greets the server, makes the connection private (STARTTLS) where it isn't yet,
-//! signs in, and sends one message after another. Signing in asks for a [`Private`] connection,
-//! so a password never crosses one in the clear.
+//! signs in, and sends one message, which ends the conversation. Signing in asks for a [`Private`]
+//! connection, so a password never crosses one in the clear.
 
 #![forbid(unsafe_code)]
 
@@ -21,19 +21,19 @@ use ore_net::stream;
 
 pub use client::Client;
 pub use ore_net::stream::{Private, Wait};
-pub use reply::Reply;
+pub use reply::{Kind, Reply};
 
 /// Why talking to the server failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
     /// The connection closed or broke, or the server kept silent too long: why, in a sentence.
     Closed(String),
-    /// The server answered other than Ore hoped: its reply, whose code says whether it may do
-    /// better later ([`Reply::is_transient`]).
+    /// The server said no: its reply, whose code says whether it may do better later
+    /// ([`Reply::kind`]).
     Refused(Reply),
-    /// The server won't take mail for `recipient` (RCPT): its reply. The message didn't go to
-    /// anyone.
-    RecipientRefused { recipient: String, reply: Reply },
+    /// The server won't take mail for these of the message's recipients, never none (RCPT). The
+    /// message didn't go to anyone.
+    RecipientsRefused(Vec<RefusedRecipient>),
     /// The server takes a message for `most` recipients, and this one has more. It didn't go to
     /// anyone, and never will as it is, whatever the server's code says of later.
     TooManyRecipients { most: usize },
@@ -43,11 +43,19 @@ pub enum Error {
     Unsendable(String),
     /// The message is `size` bytes, more than the `limit` the server takes.
     TooLarge { size: u64, limit: u64 },
-    /// The server said what Ore can't read: where, in a sentence.
+    /// The server said what Ore can't read, or what answers nothing it was asked: where, in a
+    /// sentence.
     Garbled(String),
     /// The whole message went, and the server's answer never came, or made no sense: it may have
     /// taken the message. Why, in a sentence.
     Uncertain(String),
+}
+
+/// A recipient the server won't take a message for, and what it said.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RefusedRecipient {
+    pub address: String,
+    pub reply: Reply,
 }
 
 impl fmt::Display for Error {
@@ -55,8 +63,9 @@ impl fmt::Display for Error {
         match self {
             Self::Closed(why) | Self::Unsupported(why) | Self::Unsendable(why) => f.write_str(why),
             Self::Refused(reply) => write!(f, "The server said: {reply}"),
-            Self::RecipientRefused { recipient, reply } => {
-                write!(f, "The server won’t take mail for {recipient}: {reply}")
+            Self::RecipientsRefused(refused) => {
+                let each = refused.iter().map(|RefusedRecipient { address, reply }| format!("{address}: {reply}"));
+                write!(f, "The server won’t take mail for {}", each.collect::<Vec<_>>().join("; "))
             }
             Self::TooManyRecipients { most } => {
                 write!(f, "The server takes a message for {most} recipients at most. Send it to fewer at a time.")

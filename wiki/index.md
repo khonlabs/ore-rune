@@ -42,7 +42,8 @@
 - [ส่งผ่าน Outlook](sync/outlook-sending.md) — ทุกฉบับเป็น draft ที่มีชื่อก่อนส่ง, ไปหรือยังรู้จากชื่อ และไฟล์ใหญ่
 - [การถาม Microsoft Graph](sync/outlook-api.md) — ประตูที่จำกัด request, batch, และคำตอบของ Graph แปลว่าอะไร
 - [สิ่งที่ยังต้องถาม Outlook จริง](sync/outlook-unknowns.md) — ที่เอกสารของ Microsoft ไม่ได้บอก Ore ถือว่าอย่างไร และลองกับกล่องจริงอย่างไร
-- [IMAP](sync/imap.md) — session ของ IMAP: cursor, CONDSTORE, IDLE และสำเนาใน Sent
+- [IMAP](sync/imap.md) — session ของ IMAP: cursor, CONDSTORE, IDLE
+- [ส่งผ่าน SMTP](sync/smtp-sending.md) — เมื่อไรเมลไปแล้วแน่ ไม่ได้ไปแน่ หรือไม่มีใครรู้, คำตอบของ server แปลว่าอะไร และสำเนาใน Sent
 - [Gmail ผ่าน IMAP](sync/gmail-imap.md) — Gmail ด้วย app password: label, ย้ายเข้าออก Trash/Spam, draft และ watch
 - [สิ่งที่ยังต้องถาม Gmail จริง](sync/gmail-unknowns.md) — ที่เอกสารของ Google ไม่บอก Ore ถือว่าอย่างไร และตรวจได้อย่างไร
 - [Sync ในหน้าต่าง](sync/in-the-app.md) — worker และ timer ใน app, provider ต่อ account, watch, demo และเครื่องหมายใน sidebar

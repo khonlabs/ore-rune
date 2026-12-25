@@ -1,6 +1,6 @@
 use std::io::{BufReader, Cursor};
 
-use super::{MAX_LINE, MAX_LINES, Reply, read};
+use super::{Kind, MAX_LINE, MAX_LINES, Reply, read};
 use crate::Error;
 
 fn replies(wire: &str) -> Vec<Result<Reply, Error>> {
@@ -63,10 +63,15 @@ fn a_reply_cut_off_is_closed() {
 }
 
 #[test]
-fn a_reply_says_whether_waiting_may_help() {
+fn a_reply_means_what_its_first_digit_does() {
     let reply = |code| Reply { code, lines: vec![] };
-    assert!(reply(451).is_transient() && reply(421).is_transient());
-    assert!(!reply(550).is_transient() && !reply(250).is_transient());
+    for (code, kind) in [(200, Kind::Done), (250, Kind::Done), (299, Kind::Done), (334, Kind::GoOn), (354, Kind::GoOn)]
+    {
+        assert_eq!((reply(code).kind(), reply(code).is_refusal()), (kind, false), "{code}");
+    }
+    for (code, kind) in [(421, Kind::NotNow), (499, Kind::NotNow), (500, Kind::Never), (599, Kind::Never)] {
+        assert_eq!((reply(code).kind(), reply(code).is_refusal()), (kind, true), "{code}");
+    }
     assert!(reply(535).refuses_sign_in() && reply(530).refuses_sign_in() && reply(534).refuses_sign_in());
     assert!(!reply(454).refuses_sign_in());
 }

@@ -38,7 +38,7 @@ Schedule Send ([ถามก่อนส่ง](drafts.md)): ไฟล์ที�
 - **`SentCopy { id, draft, stamp, filed_as, stage }`** — ไปแล้วจาก account ที่ server ไม่เก็บสำเนา (`!keeps_sent()`) และ Sent ของมันมีชื่อบน
   server: สำเนาต้อง file ใน Sent ของ server ด้วย. `stage` คือ `request::Stage` (`Due { at, tries }` → `Asked { since, tries }`)
   ผ่าน `request::step` เหมือน request: `Tick` → ขอ, `Later` → รอ `wait_after(tries)`; ไม่แสดงใน Outbox (เมลไปแล้วสำหรับผู้ใช้)
-  - `Failure` บอกว่าลองใหม่ได้ไหม: `Later` (ไม่มีเน็ต, server ยุ่งหรือล่ม) → `Retrying` 15 s แล้วเท่าตัวทุกครั้ง ไม่เกินชั่วโมง;
+  - `Failure` บอกว่าลองใหม่ได้ไหม: `Later` (ไม่มีเน็ต, server ยุ่งหรือล่ม, ผู้รับที่ server ขอให้รอ) → `Retrying` 15 s แล้วเท่าตัวทุกครั้ง ไม่เกินชั่วโมง;
     หรือทันทีที่ sync ของ account กลับมาอ่าน server ได้จนจบ (`Hurry`, ดู `Reach` ใน [รอบของ sync](../sync/passes.md));
     `Refused` (ผู้รับที่ server ไม่รับ, เมลใหญ่เกิน) → `Unsent` ไม่ลองเองจนกว่าผู้ใช้สั่ง; `Uncertain` (คำตอบของ server ไม่มา) → ขณะประกอบ: `Retrying`,
     ส่งด้วยชื่อ: `Settling`, ส่งทั้งฉบับ: `Unsent { maybe_sent: true }` เพราะไม่มีใครตอบได้
