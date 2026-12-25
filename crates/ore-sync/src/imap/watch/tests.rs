@@ -88,6 +88,20 @@ fn mail_moved_out_of_the_inbox_elsewhere_is_news_of_where_it_went() {
     }
 }
 
+/// iCloud says so by the UIDs of what went (VANISHED), not by message numbers (EXPUNGE).
+#[test]
+fn mail_deleted_on_a_phone_is_news_of_where_it_was_and_where_it_went() {
+    for server in [TestServer::icloud(), TestServer::icloud().without("LIST-STATUS")] {
+        server.deliver("INBOX", &note(1), &[]);
+        server.deliver("INBOX", &note(2), &[]);
+        server.while_idle([
+            Idle::Move { mailbox: "INBOX", uid: 1, to: "Deleted Messages" },
+            Idle::Expunge { mailbox: "INBOX", uid: 2 },
+        ]);
+        assert_eq!(watch(&server).0, ["INBOX", "INBOX", "Deleted Messages", "INBOX"].map(scope));
+    }
+}
+
 #[test]
 fn what_changes_in_another_mailbox_is_news_where_the_server_says_how_all_stand_at_once() {
     let elsewhere = [

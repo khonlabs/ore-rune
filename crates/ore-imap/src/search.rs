@@ -64,6 +64,22 @@ const FIRST_DAY: Date = jiff::civil::date(1900, 1, 1);
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 impl SearchKey {
+    /// What any of `keys` finds: ORs between them, two by two, so that they nest no deeper than they have to.
+    /// A server may read only so many within one another (Stalwart ten). None of no keys.
+    pub fn any(mut keys: Vec<Self>) -> Option<Self> {
+        while keys.len() > 1 {
+            let mut one_by_one = keys.into_iter();
+            keys = Vec::new();
+            while let Some(one) = one_by_one.next() {
+                keys.push(match one_by_one.next() {
+                    Some(other) => Self::Or(Box::new(one), Box::new(other)),
+                    None => one,
+                });
+            }
+        }
+        keys.pop()
+    }
+
     /// Whether any word it holds needs more than ASCII.
     fn needs_utf8(&self) -> bool {
         match self {

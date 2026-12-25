@@ -563,6 +563,32 @@ fn a_message_whose_structure_cant_be_read_is_listed_from_its_header_and_costs_th
     assert_eq!(listed(3).attachments, Attachments::Unlisted { files: true }, "its header says it carries more");
 }
 
+/// iCloud's structures leave quotes in a name as they are, and end a list past a space.
+#[test]
+fn mail_on_icloud_is_listed_with_its_preview_and_its_files() {
+    let server = TestServer::icloud();
+    let named_so = with_file().replace("filename=\"plan.pdf\"", "filename=\"The \\\"big\\\" plan.pdf\"");
+    server.deliver("INBOX", &named_so.replace("name=\"plan.pdf\"", "name=\"The \\\"big\\\" plan.pdf\""), &[]);
+    let mut held = Held::default();
+    held.sync_through(&mut server.session(), &scope("INBOX"));
+    let listed = &held.messages[&named("INBOX", 101, 1)];
+    assert_eq!(listed.preview, "Lunch at the café on Friday?");
+    let Attachments::Listed(files) = &listed.attachments else { panic!("{:?}", listed.attachments) };
+    assert_eq!(files.iter().map(|file| &file.name[..]).collect::<Vec<_>>(), ["The \"big\" plan.pdf"]);
+}
+
+#[test]
+fn messages_deleted_on_a_phone_are_gone_though_a_search_finds_them_still() {
+    let server = TestServer::icloud();
+    for n in 1..=2 {
+        server.deliver("INBOX", &note(n), &[]);
+    }
+    let names = [1, 2].map(|uid| named("INBOX", 101, uid));
+    server.expunge("INBOX", 2);
+    let sets = server.session().refetch(&names).unwrap();
+    assert_eq!((uids(&sets[0].upserts), &sets[0].vanished[..]), (vec![1], &names[1..]));
+}
+
 #[test]
 fn messages_are_read_again_by_name() {
     let (server, _) = read_through(3);

@@ -13,7 +13,7 @@ use ore_mime::message::HeaderSummary;
 use super::link::{Choose, Dial, Link};
 use super::names::{Name, by_mailbox};
 use super::outline;
-use super::reading::{header_block, matching};
+use super::reading::{header_block, there};
 use crate::Fate;
 
 /// The flag a message leaves its mailbox by.
@@ -120,11 +120,11 @@ fn on_those_there<D: Dial, T: Default>(
         Err(ServerError::Refused(why)) => ServerError::Refused(why),
         done => return done,
     };
-    let there = still_there(link, mailbox, validity, &set, "ALL")?;
-    if set.uids().all(|uid| there.contains(&uid)) {
+    let there = still_there(link, mailbox, validity, &set)?;
+    if set.uids().all(|uid| there.contains_key(&uid)) {
         return Err(refusal);
     }
-    if there.is_empty() { Ok(T::default()) } else { work(link, UidSet::of(there)) }
+    if there.is_empty() { Ok(T::default()) } else { work(link, UidSet::of(there.into_keys())) }
 }
 
 /// Where `change` files its messages: the one mailbox a message on an IMAP server is in.
@@ -268,29 +268,29 @@ fn delete<D: Dial>(
             Err(ServerError::Refused(why)) => why,
             done => return done.map(Ok),
         };
-        let kept = still_there(link, mailbox, validity, &set, "UNDELETED")?;
+        let there = still_there(link, mailbox, validity, &set)?;
+        let kept = UidSet::of(there.into_iter().filter(|(_, marked)| !marked).map(|(uid, _)| uid));
         if kept.is_empty() {
             return Ok(Ok(()));
         }
-        if set.uids().all(|uid| kept.contains(&uid)) {
+        if set.uids().all(|uid| kept.contains(uid)) {
             return Ok(Err((why, set)));
         }
-        set = UidSet::of(kept);
+        set = kept;
     }
 }
 
-/// Those of the messages of `set` in `mailbox`, chosen under `validity` before, that it has now and `criteria`
-/// matches.
+/// Those of the messages of `set` in `mailbox`, chosen under `validity` before, that it has now, each with
+/// whether it is marked to be deleted.
 fn still_there<D: Dial>(
     link: &mut Link<D>,
     mailbox: &RemoteMailboxId,
     validity: u32,
     set: &UidSet,
-    criteria: &str,
-) -> Result<HashSet<u32>, ServerError> {
+) -> Result<HashMap<u32, bool>, ServerError> {
     match link.open(mailbox, Choose::Afresh)? {
-        Some(selected) if selected.uid_validity == validity => matching(link, set, criteria),
-        _ => Ok(HashSet::new()),
+        Some(selected) if selected.uid_validity == validity => there(link, set),
+        _ => Ok(HashMap::new()),
     }
 }
 

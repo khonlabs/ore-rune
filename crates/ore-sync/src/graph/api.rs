@@ -3,9 +3,10 @@
 //!
 //! Every request carries the account's access token, and asks for ids that stay the same when a
 //! message moves (`Prefer: IdType="ImmutableId"`): the name Ore keeps for a message, and each
-//! change on its way that names it, outlive any move made here or elsewhere. A token Graph turns
-//! down is traded for a new one and the request asked once more. A request for what Graph keeps
-//! nothing of is answered with nothing, for the caller to say what that means.
+//! change on its way that names it, outlive any move made here or elsewhere. A search alone goes
+//! without: Graph has only ids that change with a move for what one finds ([`Api::find`]). A token
+//! Graph turns down is traded for a new one and the request asked once more. A request for what Graph
+//! keeps nothing of is answered with nothing, for the caller to say what that means.
 //!
 //! Outlook runs a few of an account's requests at once: all of them, from whichever worker, go
 //! through one [`Gate`], the person's first. One it turns away for the moment all the same is asked
@@ -22,7 +23,7 @@
 //! their failure is Outlook unavailable for now. One that makes something (a message sent, a draft,
 //! a file added to one) says so instead ([`Api::create`], [`Api::entrust`]): asked twice, it makes two.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
@@ -32,6 +33,7 @@ use ore_net::{Http, Method, Request, Response, TAKING_IN};
 use ore_oauth::{AccessTokens, Identity};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde_json::json;
 
 use super::batch::{self, Item};
 use super::gate::{Gate, Sent};
@@ -47,8 +49,10 @@ const OUTLOOK: &str = "Outlook";
 pub(super) const ROOT: &str = "https://graph.microsoft.com/v1.0";
 /// The header field that lets a request in.
 const AUTHORIZATION: &str = "Authorization";
-/// What every request prefers: ids that outlive moves.
+/// What every request but a search prefers: ids that outlive moves.
 pub(super) const IMMUTABLE_IDS: &str = "IdType=\"ImmutableId\"";
+/// The most ids Graph translates at a time.
+const MOST_TRANSLATED: usize = 1_000;
 /// What Graph answers what it took on, and does after.
 const ACCEPTED: u16 = 202;
 
@@ -165,15 +169,64 @@ impl Api {
             Some(size) => format!("{IMMUTABLE_IDS}, odata.maxpagesize={size}"),
             None => IMMUTABLE_IDS.to_owned(),
         };
-        let request = Request::get(url(at)?).header("Accept", "application/json").header("Prefer", prefer);
-        Ok(match self.send(request)? {
-            Got::Found(body) => Got::Found(web::read(OUTLOOK, &body)?),
-            // A link leads where Graph said: what isn't there is Graph's place in the list, not the
-            // list.
-            Got::Missing if is_link(at) => Got::Expired,
-            Got::Missing => Got::Missing,
-            Got::Expired => Got::Expired,
-        })
+        self.read_by(Request::get(url(at)?).header("Prefer", prefer), at)
+    }
+
+    /// The page of what a search finds `at`, its path under Graph's root or the link it handed out for the
+    /// next, read as `T`: under ids that change with a move ([`lasting`](Self::lasting)).
+    ///
+    /// Graph has no others for what `$search` finds. Asked for those that last all the same, it gives these
+    /// without a word, and has at times refused the search
+    /// (<https://learn.microsoft.com/en-us/answers/questions/1286551/email-search-issue-with-idtype-immutableid>).
+    pub fn find<T: DeserializeOwned>(&self, at: &str) -> Result<Got<T>, ServerError> {
+        self.read_by(Request::get(url(at)?), at)
+    }
+
+    /// The ids that outlive moves of the messages `ids` names as a search does, by those: without the
+    /// messages Graph has under no such name by now.
+    pub fn lasting(&self, ids: &[&str]) -> Result<HashMap<String, String>, ServerError> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Translated {
+            source_id: Option<String>,
+            target_id: Option<String>,
+        }
+        let mut lasting = HashMap::new();
+        for ids in ids.chunks(MOST_TRANSLATED) {
+            let body = json!({ "inputIds": ids, "sourceIdType": "restId", "targetIdType": "restImmutableEntryId" });
+            let request = Request::post(format!("{ROOT}/me/translateExchangeIds"))
+                .header("Accept", "application/json")
+                .body("application/json", body.to_string());
+            let Got::Found(body) = self.send(request)? else { continue };
+            let page: Page<Translated> = read(&body)?;
+            lasting.extend(page.value.into_iter().filter_map(|one| Some((one.source_id?, one.target_id?))));
+        }
+        Ok(lasting)
+    }
+
+    /// What Graph answers `request`, a GET of what it keeps `at`, read as `T`. Graph says that all is well
+    /// before it has a list together, and writes what it then fails at into the middle of it, which nobody
+    /// can read (<https://techcommunity.microsoft.com/discussions/officegraph/incomplete-json-result-from-graph-api-after-an-error-cuts-in/4105784>):
+    /// it is asked again, as for any failure.
+    fn read_by<T: DeserializeOwned>(&self, request: Request, at: &str) -> Result<Got<T>, ServerError> {
+        let request = request.header("Accept", "application/json");
+        let mut waits = WAITS.into_iter();
+        loop {
+            return Ok(match self.send(request.clone())? {
+                Got::Found(body) => match (read(&body), waits.next()) {
+                    (Err(_), Some(wait)) => {
+                        self.wait(wait);
+                        continue;
+                    }
+                    (found, _) => Got::Found(found?),
+                },
+                // A link leads where Graph said: what isn't there is Graph's place in the list, not the
+                // list.
+                Got::Missing if is_link(at) => Got::Expired,
+                Got::Missing => Got::Missing,
+                Got::Expired => Got::Expired,
+            });
+        }
     }
 
     /// What Graph keeps `at`, read as `T`: none when it keeps nothing there.
@@ -587,9 +640,37 @@ pub(super) fn literal(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }
 
-/// `body`, JSON Graph answered, read as `T`.
+/// `body`, JSON Graph answered, read as `T`. Exchange counts text in UTF-16, and what it cuts short, as
+/// each message's preview, may end in half an emoji: that half is read as a character lost.
 pub(super) fn read<T: DeserializeOwned>(body: &[u8]) -> Result<T, ServerError> {
-    web::read(OUTLOOK, body)
+    web::read(OUTLOOK, body).or_else(|error| web::read(OUTLOOK, &mended(body).ok_or(error)?))
+}
+
+/// `body`, JSON, with each half of a UTF-16 pair escaped without its other half made U+FFFD, which no
+/// string of Rust's holds: none where every one has it.
+fn mended(body: &[u8]) -> Option<Vec<u8>> {
+    let unit = |at: usize| {
+        let digits = body.get(at..at + 6)?.strip_prefix(b"\\u")?;
+        u16::from_str_radix(str::from_utf8(digits).ok()?, 16).ok()
+    };
+    let mut mended = Vec::with_capacity(body.len());
+    let (mut at, mut is_mended) = (0, false);
+    while let Some(&byte) = body.get(at) {
+        let taken = match (byte, unit(at)) {
+            (b'\\', Some(0xD800..=0xDBFF)) if matches!(unit(at + 6), Some(0xDC00..=0xDFFF)) => 12,
+            (b'\\', Some(0xD800..=0xDFFF)) => {
+                mended.extend(b"\\ufffd");
+                (at, is_mended) = (at + 6, true);
+                continue;
+            }
+            // What it escapes goes with it: a backslash itself starts nothing.
+            (b'\\', _) => 2,
+            _ => 1,
+        };
+        mended.extend(body.get(at..at + taken).unwrap_or(&body[at..]));
+        at += taken;
+    }
+    is_mended.then_some(mended)
 }
 
 /// The byte an upload session waits for next, as `body`, its answer, says: the start of the first range

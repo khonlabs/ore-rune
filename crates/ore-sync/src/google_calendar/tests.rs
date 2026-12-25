@@ -1,6 +1,6 @@
 use jiff::Timestamp;
 use ore_calendar::busy::FreeBusy;
-use ore_calendar::{AccessRole, CalendarId, Event, EventId, EventTime, Status, Window};
+use ore_calendar::{AccessRole, CalendarId, Event, EventId, EventTime, Series, Status, Window};
 use ore_core::AccountId;
 use ore_net::Method;
 use serde_json::json;
@@ -149,6 +149,30 @@ fn events_are_read_a_page_at_a_time_then_by_what_changed() {
 
     google.forget_tokens();
     assert_eq!(session.events(&calendar, &EventRead::Changes(token(&next)), None).unwrap(), EventsRead::Expired);
+}
+
+#[test]
+fn a_calendar_shared_for_its_busy_times_is_read_no_further_ahead_than_a_year() {
+    let google = GoogleCalendar::new();
+    let dana = "dana@example.com";
+    google.add_calendar(json!({ "id": dana, "summary": "Dana", "accessRole": "freeBusyReader", "selected": true }));
+    let mut standup = timed("standup", "2026-01-15T02:00:00Z", "2026-01-15T02:15:00Z");
+    standup["recurrence"] = json!(["RRULE:FREQ=DAILY"]);
+    google.put(dana, standup);
+    let mut session = session(&google);
+    let calendar =
+        Calendar { access: AccessRole::FreeBusyReader, ..Calendar::new(CalendarId(2), AccountId(1), dana, "Dana") };
+
+    // Google Calendar says of a series only when each of its events is, and would for years.
+    let since = EventRead::Since(at("2026-01-15T00:00:00Z"));
+    let (events, _, next) = page(session.events(&calendar, &since, None).unwrap());
+    assert_eq!(events.len(), 2 * 365);
+    assert!(events.iter().all(|event| event.series == Series::Single && event.title.is_empty()));
+
+    // What changed since is asked for by the token it ended with.
+    google.put(dana, timed("dentist", "2027-02-01T02:00:00Z", "2027-02-01T03:00:00Z"));
+    let (events, _, _) = page(session.events(&calendar, &EventRead::Changes(token(&next)), None).unwrap());
+    assert_eq!(events.iter().map(|event| event.remote.as_str()).collect::<Vec<_>>(), ["dentist"]);
 }
 
 #[test]

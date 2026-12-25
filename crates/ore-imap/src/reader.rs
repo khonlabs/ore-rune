@@ -42,6 +42,11 @@ pub(crate) fn read_response(reader: &mut impl BufRead) -> Result<Received, Error
                 Error::Closed("The server closed the connection mid-answer.".to_owned())
             });
         }
+        // A server may leave a blank line between two responses.
+        if response.literals.is_empty() && matches!(line.as_slice(), b"\r\n" | b"\n") {
+            line.clear();
+            continue;
+        }
         let Some(size) = announced_literal(&line[start..]) else { return Ok(response) };
         if size > MAX_LITERAL {
             return Err(Error::TooLarge);

@@ -7,7 +7,7 @@ use super::*;
 use crate::Session;
 use crate::graph::GraphSession;
 use crate::graph::cursor::FIRST_READ;
-use crate::graph::testing::{Failure, Graph, account, message, note};
+use crate::graph::testing::{Failure, Graph, account, message, note, ordinary};
 use crate::session::{known, learn};
 
 const INBOX: &str = "f-inbox";
@@ -425,4 +425,35 @@ fn a_mailing_list_is_refused_as_kql_has_no_word_for_it() {
         let refused = wanted(&SearchQuery::parse(input), at(0), &TimeZone::UTC);
         assert!(matches!(refused, Err(ServerError::Refused(_))), "{input:?}");
     }
+}
+
+/// Graph names what a search finds by ids that change with a move, whatever ids it is asked for: taken for
+/// those Ore knows its messages by, no hit was one it held, and none it listed was one that was found.
+#[test]
+fn hits_go_by_the_ids_ore_knows_its_messages_by() {
+    let (graph, ids) = invoices(2);
+    graph.move_to(&ids[0], "f-archive");
+    let mut session = account(&graph).session();
+    let (known, _) = synced(&mut session, &[INBOX]);
+    let before = graph.asked().len();
+
+    let (parts, _) = search(&mut session, &ServerSearch { known, ..asking("invoice", SearchArea::AllMail) });
+
+    assert_eq!(parts[0].hits, references(&[&ids[1], &ids[0]]));
+    assert_eq!(listed(&parts[0]), ["Invoice 0"], "the one Ore holds isn't asked for again");
+    let asked: Vec<String> = graph.asked()[before..].iter().map(|request| request.url.clone()).collect();
+    assert_eq!(asked.iter().filter(|url| url.ends_with("/me/translateExchangeIds")).count(), 1, "{asked:?}");
+}
+
+/// The one moved between the search and the asking for its lasting id is there for the next search.
+#[test]
+fn a_hit_moved_as_it_is_found_is_left_out_alone() {
+    let (graph, ids) = invoices(2);
+    let api = account(&graph).api;
+    let names: Vec<String> = ids.iter().map(|id| ordinary(id, INBOX)).collect();
+    graph.move_to(&ids[0], "f-archive");
+
+    let lasting = api.lasting(&[names[0].as_str(), names[1].as_str()]).unwrap();
+
+    assert_eq!(lasting, HashMap::from([(names[1].clone(), ids[1].clone())]));
 }

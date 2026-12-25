@@ -12,10 +12,15 @@ account ของ Google และ Microsoft sign in บนหน้าของ
   ขอ (desktop client ของ Google: ทุกสำเนาของ Ore มีมัน จึงไม่ใช่ความลับ — สิ่งที่พิสูจน์ว่า Ore ตัวที่ขอคือตัวที่แลกคือ PKCE);
   Microsoft (`ore_sync::graph::client`) เป็น public client: ไม่มี secret และไม่มี endpoint ให้ revoke, authority `common`
   (account ส่วนตัวและของที่ทำงาน), scope `openid offline_access User.Read Mail.ReadWrite Mail.Send`
-  - app registration ใน Microsoft Entra ต้องตรงกับนี้: account ทุกชนิด, redirect URI `http://127.0.0.1` ใต้ Mobile and desktop
-    applications, delegated permission ตาม scope ข้างบน. [Microsoft แนะนำ `127.0.0.1` มากกว่า `localhost` และไม่รับ
-    `[::1]`](https://learn.microsoft.com/en-us/entra/identity-platform/reply-url), แต่เอกสารเดียวกันพูดเรื่องไม่ดู port ไว้กับ `localhost`
-    เท่านั้น และหน้า Azure portal ไม่ให้กรอก `http://127.0.0.1`: ต้องใส่ใน manifest (`replyUrlsWithType`)
+  - app registration ใน Microsoft Entra ต้องตรงกับนี้: account ทุกชนิด, redirect URI `http://127.0.0.1` ของ public client, delegated permission ตาม scope ข้างบน.
+    [Microsoft แนะนำ `127.0.0.1` มากกว่า `localhost` และไม่รับ `[::1]`](https://learn.microsoft.com/en-us/entra/identity-platform/reply-url)
+    แต่ช่องกรอกในหน้า Azure ไม่รับ `http://127.0.0.1`: ใส่ใน [manifest](https://learn.microsoft.com/en-us/entra/identity-platform/reference-microsoft-graph-app-manifest)
+    ที่ `publicClient.redirectUris` (`replyUrlsWithType` ชนิด `InstalledClient` ใน manifest แบบเก่า). เอกสารว่าไม่ดู port เฉพาะ `localhost` แต่ของจริงไม่ดูกับ `127.0.0.1` ด้วย
+    (ถามด้วย client ของ app อื่นที่ลงไว้แบบนี้)
+  - ขาด redirect นี้ ไม่มีใคร sign in ได้ และ Ore ไม่รู้: Microsoft บอกในหน้าของตัวเองแทนที่จะส่ง browser กลับมา Ore จึงรอจนผู้ใช้เลิก. ถามได้โดยไม่ต้องมี account: เปิด
+    `https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize?client_id=<id>&redirect_uri=http%3A%2F%2F127.0.0.1%3A49152&response_type=code&scope=openid`
+    ลงไว้ถูก → หน้า sign in, ไม่ถูก → `The provided value for the input parameter 'redirect_uri' is not valid`. `/organizations` บอกเฉพาะเมื่อขอ `prompt=none`:
+    ถูก → 302 กลับไปที่ redirect พร้อม `login_required`, ไม่ถูก → 200
   - `mail_scope` — scope ที่ account ขาดไม่ได้ ใน service ที่หน้า sign in ให้ผู้ใช้ติ๊กเลือกทีละอย่าง: `gmail.modify` ของ Google
     ([granular consent](https://developers.google.com/identity/protocols/oauth2/resources/granular-permissions)); Microsoft
     ให้ทั้งหมดหรือไม่ให้เลย จึงไม่มี
@@ -37,9 +42,11 @@ account ของ Google และ Microsoft sign in บนหน้าของ
   connection ที่ browser เปิดไว้ก่อนแต่ไม่ถามอะไรถูกปิดหลัง 1 s, ที่หายไปก่อนรับไม่จบการรอ;
   `Stopper::stop` จาก thread อื่น (ปุ่ม Cancel) → `Stopped`
 - **`exchange` / `refresh` / `revoke`** — form POST ไป token server (escape ทุกอย่างนอก unreserved ของ RFC 3986 ให้ `+ / =`
-  ใน token รอด); `Tokens { access, lasts (expires_in หรือ 1 ชม.), refresh, scopes, identity, tenant }` (`scopes` ไม่มี = ได้ทุกอย่างที่ขอ,
+  ใน token รอด); `refresh` บอก scope เดิมทั้งหมดเฉพาะที่ผู้ใช้ให้ทั้งหมดหรือไม่ให้เลย (`mail_scope` ไม่มี: Microsoft ซึ่ง[ไม่บอกแล้วเคยถูกอ่านเป็นขอ token ของอย่างอื่น](https://learn.microsoft.com/en-us/answers/questions/192699/confusing-error-message-on-failed-refresh-token-re));
+  Google ให้เลือกทีละอย่าง ขอเกินที่ให้ไว้จะถูกปฏิเสธ; `Tokens { access, lasts (expires_in หรือ 1 ชม.), refresh, scopes, identity, tenant }` (`scopes` ไม่มี = ได้ทุกอย่างที่ขอ,
   RFC 6749 §5.1); `Identity` (email, name) และ `tenant`
-  (claim `tid`: directory ที่ Microsoft เก็บ account) อ่านจาก ID token ที่มาจาก token server ตรง ๆ บน TLS
+  (directory ที่ Microsoft เก็บ account: claim `tid` ซึ่ง[เอกสารหนึ่ง](https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference)ว่าต้องขอ
+  scope `profile` ที่ Ore ไม่ได้ขอ, ไม่มีก็อ่านจาก `iss` ซึ่งมีเสมอ) อ่านจาก ID token ที่มาจาก token server ตรง ๆ บน TLS
   (OpenID Connect Core §3.1.3.7) ไม่ตรวจ signature และไม่ใช้ให้สิทธิ์อะไร;
   429 → `RateLimited`; ปฏิเสธด้วย `error` ของ OAuth → ตามชนิดของ `Refusal`; 401 ที่อ่านออกแต่ไม่มี `error` → `SignInRefused`;
   ที่เหลือ (5xx, หน้าเว็บที่มาแทนคำตอบ, 200 ที่ไม่มี token, ไม่มีคำตอบ) → `Unavailable` ไม่เคยบอกให้ sign in ใหม่ เพราะอาจไม่ใช่ service ที่ตอบ.

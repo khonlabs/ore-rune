@@ -12,8 +12,8 @@ sources:
 
 เกี่ยวข้อง: [Microsoft Graph](outlook.md), [ส่งผ่าน Outlook](outlook-sending.md), [Sync ต่อ account](account-sync.md), [การถาม Gmail API](gmail-api.md), [Sign in ผ่านเว็บ](../accounts/web-sign-in.md)
 
-ทุกอย่างที่ Ore ขอ Outlook ไปทาง `Api` เดียว: access token, id ที่ไม่เปลี่ยนเมื่อเมลย้าย (`Prefer: IdType="ImmutableId"`), ประตูที่จำกัดจำนวน
-request และการแปลคำตอบ. session, transport, watch, การดาวน์โหลด และการค้นของ account เดียวกันใช้ `Api` clone เดียวกัน จึงใช้ประตูเดียวกัน
+ทุกอย่างที่ Ore ขอ Outlook ไปทาง `Api` เดียว: access token, id ที่ไม่เปลี่ยนเมื่อเมลย้าย (`Prefer: IdType="ImmutableId"`,
+[ยกเว้นการค้น](outlook-reading.md#survey-และการค้น)), ประตูที่จำกัดจำนวน request และการแปลคำตอบ. session, transport, watch, การดาวน์โหลด และการค้นของ account เดียวกันใช้ `Api` clone เดียวกัน จึงใช้ประตูเดียวกัน
 
 ## ประตู (`gate`)
 
@@ -51,6 +51,10 @@ request และการแปลคำตอบ. session, transport, watch, �
 - **ล้มที่ฉบับเดียวหรือทั้ง account** — Graph ใช้คำเดียวกันทั้งสองอย่าง (403 ของเมลที่ถูกล็อกกับ 403 ของ account ที่ไม่เคยให้สิทธิ์, 500 ของเมลที่เสียกับ 500 ตอนระบบล่ม)
   จึงถามหา Inbox ซึ่งทุก account มี (`Api::stands`) หนึ่งครั้ง: ได้ → ล้มเฉพาะฉบับนั้น ที่เหลือไปต่อ, ไม่ได้ → ทั้ง account ด้วยเหตุผลของคำตอบนั้น.
   เมลเสียฉบับเดียวจึงหยุดทั้ง account ไม่ได้ และผู้ใช้ไม่ถูกขอให้ sign in ใหม่เพราะเมลฉบับเดียว
+- **200 ที่อ่านไม่ออก = ล้ม** (`Api::read`) — Graph ตอบ 200 ก่อนเตรียมรายการเสร็จ แล้ว[เขียน error ลงกลาง JSON](https://techcommunity.microsoft.com/discussions/officegraph/incomplete-json-result-from-graph-api-after-an-error-cuts-in/4105784)
+  เมื่อล้มระหว่างทาง: ขอใหม่หลัง 1 และ 3 s เหมือน 5xx
+- **อีโมจิครึ่งตัว** — Exchange นับข้อความเป็น UTF-16 และ `bodyPreview` ถูกตัดที่ 255 หน่วย ครึ่งหนึ่งของคู่ surrogate จึงค้างอยู่ท้ายได้ (`\ud83c`) ซึ่ง String ของ Rust เก็บไม่ได้และ JSON ทั้งก้อนอ่านไม่ออก:
+  `api::read` อ่านครึ่งนั้นเป็น U+FFFD. ยังไม่เคยเห็นจากของจริง แต่ถ้าเกิด เมลฉบับเดียวทำให้ทั้งหน้าหาย
 - **หน้าว่างไม่ใช่จบ** — รายการมาทีละหน้า และ[หน้าหนึ่งมีกี่รายการก็ได้ รวมถึงไม่มีเลย](https://learn.microsoft.com/en-us/graph/paging): หน้าสุดท้ายคือหน้าที่ไม่มี `@odata.nextLink` เท่านั้น.
   ใครที่ต้องรู้ว่า "ไม่มี" จึงถามผ่าน `Api::list` ซึ่งตามไปจนครบเท่าที่ต้องการหรือหมดจริง: การหาว่าฉบับที่ส่งอยู่ใน Sent หรือยัง ถ้าเชื่อหน้าว่าง เมลจะถูกส่งซ้ำ
 - **แต่ละ request ใน batch มีคำตอบของตัวเอง** (`Api::each`): บอกผลทีละฉบับทันทีที่รู้ สิ่งที่ได้คำตอบแล้วจึงไม่หายเมื่อ batch ถัดไปขาด; `batch` ใช้ทางเดียวกันแต่รอครบ

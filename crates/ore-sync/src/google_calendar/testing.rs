@@ -12,6 +12,8 @@
 //!   calendar list's token, as Google's reference for it says.
 //! - A calendar shared with the account may be put on its list by its id; one on the list already is
 //!   a conflict (409).
+//! - A calendar shared for its free and busy times alone lists no more than when its events are, each time a
+//!   series takes as an event of its own.
 //! - When a calendar on the list or shared with the account is busy comes from its events that take
 //!   time, a series by its first time only; any other calendar asked about is `notFound`.
 //!

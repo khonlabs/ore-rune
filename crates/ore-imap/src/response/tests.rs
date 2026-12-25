@@ -262,7 +262,7 @@ fn fetch_items_ore_didnt_ask_for_are_passed_over() {
 #[test]
 fn a_structure_ore_cant_read_ends_what_is_read_of_its_message_alone() {
     let fetch = fetched(
-        "* 5 FETCH (UID 2 FLAGS () BODYSTRUCTURE (\"TEXT\" \"PLAIN\" (\"NAME\" \"a \"b\" c\") NIL NIL \"7BIT\" 3 1) \
+        "* 5 FETCH (UID 2 FLAGS () BODYSTRUCTURE (\"TEXT\" \"PLAIN\" (\"NAME\") NIL NIL \"7BIT\" 3 1) \
          BODY[HEADER] {15}\r\nSubject: Hi\r\n\r\n)\r\n",
     );
     assert!(fetch.is_cut_short());
@@ -306,10 +306,89 @@ fn a_date_ore_cant_read_costs_the_date_alone() {
 }
 
 #[test]
-fn an_item_ore_cant_read_costs_its_message_alone() {
-    let fetch = fetched("* 1 FETCH (UID 4 RFC822.SIZE many FLAGS (\\Seen))\r\n");
+fn what_a_server_cant_say_of_a_message_costs_that_alone() {
+    let fetch = fetched(
+        "* 1 FETCH (INTERNALDATE NIL RFC822.SIZE NIL MODSEQ 7 FLAGS (\\Seen) UID 4 BODY[HEADER] {15}\r\nSubject: Hi\r\n\r\n)\r\n",
+    );
+    assert_eq!((fetch.uid(), fetch.internal_date(), fetch.size(), fetch.modseq()), (Some(4), None, None, None));
+    assert_eq!(fetch.flags(), Some(&["\\Seen".to_owned()][..]), "what follows it is read");
+    assert_eq!(fetch.body("HEADER"), Some(&b"Subject: Hi\r\n\r\n"[..]));
+    assert!(!fetch.is_cut_short());
+    let fetch = fetched("* 1 FETCH (UID 4 RFC822.SIZE many FLAGS NIL)\r\n");
+    assert_eq!((fetch.uid(), fetch.size(), fetch.flags(), fetch.is_cut_short()), (Some(4), None, None, false));
+}
+
+#[test]
+fn an_item_whose_end_ore_cant_tell_costs_its_message_alone() {
+    let fetch = fetched("* 1 FETCH (UID 4 RFC822.SIZE \"many FLAGS (\\Seen))\r\n");
     assert_eq!((fetch.uid(), fetch.size()), (Some(4), None));
     assert!(fetch.is_cut_short());
+}
+
+#[test]
+fn flags_are_read_whatever_they_are_made_of() {
+    let fetch = fetched("* 1 FETCH (UID 4 FLAGS (\\Seen [x] {y} caf\u{e9} \"z\" $Junk))\r\n");
+    assert_eq!(fetch.flags().unwrap(), ["\\Seen", "[x]", "{y}", "caf\u{e9}", "\"z\"", "$Junk"]);
+}
+
+#[test]
+fn where_a_piece_of_a_body_starts_may_come_with_how_long_it_was_asked() {
+    let fetch = fetched("* 3 FETCH (UID 9 BODY[1]<0.4096> \"Hi\")\r\n");
+    assert_eq!(fetch.body("1"), Some(&b"Hi"[..]));
+    assert!(!fetch.is_cut_short());
+}
+
+/// iCloud says so of mail deleted elsewhere, though Ore never enables QRESYNC.
+#[test]
+fn mail_gone_may_be_said_by_uid() {
+    assert_eq!(untagged("* VANISHED 304,319:320\r\n"), Data::Vanished(UidSet::of([304, 319, 320])));
+    assert_eq!(untagged("* VANISHED (EARLIER) 41\r\n"), Data::Vanished(UidSet::of([41])));
+}
+
+#[test]
+fn a_search_may_be_answered_as_imap4rev2_does() {
+    let found = |numbers: &[u32], modseq| Data::Search { numbers: numbers.to_vec(), modseq };
+    assert_eq!(untagged("* ESEARCH (TAG \"a4\") UID ALL 4,17:19\r\n"), found(&[4, 17, 18, 19], None));
+    assert_eq!(untagged("* ESEARCH (TAG \"a4\") UID\r\n"), found(&[], None), "nothing was found");
+    let said_more = "* ESEARCH (TAG \"a4\") UID MIN 4 COUNT 2 ALL 4:5 MODSEQ 90 X-NEW (1 2)\r\n";
+    assert_eq!(untagged(said_more), found(&[4, 5], Some(90)));
+    // No mailbox holds as many, and naming each would take all of the memory there is.
+    assert!(matches!(parse(b"* ESEARCH (TAG \"a4\") UID ALL 1:4294967295\r\n"), Err(Error::Garbled(_))));
+}
+
+#[test]
+fn data_ore_can_do_without_is_passed_over_where_it_cant_be_read() {
+    assert_eq!(untagged("* FLAGS NIL\r\n"), Data::Other("FLAGS".into()));
+    assert_eq!(untagged("* STATUS Old Mail (MESSAGES 2)\r\n"), Data::Other("STATUS".into()));
+    assert_eq!(untagged("* STATUS Junk (MESSAGES many)\r\n"), Data::Other("STATUS".into()));
+    assert_eq!(untagged("* VANISHED *\r\n"), Data::Other("VANISHED".into()));
+    // What a search finds is another matter: read as none, all mail would be gone.
+    assert!(matches!(parse(b"* SEARCH 4 many\r\n"), Err(Error::Garbled(_))));
+}
+
+#[test]
+fn a_name_a_server_didnt_quote_is_read_to_the_lines_end() {
+    let name = |line: &[u8]| match parse(line) {
+        Ok(Response::Untagged(Data::List(item))) => item.name,
+        other => panic!("a mailbox, not {other:?}"),
+    };
+    assert_eq!(name(b"* LIST (\\HasNoChildren) \"/\" Old\tmail\r\n"), b"Old\tmail");
+    assert_eq!(name(b"* LIST (\\HasNoChildren) \"/\" Sent Items\r\n"), b"Sent Items");
+    assert_eq!(name(b"* LIST () \"/\" \xE3\xBA\r\n"), b"\xE3\xBA", "in whatever charset it was written");
+    assert_eq!(name(b"* LIST () \"/\" \"The \\\"big\\\" one\"\r\n"), b"The \"big\" one");
+    assert!(matches!(parse(b"* LIST () \"/\" \"open\r\n"), Err(Error::Garbled(_))));
+}
+
+#[test]
+fn attributes_run_together_are_told_apart() {
+    let Data::List(item) = untagged("* LIST (\\Sent\\HasNoChildren) \"\" INBOX.Sent\r\n") else { panic!("a list") };
+    assert_eq!(item.attributes, ["\\Sent", "\\HasNoChildren"]);
+    assert_eq!(item.delimiter, None);
+}
+
+#[test]
+fn what_pads_a_response_is_passed_over() {
+    assert_eq!(untagged("\0\0* 3 EXISTS\r\n"), Data::Exists(3));
 }
 
 #[test]

@@ -171,7 +171,7 @@ fn what_the_person_typed_reaches_the_server_as_its_keys() {
     let anywhere = |word: &str| {
         let look_in = |place: &str| format!("{place} \"{word}\"");
         let [subject, from, to, cc, bcc, body] = ["SUBJECT", "FROM", "TO", "CC", "BCC", "BODY"].map(look_in);
-        format!("OR {subject} OR {from} OR {to} OR {cc} OR {bcc} {body}")
+        format!("OR OR OR {subject} {from} OR {to} {cc} OR {bcc} {body}")
     };
     let (invoice, receipt, lunch) = (anywhere("invoice"), anywhere("receipt"), anywhere("lunch"));
     let asked = format!("UID SEARCH FROM \"ploy\" OR {invoice} {receipt} NOT {lunch} UNSEEN FLAGGED UNDELETED");

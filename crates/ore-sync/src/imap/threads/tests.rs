@@ -100,17 +100,19 @@ fn the_server_is_asked_for_the_first_id_and_the_latest_three_in_each_field() {
     session.search_thread(&asked).unwrap();
 
     let searches: Vec<String> = server.take_commands().into_iter().filter(|c| c.starts_with("UID SEARCH")).collect();
-    let keys: Vec<String> = ["a@x", "c@x", "d@x", "e@x"]
+    let [search] = &searches[..] else { panic!("one search: {searches:?}") };
+    let asked: Vec<&str> = search.split("HEADER ").skip(1).map(|key| key.split(" OR").next().unwrap().trim()).collect();
+    let expected: Vec<String> = ["a@x", "c@x", "d@x", "e@x"]
         .into_iter()
-        .flat_map(|id| ["Message-ID", "In-Reply-To", "References"].map(|field| format!("HEADER {field} \"{id}\"")))
+        .flat_map(|id| ["Message-ID", "In-Reply-To", "References"].map(|field| format!("{field} \"{id}\"")))
         .collect();
-    let (last, rest) = keys.split_last().unwrap();
-    let ors: String = rest.iter().map(|key| format!("OR {key} ")).collect();
     assert_eq!(
-        searches,
-        vec![format!("UID SEARCH {ors}{last} UNDELETED")],
+        asked.join(","),
+        format!("{} UNDELETED", expected.join(",")),
         "b@x, between, is named by what follows it"
     );
+    let deepest = search.split("HEADER").map(|between| between.matches("OR ").count()).max();
+    assert_eq!(deepest, Some(4), "a server may read only so many within one another");
 }
 
 #[test]

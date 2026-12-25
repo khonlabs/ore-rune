@@ -6,9 +6,18 @@ use ore_core::Address;
 use ore_mime::message::HeaderSummary;
 use ore_mime::part::{self, Part};
 
-/// A structure no client can read, as a server that forgets to escape a file's name writes it: where
-/// the name ends, and all that follows, is anyone's guess.
-pub(super) const UNREADABLE: &str = r#"("TEXT" "PLAIN" ("NAME" "the "final" plan.txt") NIL NIL "7BIT" 12 1)"#;
+/// A structure no client can read, as a server that drops an empty value writes it: which of the strings
+/// are names, and which values, is anyone's guess.
+pub(super) const UNREADABLE: &str = r#"("TEXT" "PLAIN" ("CHARSET" "NAME" "plan.txt") NIL NIL "7BIT" 12 1)"#;
+
+/// `part` as iCloud describes it: a quote in a string as it is, and nothing but a space where a list would
+/// end with parameters it hasn't.
+pub(super) fn loosely(part: &Part<'_>) -> String {
+    let written = structure(part).replace("\\\"", "\"");
+    ["INLINE", "ATTACHMENT", "inline", "attachment"]
+        .iter()
+        .fold(written, |written, value| written.replace(&format!("(\"{value}\" NIL)"), &format!("(\"{value}\" )")))
+}
 
 /// `part` as BODYSTRUCTURE describes it, the tree inside an attached message included.
 pub(super) fn structure(part: &Part<'_>) -> String {

@@ -10,7 +10,7 @@ use ore_imap::{Fetch, Selected, UidSet};
 
 use super::link::{Choose, Dial, Link};
 use super::names::{Cursor, ModSeqs, Name};
-use super::reading::{BATCH, matching};
+use super::reading::{BATCH, matching, there};
 
 /// How many of a mailbox's newest messages its first read lists, beyond as many as Ore had of it
 /// under names that no longer hold: a list's worth several times over. Older ones are read back when
@@ -87,6 +87,41 @@ impl Pass {
         Name::new(&self.mailbox, self.selected.uid_validity, uid).reference()
     }
 
+    /// Holds what the search the pass began with found against what the mailbox says of the messages
+    /// themselves, where the two don't go together. A server may search an index that trails its mailboxes
+    /// (iCloud's), or leave out what it has: a message Ore holds is gone when its flags are said no more,
+    /// not when one search passes over it, and one is there still only while they are said.
+    pub fn check<D: Dial>(&mut self, link: &mut Link<D>) -> Result<(), ServerError> {
+        let missed = UidSet::of(self.held.difference(&self.present).copied());
+        self.present.extend(there(link, &missed)?.into_iter().filter(|(_, marked)| !marked).map(|(uid, _)| uid));
+        if self.finds_too_much(link)? {
+            let is_checked = |uid: &u32| *uid >= self.cursor.oldest || self.held.contains(uid);
+            let there = there(link, &UidSet::of(self.present.iter().copied().filter(is_checked)))?;
+            self.present = self.present.iter().copied().filter(|uid| there.get(uid) == Some(&false)).collect();
+        }
+        Ok(())
+    }
+
+    /// Whether more messages were found from the oldest the mailbox was read back to than it has from there:
+    /// it says how many it has in all, and how many come before that one.
+    fn finds_too_much<D: Dial>(&self, link: &mut Link<D>) -> Result<bool, ServerError> {
+        let found = || self.present.iter().copied().filter(|&uid| uid >= self.cursor.oldest);
+        let Some(oldest) = found().min() else { return Ok(false) };
+        let before = if self.cursor.reached_end() {
+            0
+        } else {
+            match link.run(|client| client.uid_fetch(&UidSet::of([oldest]), "(UID)", None)) {
+                Ok(said) => match said.first() {
+                    Some(said) => said.number.saturating_sub(1),
+                    None => return Ok(true),
+                },
+                Err(ServerError::Refused(_)) => return Ok(false),
+                Err(error) => return Err(error),
+            }
+        };
+        Ok(found().count() > self.selected.exists.saturating_sub(before) as usize)
+    }
+
     /// Holds what the mailbox has against what Ore holds of it, into `changes`: the messages gone
     /// from it, and those it has that Ore should have and lacks, as `list` lists them. It was read
     /// past those when the server didn't show them yet, wouldn't say what they are, or had them
@@ -124,15 +159,16 @@ impl Pass {
         link.select(&self.mailbox, Choose::AsItWas)?;
         add_missing(changes, list(link, &missing), &state.progress)?;
         let fetched = reread.fetch(link, &UidSet::of(there), items)?;
-        let is_through = waiting == 0 && self.is_said(changes, &missing);
+        let is_through = waiting == 0 && self.is_said(link, changes, &missing)?;
         Ok(Rechecked { fetched, is_through, is_settled: false })
     }
 
-    /// Whether `changes` lists each message of the mailbox that `uids` names. One the server won't say
-    /// what it is may be any that is sought there.
-    pub fn is_said(&self, changes: &ChangeSet, uids: &[u32]) -> bool {
+    /// Whether `changes` lists each of those `uids` names that the mailbox, chosen now, has. One the
+    /// server won't say what it is may be any that is sought there.
+    pub fn is_said<D: Dial>(&self, link: &mut Link<D>, changes: &ChangeSet, uids: &[u32]) -> Result<bool, ServerError> {
         let listed: HashSet<&RemoteRef> = changes.upserts.iter().map(|header| &header.reference).collect();
-        uids.iter().all(|&uid| listed.contains(&self.named(uid)))
+        let unsaid = UidSet::of(uids.iter().copied().filter(|&uid| !listed.contains(&self.named(uid))));
+        Ok(there(link, &unsaid)?.values().all(|&marked| marked))
     }
 }
 
@@ -206,7 +242,11 @@ impl Reread {
             Self::ChangedSince(since) => Some(since),
             Self::All => None,
         };
-        link.run(|client| client.uid_fetch(uids, items, since))
+        match link.run(|client| client.uid_fetch(uids, items, since)) {
+            // One that won't say what changed may say it all.
+            Err(ServerError::Refused(_)) if since.is_some() => link.run(|client| client.uid_fetch(uids, items, None)),
+            fetched => fetched,
+        }
     }
 }
 

@@ -67,9 +67,19 @@ pub fn exchange(
     ask(http, client, &pairs)
 }
 
-/// A new access token, traded for the account's `refresh` token.
+/// A new access token, traded for the account's `refresh` token, to do all the last one let Ore do.
+///
+/// That is said where the person allows all that is asked or nothing, as at Microsoft, whose own library
+/// always says it: one asked without has been taken for a token to something else
+/// (<https://learn.microsoft.com/en-us/answers/questions/192699/confusing-error-message-on-failed-refresh-token-re>).
+/// Where they allow part of it, as at Google, asking for the rest too would be refused (RFC 6749 §6).
 pub fn refresh(http: &dyn Http, client: &Client, refresh: &Secret) -> Result<Tokens, ServerError> {
-    ask(http, client, &[("grant_type", "refresh_token"), ("refresh_token", refresh.expose())])
+    let scope = client.scopes.join(" ");
+    let mut pairs = vec![("grant_type", "refresh_token"), ("refresh_token", refresh.expose())];
+    if client.mail_scope.is_none() {
+        pairs.push(("scope", &scope));
+    }
+    ask(http, client, &pairs)
 }
 
 /// Ends the grant behind `token`, where the service can. Google ends every token of the grant
@@ -131,13 +141,14 @@ fn read(service: &str, response: &Response) -> Result<Tokens, ServerError> {
         return Err(ServerError::Unavailable(format!("{service}’s sign-in server handed out no access token.")));
     };
     let claims = answer.id_token.as_deref().map(Claims::of).unwrap_or_default();
+    let tenant = claims.tenant().map(str::to_owned);
     Ok(Tokens {
         access: Secret::new(access),
         lasts: answer.expires_in.map_or(DEFAULT_LIFETIME, |seconds| SignedDuration::from_secs(seconds.max(0))),
         refresh: answer.refresh_token.map(Secret::new),
         scopes: answer.scope.map(|scope| scope.split_whitespace().map(str::to_owned).collect()),
         identity: claims.identity(),
-        tenant: claims.tid,
+        tenant,
     })
 }
 
@@ -163,9 +174,15 @@ struct Claims {
     email: Option<String>,
     preferred_username: Option<String>,
     name: Option<String>,
-    /// Microsoft's: the tenant the account is kept in.
+    /// Microsoft's: the tenant the account is kept in, which it says of a sign-in that asks for the
+    /// person's profile (<https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference>).
     tid: Option<String>,
+    /// Who made the token. Microsoft's names the tenant, whatever was asked for.
+    iss: Option<String>,
 }
+
+/// What Microsoft's tokens are made at, before the tenant they are for.
+const MADE_BY_MICROSOFT: &str = "https://login.microsoftonline.com/";
 
 impl Claims {
     /// What `token` claims; nothing, where it doesn't read. Its signature isn't checked: it comes
@@ -177,6 +194,12 @@ impl Claims {
             .and_then(|payload| URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).ok())
             .and_then(|json| serde_json::from_slice(&json).ok())
             .unwrap_or_default()
+    }
+
+    /// The Microsoft tenant they say the account is kept in, where they do.
+    fn tenant(&self) -> Option<&str> {
+        let maker = || self.iss.as_deref()?.strip_prefix(MADE_BY_MICROSOFT)?.split('/').next();
+        self.tid.as_deref().or_else(maker).filter(|tenant| !tenant.is_empty())
     }
 
     /// Who the claims say signed in: an address only where one is.

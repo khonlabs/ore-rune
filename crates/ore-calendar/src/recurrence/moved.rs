@@ -236,14 +236,15 @@ fn weekdays_on(rule: &Rule, first: Date, days: i32) -> Rule {
     moved
 }
 
-/// `rule`, monthly or yearly, naming the day it takes from the series' `first`.
+/// `rule`, monthly or yearly, naming the day and the month it takes from the series' `first`.
 fn naming_its_day(rule: &Rule, first: Date) -> Rule {
     let mut named = rule.clone();
     let has_days = !(rule.weekdays.is_empty() && rule.month_days.is_empty());
     if !has_days {
         named.month_days = vec![first.day()];
     }
-    if !has_days && rule.frequency == Frequency::Yearly && rule.months.is_empty() {
+    let has_month = rule.frequency != Frequency::Yearly || !rule.months.is_empty();
+    if !has_month && (!has_days || rule.leaves_out_its_month()) {
         named.months = vec![first.month()];
     }
     named
