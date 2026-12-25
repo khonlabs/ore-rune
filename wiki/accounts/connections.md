@@ -2,14 +2,17 @@
 sources:
   - crates/ore-net/src/stream.rs
   - crates/ore-imap/src
-  - crates/ore-smtp/src
+  - crates/ore-smtp/src/client.rs
 ---
 
 # คุยกับ mail server (`ore_net::stream`, `ore-imap`, `ore-smtp`)
 
 ทุกอย่างในชั้นนี้ block และรันบน worker ของ account เท่านั้น; ไม่รู้เรื่องเมลของ Ore — session ใน `ore-sync` เป็นคนแปล
 
-- **`ore_net::stream`** — `connect(host, port)` ลองทุก address (connect ไม่เกิน 15 s, อ่าน/เขียนไม่เกิน 60 s ต่อครั้ง);
+- **`ore_net::stream`** — `connect(host, port)` ลองทุก address (connect ไม่เกิน 15 s, อ่านไม่เกิน 60 s ต่อครั้ง, เขียนไม่เกิน 3 นาที
+  (`SEND_TIMEOUT`, RFC 5321 §4.5.3.2.5): ข้อความใหญ่บนเน็ตช้านิ่งได้เกินนาทีขณะระบบไล่ส่งสิ่งที่มันรับไว้แล้ว);
+  `Secure` อ่านคำที่ server พูดไว้ได้แม้ส่งอะไรไม่ได้แล้ว: rustls ไม่อ่านขณะที่สิ่งที่จะส่งค้าง เหตุผลของ server ที่วางสายกลางข้อความ
+  (`552 too big`) จึงหายไปถ้าไม่อ่านเอง;
   `Plain` (ก่อน STARTTLS) → `secure()` จับมือ TLS ทันที (ทุกขั้นรอเท่าการอ่าน: server ที่หยุดกลางทางหรือเงียบไปถูกปล่อยเป็น
   Unreachable พร้อมประโยคจาก `broke`), `connect_secure` (TLS ตั้งแต่ byte แรก); TLS เป็น rustls (aws-lc-rs,
   TLS 1.2+) ตรวจ cert แบบเดียวกับ browser ของ OS (platform verifier); ไม่มี connection ที่ไม่เข้ารหัสไปถึงการ sign in

@@ -4,12 +4,12 @@
 //! the way the system checks a browser's. Only a [`Secure`] connection is [`Private`], and only a
 //! private connection is handed a password: the protocols ask for one by that trait.
 //!
-//! Each read and write gives up after [`TIMEOUT`] of silence, unless the protocol waits longer on
-//! purpose ([`Wait`]); connecting gives up after [`CONNECT_TIMEOUT`] on each of the server's
-//! addresses. A connection that waits long can be hung up from another thread ([`Hang`]), which
-//! ends the wait at once. While one is quiet the system asks now and then whether its server is
-//! still there ([`KEEPALIVE`]): a router along the way may forget a quiet connection, and neither
-//! side is told.
+//! Each read gives up after [`TIMEOUT`] of silence, unless the protocol waits longer on purpose
+//! ([`Wait`]), and each write after [`SEND_TIMEOUT`]; connecting gives up after [`CONNECT_TIMEOUT`]
+//! on each of the server's addresses. A connection that waits long can be hung up from another
+//! thread ([`Hang`]), which ends the wait at once. While one is quiet the system asks now and then
+//! whether its server is still there ([`KEEPALIVE`]): a router along the way may forget a quiet
+//! connection, and neither side is told.
 
 use std::fmt;
 use std::io::{self, Read, Write};
@@ -23,8 +23,13 @@ use rustls::{ClientConfig, ClientConnection, StreamOwned};
 use rustls_platform_verifier::BuilderVerifierExt;
 use socket2::{SockRef, TcpKeepalive};
 
-/// The longest a connection waits for its server to answer, or to take what is sent.
+/// The longest a connection waits for its server to answer.
 pub const TIMEOUT: Duration = Duration::from_secs(60);
+
+/// The longest a server goes without taking any of what is sent: a large message over a slow line
+/// stands still for a minute and more while the system sends on what it already holds of it, and
+/// RFC 5321 §4.5.3.2.5 has a mail server given three.
+pub const SEND_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// The longest a server handed a message whole takes to answer: it may check it for spam and viruses
 /// first (RFC 5321 §4.5.3.2.6), or write tens of megabytes to disk.
@@ -120,7 +125,7 @@ pub fn connect(host: &str, port: u16) -> Result<Plain, ConnectError> {
         match TcpStream::connect_timeout(&address, CONNECT_TIMEOUT) {
             Ok(tcp) => {
                 tcp.set_read_timeout(Some(TIMEOUT)).map_err(unreachable)?;
-                tcp.set_write_timeout(Some(TIMEOUT)).map_err(unreachable)?;
+                tcp.set_write_timeout(Some(SEND_TIMEOUT)).map_err(unreachable)?;
                 tcp.set_nodelay(true).map_err(unreachable)?;
                 // A system that won't ask leaves the connection as good as it was.
                 SockRef::from(&tcp).set_tcp_keepalive(&KEEPALIVE).unwrap_or(());
@@ -224,7 +229,27 @@ impl Write for Plain {
 
 impl Read for Secure {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.tls.read(buf)
+        match self.tls.read(buf) {
+            // Nothing is read there while what was sent is held up, and once the server has hung up
+            // it is for good: what it said first, such as why, is read past that.
+            Err(error) if self.tls.conn.wants_write() => self.read_alone(buf).map_err(|_| error),
+            read => read,
+        }
+    }
+}
+
+impl Secure {
+    /// Reads what the server says without sending what waits to be sent.
+    fn read_alone(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let StreamOwned { conn, sock } = &mut self.tls;
+        loop {
+            match conn.reader().read(buf) {
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+                read => return read,
+            }
+            conn.read_tls(sock)?;
+            conn.process_new_packets().map_err(io::Error::other)?;
+        }
     }
 }
 
