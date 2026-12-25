@@ -352,6 +352,12 @@ impl Account {
         is_mailbox(&self.email) || self.aliases.iter().any(|a| a.is_own && is_mailbox(&a.email))
     }
 
+    /// The addresses that are the person's own in the account: its mailbox's, and the aliases of it.
+    pub fn own_addresses(&self) -> impl Iterator<Item = &str> {
+        let aliases = self.aliases.iter().filter(|alias| alias.is_own).map(|alias| &*alias.email);
+        std::iter::once(&*self.email).chain(aliases)
+    }
+
     /// Whether the account can send from `email`: its own address or any alias.
     pub fn can_send_from(&self, email: &str) -> bool {
         same_email(&self.email, email) || self.aliases.iter().any(|a| same_email(&a.email, email))

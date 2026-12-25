@@ -35,6 +35,19 @@ fn search(store: &MailStore, input: &str, scope: Scope, servers: ServerHits<'_>)
 }
 
 #[test]
+fn mail_from_me_is_what_the_person_sent_from_any_address_of_theirs() {
+    let store = fixture::demo();
+    let query = store.read_search("from:me");
+    let found =
+        store.search(&query, Scope::AllMail, at(1_000), &TimeZone::UTC, &BodyTexts::default(), ServerHits::default());
+    let mine =
+        |id: &MessageId| store.message(*id).is_some_and(|m| store.accounts().iter().any(|a| a.owns(&m.from.email)));
+    let sent: Vec<MessageId> = store.messages_in(Scope::AllMail).into_iter().filter(mine).collect();
+    assert!(!sent.is_empty());
+    assert_eq!(found, sent);
+}
+
+#[test]
 fn a_search_looks_on_each_server_where_it_looks_here() {
     let store = filed();
     let invoice = query("invoice");

@@ -574,7 +574,7 @@ pub fn focus_search<H: MessageListHost>(host: &mut H) {
 pub fn search_for<H: MessageListHost>(host: &mut H, input: &str) {
     host.message_list_mut().field = TextEdit::new(input);
     let text_revision = host.store().text_revision();
-    run(host, Event::Typed { query: SearchQuery::parse(input), text_revision });
+    run(host, Event::Typed { query: host.store().read_search(input), text_revision });
     servers::ask_now(host);
 }
 
@@ -650,7 +650,7 @@ pub fn is_settled<H: MessageListHost>(host: &H) -> bool {
 /// the servers asked for it once typing pauses.
 fn typed<H: MessageListHost>(host: &mut H, now: f64) {
     let text_revision = host.store().text_revision();
-    let query = SearchQuery::parse(&host.message_list().field.text);
+    let query = host.store().read_search(&host.message_list().field.text);
     run(host, Event::Typed { query, text_revision });
     servers::typed(host, now);
 }
