@@ -101,6 +101,13 @@ impl Said {
         true
     }
 
+    /// Places what is of one day at `clock`, unless the sentence has said a time of it.
+    pub(super) fn usually_at(&mut self, clock: Clock) {
+        if self.time.is_none() && self.part.is_none() && self.last_day.is_none() {
+            self.time = Some(Time::At(clock));
+        }
+    }
+
     /// Takes in the `last` day of what repeats, or the day and the time `end` of what began at a time
     /// of a day.
     fn take_end(&mut self, last: Day, end: Option<Clock>) -> bool {

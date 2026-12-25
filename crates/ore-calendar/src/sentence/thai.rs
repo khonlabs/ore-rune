@@ -99,21 +99,48 @@ const WHICH_WEEKDAY: [(&str, bool); 2] = [("หน้า", true), ("นี้", 
 /// After a weekday of a week gone by.
 const GONE_BY: [(&str, ()); 2] = [("ที่แล้ว", ()), ("ที่ผ่านมา", ())];
 
-/// Words that hold those above, and say nothing of when: the moon, to load, these days, and meals,
-/// which are what the event is.
-const OTHER_WORDS: [(&str, ()); 11] = [
-    ("พระจันทร์", ()),
-    ("พระอาทิตย์", ()),
-    ("บรรทุก", ()),
-    ("ทุกวันนี้", ()),
-    ("ข้าวเช้า", ()),
-    ("ข้าวเย็น", ()),
-    ("มื้อเช้า", ()),
-    ("มื้อเย็น", ()),
-    ("มื้อค่ำ", ()),
-    ("อาหารเย็น", ()),
-    ("อาหารค่ำ", ()),
+/// Words that hold those above, and say nothing of when: the moon, to load, these days, half a day, a
+/// fridge, to give back, and meals, which are what the event is. Whether "นี้" after one makes the end of
+/// it today's: "ข้าวเย็นนี้", "อาบน้ำเย็นนี้" and "ไปคืนนี้" are this evening's.
+const OTHER_WORDS: [(&str, bool); 34] = [
+    ("พระจันทร์", false),
+    ("พระอาทิตย์", false),
+    ("บรรทุก", false),
+    ("ทุกวันนี้", false),
+    ("ตะวัน", false),
+    ("ควัน", false),
+    ("กลางวัน", false),
+    ("ครึ่งวัน", false),
+    ("รายวัน", false),
+    ("ข้าวเช้า", true),
+    ("ข้าวเย็น", true),
+    ("มื้อเช้า", false),
+    ("มื้อเย็น", false),
+    ("มื้อค่ำ", false),
+    ("อาหารเช้า", false),
+    ("อาหารเย็น", false),
+    ("อาหารค่ำ", false),
+    ("ตู้เย็น", true),
+    ("ห้องเย็น", true),
+    ("แช่เย็น", true),
+    ("น้ำเย็น", true),
+    ("กาแฟเย็น", true),
+    ("ชาเย็น", true),
+    ("ไปคืน", true),
+    ("มาคืน", true),
+    ("เอาคืน", true),
+    ("ส่งคืน", true),
+    ("ขอคืน", true),
+    ("รับคืน", true),
+    ("จ่ายคืน", true),
+    ("ใช้คืน", true),
+    ("เงินคืน", true),
+    ("ของคืน", true),
+    ("รถคืน", true),
 ];
+
+/// Meals at noon, unless the words say another time.
+const LUNCHES: [(&str, ()); 3] = [("ข้าวเที่ยง", ()), ("มื้อเที่ยง", ()), ("อาหารเที่ยง", ())];
 
 /// Words of a title that tell which half of the day it is in.
 const TOLD_BY: [(&str, Hint); 6] = [
@@ -145,6 +172,9 @@ const DURING: [&str; 2] = ["ตอน", "ช่วง"];
 
 /// Before a time of day.
 const BEFORE_A_TIME: [&str; 4] = ["ตอน", "ช่วง", "เวลา", "ตั้งแต่"];
+
+/// Words that go on after a time, and are nothing it counts.
+const AFTER_A_TIME: [(&str, ()); 4] = [("กับ", ()), ("ที่", ()), ("ทุก", ()), ("ตอน", ())];
 
 /// Units an event comes again by.
 const FREQUENCIES: [(&str, Frequency); 5] = [
@@ -179,6 +209,11 @@ pub(super) fn told_by(title: &str) -> Option<Hint> {
     TOLD_BY.iter().find(|(tells, _)| title.contains(tells)).map(|(_, hint)| *hint)
 }
 
+/// Noon, for a `title` that names a meal had then.
+pub(super) fn at_noon(title: &str) -> Option<Clock> {
+    LUNCHES.iter().any(|(lunch, ())| title.contains(lunch)).then(|| Clock::new(12, 0, Half::Day)).flatten()
+}
+
 /// Past words that name a day or a time the event isn't at: "ก่อนเที่ยง", "จนถึงวันศุกร์",
 /// "วันจันทร์ที่แล้ว", "วันศุกร์ที่ 2 ของเดือน", "ทุก 8 ชั่วโมง". They say what it is about, and stay in the
 /// title.
@@ -198,8 +233,13 @@ pub(super) fn passed_over(at: At) -> Option<At> {
     };
     // No event comes again within a day.
     let within_a_day = || Some(duration(at.word("ทุก")?.spaced())?.0);
-    let other_word = || Some(at.one_of(&OTHER_WORDS)?.0);
-    other_word().or_else(not_when).or_else(gone_by).or_else(of_a_month).or_else(within_a_day)
+    let other_word = || {
+        let (past, ends_today) = at.one_of(&OTHER_WORDS)?;
+        (!ends_today || past.word("นี้").is_none()).then_some(past)
+    };
+    // "กินข้าวเที่ยงคืน" is to eat at midnight.
+    let lunch = || at.one_of(&LUNCHES).map(|(past, ())| past).filter(|past| past.word("คืน").is_none());
+    other_word().or_else(lunch).or_else(not_when).or_else(gone_by).or_else(of_a_month).or_else(within_a_day)
 }
 
 /// Past what comes before a time of day at `at`, if anything does. "หลัง" is after it where it starts
@@ -259,8 +299,7 @@ fn run(at: At) -> Option<(At, Day, Day)> {
         let (past, first) = weekday_name(at)?;
         // "เสาร์อาทิตย์" is said in one breath.
         let weekend = past.word("อาทิตย์").filter(|_| first == Weekday::Saturday).map(|past| (past, Weekday::Sunday));
-        let stands = weekend.is_some() || at.word("วัน").is_some() || at.starts_thai();
-        let (past, last) = weekend.or_else(|| weekday_name(past.on_to(to(past)?))).filter(|_| stands)?;
+        let (past, last) = weekend.or_else(|| weekday_name(past.on_to(to(past)?)))?;
         let which = past.spaced().one_of(&WHICH_WEEKDAY);
         let (past, next_week) = which.unwrap_or((past, false));
         (which.is_some() || past.ends_thai()).then_some(())?;
@@ -400,8 +439,10 @@ fn month(at: At) -> Option<(At, u32, Option<i16>)> {
     let year = || {
         let from = past.spaced().maybe(&["พ.ศ.", "ค.ศ.", "ปี"]).spaced();
         let (after, number) = from.number()?;
-        let short =
-            (60..=99).contains(&number) && (after.spaced().letter().is_none() || clock(after.spaced()).is_some());
+        let next = after.spaced();
+        let time = || clock(next).is_some() || span(next).is_some() || pointed(next, true).is_some();
+        let ends = || next.letter().is_none() || next.one_of(&TO).is_some() || time();
+        let short = (60..=99).contains(&number) && ends();
         Some((after, super::day::year(if short { number + 2500 } else { number })?))
     };
     Some(year().map_or((past, month, None), |(past, year)| (past, month, Some(year))))
@@ -483,16 +524,31 @@ fn on_the_hour(past: At, hour: u32, half: Half) -> Option<(At, Clock)> {
     Some((past, Clock::new(hour, minute, half)?))
 }
 
-/// `hour` in `half` at `past` "โมง" or "ทุ่ม": minutes past with "30 นาที", else as [`on_the_hour`].
+/// `hour` in `half` at `past` "โมง" or "ทุ่ม": minutes past with "30 นาที" or "30" alone, else as
+/// [`on_the_hour`].
 fn past_the_hour(past: At, hour: u32, half: Half) -> Option<(At, Clock)> {
     let minutes = || {
         let (past, minute) = count(past.spaced())?;
         Some((past.spaced().word("นาที")?, Clock::new(hour, minute, half)?))
     };
-    minutes().or_else(|| on_the_hour(past, hour, half))
+    // Two digits, with no word after them to count and no day they begin: "10 โมง 15 คน" and
+    // "10 โมง 15-17 ธ.ค." are at ten.
+    let digits = || {
+        let (past, minute) = past.spaced().minutes()?;
+        let after = past.spaced();
+        let ends = match after.one_of(&TO) {
+            Some((to, ())) => to.spaced().number().is_none() || clock(to.spaced()).is_some(),
+            None => {
+                let goes_on = after.one_of(&AFTER_A_TIME).is_some() || day(after).is_some();
+                goes_on || !after.letter().is_some_and(char::is_alphanumeric)
+            }
+        };
+        Some((past.ends_number().filter(|_| ends)?, Clock::new(hour, minute, half)?))
+    };
+    minutes().or_else(digits).or_else(|| on_the_hour(past, hour, half))
 }
 
-/// "เที่ยงคืน", "เที่ยง", "ตี 2", "ทุ่มครึ่ง".
+/// "เที่ยงคืน", "เที่ยง", "ตี 2", "ทุ่มครึ่ง", "ทุ่มหนึ่ง".
 fn named(at: At) -> Option<(At, Clock)> {
     if let Some(noon) = at.word("เที่ยง") {
         // The day in "เที่ยงคืนนี้" and "เที่ยงวันศุกร์" is said after the time.
@@ -503,9 +559,11 @@ fn named(at: At) -> Option<(At, Clock)> {
             None => on_the_hour(noon.maybe(&["วัน"]), 12, Half::Day),
         };
     }
-    if let Some(past) = at.word("ทุ่ม").filter(|past| past.word("ครึ่ง").is_some() || past.word("ตรง").is_some())
-    {
-        return on_the_hour(past, 19, Half::Day);
+    if let Some(past) = at.word("ทุ่ม") {
+        // "ทุ่มหนึ่ง" is one of them, as "ทุ่มนึง" is spoken.
+        let one = past.word("หนึ่ง").or_else(|| past.word("นึง"));
+        let is_said = one.is_some() || past.word("ครึ่ง").is_some() || past.word("ตรง").is_some();
+        return is_said.then(|| on_the_hour(one.unwrap_or(past), 19, Half::Day)).flatten();
     }
     let (past, hour) = count(at.word("ตี")?.spaced()).filter(|(_, hour)| (1..=6).contains(hour))?;
     on_the_hour(past, hour, Half::Day)
