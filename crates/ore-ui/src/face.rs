@@ -6,6 +6,8 @@
 //! A face stands beside the person's name, which says who they are to assistive technology, so
 //! the disc says nothing itself.
 
+use std::hash::{Hash, Hasher};
+
 use rune::{Color, El, Image, SurfaceFit, TextStyle, el, row, text};
 
 use crate::{Scheme, Tint, space};
@@ -39,6 +41,17 @@ pub fn stack(faces: impl IntoIterator<Item = El>, size: f32, ground: Color) -> E
         if at == 0 { place } else { place.ml(-(size * COVERED + EDGE)) }
     });
     row().center_y().a11y_hidden().children(places)
+}
+
+/// The logo a face is to show, told from another by which picture it is and whether it has come: what a
+/// view kept by [`rune::memo`] says of the faces in it.
+#[derive(Clone, Copy)]
+pub struct Logo<'a>(pub Option<&'a Image>);
+
+impl Hash for Logo<'_> {
+    fn hash<Into: Hasher>(&self, into: &mut Into) {
+        self.0.map(|logo| (logo.id(), logo.is_ready(), logo.error().is_some())).hash(into);
+    }
 }
 
 /// A face being put together: `Face::new("NC").tint(tint).logo(logo).size(face::SMALL).build(scheme)`.

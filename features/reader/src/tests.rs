@@ -9,6 +9,7 @@ use ore_core::document::{
 use ore_core::open_conversation::Held;
 use ore_core::{Action, Attachments, Gathering, MailStore, NewMessage, Scope, Selection, Unsubscribe, fixture};
 use ore_ui::{Contrast, PaneStyle, Theme, prose};
+use rune::memo::MemoVerifyMode;
 use rune::{Cx, Env, ImageCache, Key, KeyEvent, Mods, Runtime};
 
 use super::*;
@@ -477,6 +478,8 @@ pub(crate) fn reading_sized(
         unsubscribed: Vec::new(),
     };
     let mut rt = Runtime::new(host, view_with_overlays, size, Env { system_dark: false, scale: 1.0 });
+    // A message kept as it was drawn shows what one drawn anew would.
+    rt.verify_memos(MemoVerifyMode::Strict { every: 1 });
     rt.frame(0.0);
     rt
 }

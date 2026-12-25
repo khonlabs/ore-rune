@@ -1,3 +1,4 @@
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use rune::{Color, Cx, SystemAccent, TextStyle};
@@ -77,7 +78,7 @@ struct Fill {
 /// How strongly the window sets things apart: as Ore is designed, or more, where the system asks
 /// for it (Increase Contrast on a Mac, a contrast theme on Windows, `prefers-contrast: more` on the
 /// web).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Contrast {
     Standard,
     Increased,
@@ -189,6 +190,15 @@ impl Scheme {
     /// The scheme with its panes meeting as `panes` has them.
     fn with_panes(&self, panes: PaneStyle) -> Self {
         Self { shell: Arc::new(shell(&self.kit, panes)), tabs: Arc::new(tabs(&self.kit, panes)), panes, ..self.clone() }
+    }
+}
+
+/// By the tokens everything else in it is made from: what is drawn in one scheme stands for as long as
+/// the next hashes the same ([`rune::memo`]).
+impl Hash for Scheme {
+    fn hash<Into: Hasher>(&self, into: &mut Into) {
+        let k = &self.kit;
+        (k.dark, k.c, k.ty, k.radius, self.signal, self.contrast, self.panes).hash(into);
     }
 }
 

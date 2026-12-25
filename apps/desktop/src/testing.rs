@@ -14,6 +14,7 @@ use ore_feature_message_list as message_list;
 use ore_store::Database;
 use ore_sync::demo::DemoServer;
 use ore_ui::format;
+use rune::memo::MemoVerifyMode;
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
 use crate::app::App;
@@ -101,6 +102,8 @@ pub(crate) fn window_sized(app: App, size: (f32, f32)) -> (Runtime<App>, mpsc::R
         .init(move || app)
         .on_quit_request_with_reason(App::may_quit)
         .headless_runtime(size, env);
+    // What is kept as it was drawn shows what a new drawing of it would.
+    rt.verify_memos(MemoVerifyMode::Strict { every: 1 });
     let (wake, woken) = mpsc::channel();
     // Once a test is over, nobody listens.
     rt.state.setup(Arc::new(move || wake.send(()).unwrap_or(())));
