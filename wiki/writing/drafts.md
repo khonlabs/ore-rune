@@ -23,10 +23,11 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     line ทีละบรรทัด (`Paragraph` | `Bullet(level)` | `Numbered(level)` | `Quote`); `Formatting::replace` ขยับมันตามที่ text
     เปลี่ยน (signature ที่ตาม From ไป) จึงไม่ลอยไปทับคำอื่น. drafts และ Outbox เก็บมัน (column `formatting`, V21,
     `ore-store/src/formattings.rs`)
-  - ส่ง: ข้อความที่มีรูปแบบไปเป็น HTML ของ `formatted::html` — `<div>` ต่อบรรทัด (บรรทัดว่าง `<div><br></div>`), `<ul>`/`<ol>`
-    ซ้อนตามระดับ, `<blockquote>` แบบ Gmail, `<a>` `<font color>` `<b>` `<i>` `<u>` `<s>`, URL ที่ไม่ได้ทำเป็นลิงก์กลายเป็นลิงก์;
+  - ส่ง: ทุกข้อความไปทั้ง plain text และ HTML ของ `formatted::html` แม้ไม่ได้จัดรูปแบบ ([ทำไม](../mail/format.md)) — `<div>` ต่อบรรทัด
+    (บรรทัดว่าง `<div><br></div>`), `<ul>`/`<ol>` ซ้อนตามระดับ, `<blockquote>` แบบ Gmail, `<a>` `<font color>` `<b>` `<i>` `<u>` `<s>`;
+    ที่อยู่ที่พิมพ์ไว้เฉย ๆ กลายเป็นลิงก์ (`document::typed_links`: `https://…`, `www.…`, ที่อยู่เมล);
     plain text (`Formatting::plain`) เขียนรายการเป็น `* ` / `1. `, quote เป็น `> ` และลิงก์เป็นคำของมันตามด้วย ` <address>`
-    (เว้นแต่คำนั้นบอก address อยู่แล้ว) — ข้อความไม่มีรูปแบบยังไปแบบเดิม
+    (เว้นแต่คำนั้นบอก address อยู่แล้ว)
   - ⇧Return ในรายการขึ้นบรรทัดใหม่ในรายการเดิม (`Line::Continued`: ไม่มีจุดหรือเลขของตัวเอง, ไปเป็น `<br>` ใน `<li>` เดียวกัน และ
     เลขของรายการถัดไปต่อจากเดิม)
   - กล่องพิมพ์บอกแค่เมื่อ*คำ*เปลี่ยน: undo ตัวหนา หรือ Return ที่จบรายการบนข้อว่างไม่เปลี่ยนคำ `Writing` จึงถามรูปแบบเอง

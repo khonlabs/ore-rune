@@ -1,7 +1,7 @@
 //! A message giving way to another that is the same one to the person: a stand-in to its server's
 //! copy ([`standing_in`](super::standing_in)), or a message to what its server says under its name
 //! now. What the person did to it that its server hasn't heard, and what is kept of it here alone,
-//! its snooze and its muting, go on with the one that takes its place, and what answers it names
+//! its snooze, its muting and whom it went to unseen, go on with the one that takes its place, and what answers it names
 //! that one ([`renaming`](super::renaming)). The store remembers which that is for as long as Ore is
 //! open, so that whatever knew the message by its id, as what takes a change back does and what the
 //! person has open, finds it still ([`MailStore::goes_on_as`]).
@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 
-use crate::{Change, Flags, MailStore, MailboxRole, MessageId, Placement, Request};
+use crate::{Address, Change, Flags, MailStore, MailboxRole, MessageId, Placement, Request};
 
 /// What of a message goes on with the one that takes its place.
 #[derive(Debug)]
@@ -24,6 +24,15 @@ pub(super) struct Inheritance {
     muted: bool,
     /// The Message-ID answers to it name.
     message_id: Option<Arc<str>>,
+    /// Whom it went to unseen.
+    bcc: Arc<[Address]>,
+}
+
+/// Whether a message its server describes with `bcc` and `flags` may have gone to others unseen: a server
+/// that files what it sends itself, as Gmail does through SMTP, keeps it as it was delivered, with no word of
+/// them. A draft names everyone it is to go to.
+pub(super) fn leaves_out_bcc(bcc: &[Address], flags: Flags) -> bool {
+    bcc.is_empty() && !flags.contains(Flags::DRAFT)
 }
 
 impl MailStore {
@@ -64,6 +73,7 @@ impl MailStore {
             snooze: self.snoozes.get(&id).copied(),
             muted: self.mutes.contains(&id),
             message_id: message.message_id.clone(),
+            bcc: Arc::clone(&message.bcc),
         };
         self.remove(id);
         Some(inheritance)
@@ -72,7 +82,7 @@ impl MailStore {
     /// Has message `id`, a synced one new here, go on as the one that gave way to it with
     /// `inheritance` ([`give_way`](Self::give_way)).
     pub(super) fn inherit(&mut self, id: MessageId, inheritance: Inheritance) {
-        let Inheritance { from, request, waiting, snooze, muted, message_id } = inheritance;
+        let Inheritance { from, request, waiting, snooze, muted, message_id, bcc } = inheritance;
         self.passes_to(from, id);
         if let Some(request) = request {
             self.servers.requests.insert(id, request);
@@ -86,6 +96,9 @@ impl MailStore {
         self.end_snooze_if_filed(id);
         if let Some(was) = message_id {
             self.known_before_as(id, &was);
+        }
+        if !bcc.is_empty() && self.message(id).is_some_and(|message| leaves_out_bcc(&message.bcc, message.flags)) {
+            self.change(id, |message| message.bcc = bcc);
         }
     }
 }

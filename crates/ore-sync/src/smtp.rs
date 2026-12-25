@@ -8,10 +8,10 @@
 
 use std::io::{Read, Write};
 
-use ore_core::{Secret, Security, Server, ServerError};
+use ore_core::{Secret, Security, Server, ServerError, TurnedDown};
 use ore_mime::builder::Built;
 use ore_net::stream::{self, Secure};
-use ore_smtp::{Client, Error, Private, Wait};
+use ore_smtp::{Client, Error, Kind, Private, RefusedRecipient, Wait};
 
 use crate::{Credentials, SendError, unreachable};
 
@@ -44,12 +44,12 @@ impl Submission for SmtpServer {
         let password = self.credentials.password()?;
         let client = match security {
             Security::Tls => {
-                Client::greet(stream::connect_secure(host, *port).map_err(unreachable)?).map_err(failure)?
+                Client::greet(stream::connect_secure(host, *port).map_err(unreachable)?).map_err(unserved)?
             }
             Security::StartTls => {
-                let plain = Client::greet(stream::connect(host, *port).map_err(unreachable)?).map_err(failure)?;
-                let plain = plain.start_tls().map_err(failure)?;
-                Client::after_start_tls(plain.secure().map_err(unreachable)?).map_err(failure)?
+                let plain = Client::greet(stream::connect(host, *port).map_err(unreachable)?).map_err(unserved)?;
+                let plain = plain.start_tls().map_err(unserved)?;
+                Client::after_start_tls(plain.secure().map_err(unreachable)?).map_err(unserved)?
             }
         };
         sign_in(client, username, &password)
@@ -57,65 +57,67 @@ impl Submission for SmtpServer {
 }
 
 /// `client`, signed in as `username` with `password`.
-pub(crate) fn sign_in<S: Read + Write + Private>(
+pub(crate) fn sign_in<S: Private + Wait>(
     mut client: Client<S>,
     username: &str,
     password: &Secret,
 ) -> Result<Client<S>, ServerError> {
-    client.sign_in(username, password.expose()).map_err(failure)?;
-    Ok(client)
+    match client.sign_in(username, password.expose()) {
+        Ok(()) => Ok(client),
+        // Whatever it calls that: codes of its own are many.
+        Err(Error::Refused(reply)) if reply.kind() == Kind::Never => {
+            Err(ServerError::SignInRefused(Error::Refused(reply).to_string()))
+        }
+        Err(error) => Err(unserved(error)),
+    }
 }
 
 /// Hands `message` to the server `submission` reaches, on a connection of its own, for it to
 /// deliver to the message's envelope: in 7-bit text where the server takes no more than that.
 pub(crate) fn submit<S: Submission>(submission: &mut S, message: &Built) -> Result<(), SendError> {
-    let mut client = submission.dial().map_err(SendError::TurnedBack)?;
+    let client = submission.dial().map_err(SendError::TurnedBack)?;
     let envelope = &message.envelope;
     let bytes = if message.is_eight_bit() && !client.takes_eight_bit() {
         message.in_seven_bits().bytes()
     } else {
         message.bytes()
     };
-    match client.send(&envelope.from, &envelope.recipients, &bytes) {
-        Ok(()) => {
-            client.quit();
-            Ok(())
-        }
-        // The connection is still in step after the server said no, or before a word was said;
-        // after anything else it is let go.
-        Err(
-            error @ (Error::Refused(_)
-            | Error::RecipientRefused { .. }
-            | Error::TooManyRecipients { .. }
-            | Error::Unsendable(_)
-            | Error::TooLarge { .. }),
-        ) => {
-            client.quit();
-            Err(SendError::TurnedBack(failure(error)))
-        }
-        Err(Error::Uncertain(why)) => Err(SendError::Uncertain(Error::Uncertain(why).to_string())),
-        Err(error) => Err(SendError::TurnedBack(failure(error))),
-    }
+    client.send(&envelope.from, &envelope.recipients, &bytes).map_err(failure)
 }
 
-/// What an SMTP failure, before the whole message went, comes to in the store's terms. A server
-/// that may do better later (4xx) stops everything until it does; one that turns the account's
-/// credentials down wants the person to sign in again; any other no is for good.
-fn failure(error: Error) -> ServerError {
+/// What a server that didn't let Ore in comes to, before a message was spoken of: whatever it said,
+/// it said nothing of the message, which waits until the server can be asked again.
+pub(crate) fn unserved(error: Error) -> ServerError {
+    ServerError::Unavailable(error.to_string())
+}
+
+/// What the failure to send a message comes to in the outbox's terms. A server that may do better
+/// later stops everything until it does, or, where it is a recipient it put off, that message alone;
+/// one that turns the account's credentials down wants the person to sign in again; any other no is
+/// for good. What broke off, or made no sense, before the message ended says nothing of it.
+fn failure(error: Error) -> SendError {
     let said = error.to_string();
-    match error {
-        Error::Closed(_) => ServerError::Unavailable(said),
+    SendError::TurnedBack(match error {
+        Error::Uncertain(_) => return SendError::Uncertain(said),
+        Error::Closed(_) | Error::Garbled(_) | Error::Unsupported(_) => ServerError::Unavailable(said),
         Error::Refused(reply) if reply.refuses_sign_in() => ServerError::SignInRefused(said),
-        Error::Refused(reply) | Error::RecipientRefused { reply, .. } if reply.is_transient() => {
-            ServerError::Unavailable(said)
+        Error::Refused(reply) if reply.kind() == Kind::NotNow => ServerError::Unavailable(said),
+        Error::RecipientsRefused(refused) => recipients_refused(refused),
+        Error::Refused(_) | Error::TooManyRecipients { .. } | Error::Unsendable(_) | Error::TooLarge { .. } => {
+            ServerError::Refused(said)
         }
-        Error::Refused(_)
-        | Error::RecipientRefused { .. }
-        | Error::TooManyRecipients { .. }
-        | Error::Unsupported(_)
-        | Error::Unsendable(_)
-        | Error::TooLarge { .. } => ServerError::Refused(said),
-        Error::Garbled(_) | Error::Uncertain(_) => ServerError::Garbled(said),
+    })
+}
+
+/// What a message comes to that the server won't take for `refused` of its recipients: put off when it is
+/// for each of them, and otherwise never to go as it is, for those it never goes to.
+fn recipients_refused(refused: Vec<RefusedRecipient>) -> ServerError {
+    let down = |RefusedRecipient { address, reply }| TurnedDown { address, said: reply.to_string() };
+    let (put_off, never): (Vec<_>, Vec<_>) = refused.into_iter().partition(|one| one.reply.kind() == Kind::NotNow);
+    if never.is_empty() {
+        ServerError::RecipientsPutOff(put_off.into_iter().map(down).collect())
+    } else {
+        ServerError::RecipientsRefused(never.into_iter().map(down).collect())
     }
 }
 

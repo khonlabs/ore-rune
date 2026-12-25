@@ -48,9 +48,10 @@
 - [สิ่งที่ยังต้องถาม Outlook จริง](sync/outlook-unknowns.md) — ที่เอกสารของ Microsoft ไม่ได้บอก Ore ถือว่าอย่างไร และลองกับกล่องจริงอย่างไร
 - [IMAP](sync/imap.md) — session ของ IMAP: connection, error แปลว่าอะไร และ mailbox ไหนเป็นอะไร
 - [อ่านเมลจาก IMAP](sync/imap-reading.md) — cursor, CONDSTORE, mailbox ที่ข้ามได้, `\Deleted` และการ list โดยไม่อ่านทั้งฉบับ
-- [เปลี่ยน เก็บ และส่งเมลบน IMAP](sync/imap-changing.md) — flag, ย้าย, ลบ, draft และสำเนาใน Sent ที่ทำซ้ำได้โดยไม่เกิดสองครั้ง
+- [เปลี่ยนและเก็บเมลบน IMAP](sync/imap-changing.md) — flag, ย้าย, ลบ และ draft ที่ทำซ้ำได้โดยไม่เกิดสองครั้ง
 - [ค้นบน IMAP](sync/imap-search.md) — คำค้นของ Ore เป็น key ของ IMAP อย่างไร วัน charset และไฟล์
 - [เฝ้าดู IMAP](sync/imap-watching.md) — IDLE ที่ Inbox และ STATUS ที่อื่น
+- [ส่งผ่าน SMTP](sync/smtp-sending.md) — เมื่อไรเมลไปแล้วแน่ ไม่ได้ไปแน่ หรือไม่มีใครรู้, คำตอบของ server แปลว่าอะไร และสำเนาใน Sent
 - [Gmail ผ่าน IMAP](sync/gmail-imap.md) — Gmail ด้วย app password: label, ย้ายเข้าออก Trash/Spam, draft และ watch
 - [สิ่งที่ยังต้องถาม Gmail จริง](sync/gmail-unknowns.md) — ที่เอกสารของ Google ไม่บอก Ore ถือว่าอย่างไร และตรวจได้อย่างไร
 - [Sync ในหน้าต่าง](sync/in-the-app.md) — worker และ timer ใน app, provider ต่อ account, watch, demo และเครื่องหมายใน sidebar

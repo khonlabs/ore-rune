@@ -341,6 +341,8 @@ impl MailStore {
         let said = Message {
             message_id: message_id(new.message_id),
             preview: new.preview,
+            // A server may keep what it sent as it was delivered, with no word of whom it went to unseen.
+            bcc: if new.bcc.is_empty() { message.bcc.clone() } else { new.bcc },
             size: new.size.or(message.size),
             list_id: new.list_id.or_else(|| message.list_id.clone()),
             category: new.category,

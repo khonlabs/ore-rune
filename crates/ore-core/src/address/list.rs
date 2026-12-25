@@ -1,6 +1,7 @@
 //! Address fields read entry by entry (RFC 5322 §3.4), leniently, as people type them and mail in
 //! the wild writes them: `"Doe, Jane" <jane@x.com>, bob@y.com (Bob), Team: a@b.com;`.
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 use super::{Address, breaks_line, is_complete_address, is_envelope_path, single_line, without_comments};
@@ -152,36 +153,72 @@ pub fn unescape_quoted_pairs(text: &str) -> String {
 /// Where the parts of `raw` between `separators` stand, those in quotes, angle brackets and comments
 /// separating nothing.
 fn split_outside_quotes(raw: &str, separators: &[char]) -> Vec<Range<usize>> {
-    let mut entries = Vec::new();
-    let mut start = 0;
-    let mut quoted = false;
-    let mut escaped = false;
-    let mut angles = 0_usize;
-    let mut comments = 0_usize;
-    for (index, c) in raw.char_indices() {
+    let mut cuts: Vec<Range<usize>> = Vec::new();
+    // How many there were when the last bracket opened: those since are inside it, once it closes. One
+    // that never does holds nothing.
+    let mut bracket = None;
+    for (index, c) in outside_quotes(raw) {
+        match c {
+            '<' => bracket = Some(cuts.len()),
+            '>' => cuts.truncate(bracket.take().unwrap_or(cuts.len())),
+            _ if separators.contains(&c) => cuts.push(index..index + c.len_utf8()),
+            _ => {}
+        }
+    }
+    let starts = std::iter::once(0).chain(cuts.iter().map(|cut| cut.end));
+    let ends = cuts.iter().map(|cut| cut.start).chain([raw.len()]);
+    starts.zip(ends).map(|(start, end)| start..end).collect()
+}
+
+/// The characters of `text` outside its quoted-strings and comments, and where each stands: of a
+/// quoted-string its opening quote alone, of a comment nothing. A quote or a comment that never closes
+/// holds nothing, or everyone named after it would go unread.
+fn outside_quotes(text: &str) -> impl Iterator<Item = (usize, char)> {
+    let ends = quoted_ends(text);
+    let mut from = 0;
+    text.char_indices().filter(move |&(index, c)| {
+        if index < from {
+            return false;
+        }
+        match ends.get(&index) {
+            Some(&end) => {
+                from = end;
+                c == '"'
+            }
+            None => true,
+        }
+    })
+}
+
+/// Where what starts at each quote and each parenthesis of `text` ends, by where it starts, if it does.
+fn quoted_ends(text: &str) -> HashMap<usize, usize> {
+    let mut ends = HashMap::new();
+    let (mut quote, mut comments, mut escaped) = (None, Vec::new(), false);
+    for (index, c) in text.char_indices() {
         match c {
             _ if escaped => escaped = false,
             '\\' => escaped = true,
-            '"' if comments == 0 => quoted = !quoted,
-            '<' if !quoted && comments == 0 => angles += 1,
-            '>' if !quoted && comments == 0 => angles = angles.saturating_sub(1),
-            '(' if !quoted => comments += 1,
-            ')' if !quoted => comments = comments.saturating_sub(1),
-            _ if separators.contains(&c) && !quoted && angles == 0 && comments == 0 => {
-                entries.push(start..index);
-                start = index + c.len_utf8();
+            '"' => {
+                if let Some(open) = quote.replace(index) {
+                    ends.insert(open, index + 1);
+                }
+            }
+            '(' => comments.push(index),
+            ')' => {
+                if let Some(open) = comments.pop() {
+                    ends.insert(open, index + 1);
+                }
             }
             _ => {}
         }
     }
-    entries.push(start..raw.len());
-    entries
+    ends
 }
 
 fn parse_mailbox(raw: &str) -> Option<Address> {
     let mut text = raw.trim();
     // Group syntax, "Team: a@b.com": the group's name goes.
-    if let Some(colon) = index_outside_quotes(text, ':') {
+    if let Some(colon) = group_colon(text) {
         let before_address = text.find(['<', '@']).is_none_or(|first| colon < first);
         if before_address {
             text = text[colon + 1..].trim();
@@ -208,12 +245,22 @@ fn parse_mailbox(raw: &str) -> Option<Address> {
     email.contains('@').then(|| Address::new(name, email))
 }
 
-/// An address as it reads: without the marks of direction, the zero-width spaces and the like that
-/// come along with one copied from another program or a web page. No one sees them there, and no
-/// server takes mail for an address with them. Joiners stay: a domain may be spelled with them.
+/// An address as it reads, without what comes along from where it was copied: the marks of direction and
+/// zero-width spaces no one sees, the quotes around it, the `mailto:` of its link, the full stop of its
+/// sentence. No server takes mail for an address with them. Joiners stay: a domain may be spelled with
+/// them.
 fn clean_email(raw: &str) -> String {
+    const QUOTES: [(char, char); 4] = [('"', '"'), ('\'', '\''), ('“', '”'), ('‘', '’')];
+    const LINK: &str = "mailto:";
     let seen: String = raw.chars().filter(|&c| breaks_line(c) || !is_hidden(c)).collect();
-    seen.trim().to_owned()
+    let email = seen.trim();
+    let quoted = QUOTES.iter().find_map(|&(open, close)| email.strip_prefix(open)?.strip_suffix(close));
+    let email = quoted.unwrap_or(email);
+    let email = match email.split_at_checked(LINK.len()) {
+        Some((scheme, rest)) if scheme.eq_ignore_ascii_case(LINK) => rest,
+        _ => email,
+    };
+    email.strip_suffix(['.', '。']).unwrap_or(email).trim().to_owned()
 }
 
 /// An address without the spaces a header may have around its dots and its `@` (RFC 5322 §4.4), where
@@ -243,56 +290,28 @@ enum Brackets {
     Unclear,
 }
 
-/// The brackets of a mailbox entry, outside its quoted-strings and comments. A quote or comment
-/// that never closes quotes nothing: the brackets are read as if it weren't there.
+/// The brackets of a mailbox entry, outside its quoted-strings and comments.
 fn brackets(text: &str) -> Brackets {
-    scan_brackets(text, true).or_else(|| scan_brackets(text, false)).unwrap_or(Brackets::Unclear)
-}
-
-/// The brackets of `text`, skipping its quoted-strings and comments when `quoting`. `None` when
-/// one of them never closes.
-fn scan_brackets(text: &str, quoting: bool) -> Option<Brackets> {
-    let (mut quoted, mut comments, mut escaped) = (false, 0_usize, false);
     let (mut open, mut close) = (None, None);
-    for (index, c) in text.char_indices() {
-        if escaped {
-            escaped = false;
-        } else if quoted || comments > 0 {
-            match c {
-                '\\' => escaped = true,
-                '"' if quoted => quoted = false,
-                '(' if !quoted => comments += 1,
-                ')' if !quoted => comments -= 1,
-                _ => {}
-            }
-        } else if c.is_whitespace() {
-        } else if c == '(' && quoting {
-            comments = 1;
-        } else if close.is_some() {
-            return Some(Brackets::Unclear);
-        } else {
-            match c {
-                '"' if quoting => quoted = true,
-                '<' if open.is_none() => open = Some(index),
-                '>' if open.is_some() => close = Some(index),
-                '<' | '>' => return Some(Brackets::Unclear),
-                _ => {}
-            }
+    for (index, c) in outside_quotes(text).filter(|(_, c)| !c.is_whitespace()) {
+        match c {
+            _ if close.is_some() => return Brackets::Unclear,
+            '<' if open.is_none() => open = Some(index),
+            '>' if open.is_some() => close = Some(index),
+            '<' | '>' => return Brackets::Unclear,
+            _ => {}
         }
     }
-    if quoted || comments > 0 {
-        return None;
-    }
-    Some(match (open, close) {
+    match (open, close) {
         (None, _) => Brackets::None,
         (Some(open), Some(close)) => Brackets::One { open, close },
         (Some(_), None) => Brackets::Unclear,
-    })
+    }
 }
 
 /// "Team:" with nothing after the colon: a group that lists no one.
 fn is_empty_group(text: &str) -> bool {
-    index_outside_quotes(text, ':').is_some_and(|colon| text[colon + 1..].trim().is_empty())
+    group_colon(text).is_some_and(|colon| text[colon + 1..].trim().is_empty())
 }
 
 /// A display name as it reads: unquoted, on one line, without the single quotes some mailers
@@ -308,19 +327,9 @@ fn clean_name(raw: &str) -> String {
     name.strip_prefix('\'').and_then(|inner| inner.strip_suffix('\'')).unwrap_or(name).to_owned()
 }
 
-fn index_outside_quotes(text: &str, target: char) -> Option<usize> {
-    let mut quoted = false;
-    let mut escaped = false;
-    for (index, c) in text.char_indices() {
-        match c {
-            _ if escaped => escaped = false,
-            '\\' if quoted => escaped = true,
-            '"' => quoted = !quoted,
-            _ if c == target && !quoted => return Some(index),
-            _ => {}
-        }
-    }
-    None
+/// Where the colon after a group's name stands in `text`, if it has one.
+fn group_colon(text: &str) -> Option<usize> {
+    outside_quotes(text).find_map(|(index, c)| (c == ':').then_some(index))
 }
 
 #[cfg(test)]

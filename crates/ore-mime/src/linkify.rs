@@ -1,38 +1,39 @@
-//! Plain text as HTML: escaped, with its web addresses made links, and, a line at a time, with the
-//! spaces it was typed with.
+//! Plain text as HTML: escaped, with the web and mail addresses in it made links, as a program that reads
+//! plain text makes them and one that reads HTML doesn't, and, a line at a time, with the spaces it was
+//! typed with.
 
 use std::ops::Range;
 
-use ore_core::document::web_addresses;
+use ore_core::document::typed_links;
 
 /// How many spaces a tab goes as.
 const TAB: usize = 4;
 
 /// `text` escaped for HTML that shows its spaces as they are (`white-space: pre-wrap`), with every
-/// `http://` and `https://` address a link.
+/// address in it a link ([`typed_links`]).
 pub fn to_html(text: &str) -> String {
     linked(text, |run, html| escape_into(&text[run], html))
 }
 
-/// `line`, one line of text, as HTML with its spaces kept ([`line_into`]) and every `http://` and
-/// `https://` address a link.
+/// `line`, one line of text, as HTML with its spaces kept ([`line_into`]) and every address in it a link
+/// ([`typed_links`]).
 pub fn line_to_html(line: &str) -> String {
     linked(line, |run, html| line_into(line, run, html))
 }
 
-/// `text` as `write` writes each run of it, every web address a link. Addresses are found in the
+/// `text` as `write` writes each run of it, every address in it a link. Addresses are found in the
 /// text as written, then escaped: found after escaping, `<https://x.example>` would link to
 /// `https://x.example&gt;`. Linear however the text is crafted.
 fn linked(text: &str, write: impl Fn(Range<usize>, &mut String)) -> String {
     let mut html = String::with_capacity(text.len());
     let mut copied = 0;
-    for link in web_addresses(text) {
-        write(copied..link.start, &mut html);
-        copied = link.end;
+    for link in typed_links(text) {
+        write(copied..link.range.start, &mut html);
+        copied = link.range.end;
         html.push_str("<a href=\"");
-        escape_into(&text[link.clone()], &mut html);
+        escape_into(link.href.as_str(), &mut html);
         html.push_str("\">");
-        write(link, &mut html);
+        write(link.range, &mut html);
         html.push_str("</a>");
     }
     write(copied..text.len(), &mut html);

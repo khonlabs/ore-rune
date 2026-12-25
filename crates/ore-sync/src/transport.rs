@@ -120,7 +120,7 @@ impl SendError {
     /// tried again on its own when the server won't take it or may have taken it already.
     pub fn failure(self) -> Failure {
         match self {
-            Self::TurnedBack(error) if error.stops_all() => Failure::Later(error.to_string()),
+            Self::TurnedBack(error) if error.may_pass() => Failure::Later(error.to_string()),
             Self::TurnedBack(error) => Failure::Refused(error.to_string()),
             Self::Uncertain(why) => Failure::Uncertain(why),
         }

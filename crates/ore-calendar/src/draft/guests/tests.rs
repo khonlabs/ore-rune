@@ -45,7 +45,7 @@ fn a_list_of_guests_is_pasted_as_other_apps_write_one() {
 
 #[test]
 fn anything_but_an_address_is_refused_by_name() {
-    for typed in ["Nok", "nok@ore", "nok@.example", "@ore.example", "nok@ore.example.", "nok@ore@example.com"] {
+    for typed in ["Nok", "nok@ore", "nok@.example", "@ore.example", "nok@ore..example", "nok@ore@example.com"] {
         let error = read_guests(&format!("sam@ore.example, {typed}")).unwrap_err();
         assert_eq!(error, GuestError::NotAnAddress(typed.to_owned()));
     }

@@ -53,9 +53,9 @@ sources:
   - ยังขาดอยู่ → "Forward Incomplete" ตอนเริ่ม และ Send ถามอีกครั้ง (`left_out.rs`, `Asking::SendIncomplete`) เพราะผู้รับดูไม่ออกว่ามีอะไรหาย.
     ถามก่อนข้อสงสัยอื่นของ draft และถามครั้งเดียวเมื่อผู้ใช้ตอบว่าไปได้
 - ส่ง: `OutgoingMessage::plain()` = ข้อความของผู้ใช้ + `Enclosure::text()`; HTML = ข้อความของผู้ใช้ (`html` หรือ
-  `enclosing::lines`) ตามด้วย `div.gmail_quote` (head แล้ว HTML เดิม, ใน `blockquote.gmail_quote` เมื่อเป็น Quote) และรูปที่
+  `formatted::html`) ตามด้วย `div.gmail_quote` (head แล้ว HTML เดิม, ใน `blockquote.gmail_quote` เมื่อเป็น Quote) และรูปที่
   HTML อ้างจริงเป็น multipart/related — ผู้รับเห็นเมลต้นทางตามที่มันถูกเขียน ไม่ใช่แค่ text. style ของเมลที่ห่ออยู่ใน `<head>` ของ
   เมลที่ไป ไม่ใช่กลางเนื้อความ: Gmail อ่านแต่ที่นั่น และทีละ sheet ต่อ `<style>` ตามที่ผู้ส่งวาง (`Enclosed::sheets`) เพราะ Gmail ทิ้ง
   `<style>` ที่ใหญ่เกินราว 8 KB ทั้งอัน รวมเป็นอันเดียวแล้วหายหมด. ช่องว่างติดกัน เยื้องต้นบรรทัด
-  และ tab ของผู้ใช้อยู่ครบใน HTML (`linkify::line_into`: `&nbsp;` แบบ Gmail) และ web address เป็นลิงก์ทั้งอันแม้บางส่วนมี
+  และ tab ของผู้ใช้อยู่ครบใน HTML (`linkify::line_into`: `&nbsp;` แบบ Gmail) และที่อยู่ที่พิมพ์ไว้เป็นลิงก์ทั้งอันแม้บางส่วนมี
   รูปแบบ

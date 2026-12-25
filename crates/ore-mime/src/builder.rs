@@ -21,6 +21,9 @@ use crate::formatted;
 use crate::safety;
 use entity::Entity;
 
+/// Whom the `To` of a message names that goes to everyone unseen: a group of no one (RFC 5322 §3.6.3).
+const UNDISCLOSED: &str = "undisclosed-recipients:;";
+
 /// What the message is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Purpose {
@@ -64,6 +67,11 @@ pub fn build(message: &OutgoingMessage, purpose: Purpose, stamp: Stamp) -> Built
             field(name, &format_list(list));
         }
     }
+    // A server may write in those it finds in the envelope where the header names no one, for all of them
+    // to read (sendmail's `NoRecipientAction`).
+    if !is_draft && message.to.is_empty() && message.cc.is_empty() {
+        field("To", UNDISCLOSED);
+    }
     field("Subject", &encoded_word::encode_if_needed(&single_line(&message.subject)));
     field("Message-ID", &format!("<{message_id}>"));
     if let Some(id) = message.in_reply_to.as_deref().and_then(safety::message_id) {
@@ -75,7 +83,7 @@ pub fn build(message: &OutgoingMessage, purpose: Purpose, stamp: Stamp) -> Built
         field("References", &references.join("\r\n "));
     }
     if is_draft && let Some(id) = message.draft.as_ref().and_then(|draft| safety::message_id(draft.as_str())) {
-        field("X-Ore-Draft-ID", &id);
+        field("X-Ore-Draft-ID", id);
     }
     field("MIME-Version", "1.0");
     field("X-Mailer", "Ore");
@@ -88,8 +96,7 @@ pub fn build(message: &OutgoingMessage, purpose: Purpose, stamp: Stamp) -> Built
         .collect();
 
     let mut boundaries = Boundaries { unique: stamp.unique, made: 0 };
-    let mut body = body(message, &mut boundaries);
-    body.end_line();
+    let body = body(message, &mut boundaries);
     let bcc = if is_draft { None } else { bcc_field(message) };
     Built { message_id, envelope: Envelope { from, recipients }, fields, bcc, body }
 }
@@ -125,6 +132,7 @@ impl Built {
     pub fn senders_copy(&self) -> Self {
         let mut copy = self.clone();
         if let Some(bcc) = copy.bcc.take() {
+            copy.fields.retain(|field| field.strip_prefix("To: ") != Some(UNDISCLOSED));
             copy.fields.insert(0, bcc);
         }
         copy
@@ -148,9 +156,7 @@ impl Built {
     /// handed each on its own (Outlook). What is left is as [`build`] makes it of a message
     /// without them.
     pub fn take_files(&mut self) -> Vec<OutgoingAttachment> {
-        let files = self.body.take_files();
-        self.body.end_line();
-        files
+        self.body.take_files()
     }
 
     /// Takes out the pictures its HTML shows, as [`take_files`](Self::take_files) takes files; the
@@ -192,30 +198,19 @@ impl Boundaries {
     }
 }
 
-/// What `message` says, shows and carries.
+/// What `message` says, shows and carries. Its words go as plain text and as HTML, whether the person
+/// formatted them or not, as Gmail has them go: Outlook joins the lines of plain text it takes for broken,
+/// and Thunderbird sets it in typewriter letters.
 fn body(message: &OutgoingMessage, boundaries: &mut Boundaries) -> Entity {
+    let own = message.html.clone().unwrap_or_else(|| formatted::html(&message.text, &message.formatting));
+    let html = match &message.enclosure {
+        Some(enclosure) => enclosing::html(&own, enclosure),
+        None if message.html.is_some() => own,
+        None => format!("<div dir=\"auto\">{own}</div>"),
+    };
     let text = Entity::text("plain", &message.plain());
-    // What the person wrote as HTML: as written, else as they formatted it, else plain alone.
-    let formatted = || {
-        let formatting = &message.formatting;
-        (!formatting.is_plain())
-            .then(|| format!("<div dir=\"auto\">{}</div>", formatted::html(&message.text, formatting)))
-    };
-    let own = message.html.clone().or_else(formatted);
-    let main = match (own, &message.enclosure) {
-        (own, Some(enclosure)) => {
-            let own = own.unwrap_or_else(|| enclosing::lines(&message.text));
-            let html = enclosing::html(&own, enclosure);
-            let pictures = message.pictures.iter().chain(&enclosure.images);
-            let html = with_pictures(&html, pictures, boundaries);
-            Entity::multipart("alternative", vec![text, html], boundaries.next())
-        }
-        (Some(html), None) => {
-            let html = with_pictures(&html, message.pictures.iter(), boundaries);
-            Entity::multipart("alternative", vec![text, html], boundaries.next())
-        }
-        (None, None) => text,
-    };
+    let html = with_pictures(&html, message, boundaries);
+    let main = Entity::multipart("alternative", vec![text, html], boundaries.next());
     if message.attachments.is_empty() {
         return main;
     }
@@ -224,18 +219,19 @@ fn body(message: &OutgoingMessage, boundaries: &mut Boundaries) -> Entity {
     Entity::multipart("mixed", parts, boundaries.next())
 }
 
-/// `html` with those of `pictures` it shows, the person's own and those of the message it encloses,
-/// as one `multipart/related`; `html` alone when it shows none. A picture goes under the
-/// Content-ID its `cid:` address names, as [`enclosing::enclosable`] and the composer write those.
-fn with_pictures<'a>(
-    html: &str,
-    pictures: impl Iterator<Item = &'a InlineImage>,
-    boundaries: &mut Boundaries,
-) -> Entity {
+/// `html`, which `message` goes with, with those of its pictures it shows, the person's own and those of the
+/// message it encloses, as one `multipart/related`; `html` alone when it shows none. A picture goes under
+/// the Content-ID its `cid:` address names, as [`enclosing::enclosable`] and the composer write those.
+fn with_pictures(html: &str, message: &OutgoingMessage, boundaries: &mut Boundaries) -> Entity {
     let shown = content_id::referenced(html);
-    let pictures: Vec<Entity> = pictures
+    let names = formatted::picture_names(&message.text, &message.formatting);
+    let enclosed = message.enclosure.iter().flat_map(|enclosure| &enclosure.images);
+    let pictures: Vec<Entity> = message
+        .pictures
+        .iter()
+        .chain(enclosed)
         .filter(|image| content_id::is_plain(&image.content_id) && shown.contains(&image.content_id))
-        .map(Entity::picture)
+        .map(|image| Entity::picture(image, names.get(image.content_id.as_str()).copied()))
         .collect();
     let html = Entity::text("html", html);
     if pictures.is_empty() {

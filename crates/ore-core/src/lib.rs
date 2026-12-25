@@ -95,7 +95,7 @@ pub use store::{
     SoughtDeletion, StoreError, TabCounts, Undo, normalize_message_id,
 };
 pub use subject::{base_subject, display_subject, forward_subject, reply_subject};
-pub use sync::ServerError;
+pub use sync::{ServerError, TurnedDown};
 pub use thread_search::ThreadSearch;
 pub use unsubscribe::Unsubscribe;
 pub use upload::{DraftSave, Hold, RefusedDraft, SaveOutcome, SavedCopy, Upload, UploadTry};

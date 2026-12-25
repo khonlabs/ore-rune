@@ -233,15 +233,15 @@ pub fn decode_quoted_printable(bytes: &[u8], mode: QpMode) -> Vec<u8> {
     out
 }
 
-/// Quoted-printable encoding with CRLF line breaks and lines of at most 76 characters. LF and CRLF
-/// are line breaks; a lone CR is data. Whitespace that ends a line is escaped, as relays may strip
+/// Quoted-printable encoding with CRLF line breaks and lines of at most 76 characters. LF, CRLF and a
+/// CR alone, as text of an old Mac has them, are line breaks. Whitespace that ends a line is escaped, as relays may strip
 /// it (RFC 2045 §6.7 rule 3).
 pub fn encode_quoted_printable(text: &str) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let source = text.as_bytes();
     let breaks_at = |position: usize| match source.get(position) {
         Some(b'\n') => Some(1),
-        Some(b'\r') if source.get(position + 1) == Some(&b'\n') => Some(2),
+        Some(b'\r') => Some(if source.get(position + 1) == Some(&b'\n') { 2 } else { 1 }),
         _ => None,
     };
     // Every byte escaped, plus a soft break per 25 escapes.

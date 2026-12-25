@@ -166,6 +166,8 @@ fn a_message_the_server_puts_off_goes_once_and_one_it_refuses_says_why() {
         ] {
             for times in [1, 3] {
                 let how = format!("{answer} to {step}, {times} times");
+                // What is said before the message is spoken of says nothing of it.
+                let passes = passes || matches!(step, "EHLO" | "AUTH");
                 let mut ore = Ore::new();
                 (0..times).for_each(|_| ore.smtp.answer(step, answer));
                 let id = ore.send();

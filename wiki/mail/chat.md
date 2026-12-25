@@ -50,7 +50,7 @@ conversation ต่อจากนั้นและหลังเปิด Ore
 - **ข้อความเป็นไฟล์** (`app/sources.rs`, state machine `Sources`) — Download Message: Save dialog (`<หัวเรื่อง>.eml`, เริ่มที่
   Downloads) → ขอ source จาก server → `files::Event::Put` เขียนทั้งก้อนบน thread ของมันเอง; Forward as Attachment: ขอ
   source ทุกฉบับ → `composer::open_with_files` เปิดข้อความใหม่ (ฉบับเดียวใช้ `Fwd: หัวเรื่อง`, account ของฉบับแรก) ที่แนบ
-  แต่ละฉบับเป็น `message/rfc822` ชื่อไม่ซ้ำกัน (`file_name`); source เดียวกันที่หลายคำขอรอ มาครั้งเดียวให้ทุกคำขอ; ฉบับที่
+  แต่ละฉบับเป็น `message/rfc822` ชื่อไม่ซ้ำกัน (`file_name`) โดยไม่มี `Bcc` และเครื่องหมายของ Ore ([Mail format](format.md)); source เดียวกันที่หลายคำขอรอ มาครั้งเดียวให้ทุกคำขอ; ฉบับที่
   ไม่มีบน server หรือ server ให้ไม่ได้ บอกผู้ใช้ทีละฉบับ ที่เหลือยังส่งต่อได้
 - **Copy as Markdown / Print All** (`transcript.rs`) — state machine `Transcript { Idle, Gathering { open, wanted } }`
   (`Wanted::{Copy, Print}`) + `step(Event) -> Effect`:

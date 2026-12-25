@@ -83,6 +83,11 @@ fn a_name_is_cleaned_before_it_goes() {
     assert_eq!(cleaned("\u{1112}\u{1161}\u{11ab}.pdf"), "한.pdf");
     assert_eq!(cleaned("re\u{301}sume\u{301}.pdf"), "résumé.pdf");
     assert_eq!(cleaned("a\r\nb\tc\u{0}d\u{7f}.pdf"), "a  b c d .pdf");
+    assert_eq!(
+        cleaned("Q3/Q4\\final 😀.pdf"),
+        "Q3-Q4-final 😀.pdf",
+        "no folders to one who reads it on another system"
+    );
     assert_eq!(cleaned(" \r\n "), "attachment");
     assert_eq!(cleaned(""), "attachment");
 }

@@ -67,7 +67,6 @@ fn an_entry_naming_more_than_one_mailbox_is_unreadable() {
         "Jane <jane@x.com> \"bob@y.com\"",
         "<a@x.com> <b@x.com>",
         "Ploy <a@x.com> Nok <b@x.com>",
-        "\"Jane <jane@x.com>, Bob <bob@y.com>",
         "<a@x.com>>",
         "Jane <jane@x.com",
     ] {
@@ -93,6 +92,52 @@ fn an_address_reads_whatever_stands_between_its_words() {
     assert_eq!(addresses("(John) john(x)@example.com"), [Address::new("John", "john@example.com")]);
     assert_eq!(addresses(r#""a(b)c"@example.com"#), [Address::email(r#""a(b)c"@example.com"#)]);
     assert_eq!(addresses("<jane doe@x.com>"), [Address::email("jane doe@x.com")], "no address, and not made one");
+}
+
+/// Read as holding what follows it, any of these would leave out everyone named after it.
+#[test]
+fn a_quote_a_comment_or_a_bracket_that_never_closes_holds_no_one() {
+    let bob = Address::new("Bob", "bob@y.com");
+    for (unclosed, name) in
+        [("\"Jane", "\"Jane"), ("Jane (Work", "Jane (Work"), ("Jane =(", "Jane =("), ("O\"Neil (", "O\"Neil (")]
+    {
+        let raw = format!("{unclosed} <jane@x.com>, Bob <bob@y.com>; nok@z.com");
+        assert_eq!(
+            addresses(&raw),
+            [Address::new(name, "jane@x.com"), bob.clone(), Address::email("nok@z.com")],
+            "{raw}"
+        );
+    }
+    let raw = "Jane <jane@x.com, Bob <bob@y.com>, Nok (B) <nok@z.com>";
+    let unreadable = Typed::Unreadable("Jane <jane@x.com".to_owned());
+    let rest = [bob.clone(), Address::new("Nok (B)", "nok@z.com")].map(Typed::Address);
+    assert_eq!(parse_typed(raw), [&[unreadable][..], &rest].concat());
+    // Those that close hold their commas and colons still.
+    assert_eq!(addresses("Bob (Work, home: both) <bob@y.com>"), [Address::new("Bob (Work, home: both)", "bob@y.com")]);
+    assert_eq!(addresses("<@a.com,@b.com:bob@y.com>").len(), 1);
+}
+
+#[test]
+fn an_address_is_read_without_what_it_was_copied_with() {
+    for copied in [
+        "'bob@x.com'",
+        "\"bob@x.com\"",
+        "“bob@x.com”",
+        "‘bob@x.com’",
+        "bob@x.com.",
+        "<'bob@x.com'>",
+        "<mailto:bob@x.com>",
+        "mailto:bob@x.com",
+        "<MAILTO:bob@x.com.>",
+    ] {
+        assert_eq!(addresses(copied), [Address::email("bob@x.com")], "{copied}");
+        assert_eq!(typed(copied), ["bob@x.com"], "{copied}");
+    }
+    assert_eq!(typed("Write to 'bob@x.com' ann@x.com."), ["Write to <bob@x.com>", "ann@x.com"]);
+    // Part of the address, where they don't go around it.
+    for kept in ["'bob@x.com", "o'neil@x.com", "\"b.ob\"@x.com"] {
+        assert_eq!(addresses(kept), [Address::email(kept)], "{kept}");
+    }
 }
 
 /// The entries typed in `raw`: each address as it is written, and the words that name none as they
@@ -153,7 +198,9 @@ fn a_crafted_field_is_read_in_one_pass() {
     parse_typed(&"(".repeat(1_000_000));
     parse_typed(&format!("a@b{}", "(x)(".repeat(250_000)));
     // Read again from its start at each word, any of these would take minutes.
-    for word in ["x> ", "<a b@c.d> ", "\"<a> ", "(<a@b.c ", "<x> <a@b.c> ", "< a@b.c > > "] {
+    for word in
+        ["x> ", "<a b@c.d> ", "\"<a> ", "(<a@b.c ", "\"(\\", "<a@b.c, ", ")\"<,", "<x> <a@b.c> ", "< a@b.c > > "]
+    {
         typed_entries(&word.repeat(200_000));
     }
 }

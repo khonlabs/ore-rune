@@ -21,31 +21,40 @@ pub struct Reply {
     pub lines: Vec<String>,
 }
 
-/// What a reply has to say for the conversation to go on, by the first digit of its code: the one a
-/// client acts on, whatever the others are (RFC 5321 §4.3.2).
+/// What a reply comes to, by the first digit of its code alone: a server may answer with a code
+/// no one has listed, and means by it what every other of that digit does (RFC 5321 §4.2.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Wanted {
-    /// The command is done (2yz).
+pub enum Kind {
+    /// 2yz: it did what was asked.
     Done,
-    /// The server waits for the rest: the message, a username, a password (3yz).
-    More,
+    /// 3yz: it waits for the rest of what it was asked.
+    GoOn,
+    /// 4yz: it won't now, and may later: busy, greylisting, a mailbox it can't reach.
+    NotNow,
+    /// 5yz: it won't, however often it is asked.
+    Never,
 }
 
 impl Reply {
-    /// This reply where the conversation wants `wanted`: a no (4yz, 5yz) is [`Error::Refused`], and
-    /// a yes to something else isn't an answer.
-    pub(crate) fn wanted(self, wanted: Wanted) -> Result<Self, Error> {
-        match (self.code / 100, wanted) {
-            (2, Wanted::Done) | (3, Wanted::More) => Ok(self),
-            (4 | 5, _) => Err(Error::Refused(self)),
-            _ => Err(Error::Garbled(format!("It said “{self}” out of turn."))),
+    /// What it comes to.
+    pub fn kind(&self) -> Kind {
+        match self.code {
+            ..300 => Kind::Done,
+            300..400 => Kind::GoOn,
+            400..500 => Kind::NotNow,
+            500.. => Kind::Never,
         }
     }
 
-    /// Whether the server may do better later (4xx): busy, greylisting, a mailbox it can't reach
-    /// now.
-    pub fn is_transient(&self) -> bool {
-        (400..500).contains(&self.code)
+    /// Whether the server says no, for now or for good.
+    pub(crate) fn is_refusal(&self) -> bool {
+        matches!(self.kind(), Kind::NotNow | Kind::Never)
+    }
+
+    /// Whether it is about the connection rather than what was asked, which a server may answer
+    /// anything with: it is closing it (421, RFC 5321 §3.8), or wants Ore signed in.
+    pub(crate) fn is_about_the_connection(&self) -> bool {
+        self.code == 421 || self.refuses_sign_in()
     }
 
     /// Whether it turns down the account's credentials, or asks for some (530, 534, 535).

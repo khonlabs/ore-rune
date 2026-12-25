@@ -1,7 +1,8 @@
-use crate::store::outbox::tests::{filing, sending_from, unnamed};
+use crate::store::outbox::tests::{filing, sending_from, stamp, unnamed};
 use crate::store::sync::tests::{HOME, WORK, at, header, inbox, listed, mailbox, name, named, reference, upserts};
 use crate::{
-    Action, Call, Change, ChangeSet, Flags, Header, MailIntent, MailStore, MessageId, Outcome, Refile, SyncScope, Work,
+    Action, Address, Call, Change, ChangeSet, Draft, DraftId, Flags, Header, MailIntent, MailStore, MessageId, Outcome,
+    Prefill, Refile, SyncScope, Work,
 };
 
 fn act(store: &mut MailStore, action: Action, id: MessageId, seconds: i64) {
@@ -76,6 +77,40 @@ fn what_the_person_did_to_a_message_just_sent_goes_on_with_its_servers_copy() {
     let call =
         Call { account: HOME, work: Work::Change(change), references: vec![reference("2")], from: None, tries: 1 };
     assert_eq!(store.claim(HOME, at(20)), [call], "its server hears of it now that it has a name there");
+}
+
+/// Gmail and Yahoo file what they send through SMTP themselves, without a word of who it went to unseen.
+#[test]
+fn whom_a_message_went_to_unseen_is_known_still_once_its_servers_copy_names_no_one() {
+    let mut store = filing();
+    let mut draft = Draft::start(DraftId::new("D-9"), &Prefill::default(), store.account(HOME).unwrap());
+    (draft.to, draft.bcc) = ("ploy@ore.example".to_owned(), "Boss <boss@ore.example>".to_owned());
+    let sending = store.queue(draft, stamp(), at(0)).unwrap();
+    store.send_due(at(5));
+    store.delivered(sending, &unnamed("abc@home.example"), at(6)).unwrap();
+    let sent = || upserts(SyncScope::Mailbox(name("Sent")), vec![sent_copy()]);
+    store.apply_changes(HOME, sent()).unwrap();
+
+    let copy = named(&store, HOME, "2");
+    let boss = [Address::new("Boss", "boss@ore.example")];
+    assert_eq!(*store.message(copy).unwrap().bcc, boss);
+    store.apply_changes(HOME, sent()).unwrap();
+    assert_eq!(named(&store, HOME, "2"), copy, "listed again without it, it is the same message");
+    assert_eq!(*store.message(copy).unwrap().bcc, boss);
+
+    let auditor = vec![Address::email("auditor@ore.example")];
+    let naming = Header { bcc: auditor.clone(), ..sent_copy() };
+    store.apply_changes(HOME, upserts(SyncScope::Mailbox(name("Sent")), vec![naming])).unwrap();
+    assert_eq!(*store.message(named(&store, HOME, "2")).unwrap().bcc, *auditor, "a server that says is believed");
+}
+
+#[test]
+fn someone_taken_out_of_the_bcc_of_a_draft_elsewhere_is_out_of_it() {
+    let mut store = listed();
+    let draft = |bcc: Vec<Address>| Header { flags: Flags::DRAFT, bcc, ..header("w1", &["INBOX"], 10) };
+    store.apply_changes(WORK, upserts(SyncScope::Account, vec![draft(vec![Address::email("a@b.example")])])).unwrap();
+    store.apply_changes(WORK, upserts(SyncScope::Account, vec![draft(Vec::new())])).unwrap();
+    assert!(store.message(named(&store, WORK, "w1")).unwrap().bcc.is_empty());
 }
 
 #[test]

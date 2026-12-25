@@ -179,7 +179,7 @@ fn a_message_goes_through_smtp_and_its_copy_is_filed_in_sent_once_bcc_and_all() 
     assert_eq!(server.flags("Sent", 1), ["\\Seen"]);
     let copy = server.source("Sent", 1).unwrap();
     assert!(copy.contains("Bcc: anan@example.org"), "the sender's copy names Bcc:\n{copy}");
-    assert!(copy.ends_with("Noon at the usual place?\r\n"), "the message whole");
+    assert!(copy.contains("Noon at the usual place?\r\n") && copy.ends_with("--\r\n"), "the message whole");
 
     transport.file_sent(&message, &mailbox("Sent")).unwrap();
     assert_eq!(server.uids("Sent"), [1], "a try made again files nothing more");
@@ -209,6 +209,24 @@ fn a_copy_a_server_filed_itself_is_left_as_it_is_and_one_only_like_it_is_another
     server.deliver("Sent", &kept, &["\\Seen"]);
     transport(&server, &smtp).file_sent(&message, &mailbox("Sent")).unwrap();
     assert_eq!(server.uids("Sent"), [1], "filed already");
+}
+
+#[test]
+fn the_copy_a_server_files_itself_while_ores_is_on_its_way_is_the_one_kept() {
+    let (server, smtp) = (TestServer::new(), TestSmtp::new(PASSWORD));
+    let message = sent_note(Address::email("anan@example.org"));
+    let kept = String::from_utf8(message.bytes()).unwrap();
+    server.deliver("Sent", &kept.replace(&message.message_id, "another@example.org"), &["\\Deleted"]);
+    server.filing_its_own(kept.clone());
+    transport(&server, &smtp).file_sent(&message, &mailbox("Sent")).unwrap();
+    assert_eq!(server.uids("Sent"), [1, 3], "Ore's went by its name, and nothing with it");
+    assert_eq!(server.source("Sent", 3), Some(kept));
+
+    // One that doesn't name what it was given to file isn't asked to delete anything.
+    let server = TestServer::new().without("UIDPLUS");
+    server.filing_its_own(String::from_utf8(message.bytes()).unwrap());
+    transport(&server, &smtp).file_sent(&message, &mailbox("Sent")).unwrap();
+    assert_eq!(server.uids("Sent"), [1, 2]);
 }
 
 #[test]

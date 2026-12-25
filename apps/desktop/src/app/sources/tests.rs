@@ -29,6 +29,22 @@ fn a_forward_waits_for_every_source_then_carries_each_as_a_message_file() {
     assert!(sources.is_idle());
 }
 
+/// Forwarding a message that was sent never tells whoever gets it who else had it unseen, while the
+/// person's own download keeps it.
+#[test]
+fn a_forward_leaves_the_bcc_behind_and_a_download_keeps_it() {
+    let sent = "To: ann@example.com\r\nBcc: boss@example.com\r\nX-Ore-Draft-ID: 7f3a\r\n\r\nHi\r\n";
+    let mut sources = Sources::default();
+    let to = Destination::Chosen { path: "/tmp/plans.eml".into(), extension: None };
+    let save = Wanted::Save { to, name: "Plans.eml".to_owned() };
+    sources.step(Event::Asked { messages: vec![A], wanted: save });
+    sources.step(Event::Asked { messages: vec![A], wanted: Wanted::Forward { names: vec!["Plans.eml".to_owned()] } });
+    let effects = sources.step(Event::Sourced(Sourced { message: A, source: source(sent) }));
+    let [Effect::Save { data: saved, .. }, Effect::Forward { files, .. }] = &effects[..] else { panic!("{effects:?}") };
+    assert_eq!(&**saved, sent.as_bytes());
+    assert_eq!(&*files[0].data, b"To: ann@example.com\r\n\r\nHi\r\n");
+}
+
 #[test]
 fn a_source_not_to_be_had_is_said_and_the_rest_still_go() {
     let mut sources = Sources::default();

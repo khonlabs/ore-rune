@@ -181,15 +181,13 @@ impl<'a> Carried<'a> {
         own.chain(enclosed.into_iter().flat_map(|enclosure| &enclosure.images))
     }
 
-    /// What it says: as plain text, and once more as HTML where it goes as that too.
+    /// What it says, as plain text and once more as HTML.
     fn words(&self) -> u64 {
         let own = quoted(self.text);
         let enclosed = self.enclosure.map_or(0, |enclosure| quoted(&enclosure.head) + quoted(&enclosure.said));
-        let plain = own + enclosed;
         let html = self.html.map_or(own, quoted)
             + self.enclosure.map_or(0, |enclosure| enclosure.html.as_deref().map_or(enclosed, quoted));
-        let as_html = self.html.is_some() || self.enclosure.is_some() || !self.formatting.is_plain();
-        if as_html { plain + html } else { plain }
+        own + enclosed + html
     }
 }
 
