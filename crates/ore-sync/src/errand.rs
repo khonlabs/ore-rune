@@ -98,7 +98,8 @@ pub enum Upshot {
     /// The message hasn't gone, or isn't known to have, as its account's server didn't let Ore in: it goes,
     /// or what became of it is found out, once the person signs in again.
     Barred,
-    /// The message by this subject went, and no copy of it was kept: its account has no Sent.
+    /// The message by this subject went, and no copy of it was kept: its account has no Sent, and its server
+    /// keeps none of what it sends.
     Uncopied(String),
     /// The copy of the message by this subject, which went, is given up: its server won't keep it, for
     /// this reason.
@@ -313,7 +314,10 @@ impl Report {
             Came::Went(receipt) => {
                 let subject = store.queued(id).map(|queued| display_subject(&queued.draft.subject).to_owned());
                 let filed = store.delivered(id, &receipt, at);
-                subject.filter(|_| filed.is_none()).map_or(Upshot::Settled, Upshot::Uncopied)
+                // Its server may keep one Ore isn't shown, as Gmail's does with its Sent hidden from IMAP.
+                let keeps_its_own = store.account(self.account).is_none_or(|account| account.provider.keeps_sent());
+                let is_kept = filed.is_some() || keeps_its_own;
+                subject.filter(|_| !is_kept).map_or(Upshot::Settled, Upshot::Uncopied)
             }
             Came::Failed(unfinished) => waits(store.not_delivered(id, unfinished, at)),
             Came::Sought(sought) => waits(store.not_settled(id, sought.unwrap_or_else(unmade), at)),

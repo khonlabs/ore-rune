@@ -2,10 +2,10 @@
 //! what it sends, and Gmail's, which does. Where no one can tell whether a message went, it waits for the
 //! person.
 
-use ore_core::{Security, Server, Servers};
+use ore_core::{RemoteMailbox, Security, Server, Servers};
 
 use super::*;
-use crate::imap::testing::{PASSWORD, TestServer, USERNAME, keeping};
+use crate::imap::testing::{PASSWORD, TestServer, USERNAME, keeping, mailbox};
 use crate::imap::{GmailImapTransport, ImapTransport};
 use crate::in_step::{Fuse, flaky_dial};
 use crate::smtp::testing::{Taken, TestSmtp};
@@ -234,6 +234,38 @@ fn a_message_that_may_have_gone_waits_for_the_person_to_sign_in_and_is_found_onc
     ore.store.hurry_outbox(ACCOUNT, ore.now);
     ore.work();
     ore.went_once("found once the person signed in");
+}
+
+/// Not shown over IMAP, Gmail's Sent has a copy of what it sent all the same.
+#[test]
+fn a_message_through_gmail_goes_once_though_ore_isnt_shown_its_sent() {
+    for lost in [false, true] {
+        let world = Servings::of(Host::Gmail);
+        world.imap.hide("[Gmail]/Sent Mail");
+        let mut ore = Ore::new(world);
+        assert_eq!(ore.store.mailbox_with_role(ACCOUNT, MailboxRole::Sent), None);
+        if lost {
+            ore.world.smtp.hang_up_after_message();
+        }
+        ore.send(Vec::new());
+        let mut upshots = Vec::new();
+        while ore.wait() {
+            let due = ore.store.ask_due(ore.now);
+            upshots.extend(due.into_iter().map(|id| ore.ask(id)));
+        }
+        assert_eq!((ore.phase(), upshots.last()), (None, Some(&Upshot::Settled)), "its answer lost: {lost}");
+        ore.world.sent_once(&format!("its answer lost: {lost}"));
+    }
+}
+
+#[test]
+fn only_a_message_no_one_kept_a_copy_of_is_said_to_have_none() {
+    let mut ore = Ore::new(Servings::of(Host::Own));
+    let inbox = RemoteMailbox::new(mailbox("INBOX"), MailboxRole::Inbox, "INBOX");
+    ore.store.replace_mailboxes(ACCOUNT, vec![inbox]).unwrap();
+    let id = ore.send(Vec::new());
+    assert_eq!(ore.store.ask_due(ore.now), [id]);
+    assert_eq!(ore.ask(id), Upshot::Uncopied("Re: Noon?".to_owned()));
 }
 
 #[test]

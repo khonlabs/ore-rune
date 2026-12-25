@@ -20,8 +20,8 @@ use ore_mime::builder::Built;
 /// it connects with its first message. Each call blocks until the server answers or gives up, so a
 /// transport is used only on the worker sending mail, one message at a time.
 pub trait Transport: Send {
-    /// What the server's Sent has of the message `sought`, which it may have been handed; none where
-    /// nothing there is it, or Sent can't be looked in.
+    /// What the server's Sent has of the message `sought`, which it may have been handed: none where
+    /// nothing there is it. A server that won't have Sent looked in refuses, saying nothing of the message.
     fn find_sent(&mut self, sought: &Sought) -> Result<Option<Receipt>, ServerError>;
 
     /// Hands `message`, built to be sent, to the server to deliver to its envelope's recipients.

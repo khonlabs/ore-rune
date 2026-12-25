@@ -160,10 +160,8 @@ impl<S: Submission, D: Dial> GmailImapTransport<S, D> {
 
 impl<S: Submission, D: Dial> Transport for GmailImapTransport<S, D> {
     fn find_sent(&mut self, sought: &Sought) -> Result<Option<Receipt>, ServerError> {
-        let Some(sent) = &sought.sent else { return Ok(None) };
-        let call =
-            |link: &mut Link<D>, places: &mut Places, _| searching::find_sent(link, places, sent, &sought.message_id);
-        Ok(self.session.call(call)?.map(|copy| sought.receipt(copy)))
+        let copy = self.session.call(|link, places, _| searching::find_sent(link, places, &sought.message_id))?;
+        Ok(copy.map(|copy| sought.receipt(copy)))
     }
 
     fn send(&mut self, message: &Built) -> Result<Option<RemoteRef>, SendError> {
