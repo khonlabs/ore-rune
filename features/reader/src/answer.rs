@@ -1,15 +1,16 @@
 //! Writing from a message: answering it (to its sender, to everyone it went to, or on to someone
-//! else) or, when it is a draft, going on with it. The bar over the foot of the open message's
-//! conversation offers it ([`foot`]); each message of a thread shown in full offers its first way
-//! for itself, Reply or Edit Draft, as Gmail's do, and the rest under its More button ([`first`]);
-//! a chat's bubble shown whole offers every way, having no More button ([`buttons`]); the row menu
-//! offers it for the one message it is opened on; and r, a and f, or ⌥⌘R, ⇧⌘R and ⇧⌘F, answer the
-//! open message ([`answer`]). The reader writes nothing itself: it asks the app to open a composer
-//! ([`ReaderHost::compose_answer`], [`ReaderHost::edit_draft`]).
+//! else) or, when it is a draft, going on with it. Each message of a thread shown in full offers its
+//! first way for itself, Reply or Edit Draft, as Gmail's do, and the rest under its More button
+//! ([`first`]); a chat's bubble shown whole offers every way, having no More button ([`buttons`]).
+//! What is done with a row of the list answers what that stands for ([`standing_for`]), the last message
+//! of a conversation: the bar over the foot of the open one, which names who a reply goes to
+//! ([`foot`]), r, a and f, or ⌥⌘R, ⇧⌘R and ⇧⌘F ([`answer`]), and the row's menu ([`crate::menu`]). The
+//! reader writes nothing itself: it asks the app to open a composer ([`ReaderHost::compose_answer`],
+//! [`ReaderHost::edit_draft`]).
 
-use ore_core::{Address, Answer, Message, MessageId, replies_to};
+use ore_core::{Address, Answer, MailStore, Message, MessageId, replies_to};
 use ore_ui::keys::{Binding, Keyboard, Keymap, Keys, Reads, Shortcut};
-use ore_ui::{Scheme, face, icons, space, surface, widgets};
+use ore_ui::{Scheme, face, format, icons, space, surface, widgets};
 use rune::{Chord, ChordKey, ChordMod, El, Icon, Transition, el, row, text};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, MenuItem};
 
@@ -34,7 +35,7 @@ static ANSWERS: [Writing; 3] = [
 
 static DRAFT: [Writing; 1] = [("edit-draft", &icons::COMPOSE, "Edit Draft", Write::EditDraft)];
 
-/// The keys that answer the open message: Gmail's single keys, as the reader's others are, and
+/// The keys that answer what is open in the reader: Gmail's single keys, as the reader's others are, and
 /// Apple Mail's chords, but for Reply's: ⌘R gets new mail, so Reply has ⌥⌘R beside Reply All's ⇧⌘R.
 pub(crate) const KEYS: [Binding<Answer>; 3] = [
     Binding::new("answer.reply", Answer::Reply, Keys::single('r').or(&[command('r').with(ChordMod::Alt)])),
@@ -72,18 +73,36 @@ fn key_hint(write: Write, keyboard: Keyboard<'_>) -> Option<String> {
     keyboard.hint(KEYS.iter().find(|binding| binding.command == answer)?)
 }
 
-/// Answers the message open in the reader. False when none is open, or the open one is a draft,
-/// which is gone on with rather than answered.
+/// Answers what is open in the reader, as its bar does ([`standing_for`]). False when nothing is, or a
+/// draft is, which is gone on with rather than answered.
 pub fn answer<H: ReaderHost>(host: &mut H, answer: Answer) -> bool {
-    let Some(open) = answerable(host) else { return false };
-    host.compose_answer(open, answer);
+    let Some(answered) = answerable(host) else { return false };
+    host.compose_answer(answered, answer);
     true
 }
 
-/// The message open in the reader, when it can be answered: it is in the store, and no draft.
+/// The message answering what is open in the reader answers, while that is no draft.
 pub(crate) fn answerable<H: ReaderHost>(host: &H) -> Option<MessageId> {
-    let open = host.selection().open()?;
-    (host.store().message(open).is_some() && !host.store().is_draft(open)).then_some(open)
+    let answered = standing_for(host, host.selection().open()?)?.id;
+    (!host.store().is_draft(answered)).then_some(answered)
+}
+
+/// The message to write from for the row of the list `row` stands in: `row` itself where rows are
+/// messages, and where they are conversations the last of its conversation, as Gmail has it, whichever
+/// of it the list goes by: one the person sent since isn't in the Inbox, nor was one that came after
+/// they opened it what they opened. A draft is gone on with itself. None once `row` is gone.
+pub(crate) fn standing_for<H: ReaderHost>(host: &H, row: MessageId) -> Option<&Message> {
+    let store = host.store();
+    let last = || last_said(store, row).filter(|_| host.conversations() && !store.is_draft(row));
+    last().or_else(|| store.message(row))
+}
+
+/// The last message of the conversation of `message`: no draft, nor one its server is yet to send.
+fn last_said(store: &MailStore, message: MessageId) -> Option<&Message> {
+    let conversation = store.conversation(message).into_iter().rev().filter_map(|id| store.message(id));
+    let went =
+        |message: &&Message| !store.is_draft(message.id) && store.scheduled_for(message, format::now()).is_none();
+    conversation.into_iter().find(went)
 }
 
 fn write<H: ReaderHost>(host: &mut H, message: MessageId, write: Write) {
@@ -93,7 +112,7 @@ fn write<H: ReaderHost>(host: &mut H, message: MessageId, write: Write) {
     }
 }
 
-/// How tall the bar that answers the open message is: a finger's width and the glass round it.
+/// How tall the bar that answers what is open is: a finger's width and the glass round it.
 const BAR: f32 = 6.0 * space::GRID;
 /// How far the bar floats off the foot and the sides of the page.
 const BAR_INSET: f32 = space::MD;
@@ -106,20 +125,21 @@ const BAR_EDGE: f32 = space::XS + space::XS / 2.0;
 /// What a page leaves under its last card for the bar that floats over its foot.
 pub(crate) const BAR_ROOM: f32 = BAR + 2.0 * BAR_INSET;
 
-/// The bar that answers `message`, the open one, floating over the foot of its conversation: the
-/// face of who a reply goes to and "Reply to …", the whole of it one press that opens a reply where a message
-/// is written, then the other ways to answer with the keys that do the same, the last of them
-/// the one in ink. A draft's goes on with it. None for mail that can't be written from: Ore has
-/// the message no more. None while the conversation is `answered` either, an answer being written
-/// under it, nor while a message is being written over the same foot
-/// ([`ReaderHost::covers_foot`]); each message still carries its own buttons ([`card`]).
+/// The bar that answers `open`, floating over the foot of its conversation: the face of who a reply
+/// goes to and "Reply to …", the whole of it one press that opens a reply where a message is written,
+/// then the other ways to answer with the keys that do the same, the last of them the one in ink. A
+/// draft's goes on with it. Where the conversation goes on past the message it answers, the line says
+/// which that is, by its date as the list has it. None while the conversation is `answered`, an answer being written under it, nor while a
+/// message is being written over the same foot ([`ReaderHost::covers_foot`]); each message still
+/// carries its own buttons ([`card`]).
 ///
 /// Its buttons are keyed `reader-{key}`, the line `reader-reply-to`.
-fn bar<H: ReaderHost>(host: &H, message: &Message, answered: bool, scheme: &Scheme) -> Option<El> {
+fn bar<H: ReaderHost>(host: &H, open: &Message, answered: bool, scheme: &Scheme) -> Option<El> {
     if answered || host.covers_foot() {
         return None;
     }
     let k = &scheme.kit;
+    let message = standing_for(host, open.id)?;
     let id = message.id;
     let ways = writing(host, id);
     let &(_, _, _, first) = ways.first()?;
@@ -129,8 +149,11 @@ fn bar<H: ReaderHost>(host: &H, message: &Message, answered: bool, scheme: &Sche
     let says = match first {
         Write::Answer(_) if answered.is_empty() => "Reply…".to_owned(),
         Write::Answer(_) => {
-            let names: Vec<&str> = answered.iter().map(Address::display_name).collect();
-            format!("Reply to {}…", names.join(", "))
+            let names = answered.iter().map(Address::display_name).collect::<Vec<_>>().join(", ");
+            match last_said(host.store(), id).filter(|last| last.id != id) {
+                Some(_) => format!("Reply to {names} ({})…", format::short_date(message.received, format::now())),
+                None => format!("Reply to {names}…"),
+            }
         }
         Write::EditDraft => "Go on with this draft…".to_owned(),
     };
@@ -166,12 +189,12 @@ fn bar<H: ReaderHost>(host: &H, message: &Message, answered: bool, scheme: &Sche
     Some(surface::glass(k, inside, BAR, k.radius.xs + BAR_EDGE).key("reader-bar").child(line).child(buttons))
 }
 
-/// The foot of the open message's conversation, which holds its [`bar`] while it offers one,
-/// centred; what the bar doesn't cover still scrolls and takes presses. The bar fades as it goes
+/// The foot of the conversation of `open`, the message open, which holds its [`bar`] while it offers
+/// one, centred; what the bar doesn't cover still scrolls and takes presses. The bar fades as it goes
 /// for an answer and as it comes back, the foot staying where it is.
-pub(crate) fn foot<H: ReaderHost>(host: &H, message: &Message, answered: bool, scheme: &Scheme) -> El {
+pub(crate) fn foot<H: ReaderHost>(host: &H, open: &Message, answered: bool, scheme: &Scheme) -> El {
     let beside = || el().grow(1.0).a11y_hidden();
-    let bar = bar(host, message, answered, scheme).map(|bar| bar.transition(Transition::opacity()));
+    let bar = bar(host, open, answered, scheme).map(|bar| bar.transition(Transition::opacity()));
     row()
         .key("reader-bar-row")
         .pin(Some(BAR_INSET), None, Some(BAR_INSET), Some(BAR_INSET))
@@ -205,8 +228,8 @@ fn small<H: ReaderHost>(message: MessageId, (key, glyph, label, writes): Writing
         .key(format!("reader-message-{}-{key}", message.0))
 }
 
-/// The row menu's items for writing from `message`, the one message it is opened on, keyed
-/// `reader-menu-{key}`; `dismiss` closes the menu first.
+/// A menu's items for writing from `message`, keyed `reader-menu-{key}`; `dismiss` closes the menu
+/// first.
 pub(crate) fn menu_items<H: ReaderHost>(
     host: &H,
     message: MessageId,

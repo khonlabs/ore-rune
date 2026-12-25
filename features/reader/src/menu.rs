@@ -178,8 +178,8 @@ fn more_menu<H: ReaderHost>(message: MessageId, open: bool, k: &Kit) -> Menu {
         .open(open)
 }
 
-/// For a picture, opening and saving it; for one message, how to write from it, and for any,
-/// forwarding them as files; for a conversation in the list, the tab of its own it opens in, where
+/// For a picture, opening and saving it; for one message, or one conversation in the list, how to
+/// write from it, and for any, forwarding them as files; for a conversation in the list, the tab of its own it opens in, where
 /// the window works in tabs; then where `messages` go, as the toolbar files them, and the other
 /// mailboxes they can be moved to; then how they are marked.
 /// `base` is the menu without its items.
@@ -196,8 +196,16 @@ fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], bas
     {
         menu = picture_items::<H>(*only, part).into_iter().fold(menu, Menu::item).separator();
     }
-    if let [only] = ids.as_slice() {
-        menu = answer::menu_items::<H>(host, *only, triage::dismiss::<H>).fold(menu, Menu::item);
+    let one_conversation = messages.iter().all(|message| message.thread == messages[0].thread);
+    let written_from = match (open.on, ids.as_slice()) {
+        (Opened::Rows, [newest, others @ ..]) if others.is_empty() || (one_conversation && host.conversations()) => {
+            answer::standing_for(host, *newest).map(|message| message.id)
+        }
+        (Opened::Message | Opened::More, [only]) => Some(*only),
+        _ => None,
+    };
+    if let Some(message) = written_from {
+        menu = answer::menu_items::<H>(host, message, triage::dismiss::<H>).fold(menu, Menu::item);
     }
     menu = menu.item(forward_as_attachment::<H>(&ids)).separator();
     // What a message's own buttons did before its More took them: high up, where they are found.
@@ -208,7 +216,6 @@ fn menu<H: ReaderHost>(host: &H, open: &MessagesMenu, messages: &[&Message], bas
             menu = summarize.into_iter().chain(translate).fold(menu, Menu::item).separator();
         }
     }
-    let one_conversation = messages.iter().all(|message| message.thread == messages[0].thread);
     if open.on == Opened::Rows && one_conversation && host.has_tabs() {
         menu = menu.item(open_in_tab::<H>(messages[0].id)).separator();
     }
