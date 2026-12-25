@@ -37,7 +37,7 @@ sources:
   และเครื่องอื่นย้ายมันบน IMAP ซึ่งให้ชื่อใหม่ มันมาอย่างเมลใหม่หลังฉบับเดิมหาย); Unmute ล้างทั้ง conversation และไม่ย้ายเมล;
   Undo / ⌘Z คืนทั้งที่และ mute รวมฉบับที่ถูกกันออกจาก Inbox ระหว่างนั้น (`let_muted_in`: ไม่มีฉบับไหนค้าง mute). เมลใหม่ของ conversation ที่ mute ใน Inbox (`ore_sync` เรียก `MailStore::keep_muted_out` หลัง
   `apply_filters`: filter และการ block ทำกับมันก่อนอย่างเมลอื่น) ถูก mute และ archive ทันที ไม่นับเป็นเมลใหม่ (`Applied::arrived`) — ยกเว้นเมลที่ส่งถึงผู้ใช้คนเดียว (To เป็น
-  address ของ account อย่างเดียว ไม่มี Cc) ซึ่งเข้า Inbox ตามปกติ. คีย์ `m`, เมนูของแถว และเมนูบาร์ (Mute / Unmute); หัวเรื่องใน
+  address ของ account อย่างเดียว ไม่มี Cc) ซึ่งเข้า Inbox ตามปกติ และฉบับที่เคยอยู่ที่นี่แล้วซึ่งเครื่องอื่นย้ายกลับมา Inbox (IMAP ให้ชื่อใหม่; `was_here_before`). คีย์ `m`, เมนูของแถว และเมนูบาร์ (Mute / Unmute); หัวเรื่องใน
   reader มีรูประฆังขีดฆ่า (`reader-muted`). Trash/Junk ไม่มี Mute
 - **Filters และ Block (`ore_core::filter`, `store/filtering`, `reader/blocking`, `settings/filters`)** — แบบ Gmail ต่อ account:
   `Account::filters` (`Filter { criteria: Criteria, actions: Actions }`) และ `Account::blocked` (address, ไม่สนตัวพิมพ์:

@@ -135,6 +135,18 @@ fn undoing_a_mute_of_a_conversation_muted_before_leaves_it_muted() {
     assert!(store.is_muted(one) && !in_inbox(&store, one));
 }
 
+#[test]
+fn a_muted_message_another_device_moves_to_the_inbox_stays_there() {
+    let mut store = store();
+    arrive(&mut store, vec![written("1", None, 10)]);
+    let one = named(&store, HOME, "1");
+    mute(&mut store, &[one], true);
+    let moved = Header { reference: reference("2"), ..written("1", None, 10) };
+    arrive(&mut store, vec![moved, written("3", Some("1"), 20)]);
+    assert!(in_inbox(&store, named(&store, HOME, "2")), "it is where the person put it");
+    assert!(!in_inbox(&store, named(&store, HOME, "3")), "the answer skips the inbox");
+}
+
 /// A message another device moves is another by its server's word, and may be here before the one it was
 /// is gone.
 #[test]

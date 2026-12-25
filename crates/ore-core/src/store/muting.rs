@@ -8,7 +8,9 @@
 
 use jiff::Timestamp;
 
-use crate::{Action, Applied, MailIntent, MailStore, MailboxRole, Message, MessageId, Organization, StoreError};
+use crate::{
+    Action, Applied, Likeness, MailIntent, MailStore, MailboxRole, Message, MessageId, Organization, StoreError,
+};
 
 impl MailStore {
     /// Whether the conversation of message `id` is muted.
@@ -19,7 +21,8 @@ impl MailStore {
 
     /// Keeps what `applied` brought to muted conversations out of the inbox, at `now`: each such
     /// message filed in its inbox is muted with its conversation and archived, and is no new mail.
-    /// Mail written to the person alone comes in as any other.
+    /// Mail written to the person alone comes in as any other, and what another device moved to the
+    /// inbox stays there.
     pub fn keep_muted_out(&mut self, applied: Applied, now: Timestamp) -> Applied {
         let mut quieted = Vec::new();
         for &id in applied.inserted.iter().chain(&applied.arrived) {
@@ -28,6 +31,7 @@ impl MailStore {
                 || !self.is_muted(id)
                 || !self.lies_in(message, MailboxRole::Inbox)
                 || self.to_them_alone(message)
+                || self.was_here_before(message)
             {
                 continue;
             }
@@ -98,6 +102,14 @@ impl MailStore {
         self.message(id).ok_or(StoreError::UnknownMessage(id))?;
         self.mutes.insert(id);
         Ok(())
+    }
+
+    /// Whether `message` is one of its conversation that was here already, by the name its server had for
+    /// it where it was.
+    fn was_here_before(&self, message: &Message) -> bool {
+        let others = self.threads.members(message.thread).iter().filter(|other| **other != message.id);
+        let likeness = Likeness::of(message);
+        others.filter_map(|other| self.message(*other)).any(|other| Likeness::of(other) == likeness)
     }
 
     /// Whether `message` is written to the person and no one else.
