@@ -14,13 +14,14 @@ pub(crate) fn prepared(transport: &mut dyn Transport, message: &Built) -> Result
     }
 }
 
-/// `message`, which its server has ready by `name`, sent.
+/// `message`, which its server has ready by `name`, sent, as a try that may not be the first.
 pub(crate) fn send_ready(
     transport: &mut dyn Transport,
     name: &RemoteRef,
     message: &Built,
 ) -> Result<Receipt, Unfinished> {
-    transport.send_ready(&ReadyMessage { name, message_id: &message.message_id, build: &|| message.clone() })
+    let (message_id, build) = (&message.message_id, &|| message.clone());
+    transport.send_ready(&ReadyMessage { name, message_id, asked_before: true, build })
 }
 
 /// `message` made ready and sent.

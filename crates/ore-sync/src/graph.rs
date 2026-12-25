@@ -189,7 +189,7 @@ impl Transport for GraphTransport {
     }
 
     fn send_ready(&mut self, message: &ReadyMessage<'_>) -> Result<Receipt, Unfinished> {
-        sending::send(&self.api, message.name)?;
+        sending::send(&self.api, message.name, message.asked_before)?;
         // Its copy in Sent goes on by the draft's name.
         Ok(Receipt { message_id: message.message_id.to_owned(), kept_as: Some(message.name.clone()) })
     }

@@ -224,6 +224,23 @@ fn a_message_outlook_lost_goes_again_as_the_same_draft() {
     assert_eq!(ore.world.graph.ids_in("f-sentitems"), [draft.as_str()]);
 }
 
+#[test]
+fn a_message_whose_draft_is_deleted_elsewhere_before_it_was_to_be_sent_goes_as_another() {
+    let mut ore = on(Graph::new());
+    let id = ore.send(Vec::new());
+    ore.now = ore.store.outbox_due().unwrap();
+    assert_eq!(ore.store.ask_due(ore.now), [id]);
+    assert_eq!(ore.ask(id), Upshot::Goes);
+    let draft = ore.phase().unwrap().name().unwrap().clone();
+    ore.world.graph.purge(draft.as_str());
+
+    ore.ask(id);
+    assert!(matches!(ore.phase(), Some(Phase::Retrying { maybe_sent: false, .. })), "{:?}", ore.phase());
+    ore.go_on();
+    assert!(ore.now < at(60), "within a minute: {}", ore.now);
+    ore.went_once("deleted elsewhere");
+}
+
 /// A message Outlook took on out of sight, its answer lost, which is found nowhere for as long as it is
 /// looked for: it waits for the person.
 fn found_nowhere() -> (Ore<Outlook>, OutboxId) {

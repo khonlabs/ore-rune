@@ -34,12 +34,17 @@ pub(super) fn prepare(api: &Api, message: &Built, left: &Left) -> Result<Prepare
     making::make(api, &RemoteMailboxId::new(DRAFTS), &fitted).map(Prepared::Ready)
 }
 
-/// Has Outlook send `draft` to the recipients it names. Refused, it is deleted: it would linger
-/// among the person's drafts.
-pub(super) fn send(api: &Api, draft: &RemoteRef) -> Result<(), Unfinished> {
+/// Has Outlook send `draft` to the recipients it names, which it may have been `asked_before`.
+/// Refused, it is deleted: it would linger among the person's drafts.
+pub(super) fn send(api: &Api, draft: &RemoteRef, asked_before: bool) -> Result<(), Unfinished> {
+    const DELETED: &str = "Its draft was deleted from Outlook before it was sent.";
     let error = match api.entrust(&format!("/me/messages/{}/send", segment(draft.as_str()))) {
+        Ok(true) => return Ok(()),
+        // Nothing asked for it to go: it was deleted from another device.
+        Ok(false) if !asked_before => return Err(Unfinished::spoiled(DELETED, draft.clone())),
+        Ok(false) => ServerError::Unavailable("Outlook has no draft of it to send.".to_owned()),
         Err(SendError::TurnedBack(error)) if !error.stops_all() => error,
-        answered => return answered.map_err(Unfinished::from),
+        Err(error) => return Err(error.into()),
     };
     // It may be refused for having been sent already, by a try whose answer was lost.
     match making::look(api, draft) {

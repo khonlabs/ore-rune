@@ -77,6 +77,9 @@ pub struct ReadyMessage<'a> {
     pub name: &'a RemoteRef,
     /// The Message-ID it was made ready with.
     pub message_id: &'a str,
+    /// Whether the server may have been asked to send it by that name before: it may have done so then,
+    /// whatever it said.
+    pub asked_before: bool,
     /// Builds it, for a server that is yet to have its bytes: other than those it was made ready with, where
     /// what its sender is called in Settings has changed since.
     pub build: &'a dyn Fn() -> Built,

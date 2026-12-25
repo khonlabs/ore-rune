@@ -26,8 +26,8 @@ enum Ask {
     /// To have it ready to be sent by a name, once what an earlier try left of it is dealt with: unless it
     /// went then.
     Prepare { written: Written, left: Left, sought: Sought },
-    /// To send what it has ready by this name.
-    SendReady { name: RemoteRef, message_id: String, written: Written },
+    /// To send what it has ready by this name, which it may have been `asked_before`.
+    SendReady { name: RemoteRef, message_id: String, asked_before: bool, written: Written },
     /// To take it, whole, and deliver it: unless it is in Sent already, looked for there as `before` says
     /// where an earlier try may have gone.
     Send { written: Written, before: Option<Sought> },
@@ -144,9 +144,11 @@ impl Errand {
                 let left = if is_first_try(*tries) { left.clone() } else { left.clone().unheard() };
                 written().map(|written| Ask::Prepare { written, left, sought: sought() })
             }
-            Phase::Sending { name: Some(name), .. } => {
+            Phase::Sending { name: Some(name), tries, .. } => {
                 let (name, message_id) = (name.clone(), queued.message_id(account));
-                written().map(|written| Ask::SendReady { name, message_id, written })
+                // The first try got the name just now, and was yet to ask by it.
+                let asked_before = *tries > 1;
+                written().map(|written| Ask::SendReady { name, message_id, asked_before, written })
             }
             Phase::Sending { name: None, maybe_sent, .. } => {
                 // One that was in the outbox as Ore opened may have gone since the disk last had it.
@@ -196,8 +198,9 @@ impl Errand {
                 Ok(Prepared::Went(receipt)) => Came::Went(receipt),
                 Err(unfinished) => Came::Failed(unfinished),
             },
-            Ask::SendReady { name, message_id, written } => {
-                match transport.send_ready(&ReadyMessage { name, message_id, build: &|| written.built() }) {
+            Ask::SendReady { name, message_id, asked_before, written } => {
+                let (asked_before, build) = (*asked_before, &|| written.built());
+                match transport.send_ready(&ReadyMessage { name, message_id, asked_before, build }) {
                     Ok(receipt) => Came::Went(receipt),
                     Err(unfinished) => Came::Failed(unfinished),
                 }
