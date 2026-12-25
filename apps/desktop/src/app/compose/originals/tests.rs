@@ -1,5 +1,5 @@
-use ore_core::{MessageId, OutgoingAttachment};
-use ore_feature_composer::{Enclosing, Missing, Original, Reads, Says};
+use ore_core::{MessageId, Missing, OutgoingAttachment};
+use ore_feature_composer::{Enclosing, Original, Reads, Says};
 
 /// The composers' ids are numbers here, in the order they opened.
 type Originals = super::Originals<u64>;

@@ -1,8 +1,11 @@
 use std::sync::Arc;
 
-use ore_core::{AccountEdit, Answer, DraftId, Enclosed, MessageId, OutgoingAttachment, SenderAlias, fixture};
+use ore_core::{
+    AccountEdit, Answer, DraftId, Enclosed, LeftOut, MessageId, Missing, OutgoingAttachment, SenderAlias, fixture,
+};
 use rune::{Key, Runtime};
 
+use super::switch;
 use crate::dock::{ComposerId, Opened};
 use crate::start::Original;
 use crate::tests::{
@@ -130,6 +133,32 @@ fn closing_before_the_files_have_come_asks_and_closes_with_them_if_they_come_mea
     settle(&mut rt);
     assert!(rt.state.dock.is_empty(), "nothing is left to ask about");
     assert_eq!(kept(&rt), [menu]);
+}
+
+#[test]
+fn a_forward_closed_before_the_files_of_its_message_came_says_which_it_lacks() {
+    let mut rt = window();
+    let with_files = {
+        let store = &rt.state.store;
+        let inbox = store.messages_in(ore_core::Scope::Mailbox(fixture::WORK_INBOX));
+        inbox.into_iter().find(|&id| store.message(id).unwrap().has_files()).expect("one with files")
+    };
+    rt.update(|host, _| {
+        assert!(open(host, Request::Answer(with_files, Answer::Reply)));
+        read_original(host, host.reads[0].0, "The plan.".to_owned());
+    });
+    settle(&mut rt);
+    rt.update(|host, tx| switch(host, host.dock.composers()[0].id, Answer::Forward, tx.clock()));
+    settle(&mut rt);
+    type_text(&mut rt, "nok@ore.example");
+    click(&mut rt, "composer-1-close");
+    click(&mut rt, "composer-1-close-without-files-confirm");
+
+    let store = &rt.state.store;
+    let kept = store.draft(store.draft_message(&DraftId::new("D-1")).unwrap()).unwrap();
+    let files = store.message(with_files).unwrap().attachments.listed().iter().filter(|file| !file.inline);
+    let names = files.map(|file| file.name.clone()).collect();
+    assert_eq!(kept.left_out, LeftOut { text: false, files: Missing::Named(names) });
 }
 
 #[test]

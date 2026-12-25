@@ -1,87 +1,63 @@
-//! What a forward goes without of the message it carries: what of that couldn't be read, here or from
-//! its server. It says so as it starts, and asks again before it goes, as whoever gets it can't tell
-//! that anything is missing.
+//! What a message goes without that it was to have ([`LeftOut`]): what of the message it forwards couldn't
+//! be read, here or from its server, and files that weren't there yet as it was closed. It says so as it
+//! starts, and asks again before it goes, as whoever gets it can't tell that anything is missing.
 
+use ore_core::{Draft, Enclosed, LeftOut, Missing};
 use ore_ui::format;
 
-use crate::asking::{Alert, Confirm};
-use crate::leaving::Going;
+use crate::asking::Alert;
 
-/// Which of a message's files couldn't be read.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum Missing {
-    /// None: all that were asked for were.
-    #[default]
-    Nothing,
-    /// These, by name.
-    Named(Vec<String>),
-    /// All of them, by no name: its server lists them only with the message whole.
-    Unnamed,
+const PREVIEW: &str = "The original message couldn’t be read in full, so only its preview is included";
+
+/// What a forward that starts without `left_out` says; `None` when that is nothing.
+pub(crate) fn forward_alert(left_out: &LeftOut) -> Option<Alert> {
+    let said = match (left_out.text, &left_out.files) {
+        (false, Missing::Nothing) => return None,
+        (true, Missing::Nothing) => format!("{PREVIEW}."),
+        (true, files) => format!("{PREVIEW}, and {} couldn’t be attached.", named(files)),
+        (false, Missing::Unnamed) => "Couldn’t attach the original message’s files.".to_owned(),
+        (false, files) => format!("Couldn’t attach {} from the original message.", named(files)),
+    };
+    Some(Alert::new("Forward Incomplete", format!("{said} Check your connection, then forward it again.")))
 }
 
-impl Missing {
-    /// They, within a sentence that speaks of their message; `None` for none.
-    fn said(&self) -> Option<String> {
-        match self {
-            Self::Nothing => None,
-            Self::Named(names) => Some(format::quoted(names)),
-            Self::Unnamed => Some("its files".to_owned()),
-        }
+/// What a copy of a draft that opened without the files `missing` says; `None` for one that has them all.
+pub(crate) fn draft_alert(missing: &Missing) -> Option<Alert> {
+    if *missing == Missing::Nothing {
+        return None;
     }
+    let (files, them) = (named(missing), if is_one(missing) { "it" } else { "them" });
+    let said = format!(
+        "Couldn’t open {files}, so this is a copy of the draft without {them}. The draft itself stays in Drafts as it \
+         was."
+    );
+    Some(Alert::new("Draft Incomplete", said))
+}
 
-    /// What a draft that opened without them says; `None` for one that has them all.
-    pub(crate) fn draft_alert(&self) -> Option<Alert> {
-        let files = self.said()?;
-        let them = if matches!(self, Self::Named(names) if names.len() == 1) { "it" } else { "them" };
-        let said = format!(
-            "Couldn’t open {files}, so this is a copy of the draft without {them}. The draft itself stays in Drafts \
-             as it was."
-        );
-        Some(Alert::new("Draft Incomplete", said))
+/// The question whether to send `draft` all the same without `left_out`: its title, and what it lacks.
+pub(crate) fn question(draft: &Draft, left_out: &LeftOut) -> (&'static str, String) {
+    let forwards = draft.enclosure.as_ref().is_some_and(|enclosure| enclosure.kind == Enclosed::Forward);
+    let title = if forwards { "Send an incomplete forward?" } else { "Send without all its files?" };
+    let arent = if is_one(&left_out.files) { "isn’t" } else { "aren’t" };
+    let said = match (left_out.text, &left_out.files) {
+        (_, Missing::Nothing) => format!("{PREVIEW}."),
+        (true, files) => format!("{PREVIEW}, and {} {arent} attached.", named(files)),
+        (false, Missing::Unnamed) if forwards => "The original message’s files aren’t attached.".to_owned(),
+        (false, Missing::Unnamed) => "Its files aren’t attached.".to_owned(),
+        (false, files) => format!("{} {arent} attached.", named(files)),
+    };
+    (title, said)
+}
+
+/// The files `missing`, within a sentence that speaks of their message.
+fn named(missing: &Missing) -> String {
+    match missing {
+        Missing::Nothing => String::new(),
+        Missing::Named(names) => format::quoted(names),
+        Missing::Unnamed => "its files".to_owned(),
     }
 }
 
-/// What a forward goes without.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct LeftOut {
-    /// What the message says, but for its preview.
-    pub(crate) text: bool,
-    pub(crate) files: Missing,
-}
-
-impl LeftOut {
-    pub(crate) fn is_nothing(&self) -> bool {
-        *self == Self::default()
-    }
-
-    /// It, in a sentence; `None` for a forward that carries all of its message.
-    fn said(&self) -> Option<String> {
-        const PREVIEW: &str = "The original message couldn’t be read in full, so only its preview is included";
-        match (self.text, self.files.said()) {
-            (false, None) => None,
-            (true, None) => Some(format!("{PREVIEW}.")),
-            (true, Some(files)) => Some(format!("{PREVIEW}, and {files} couldn’t be attached.")),
-            (false, Some(_)) if self.files == Missing::Unnamed => {
-                Some("Couldn’t attach the original message’s files.".to_owned())
-            }
-            (false, Some(files)) => Some(format!("Couldn’t attach {files} from the original message.")),
-        }
-    }
-
-    /// What the forward says as it starts; `None` when there is nothing to say.
-    pub(crate) fn alert(&self) -> Option<Alert> {
-        let said = self.said()?;
-        Some(Alert::new("Forward Incomplete", format!("{said} Check your connection, then forward it again.")))
-    }
-
-    /// Whether to have it go as `going` says all the same; `None` when it goes without nothing.
-    pub(crate) fn question(&self, going: Going) -> Option<Confirm> {
-        Some(Confirm {
-            key: "incomplete",
-            title: "Send an incomplete forward?",
-            said: self.said()?.into(),
-            act: going.anyway(),
-            keep: "Cancel",
-        })
-    }
+fn is_one(missing: &Missing) -> bool {
+    matches!(missing, Missing::Named(names) if names.len() == 1)
 }

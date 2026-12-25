@@ -7,16 +7,15 @@
 
 use std::sync::Arc;
 
-use ore_core::{Answer, OutgoingAttachment, compose};
+use ore_core::{Answer, Attachments, Enclosure, LeftOut, Message, Missing, OutgoingAttachment, compose};
 use ore_ui::format;
 
-use crate::ComposerHost;
 use crate::asking::{stop_asking, tell};
 use crate::autosave::Effect;
 use crate::dock::{ComposerId, Opened};
 use crate::leaving::go_on_leaving;
-use crate::left_out::LeftOut;
 use crate::start::{Enclosing, Original, Reads};
+use crate::{ComposerHost, left_out};
 
 /// The files of the message a composer forwards, as far as it carries them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -27,32 +26,16 @@ pub(crate) enum Carrying {
     /// Asked of the host, for an answer the person made a forward of: it goes once they have
     /// come.
     Asked,
-    /// `files`, among its own, and what it goes without of its message, until the person says that
-    /// it may.
-    Carried { files: Vec<OutgoingAttachment>, left_out: LeftOut },
+    /// These, among its own.
+    Carried(Vec<OutgoingAttachment>),
 }
 
 impl Carrying {
     /// Whether `file` is one of those carried.
     pub(crate) fn carries(&self, file: &OutgoingAttachment) -> bool {
         match self {
-            Self::Carried { files, .. } => files.iter().any(|carried| Arc::ptr_eq(&carried.data, &file.data)),
+            Self::Carried(files) => files.iter().any(|carried| Arc::ptr_eq(&carried.data, &file.data)),
             Self::Nothing | Self::Asked => false,
-        }
-    }
-
-    /// What the forward goes without that the person hasn't said it may.
-    pub(crate) fn left_out(&self) -> Option<&LeftOut> {
-        match self {
-            Self::Carried { left_out, .. } => Some(left_out),
-            Self::Nothing | Self::Asked => None,
-        }
-    }
-
-    /// The person said that the forward may go without what it left out.
-    pub(crate) fn accept(&mut self) {
-        if let Self::Carried { left_out, .. } = self {
-            *left_out = LeftOut::default();
         }
     }
 }
@@ -73,7 +56,7 @@ pub(crate) fn can_switch<H: ComposerHost>(host: &H, id: ComposerId, answer: Answ
 
 /// Has composer `id` answer as `answer` instead, at `now`, as far as it can ([`can_switch`]). A
 /// reply the person took the quote off stays without one; a forward asks the host for the files
-/// of its message, and for all it says.
+/// of its message, and for all it says, and lacks them until then: closed meanwhile, its draft says so.
 pub(crate) fn switch<H: ComposerHost>(host: &mut H, id: ComposerId, answer: Answer, now: f64) {
     stop_asking(host, id);
     if !can_switch(host, id, answer) {
@@ -94,11 +77,16 @@ pub(crate) fn switch<H: ComposerHost>(host: &mut H, id: ComposerId, answer: Answ
         switched.enclosure = None;
     }
     let forwards = answer == Answer::Forward;
+    let left_out = match forwards {
+        true => LeftOut { text: enclosure.is_none(), files: files_of(original) },
+        false => LeftOut::default(),
+    };
     let Some(composer) = host.dock_mut().composer_mut(id) else { return };
     composer.opened_for = Opened::Answer(message, answer);
     let carried = std::mem::replace(&mut composer.carrying, if forwards { Carrying::Asked } else { Carrying::Nothing });
     if let Some(writing) = composer.writing_mut() {
         writing.answer_as(&switched, &carried, now);
+        writing.draft.left_out = left_out;
         writing.comes_up = true;
     }
     if forwards {
@@ -118,16 +106,11 @@ pub(crate) fn carry<H: ComposerHost>(host: &mut H, id: ComposerId, original: Ori
     let enclosing = original.enclosing();
     let enclosure = store.message(message).zip(enclosing).and_then(|(found, Enclosing { text, html, images })| {
         let forward = compose::answer(store, found, text, html.as_deref(), Answer::Forward, &format::zone())?;
-        Some(ore_core::Enclosure { images: images.clone(), ..forward.enclosure? })
+        Some(Enclosure { images: images.clone(), ..forward.enclosure? })
     });
     let left_out = LeftOut { text: enclosing.is_none(), files: original.missing };
-    let alert = left_out.alert();
-    let Some(composer) = host.dock_mut().composer_mut(id) else { return };
-    composer.carrying = Carrying::Carried { files: original.files.clone(), left_out };
-    let carried = composer.writing_mut().map(|writing| writing.carry(enclosure, original.files));
-    if carried == Some(Effect::Save) {
-        crate::save(host, id);
-    }
+    let alert = left_out::forward_alert(&left_out);
+    carries(host, id, enclosure, original.files, left_out);
     if let Some(alert) = alert {
         tell(host, id, alert);
     }
@@ -137,10 +120,38 @@ pub(crate) fn carry<H: ComposerHost>(host: &mut H, id: ComposerId, original: Ori
 /// The person waits no longer for the files composer `id` came to carry: it forwards its message without
 /// them, and goes on closing or being sent, if that waited for them.
 pub(crate) fn carry_none<H: ComposerHost>(host: &mut H, id: ComposerId) {
+    let Some(composer) = host.dock().composer(id).filter(|composer| composer.carrying == Carrying::Asked) else {
+        return;
+    };
+    let text = composer.writing().is_some_and(|writing| writing.draft.left_out.text);
+    carries(host, id, None, Vec::new(), LeftOut { text, files: Missing::Nothing });
+    go_on_leaving(host, id);
+}
+
+/// Composer `id` carries `files` of the message it forwards, and `enclosure` once that was read in full, and
+/// goes without `left_out` of it: kept at once.
+fn carries<H: ComposerHost>(
+    host: &mut H,
+    id: ComposerId,
+    enclosure: Option<Enclosure>,
+    files: Vec<OutgoingAttachment>,
+    left_out: LeftOut,
+) {
     let Some(composer) = host.dock_mut().composer_mut(id) else { return };
-    if composer.carrying == Carrying::Asked {
-        composer.carrying = Carrying::Carried { files: Vec::new(), left_out: LeftOut::default() };
-        go_on_leaving(host, id);
+    composer.carrying = Carrying::Carried(files.clone());
+    if composer.writing_mut().map(|writing| writing.carry(enclosure, files, left_out)) == Some(Effect::Save) {
+        crate::save(host, id);
+    }
+}
+
+/// The files of `message`, which a forward of it is to carry: by no name where its server is yet to list them.
+fn files_of(message: &Message) -> Missing {
+    match &message.attachments {
+        Attachments::Unlisted { files: true } => Missing::Unnamed,
+        attachments => {
+            let files = attachments.listed().iter().filter(|file| !file.inline);
+            Missing::named(files.map(|file| file.name.clone()).collect())
+        }
     }
 }
 

@@ -152,6 +152,15 @@ impl MailStore {
         self.drafts.iter().find(|(_, draft)| draft.id == *id).map(|(message, _)| *message)
     }
 
+    /// The copy in Sent of `draft` as it was before the person took it out of the outbox to change, where one
+    /// is there: it went after all, though its server never said so ([`Draft::maybe_sent_as`]).
+    pub fn sent_before(&self, draft: &Draft) -> Option<MessageId> {
+        let sent_as = self.named_anew(draft.clone()).maybe_sent_as;
+        let accounts = || self.accounts.iter().map(|account| account.id);
+        let copies = sent_as.iter().flat_map(|id| accounts().flat_map(move |account| self.identified(account, id)));
+        copies.into_iter().find(|copy| self.is_sent(copy)).map(|copy| copy.id)
+    }
+
     /// Throws draft `id` away at `now`, sent or discarded: the message it is filed as goes for
     /// good, with its body and files, or, never saved, `taken_from`, the draft written elsewhere it
     /// was taken up from. Nothing happens for a draft never saved and taken from nothing.

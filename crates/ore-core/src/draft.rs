@@ -14,9 +14,11 @@ use crate::{
 };
 
 mod doubt;
+mod left_out;
 mod pictures;
 
 pub use doubt::Doubt;
+pub use left_out::{LeftOut, Missing};
 pub use pictures::picture_label;
 
 /// Most characters of a draft's text a list row shows under its subject.
@@ -57,6 +59,13 @@ pub struct Draft {
     /// The message it answers as it was written, below the person's text and apart from it: a
     /// reply's quote, or the message a forward carries.
     pub enclosure: Option<Enclosure>,
+    /// What it goes without that it was to have.
+    pub left_out: LeftOut,
+    /// The Message-IDs it may have gone under already: one for each time it was sent, its server never said
+    /// what became of it, and the person took it out of the outbox to change ([`MailStore::withdraw`]).
+    ///
+    /// [`MailStore::withdraw`]: crate::MailStore::withdraw
+    pub maybe_sent_as: Vec<String>,
 }
 
 /// Why a draft can't be sent as it is.
@@ -123,6 +132,8 @@ impl Draft {
             references: prefill.references.clone(),
             signature: Some(Signature { block, after: 0 }),
             enclosure: prefill.enclosure.clone(),
+            left_out: LeftOut::default(),
+            maybe_sent_as: Vec::new(),
         }
     }
 
@@ -158,6 +169,8 @@ impl Draft {
             references: message.references.iter().map(ToString::to_string).collect(),
             signature: is_signed.then_some(Signature { block, after: 0 }),
             enclosure,
+            left_out: LeftOut::default(),
+            maybe_sent_as: Vec::new(),
         }
     }
 
@@ -222,7 +235,7 @@ impl Draft {
 
     /// Answers as `answer` does instead, the person switching a reply to one to everyone, say, or
     /// to a forward: who it goes to, the address of its account it goes from, its subject, the
-    /// conversation it continues and what it encloses come from that. What they wrote and whom they
+    /// conversation it continues and what it encloses come from that, whole. What they wrote and whom they
     /// put in Bcc stay.
     pub fn answer_as(&mut self, answer: &Prefill) {
         if let Some(from) = answer.from.as_ref().filter(|_| answer.account == Some(self.account)) {
@@ -234,6 +247,7 @@ impl Draft {
         self.in_reply_to.clone_from(&answer.in_reply_to);
         self.references.clone_from(&answer.references);
         self.enclosure.clone_from(&answer.enclosure);
+        self.left_out = LeftOut::default();
     }
 
     /// Sends it from `email` of `account`, or from the address its new mail goes from when the account

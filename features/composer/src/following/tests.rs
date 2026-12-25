@@ -5,7 +5,7 @@ use ore_core::{
 
 use super::*;
 use crate::asking::ask;
-use crate::leaving::{Asked, Going, close, go, let_go, send};
+use crate::leaving::{close, go_anyway, let_go, send};
 use crate::start::Request;
 use crate::tests::{Host, added, message, quoting};
 use crate::{leave_all, open, poll};
@@ -160,7 +160,8 @@ fn an_address_its_account_no_longer_sends_from_stays_the_one_chosen_and_nothing_
     assert_eq!(draft(&host, back).from, "hello@example.com");
 
     host.store.edit_account(fixture::PERSONAL, aliases(&["hello@example.com"])).unwrap();
-    go(&mut host, back, Going::Now, Asked::Anyway);
+    send(&mut host, back);
+    go_anyway(&mut host, back);
     assert_eq!(host.sent[0].from, "hello@example.com", "listed again, it goes as it was meant to");
 }
 
@@ -275,7 +276,8 @@ fn a_draft_that_left_drafts_elsewhere_isnt_sent_before_the_person_goes_on_with_i
     assert!(host.store.draft_message(&draft(&host, id).id).is_some(), "back in Drafts at once");
     assert!(!follow_drafts(&mut host), "and there to stay");
     // It says nothing, which Send asks about in turn.
-    crate::leaving::go(&mut host, id, crate::leaving::Going::Now, crate::leaving::Asked::Anyway);
+    send(&mut host, id);
+    go_anyway(&mut host, id);
     assert_eq!(host.sent.len(), 1);
 }
 

@@ -6,8 +6,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use ore_core::{
-    Account, Address, Draft, Enclosed, Enclosure, MessageId, OutgoingAttachment, OutgoingMessage, Prefill, Timestamp,
-    Typed, parse_typed,
+    Account, Address, Draft, Enclosed, Enclosure, LeftOut, MessageId, OutgoingAttachment, OutgoingMessage, Prefill,
+    Timestamp, Typed, parse_typed,
 };
 use rune::machine::Attempt;
 use rune::{RetainedRegion, TextEdit};
@@ -354,16 +354,20 @@ impl Writing {
     }
 
     /// Its composer is leaving it, closing or the window quitting: whether to keep the draft first.
-    /// Files still on their way, and what the assistant writes, are waited for no longer. An address
-    /// settled as it is left is worth keeping, but not putting back in Drafts what left.
+    /// Files still on their way, and what the assistant writes, are waited for no longer: the draft says that
+    /// it lacks those files. That, and an address settled as it is left, is worth keeping, but not putting
+    /// back in Drafts what left.
     pub(crate) fn leave(&mut self) -> Effect {
+        let coming: Vec<String> = self.coming.files().map(|(_, _, name)| name.to_owned()).collect();
+        let lacks = !coming.is_empty();
+        self.draft.left_out.files = std::mem::take(&mut self.draft.left_out.files).and(coming);
         self.coming.clear();
         self.assist = Assist::default();
         // What they did last is their own, and here alone even where the draft has left Drafts.
         let did = if self.take_unfinished() { self.saving.step(Event::Changed) } else { Effect::None };
-        let settled = self.settle() && !self.has_left();
+        let differs = (self.settle() || lacks) && !self.has_left();
         let effect = self.saving.step(Event::Leave);
-        if settled || did == Effect::Save { Effect::Save } else { effect }
+        if differs || did == Effect::Save { Effect::Save } else { effect }
     }
 
     /// Whether what was kept of it left Drafts by other hands, and the person is yet to say whether to
@@ -532,13 +536,19 @@ impl Writing {
     }
 
     /// Carries what the message it has come to forward holds: `files`, and `enclosure` once it was
-    /// read in full. What changes is kept at once ([`Event::Changed`]).
-    pub(crate) fn carry(&mut self, enclosure: Option<Enclosure>, files: Vec<OutgoingAttachment>) -> Effect {
-        let changed = enclosure.is_some() || !files.is_empty();
+    /// read in full; and goes without `left_out` of it. What changes is kept at once ([`Event::Changed`]).
+    pub(crate) fn carry(
+        &mut self,
+        enclosure: Option<Enclosure>,
+        files: Vec<OutgoingAttachment>,
+        left_out: LeftOut,
+    ) -> Effect {
+        let changed = enclosure.is_some() || !files.is_empty() || self.draft.left_out != left_out;
         if enclosure.is_some() {
             self.draft.enclosure = enclosure;
         }
         self.draft.files.extend(files);
+        self.draft.left_out = left_out;
         if changed { self.saving.step(Event::Changed) } else { Effect::None }
     }
 

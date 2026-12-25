@@ -66,7 +66,7 @@ fn sending_waits_for_someone_to_send_to_and_for_every_file_on_its_way() {
 
     dock.composer_mut(id).unwrap().carrying = Carrying::Asked;
     assert_eq!(dock.ready(id), Err(NotYet::FilesComing), "those of the message it forwards");
-    dock.composer_mut(id).unwrap().carrying = Carrying::Carried { files: Vec::new(), left_out: Default::default() };
+    dock.composer_mut(id).unwrap().carrying = Carrying::Carried(Vec::new());
     assert!(dock.ready(id).is_ok());
 }
 

@@ -72,7 +72,6 @@ pub use dock::{ComposerId, Dock, Seat};
 pub use files::{FileBatch, Unattached};
 pub use formatting::Format;
 pub use keys::{ASSIST, Command, offers, run};
-pub use left_out::Missing;
 pub use quitting::Quit;
 pub use start::{Enclosing, Original, Reads, Request, Says};
 pub use writing::Field;
@@ -189,6 +188,14 @@ pub fn insert<H: ComposerHost>(host: &mut H, text: &str, now: f64) -> bool {
     true
 }
 
+/// Sends the message the composer in front writes, as ⌘Return does, or has it say why it can't go as it is.
+/// False when none is in front.
+pub fn send<H: ComposerHost>(host: &mut H) -> bool {
+    let Some(id) = host.dock().front() else { return false };
+    leaving::send(host, id);
+    true
+}
+
 /// Starts composer `composer` with `original`, what the host read for it ([`ComposerHost::read_message`]).
 pub fn read<H: ComposerHost>(host: &mut H, composer: ComposerId, original: Original) {
     start::read(host, composer, original);
@@ -253,15 +260,16 @@ pub fn poll<H: ComposerHost>(host: &mut H, now: f64) -> bool {
     kept || asked || took
 }
 
-/// Whether the app may quit with nothing of what is being written lost: a message kept nowhere, or
-/// files still on their way into one. Where something would be, its composer asks about it in front
-/// of the others, and what the person answers comes from [`quit_answered`].
+/// Whether the app may quit with nothing of what is being written lost, a message kept nowhere or files still
+/// on their way into one say, and no message sent that waits for its files to go. Where one would be, its
+/// composer asks about it in front of the others, or says that it is waited for; what comes of it comes from
+/// [`quit_answered`].
 pub fn may_quit<H: ComposerHost>(host: &mut H) -> bool {
     quitting::may_quit(host)
 }
 
-/// What came of the question quitting waits on, once ([`may_quit`]): none while the composer still
-/// asks it. Gone on with, quitting asks again, for the next composer to ask about its own.
+/// What came of what quitting waits on, once ([`may_quit`]): none while the composer still asks, or its
+/// message is yet to go. Gone on with, quitting asks again, for the next composer to ask about its own.
 pub fn quit_answered<H: ComposerHost>(host: &mut H) -> Option<Quit> {
     quitting::answered(host)
 }

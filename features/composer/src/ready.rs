@@ -1,16 +1,19 @@
 //! Whether a message is ready to go, and why where it isn't: the one answer its Send button, the keys and
-//! the menu bar go by. What only the person can see to they are told as they send it; files still on their
-//! way are waited for, and the message goes once they have come
-//! ([`Asking::OnceAttached`](crate::asking::Asking::OnceAttached)).
+//! the menu bar go by. What only the person can see to they are told as they send it; what passes by itself,
+//! files or the message a reply answers still on their way, is waited for, and the message goes once that has
+//! come ([`Asking::OnceReady`](crate::asking::Asking::OnceReady)).
+
+use ore_core::Answer;
 
 use crate::asking::Alert;
-use crate::dock::Composer;
+use crate::dock::{Composer, Opened};
 use crate::writing::{Field, Writing};
 
 /// Why a message can't go yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NotYet {
-    /// It waits for what it starts from: the message it answers, or a draft written elsewhere.
+    /// It waits for what it starts from: the message it forwards, which goes to no one yet, or a draft
+    /// written elsewhere, which the person is yet to see.
     Opening,
     /// It goes to no one.
     NoRecipients,
@@ -18,16 +21,18 @@ pub(crate) enum NotYet {
     AssistantWriting,
     /// Another version of the draft it took up is being read ([`elsewhere`](crate::elsewhere)).
     VersionComing,
+    /// The message it replies to is on its way, which says whom it goes to and what it quotes.
+    OriginalComing,
     /// Files are on their way into it.
     FilesComing,
 }
 
 impl NotYet {
-    /// Whether Send waits for that to pass, and the message then goes by itself: the person has seen all it
+    /// Whether Send waits for that to pass, and the message then goes by itself: the person has written all it
     /// says, and nothing is left for them to do. What the assistant writes, and what was written elsewhere,
     /// they are yet to read.
     pub(crate) fn is_waited_for(self) -> bool {
-        self == Self::FilesComing
+        matches!(self, Self::OriginalComing | Self::FilesComing)
     }
 
     /// It, beside a Send button.
@@ -37,6 +42,7 @@ impl NotYet {
             Self::NoRecipients => "Add a recipient to send it",
             Self::AssistantWriting => "The assistant is still writing",
             Self::VersionComing => "Still reading what changed in this draft",
+            Self::OriginalComing => "Goes as soon as the original message is here",
             Self::FilesComing => "Goes as soon as its files are attached",
         }
     }
@@ -54,7 +60,7 @@ impl NotYet {
                 "This draft was changed somewhere else, such as on your phone, and Ore is still reading what \
                  changed. Send it once you’ve seen that."
             }
-            Self::FilesComing => return None,
+            Self::OriginalComing | Self::FilesComing => return None,
         };
         let then = (self == Self::NoRecipients).then_some(Field::To);
         Some(Alert { then, ..Alert::new("Couldn’t Send", message) })
@@ -65,7 +71,10 @@ impl Composer {
     /// Whether its message can go, as far as it has come. What is wrong with who is typed, or with the
     /// address it goes from, sending it says.
     pub(crate) fn ready(&self) -> Result<(), NotYet> {
-        let Some(writing) = self.writing() else { return Err(NotYet::Opening) };
+        let Some(writing) = self.writing() else {
+            let replies = matches!(self.opened_for, Opened::Answer(_, Answer::Reply | Answer::ReplyAll));
+            return Err(if replies { NotYet::OriginalComing } else { NotYet::Opening });
+        };
         if !writing.names_anyone() {
             Err(NotYet::NoRecipients)
         } else if writing.assist.is_working() {

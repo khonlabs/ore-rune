@@ -25,8 +25,8 @@ fn what_the_person_has_to_see_to_is_said_before_what_only_takes_a_while() {
 
 #[test]
 fn only_what_passes_by_itself_is_waited_for_and_all_else_is_said() {
-    use NotYet::{AssistantWriting, FilesComing, NoRecipients, Opening, VersionComing};
-    for why in [Opening, NoRecipients, AssistantWriting, VersionComing, FilesComing] {
+    use NotYet::{AssistantWriting, FilesComing, NoRecipients, Opening, OriginalComing, VersionComing};
+    for why in [Opening, NoRecipients, AssistantWriting, VersionComing, OriginalComing, FilesComing] {
         assert_eq!(why.alert().is_none(), why.is_waited_for(), "{why:?}");
         assert!(!why.help().is_empty());
     }

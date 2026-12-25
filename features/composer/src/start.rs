@@ -5,8 +5,8 @@
 use std::path::PathBuf;
 
 use ore_core::{
-    Account, AccountId, Answer, Draft, DraftId, DraftVersion, InlineImage, MailStore, MessageId, OutgoingAttachment,
-    Prefill, TakenUp, Timestamp, compose,
+    Account, AccountId, Answer, Draft, DraftId, DraftVersion, InlineImage, LeftOut, MailStore, MessageId, Missing,
+    OutgoingAttachment, Prefill, TakenUp, Timestamp, compose,
 };
 use ore_ui::format;
 
@@ -17,10 +17,9 @@ use crate::dock::{ComposerId, Opened, Seat, Stage};
 use crate::elsewhere::Elsewhere;
 use crate::files::{self, Place};
 use crate::leaving::go_on_leaving;
-use crate::left_out::{LeftOut, Missing};
 use crate::preparing::{Given, Preparing};
 use crate::writing::{Field, Writing};
-use crate::{ComposerHost, elsewhere, following, inline, save};
+use crate::{ComposerHost, elsewhere, following, inline, left_out, save};
 
 /// What a composer is opened for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -195,7 +194,7 @@ pub(crate) fn go_on<H: ComposerHost>(host: &mut H, draft: Draft, was_for: Option
 
 /// Keeps composer `id`'s draft at once, as it holds something of the person's from its start that is
 /// kept nowhere yet: closed without a word more, it is in Drafts.
-fn keep<H: ComposerHost>(host: &mut H, id: ComposerId) {
+pub(crate) fn keep<H: ComposerHost>(host: &mut H, id: ComposerId) {
     let changed = host.dock_mut().composer_mut(id).map(|composer| composer.saving_mut().step(Event::Changed));
     if changed == Some(Effect::Save) {
         save(host, id);
@@ -369,10 +368,10 @@ fn answered(
     let (carrying, alert) = match answer {
         Answer::Reply | Answer::ReplyAll => (Carrying::Nothing, enclosing.is_none().then(reply_incomplete)),
         Answer::Forward => {
-            let left_out = LeftOut { text: enclosing.is_none(), files: original.missing };
-            let alert = left_out.alert();
+            draft.left_out = LeftOut { text: enclosing.is_none(), files: original.missing };
+            let alert = left_out::forward_alert(&draft.left_out);
             draft.files.clone_from(&original.files);
-            (Carrying::Carried { files: original.files, left_out }, alert)
+            (Carrying::Carried(original.files), alert)
         }
     };
     Some((Writing::new(draft, None), carrying, alert))
@@ -380,13 +379,16 @@ fn answered(
 
 /// What `preparing`, opened for `opened_for`, holds of a reply yet to start, for that to be in Drafts
 /// meanwhile: who it goes to, its subject and what the person typed, without what it quotes, which is yet
-/// to come. None of what a forward or a draft written elsewhere starts from can be left out so.
+/// to come, nor the files they attached, which it says it lacks. None of what a forward or a draft written
+/// elsewhere starts from can be left out so.
 pub(crate) fn ahead(store: &MailStore, opened_for: Opened, preparing: &Preparing) -> Option<Draft> {
     let Opened::Answer(message, answer @ (Answer::Reply | Answer::ReplyAll)) = opened_for else { return None };
     let (id, saying) = (preparing.draft.clone(), preparing.saying.clone());
     let (mut writing, ..) = answered(store, message, answer, id, Original::default(), saying)?;
     writing.take_up(Field::Body, preparing.ahead.clone());
-    Some(Draft { enclosure: None, ..writing.draft })
+    let given = preparing.given.iter().filter(|given| given.attaches()).map(Given::name).collect();
+    let left_out = LeftOut { files: Missing::named(given), ..LeftOut::default() };
+    Some(Draft { enclosure: None, left_out, ..writing.draft })
 }
 
 /// The draft written elsewhere `message` is, taken up as draft `id` with what `original` read of
@@ -408,8 +410,9 @@ pub(crate) fn taken_up(
         return blank(store, found.map(|found| found.account), id, String::new(), draft_unavailable());
     };
     let is_reduced = said.is_reduced;
-    let draft = Draft::take_up(id, found, account, *said, original.files);
-    let incomplete = original.missing.draft_alert();
+    let incomplete = left_out::draft_alert(&original.missing);
+    let left_out = LeftOut { files: original.missing, ..LeftOut::default() };
+    let draft = Draft { left_out, ..Draft::take_up(id, found, account, *said, original.files) };
     let filed = incomplete.is_none().then_some(message);
     let alert = incomplete.or_else(|| is_reduced.then(formatting_not_kept));
     let elsewhere = version.filter(|_| filed.is_some()).map(|version| Elsewhere::new(message, version, draft.clone()));

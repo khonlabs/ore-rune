@@ -3,14 +3,14 @@
 //! before its server's copy comes names a message no one else ever saw, and would stand apart from
 //! the conversation for everyone it goes to. From when the copy comes, each draft and each message
 //! still in the outbox names it as it went, and so does what is saved or sent later from a composer
-//! that opened before.
+//! that opened before. A draft that may have gone already names what it may have gone as the same way.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::{Named, normalize_message_id, same_message_id};
+use super::{Named, bare_message_id, normalize_message_id, same_message_id};
 use crate::message::ids;
-use crate::{Draft, MailStore, Message, MessageId};
+use crate::{Draft, Header, MailStore, Message, MessageId};
 
 /// The Message-ID each message renamed since Ore opened has now, by the one it had, normalized.
 pub(super) type Renamed = HashMap<String, Arc<str>>;
@@ -20,7 +20,23 @@ impl MailStore {
     /// one names `id` by the Message-ID it has. A draft joins its conversation, and its server's copy
     /// says so with its next save.
     pub(super) fn known_before_as(&mut self, id: MessageId, was: &str) {
-        let Some(now) = self.message(id).and_then(|message| message.message_id.clone()) else { return };
+        if let Some(now) = self.message(id).and_then(|message| message.message_id.clone()) {
+            self.sent_under(was, now);
+        }
+    }
+
+    /// `header` describes a message its server sent under a Message-ID of its own: a draft that may have gone
+    /// as that one ([`Draft::maybe_sent_as`]) knows it by that from now on.
+    pub(super) fn named_by_its_server(&mut self, header: &Header) {
+        let (Some(was), Some(now)) = (&header.original_message_id, &header.message_id) else { return };
+        let drafts = self.outbox.values().map(|queued| &queued.draft).chain(self.drafts.values());
+        if drafts.flat_map(|draft| &draft.maybe_sent_as).any(|sent_as| same_message_id(sent_as, was)) {
+            self.sent_under(was, bare_message_id(now).into());
+        }
+    }
+
+    /// The message that went by the Message-ID `was` has `now`.
+    fn sent_under(&mut self, was: &str, now: Arc<str>) {
         if same_message_id(was, &now) {
             return;
         }
@@ -60,11 +76,11 @@ impl MailStore {
     }
 }
 
-/// Has `draft` name each message in `renamed` that it answers by the Message-ID that one has now.
-/// Whether it named any otherwise.
+/// Has `draft` name each message in `renamed` that it answers, or may have gone as, by the Message-ID that
+/// one has now. Whether it named any otherwise.
 fn name_anew(renamed: &Renamed, draft: &mut Draft) -> bool {
     let mut any = false;
-    for named in draft.in_reply_to.iter_mut().chain(&mut draft.references) {
+    for named in draft.in_reply_to.iter_mut().chain(&mut draft.references).chain(&mut draft.maybe_sent_as) {
         if let Some(now) = renamed.get(&normalize_message_id(named)) {
             *named = now.to_string();
             any = true;

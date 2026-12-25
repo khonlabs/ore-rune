@@ -371,9 +371,15 @@ impl MailStore {
     }
 
     /// Takes message `id` out of the outbox, scheduled or its tries having failed, to change or to
-    /// throw away. Gives its draft; `None` when it is held or on its way.
+    /// throw away. Gives its draft, which says that it may have gone where it may
+    /// ([`Draft::maybe_sent_as`]); `None` when it is held or on its way.
     pub fn withdraw(&mut self, id: OutboxId) -> Option<Draft> {
-        self.step_outbox(id, Event::Withdraw).1.map(|queued| queued.draft)
+        let mut queued = self.step_outbox(id, Event::Withdraw).1?;
+        if queued.phase.maybe_sent() {
+            let sent_as = self.account(queued.account()).map(|account| queued.message_id(account));
+            queued.draft.maybe_sent_as.extend(sent_as);
+        }
+        Some(queued.draft)
     }
 
     /// Whether message `id` was in the outbox as Ore opened: what is known of it from before is what the

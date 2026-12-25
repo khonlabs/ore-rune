@@ -14,6 +14,7 @@ use crate::autosave::{Effect, Event, Saving};
 use crate::dropping::Held;
 use crate::files::FileBatch;
 use crate::preparing::Preparing;
+use crate::quitting::Quitting;
 use crate::ready::NotYet;
 use crate::writing::{Field, Writing};
 
@@ -176,10 +177,9 @@ impl Composer {
         given || self.carrying == Carrying::Asked
     }
 
-    /// Whether it asks whether to close, something of its message being lost by it
-    /// ([`loses`](crate::leaving::loses)).
-    pub(crate) fn is_closing(&self) -> bool {
-        matches!(self.questions.asked(), Some(Asking::Close | Asking::CloseWithoutFiles))
+    /// Whether the person sent its message, which goes once what it waits for has come.
+    pub(crate) fn is_going(&self) -> bool {
+        matches!(self.questions.asked(), Some(Asking::OnceReady { .. }))
     }
 
     /// Whether it tells the person something they are yet to read: a file that couldn't be attached,
@@ -269,8 +269,8 @@ pub struct Dock {
     pub(crate) room: Option<f32>,
     /// Whether the menu of the minimized composers that don't fit in the corner is open.
     pub(crate) listing_more: bool,
-    /// The composer whose answer quitting waits for, while it does.
-    pub(crate) quit_waits_on: Option<ComposerId>,
+    /// What of the composers quitting waits for.
+    pub(crate) quitting: Quitting,
     next: u64,
     /// A time picked for a composer that has just closed, or stopped asking for it, lands here,
     /// and goes no further: the kit's field always has one to edit.
@@ -470,11 +470,13 @@ impl Dock {
         }
     }
 
-    /// Composer `id`, ready, starts writing `writing`: with the keyboard, if it waited with it. The
-    /// person may have gone on elsewhere meanwhile, to search say, and types there.
+    /// Composer `id`, ready, starts writing `writing`: with the keyboard, if it waited with it, or what it
+    /// asks over the window has it meanwhile. The person may have gone on elsewhere, to search say, and
+    /// types there.
     pub(crate) fn start(&mut self, id: ComposerId, mut writing: Writing) {
+        let is_asking = self.front() == Some(id) && self.is_asking();
         let Some(composer) = self.composer_mut(id) else { return };
-        if composer.is_typed_ahead_in() {
+        if composer.is_typed_ahead_in() || is_asking {
             writing.refocus();
         }
         writing.comes_up = composer.seat == Seat::Inline;

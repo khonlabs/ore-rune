@@ -199,6 +199,7 @@ impl MailStore {
                 false => self.came_unsaid(account, &changes.scope, &header),
             };
             self.found_in_sent(account, &header, &mailboxes);
+            self.named_by_its_server(&header);
             if self.stays_deleted(account, &header, &mailboxes) {
                 continue;
             }

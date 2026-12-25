@@ -1,8 +1,8 @@
 //! How a message leaves its composer: closed and kept as a draft, thrown away, sent, or scheduled
-//! to be sent later. Closed or sent while files are still on their way into it, it goes once they have
-//! come ([`go_on_leaving`]).
+//! to be sent later. Closed or sent while files are still on their way into it, or sent before the message it
+//! replies to is here, it goes once they have come ([`go_on_leaving`]).
 
-use ore_core::{Draft, Timestamp, Typed, Unsendable, parse_typed};
+use ore_core::{Doubt, Draft, Timestamp, Typed, Unsendable, parse_typed};
 use ore_ui::format;
 
 use crate::asking::{Alert, Asking, ask, stop_asking};
@@ -10,7 +10,7 @@ use crate::autosave::Effect;
 use crate::dock::{Composer, ComposerId};
 use crate::ready::NotYet;
 use crate::writing::{Field, Writing};
-use crate::{ComposerHost, following, inline};
+use crate::{ComposerHost, following, inline, start};
 
 /// Closes composer `id`, keeping its draft as it now stands: saved if it changed since it was last
 /// kept, and thrown away if nothing of the person's own is left in it, so neither an empty draft
@@ -40,13 +40,14 @@ pub(crate) fn loses<H: ComposerHost>(host: &H, composer: &Composer) -> Option<As
     }
 }
 
-/// Composer `id` waits for fewer files than it did, or has begun to write: once it waits for none, one
+/// Composer `id` waits for fewer files than it did, or has begun to write: once it waits for nothing, one
 /// the person was closing closes, what they were asked being settled, and one they sent goes. It stays
 /// when there is something they have to know first, a file that couldn't be attached say.
 pub(crate) fn go_on_leaving<H: ComposerHost>(host: &mut H, id: ComposerId) {
-    let Some(composer) = host.dock().composer(id).filter(|composer| !composer.awaits_files()) else { return };
+    let is_here = |composer: &&Composer| composer.writing().is_some() && !composer.awaits_files();
+    let Some(composer) = host.dock().composer(id).filter(is_here) else { return };
     let sent = match composer.questions.asked() {
-        Some(&Asking::OnceAttached { going }) => Some(going),
+        Some(&Asking::OnceReady { going }) => Some(going),
         Some(Asking::CloseWithoutFiles) => None,
         _ => return,
     };
@@ -55,7 +56,7 @@ pub(crate) fn go_on_leaving<H: ComposerHost>(host: &mut H, id: ComposerId) {
     }
     let Some(going) = sent else { return close_as_is(host, id) };
     stop_asking(host, id);
-    go(host, id, going, Asked::Not);
+    go(host, id, going, Vec::new());
     if host.dock().composer(id).is_some() {
         // It asks something first.
         inline::bring_in_sight(host, id);
@@ -139,40 +140,30 @@ impl Going {
     }
 }
 
-/// Whether to ask about a message that could go but might not be what the person meant to send
-/// ([`ore_core::Doubt`]), or send it as they already said to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Asked {
-    /// Not yet: ask first.
-    Not,
-    /// They said to send it anyway.
-    Anyway,
-}
-
 /// Sends composer `id`'s message, or says why it can't go as it is.
 pub(crate) fn send<H: ComposerHost>(host: &mut H, id: ComposerId) {
-    go(host, id, Going::Now, Asked::Not);
+    go(host, id, Going::Now, Vec::new());
 }
 
 /// Schedules composer `id`'s message to be sent at `at`, or says why it can't go as it is.
 pub(crate) fn schedule<H: ComposerHost>(host: &mut H, id: ComposerId, at: Timestamp) {
-    go(host, id, Going::At(at), Asked::Not);
+    go(host, id, Going::At(at), Vec::new());
 }
 
-/// Sends composer `id`'s forward as it was going without what it left out of its message, which the
-/// person said it may: anything else there is to ask of it is asked still.
-pub(crate) fn go_incomplete<H: ComposerHost>(host: &mut H, id: ComposerId) {
-    let Some(composer) = host.dock_mut().composer_mut(id) else { return };
-    let Some(&Asking::SendIncomplete { going }) = composer.questions.asked() else { return };
-    composer.carrying.accept();
+/// The person sends composer `id`'s message as it was going whatever it asks about it
+/// ([`Asking::SendAnyway`]): anything else there is to ask is asked still, and that no more until they next
+/// send it.
+pub(crate) fn go_anyway<H: ComposerHost>(host: &mut H, id: ComposerId) {
+    let asked = host.dock().composer(id).and_then(|composer| composer.questions.asked());
+    let Some(Asking::SendAnyway { doubt, accepted, going }) = asked.cloned() else { return };
     stop_asking(host, id);
-    go(host, id, going, Asked::Not);
+    go(host, id, going, [accepted, vec![doubt]].concat());
 }
 
-/// Sends composer `id`'s message as `going` says, if it can go and, unless `asked` already, the person
-/// meant to send it as it is; or asks, or says why it can't. All its fields show counts, an address yet to
-/// become a chip and a word an input method composes with the rest.
-pub(crate) fn go<H: ComposerHost>(host: &mut H, id: ComposerId, going: Going, asked: Asked) {
+/// Sends composer `id`'s message as `going` says, if it can go and the person meant to send it as it is, for
+/// all there is to doubt of that but what they `accepted` already; or asks, or says why it can't. All its
+/// fields show counts, an address yet to become a chip and a word an input method composes with the rest.
+fn go<H: ComposerHost>(host: &mut H, id: ComposerId, going: Going, accepted: Vec<Doubt>) {
     following::follow_drafts(host);
     let Some(composer) = host.dock_mut().composer_mut(id) else { return };
     if let Some(writing) = composer.writing_mut().filter(|writing| !writing.has_left())
@@ -181,7 +172,11 @@ pub(crate) fn go<H: ComposerHost>(host: &mut H, id: ComposerId, going: Going, as
         crate::save(host, id);
     }
     let going = going.as_of(format::now());
-    if let Some(first) = comes_first(host, id, going, asked) {
+    if let Some(first) = comes_first(host, id, going, accepted) {
+        if matches!(first, Asking::OnceReady { .. }) {
+            // The person is done with it: it is in Drafts should Ore be cut off meanwhile.
+            start::keep(host, id);
+        }
         return ask(host, id, first);
     }
     let Some(draft) = depart(host, id) else { return };
@@ -194,10 +189,10 @@ pub(crate) fn go<H: ComposerHost>(host: &mut H, id: ComposerId, going: Going, as
 /// What there is to say or to ask before composer `id`'s message goes as `going` says: that its draft left
 /// Drafts by other hands, as it may have gone already, from the person's phone say; why it can't go as it
 /// is ([`NotYet`], no account left to send it from, an address its account sends from no more, or an entry
-/// in To, Cc or Bcc that names no address); that it goes once its files have come; what a forward left out
-/// of its message; and, unless `asked` already, whether to send it as it is: larger than its account's
-/// service takes, with nothing in it, or with a file spoken of but none attached.
-fn comes_first<H: ComposerHost>(host: &H, id: ComposerId, going: Going, asked: Asked) -> Option<Asking> {
+/// in To, Cc or Bcc that names no address); that it goes once what it waits for has come; and whether to
+/// send it as it is, for the first there is to doubt of that ([`ore_core::Doubt`]) but what the person
+/// `accepted` already.
+fn comes_first<H: ComposerHost>(host: &H, id: ComposerId, going: Going, accepted: Vec<Doubt>) -> Option<Asking> {
     let composer = host.dock().composer(id)?;
     if composer.writing().is_some_and(Writing::has_left) {
         return Some(Asking::Left);
@@ -206,7 +201,8 @@ fn comes_first<H: ComposerHost>(host: &H, id: ComposerId, going: Going, asked: A
     if let Some(alert) = not_yet.and_then(NotYet::alert) {
         return Some(Asking::Alert(alert));
     }
-    let draft = &composer.writing()?.draft;
+    // Yet to start, it goes to whom the message it answers says: what is wrong with that is said then.
+    let Some(Writing { draft, .. }) = composer.writing() else { return Some(Asking::OnceReady { going }) };
     let Some(account) = host.store().account(draft.account) else {
         let message = "There’s no account to send this message from. Add one in Settings, then send it.";
         return Some(Asking::Alert(Alert::new("Couldn’t Send", message)));
@@ -218,13 +214,10 @@ fn comes_first<H: ComposerHost>(host: &H, id: ComposerId, going: Going, asked: A
         Err(Unsendable::Unreadable(entries)) => return Some(Asking::Alert(unreadable(draft, &entries))),
     }
     if not_yet.is_some_and(NotYet::is_waited_for) {
-        return Some(Asking::OnceAttached { going });
+        return Some(Asking::OnceReady { going });
     }
-    if composer.carrying.left_out().is_some_and(|left_out| !left_out.is_nothing()) {
-        return Some(Asking::SendIncomplete { going });
-    }
-    let doubt = draft.doubt(account).filter(|_| asked == Asked::Not)?;
-    Some(Asking::SendAnyway { doubt, going })
+    let doubt = draft.doubts(account).find(|doubt| !accepted.contains(doubt))?;
+    Some(Asking::SendAnyway { doubt, accepted, going })
 }
 
 /// Takes composer `id`'s message, ready to go, out of the dock, and gives it, kept in Drafts just before

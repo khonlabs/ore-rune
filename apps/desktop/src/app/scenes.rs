@@ -374,6 +374,8 @@ const ALL: &[Scene] = &[
     ("compose-from-gone", composing::from_gone),
     // …scheduled, and taken back to be changed.
     ("compose-taken-back", composing::taken_back),
+    // …sent again though it may have gone already.
+    ("compose-sent-again", composing::sent_again),
     // A reply to everyone the open message went to, quoting it, beside a new message minimized,
     // with a notice keeping clear of them.
     ("reply", |s: &mut App| {

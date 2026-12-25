@@ -1,17 +1,17 @@
 use std::path::PathBuf;
 
 use jiff::SignedDuration;
-use ore_core::{Answer, Doubt, Timestamp};
+use ore_core::{Answer, Doubt, DraftId, MailboxRole, Missing, NewMessage, Timestamp};
 use rune::{Key, Runtime};
 
 use super::*;
 use crate::dock::Seat;
 use crate::files::{self, Place};
 use crate::tests::{
-    Host, asked, can_send, click, command, compose, file, focused, message, only, read_original, says, settle,
+    Host, asked, can_send, click, command, compose, file, focused, message, only, quoting, read_original, says, settle,
     type_text, window, writing_new,
 };
-use crate::{Request, Unattached, attach, go_on, open};
+use crate::{Original, Request, Unattached, attach, go_on, open};
 
 /// A window with a message to Ploy about lunch, the keyboard in what it says.
 fn about_lunch() -> Runtime<Host> {
@@ -98,7 +98,7 @@ fn a_message_waiting_for_its_files_can_be_called_off_and_stays_where_one_couldnt
     let mut rt = about_lunch();
     attach_from(&mut rt, "/tmp/menu.txt");
     click(&mut rt, "composer-1-send");
-    click(&mut rt, "composer-1-once-attached-cancel");
+    click(&mut rt, "composer-1-once-ready-cancel");
     came(&mut rt, Ok(file("menu.txt", "text/plain")));
     assert!(rt.state.sent.is_empty() && !asked(&rt), "the person goes on writing");
 
@@ -126,7 +126,9 @@ fn a_time_that_passed_while_the_person_was_asked_sends_the_message_at_once() {
     let mut rt = writing_new();
     type_text(&mut rt, "ploy@ore.example");
     let going = Going::At(hours_from_now(-1));
-    rt.update(|host, _| ask(host, only_id(host), Asking::SendAnyway { doubt: Doubt::Empty, going }));
+    rt.update(|host, _| {
+        ask(host, only_id(host), Asking::SendAnyway { doubt: Doubt::Empty, accepted: Vec::new(), going })
+    });
     settle(&mut rt);
     assert!(says(&rt, "Send Anyway"), "it goes now, so it says so");
     click(&mut rt, "composer-1-send-anyway-confirm");
@@ -195,4 +197,118 @@ fn a_composer_whose_message_left_the_outbox_is_let_go() {
     rt.state.store.withdraw(queued).expect("thrown away from the Outbox");
     crate::poll(&mut rt.state, 60.0);
     assert_eq!(rt.state.dock.sent().count(), 0);
+}
+
+/// The one message kept in Drafts opens again, its composer having closed.
+fn reopen(rt: &mut Runtime<Host>) {
+    let kept = rt.state.store.draft_message(&DraftId::new("D-1")).expect("in Drafts");
+    rt.update(|host, _| assert!(open(host, Request::Edit(kept))));
+    settle(rt);
+}
+
+#[test]
+fn a_forward_that_left_something_behind_is_asked_about_however_long_after() {
+    let mut rt = window();
+    let lunch = message(&rt.state.store, "lunch@example.org");
+    rt.update(|host, _| {
+        assert!(open(host, Request::Answer(lunch, Answer::Forward)));
+        let missing = Missing::Named(vec!["contract.pdf".to_owned()]);
+        crate::read(host, only_id(host), Original { missing, ..quoting("Lunch?") });
+    });
+    settle(&mut rt);
+    click(&mut rt, "composer-1-alert-ok");
+    type_text(&mut rt, "ploy@ore.example");
+    click(&mut rt, "composer-1-close");
+
+    reopen(&mut rt);
+    command(&mut rt, Key::Enter, false, false);
+    assert!(rt.state.sent.is_empty() && says(&rt, "Send an incomplete forward?"));
+    assert!(says(&rt, "“contract.pdf” isn’t attached."));
+    click(&mut rt, "composer-2-send-anyway-confirm");
+    let sent = rt.state.sent.pop().expect("sent");
+
+    rt.update(|host, _| go_on(host, sent, None));
+    settle(&mut rt);
+    command(&mut rt, Key::Enter, false, false);
+    assert!(rt.state.sent.is_empty() && says(&rt, "Send an incomplete forward?"), "taken back, it is asked anew");
+}
+
+#[test]
+fn a_message_closed_without_its_files_says_so_as_it_is_sent_until_they_are_attached() {
+    let mut rt = about_lunch();
+    attach_from(&mut rt, "/tmp/menu.txt");
+    click(&mut rt, "composer-1-close");
+    click(&mut rt, "composer-1-close-without-files-confirm");
+
+    reopen(&mut rt);
+    command(&mut rt, Key::Enter, false, false);
+    assert!(says(&rt, "Send without all its files?") && says(&rt, "“menu.txt” isn’t attached."));
+    click(&mut rt, "composer-2-send-anyway-cancel");
+    attach_from(&mut rt, "/tmp/menu.txt");
+    came(&mut rt, Ok(file("menu.txt", "text/plain")));
+    command(&mut rt, Key::Enter, false, false);
+    assert!(matches!(&rt.state.sent[..], [sent] if sent.files.len() == 1), "it lacks nothing any more");
+}
+
+/// A window with a message the person took out of the Outbox to change, which may have gone as `sent@x`.
+fn maybe_sent() -> Runtime<Host> {
+    let mut rt = about_lunch();
+    command(&mut rt, Key::Enter, false, false);
+    let mut draft = rt.state.sent.pop().expect("sent");
+    draft.maybe_sent_as.push("sent@x".to_owned());
+    rt.update(|host, _| go_on(host, draft, None));
+    settle(&mut rt);
+    rt
+}
+
+#[test]
+fn a_message_that_may_have_gone_is_asked_about_each_time_it_is_sent() {
+    let mut rt = maybe_sent();
+    command(&mut rt, Key::Enter, false, false);
+    assert!(rt.state.sent.is_empty() && says(&rt, "Send this message again?"));
+    let may = "It may have been sent already, as it was before you edited it: its server never answered, and no copy \
+               has turned up in Sent. Whoever it’s to could get both.";
+    assert!(says(&rt, may));
+    click(&mut rt, "composer-1-send-anyway-cancel");
+    click(&mut rt, "composer-1-close");
+
+    reopen(&mut rt);
+    command(&mut rt, Key::Enter, false, false);
+    assert!(says(&rt, may), "closed and opened again too");
+    click(&mut rt, "composer-2-send-anyway-confirm");
+    assert_eq!(rt.state.sent.len(), 1, "and once for each time they send it");
+}
+
+#[test]
+fn a_message_that_went_after_all_is_said_to_have() {
+    let mut rt = maybe_sent();
+    command(&mut rt, Key::Enter, false, false);
+    let account = only(&rt).draft.account;
+    rt.update(|host, _| {
+        let sent = host.store.mailbox_with_role(account, MailboxRole::Sent).unwrap().id;
+        let of = host.store.message(message(&host.store, "lunch@example.org")).unwrap().clone();
+        let copy = NewMessage { message_id: Some("sent@x".into()), mailboxes: vec![sent], ..NewMessage::from(of) };
+        host.store.ingest(copy).unwrap();
+    });
+    settle(&mut rt);
+    let went = "It was sent already, as it was before you edited it: that copy is in Sent. Whoever it’s to would get \
+                both.";
+    assert!(says(&rt, went), "even once it is being asked");
+}
+
+#[test]
+fn all_there_is_to_doubt_of_a_message_is_asked_in_turn() {
+    let mut rt = writing_new();
+    type_text(&mut rt, "ploy@ore.example");
+    rt.update(|host, _| {
+        let draft = &mut host.dock.writing_mut(only_id(host)).unwrap().draft;
+        draft.maybe_sent_as.push("sent@x".to_owned());
+        draft.left_out.files = Missing::Named(vec!["menu.txt".to_owned()]);
+    });
+    command(&mut rt, Key::Enter, false, false);
+    for title in ["Send this message again?", "Send without all its files?", "Send without a subject or text?"] {
+        assert!(rt.state.sent.is_empty() && says(&rt, title), "{title}");
+        click(&mut rt, "composer-1-send-anyway-confirm");
+    }
+    assert_eq!(rt.state.sent.len(), 1);
 }

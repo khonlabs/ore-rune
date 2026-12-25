@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
+use std::time::Duration;
 
 use ore_core::document::Href;
 use ore_core::{
@@ -467,6 +468,41 @@ fn stopping_a_file_that_hangs_lets_those_behind_it_come() {
     assert!(rt.find("composer-1-file-0").is_some(), "attached: {:?}", texts(&rt));
 }
 
+/// Reads the file at `path` once it is there, as one far away comes in the end.
+fn once_there(path: &Path, _: u64) -> Result<OutgoingAttachment, Unattached> {
+    while !path.exists() {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    Ok(OutgoingAttachment::read("film.mov".to_owned(), Arc::from(&b"film"[..])))
+}
+
+#[test]
+fn quitting_waits_for_a_message_sent_whose_file_is_on_its_way_and_goes_on_once_it_went() {
+    let folder = tempfile::tempdir().unwrap();
+    let film = folder.path().join("film.mov");
+    let (mut rt, woken) = window(demo());
+    let before = rt.state.store.outbox().count();
+    rt.state.attaching.reader = once_there;
+    click(&mut rt, &woken, "new-message");
+    type_text(&mut rt, "ploy@ore.example,");
+    let at = rt.find("composer-1-panel");
+    rt.drop_files(vec![film.clone()], at);
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, Key::Enter, command());
+    assert_eq!(rt.request_quit(QuitReason::User), QuitResponse::Defer);
+    rt.frame(1.0 / 60.0);
+    assert!(shows(&rt, "Sending your message before quitting…"), "{:?}", texts(&rt));
+    assert!(rt.core_mut().take_quit_consent().is_none());
+
+    std::fs::write(&film, "film").unwrap();
+    settle(&mut rt, &woken);
+    click(&mut rt, &woken, "composer-1-send-anyway-confirm");
+    let sent = rt.state.store.outbox().last().expect("it went");
+    assert_eq!((rt.state.store.outbox().count(), sent.draft.files.len()), (before + 1, 1));
+    let asked = rt.core_mut().take_quit_consent().map(|asked| format!("{asked:?}"));
+    assert!(asked.is_some_and(|asked| asked.starts_with("Request")), "quitting goes on, to wait for what is sent");
+}
+
 #[test]
 fn files_are_attached_only_as_far_as_a_message_can_carry_them_together() {
     let folder = tempfile::tempdir().unwrap();
@@ -744,7 +780,7 @@ fn a_forward_of_mail_its_server_cant_give_says_its_files_arent_there_and_asks_be
     click(&mut rt, &woken, "composer-1-send");
     assert!(texts(&rt).iter().any(|text| text.contains("Send an incomplete forward?")), "{:?}", texts(&rt));
     assert_eq!(rt.state.store.outbox().count(), outgoing);
-    click(&mut rt, &woken, "composer-1-incomplete-confirm");
+    click(&mut rt, &woken, "composer-1-send-anyway-confirm");
     assert_eq!(rt.state.store.outbox().count(), outgoing + 1, "the person said it may");
 }
 

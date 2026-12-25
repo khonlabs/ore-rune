@@ -207,15 +207,91 @@ fn who_a_forward_goes_to_is_kept_once_it_carries_its_message() {
     assert!(ahead_kept(&rt).is_some_and(|draft| draft.enclosure.is_some()));
 }
 
+/// Whether the answer waits to go, saying that it does once its original is here.
+fn waits_to_go(rt: &Runtime<Host>) -> bool {
+    says(rt, "Opening the original message…") && says(rt, "Your reply goes once it’s here.")
+}
+
 #[test]
-fn send_says_that_an_answer_getting_ready_cant_go_yet() {
+fn a_reply_sent_before_its_original_is_here_goes_by_itself_once_it_is() {
+    for answer in [Answer::Reply, Answer::ReplyAll] {
+        let (mut rt, _) = waiting(answer);
+        type_text(&mut rt, "Friday works");
+        command(&mut rt, Key::Enter, false, false);
+        assert!(rt.state.sent.is_empty() && waits_to_go(&rt), "{answer:?}");
+        assert!(ahead_kept(&rt).is_some(), "in Drafts at once, whatever becomes of Ore meanwhile");
+
+        come(&mut rt);
+        let [sent] = &rt.state.sent[..] else { panic!("one message sent: {:?}", rt.state.sent) };
+        assert!(sent.text.starts_with("Friday works") && sent.enclosure.is_some(), "whole, as it would have been");
+        assert_eq!(sent.to, "Anan Thongdee <anan@example.org>");
+        assert!(rt.state.dock.is_empty());
+    }
+}
+
+#[test]
+fn a_reply_waiting_for_its_original_can_be_called_off_with_all_that_was_typed() {
     let (mut rt, _) = waiting(Answer::Reply);
     type_text(&mut rt, "Friday works");
     command(&mut rt, Key::Enter, false, false);
-    assert!(says(&rt, "This message is still being opened. Send it once it’s here."));
+    click(&mut rt, "composer-1-once-ready-cancel");
+    assert!(ahead_kept(&rt).is_some_and(|draft| draft.text.starts_with("Friday works")));
+    come(&mut rt);
+    assert!(rt.state.sent.is_empty() && only(&rt).draft.text.starts_with("Friday works"));
+}
+
+#[test]
+fn a_reply_waits_for_its_original_and_then_for_the_files_given_ahead() {
+    let (mut rt, _) = waiting(Answer::Reply);
+    drop_on_it(&mut rt, "/tmp/menu.txt");
+    command(&mut rt, Key::Enter, false, false);
+    assert!(waits_to_go(&rt));
+    come(&mut rt);
+    assert!(rt.state.sent.is_empty() && says(&rt, "Your message goes once they’re attached."));
+    let batch = rt.state.file_reads[0].0;
+    rt.update(|host, _| attach(host, batch, 0, Ok(file("menu.txt", "text/plain")), 1.0));
+    settle(&mut rt);
+    assert!(matches!(&rt.state.sent[..], [sent] if sent.files.len() == 1));
+}
+
+#[test]
+fn a_reply_sent_ahead_stays_where_its_original_couldnt_be_read() {
+    let (mut rt, _) = waiting(Answer::Reply);
+    type_text(&mut rt, "Friday works");
+    command(&mut rt, Key::Enter, false, false);
+    let composer = rt.state.reads[0].0;
+    rt.update(|host, _| crate::read(host, composer, crate::Original::default()));
+    settle(&mut rt);
+    assert!(rt.state.sent.is_empty() && says(&rt, "Reply Incomplete"), "it would quote less than they expect");
+    click(&mut rt, "composer-1-alert-ok");
+    assert_eq!(focused(only(&rt)), Some(Field::Body), "the keyboard goes back to what they write");
+    command(&mut rt, Key::Enter, false, false);
+    assert_eq!(rt.state.sent.len(), 1, "they know now");
+}
+
+#[test]
+fn a_reply_sent_ahead_stays_where_the_account_it_answers_from_is_removed() {
+    let (mut rt, lunch) = waiting(Answer::Reply);
+    type_text(&mut rt, "Friday works");
+    command(&mut rt, Key::Enter, false, false);
+    rt.update(|host, _| {
+        let account = host.store.message(lunch).unwrap().account;
+        crate::account_removed(host, account);
+        host.store.remove_account(account).unwrap();
+    });
+    settle(&mut rt);
+    assert!(rt.state.sent.is_empty() && says(&rt, "Account Removed"));
+    assert!(only(&rt).draft.text.starts_with("Friday works"));
+}
+
+#[test]
+fn send_says_that_a_forward_getting_ready_cant_go_yet() {
+    let (mut rt, _) = waiting(Answer::Forward);
+    command(&mut rt, Key::Enter, false, false);
+    assert!(says(&rt, "This message is still being opened. Send it once it’s here."), "it goes to no one yet");
     click(&mut rt, "composer-1-alert-ok");
     come(&mut rt);
-    assert!(only(&rt).draft.text.starts_with("Friday works"));
+    assert!(rt.state.sent.is_empty());
 }
 
 /// Lets go of the file at `path` on the answer, wherever it shows.

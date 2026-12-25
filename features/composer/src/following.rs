@@ -20,7 +20,6 @@ use crate::asking::{Alert, Asking, stop_asking, tell_anew};
 use crate::autosave::{Effect, Event};
 use crate::dock::{Composer, ComposerId, Opened, Stage};
 use crate::leaving::go_on_leaving;
-use crate::left_out::{LeftOut, Missing};
 use crate::{ComposerHost, elsewhere, save, start};
 
 /// Moves the composers writing from `account`, which is being removed, to the first account that
@@ -60,9 +59,8 @@ pub(crate) fn account_removed<H: ComposerHost>(host: &mut H, account: AccountId)
         if awaited.is_some()
             && let Some(composer) = host.dock_mut().composer_mut(id)
         {
-            let missing = if loses_files { Missing::Unnamed } else { Missing::Nothing };
-            let left_out = LeftOut { text: false, files: missing };
-            composer.carrying = Carrying::Carried { files: Vec::new(), left_out };
+            // It lacks them still, as it has said since it was made a forward.
+            composer.carrying = Carrying::Carried(Vec::new());
         }
         if moves && let Some(staying) = &staying {
             move_to(host, id, staying);

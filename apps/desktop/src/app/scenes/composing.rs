@@ -42,6 +42,15 @@ pub(super) fn taken_back(s: &mut App) {
     composer::go_on(s, draft, Some(SendLater::MondayMorning.at(format::now(), &format::zone())));
 }
 
+/// A message that may have gone, taken out of the Outbox to be changed and sent again: the composer asks first.
+pub(super) fn sent_again(s: &mut App) {
+    scene_reading(s, fixture::WORK_INBOX);
+    let Some(mut draft) = scene_draft(s, "Quarterly plan", "Pim <pim@ore.example>") else { return };
+    draft.maybe_sent_as.push("quarterly-plan@ore.example".to_owned());
+    composer::go_on(s, draft, None);
+    composer::send(s);
+}
+
 /// A forward of a message with a file that is neither here nor to be had from its server.
 pub(super) fn forward_incomplete(s: &mut App) {
     scene_reading(s, fixture::WORK_INBOX);

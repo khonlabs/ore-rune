@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use ore_core::{Draft, DraftId, MessageId, Prefill, fixture};
+use ore_core::{Doubt, Draft, DraftId, MessageId, Prefill, fixture};
 
 use super::*;
 use crate::asking::Asking;
@@ -134,25 +134,27 @@ fn a_forward_that_left_something_behind_goes_only_once_the_person_says_so() {
         host.dock.edit_mut(id, Field::To).unwrap().insert("ploy@ore.example");
         (host, id)
     };
-    for (text, missing, title) in [
-        (true, named("map.pdf"), "Couldn’t attach “map.pdf” from the original message."),
-        (true, Missing::Unnamed, "Couldn’t attach the original message’s files."),
-        (false, Missing::Unnamed, "so only its preview is included, and its files couldn’t be attached."),
-        (false, Missing::Nothing, "so only its preview is included."),
+    let preview = "so only its preview is included";
+    for (text, missing, lacks) in [
+        (true, named("map.pdf"), "“map.pdf” isn’t attached.".to_owned()),
+        (true, Missing::Unnamed, "The original message’s files aren’t attached.".to_owned()),
+        (false, Missing::Unnamed, format!("{preview}, and its files aren’t attached.")),
+        (false, Missing::Nothing, format!("{preview}.")),
     ] {
         let (mut host, id) = says(text, missing);
         crate::leaving::send(&mut host, id);
         assert!(host.sent.is_empty(), "it asks first");
-        assert!(matches!(only(&host).2, Some(Asking::SendIncomplete { .. })), "{:?}", only(&host).2);
-        let composer = host.dock.composer(id).unwrap();
-        let question = composer.carrying.left_out().unwrap().question(crate::leaving::Going::Now).unwrap();
-        assert!(question.said.ends_with(title), "{}", question.said);
+        let (_, writing, asked) = only(&host);
+        let Some(Asking::SendAnyway { doubt: Doubt::Incomplete(left_out), .. }) = asked else { panic!("{asked:?}") };
+        let (title, said) = crate::left_out::question(&writing.unwrap().draft, left_out);
+        assert_eq!(title, "Send an incomplete forward?");
+        assert!(said.ends_with(&lacks), "{said}");
 
         // Cancelled, and asked for again, it asks again; told to, it goes.
         crate::asking::stop_asking(&mut host, id);
         crate::leaving::send(&mut host, id);
         assert!(host.sent.is_empty());
-        crate::leaving::go_incomplete(&mut host, id);
+        crate::leaving::go_anyway(&mut host, id);
         assert_eq!(host.sent.len(), 1);
     }
     let (mut host, id) = says(true, Missing::Nothing);

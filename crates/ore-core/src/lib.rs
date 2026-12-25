@@ -67,7 +67,7 @@ pub use category::{Categories, Category, Tabs, Traits};
 pub use change::{Change, Placement, Refile};
 pub use compose::{Answer, replies_to};
 pub use document::Document;
-pub use draft::{Doubt, Draft, Signature, TakenUp, Unsendable, picture_label};
+pub use draft::{Doubt, Draft, LeftOut, Missing, Signature, TakenUp, Unsendable, picture_label};
 pub use filter::Filter;
 pub use formatting::Formatting;
 pub use ids::{AccountId, MailboxId, MessageId, OutboxId, ThreadId};
