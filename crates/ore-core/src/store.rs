@@ -590,7 +590,7 @@ impl MailStore {
         self.threads.leave(&message);
         self.drafts.remove(&id);
         self.snoozes.remove(&id);
-        self.mutes.remove(&id);
+        self.pass_mute_on(&message);
         self.servers.forget(message.account, id);
         self.journal.messages.insert(id);
         self.journal.bodies.remove(&id);

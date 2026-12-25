@@ -13,7 +13,7 @@ use crate::{
 };
 
 use super::doubt::Doubt;
-use super::journal::{NameKey, ScopeKey};
+use super::journal::{NameKey, ScopeKey, SoughtKey};
 use super::renaming::Renamed;
 use super::sought::SoughtDeletion;
 use super::strays::Stray;
@@ -36,8 +36,8 @@ pub(super) struct Servers {
     /// The messages deleted for good here, by their names on their servers, until each server
     /// has none of that name either.
     pub(super) doomed: BTreeMap<NameKey, Deletion>,
-    /// Those deleted for good here before Ore knew their names there, by the messages they were here.
-    pub(super) sought: BTreeMap<MessageId, SoughtDeletion>,
+    /// Those deleted for good here before Ore knew their names there.
+    pub(super) sought: BTreeMap<SoughtKey, SoughtDeletion>,
     /// The drafts written here whose latest save their servers lack, by the message each is
     /// filed as.
     pub(super) uploads: BTreeMap<MessageId, Upload>,
@@ -101,7 +101,7 @@ pub(super) struct Forgotten {
     /// The messages deleted for good.
     pub doomed: Vec<NameKey>,
     /// Those of them whose names weren't known.
-    pub sought: Vec<MessageId>,
+    pub sought: Vec<SoughtKey>,
     /// The uploads that may have left a copy.
     pub strays: Vec<UploadTry>,
 }
@@ -208,7 +208,7 @@ impl Servers {
         Forgotten {
             scopes: self.forget_progress(|key| key.0 == account),
             doomed: self.doomed.extract_if(.., |key, _| key.0 == account).map(|(key, _)| key).collect(),
-            sought: self.sought.extract_if(.., |_, sought| sought.account == account).map(|(id, _)| id).collect(),
+            sought: self.sought.extract_if(.., |_, sought| sought.account == account).map(|(key, _)| key).collect(),
             strays: self.strays.extract_if(.., |key, _| key.account == account).map(|(key, _)| key).collect(),
         }
     }

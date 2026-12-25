@@ -2,12 +2,15 @@
 //! to it after skips the inbox, archived as it arrives, without a word to the person. Mail
 //! written to the person alone still comes in: a conversation that turns to them is theirs again.
 //! Muting is an [`Action::Mute`] like any triage, so the server hears of it as an archive and ⌘Z
-//! takes it back, with whatever it kept out of the inbox meanwhile; that the conversation is muted is kept here, on this computer, on each of its
-//! messages, so a conversation is muted while any of its messages is.
+//! takes it back, with whatever it kept out of the inbox meanwhile; that the conversation is muted is
+//! kept here, on this computer, on its messages: it is muted while any of them is, and one that goes
+//! leaves its muting to another.
 
 use jiff::Timestamp;
 
-use crate::{Action, Applied, MailIntent, MailStore, MailboxRole, Message, MessageId, Organization, StoreError};
+use crate::{
+    Action, Applied, Likeness, MailIntent, MailStore, MailboxRole, Message, MessageId, Organization, StoreError,
+};
 
 impl MailStore {
     /// Whether the conversation of message `id` is muted.
@@ -18,7 +21,8 @@ impl MailStore {
 
     /// Keeps what `applied` brought to muted conversations out of the inbox, at `now`: each such
     /// message filed in its inbox is muted with its conversation and archived, and is no new mail.
-    /// Mail written to the person alone comes in as any other.
+    /// Mail written to the person alone comes in as any other, and what another device moved to the
+    /// inbox stays there.
     pub fn keep_muted_out(&mut self, applied: Applied, now: Timestamp) -> Applied {
         let mut quieted = Vec::new();
         for &id in applied.inserted.iter().chain(&applied.arrived) {
@@ -27,6 +31,7 @@ impl MailStore {
                 || !self.is_muted(id)
                 || !self.lies_in(message, MailboxRole::Inbox)
                 || self.to_them_alone(message)
+                || self.was_here_before(message, &applied.inserted)
             {
                 continue;
             }
@@ -70,6 +75,19 @@ impl MailStore {
         }
     }
 
+    /// Has the conversation of `gone`, a message no longer here, stay muted if that was. Junk is asked
+    /// last of all to say so, as Ore opened again takes its word for no conversation it is of.
+    pub(super) fn pass_mute_on(&mut self, gone: &Message) {
+        if !self.mutes.remove(&gone.id) {
+            return;
+        }
+        let members = self.threads.members(gone.thread).iter().copied();
+        let is_junk = |id: &MessageId| self.message(*id).is_some_and(|message| self.is_junk(message));
+        if let Some(heir) = members.min_by_key(is_junk) {
+            self.set_muted(heir, true);
+        }
+    }
+
     /// Mutes message `id`, or ends its muting.
     pub(super) fn set_muted(&mut self, id: MessageId, muted: bool) {
         let changed = if muted { self.mutes.insert(id) } else { self.mutes.remove(&id) };
@@ -84,6 +102,15 @@ impl MailStore {
         self.message(id).ok_or(StoreError::UnknownMessage(id))?;
         self.mutes.insert(id);
         Ok(())
+    }
+
+    /// Whether `message`, one of those that `came`, is one of its conversation that was here already, by the
+    /// name its server had for it where it was. One that came beside it is another copy of new mail.
+    fn was_here_before(&self, message: &Message, came: &[MessageId]) -> bool {
+        let others = self.threads.members(message.thread).iter();
+        let others = others.filter(|other| **other != message.id && !came.contains(other));
+        let likeness = Likeness::of(message);
+        others.filter_map(|other| self.message(*other)).any(|other| Likeness::of(other) == likeness)
     }
 
     /// Whether `message` is written to the person and no one else.

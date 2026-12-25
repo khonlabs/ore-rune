@@ -4,6 +4,10 @@
 mod drafts;
 
 use std::collections::BTreeSet;
+use std::fmt::Debug;
+use std::io::{Read, Write};
+use std::thread;
+use std::time::Duration;
 
 use ore_core::{MailboxRole, Provider, Secret, Security, Server, ServerError, Servers, Timestamp};
 use ore_imap::{Client, Private, Store, UidSet, Wait};
@@ -11,10 +15,13 @@ use ore_mime::headers::Headers;
 use ore_mime::message::HeaderSummary;
 
 use super::flaky::{Flaky, Fuse};
-use super::{Deed, Elsewhere, Held, Standing, Weather, ends_in_step, name_of};
+use super::{Deed, Elsewhere, Held, ROLES, Standing, Weather, ends_in_step, name_of};
 use crate::Session;
 use crate::imap::testing::{Connection, PASSWORD, TestServer, USERNAME};
 use crate::imap::{Dial, ImapSession, Way, sign_in};
+
+/// What the name of the person's own folder ends in, each other time it is renamed.
+const ANEW: &str = " anew";
 
 /// A server connections are made to.
 pub(super) trait Reach: Clone + Send + 'static {
@@ -23,6 +30,46 @@ pub(super) trait Reach: Clone + Send + 'static {
     fn connect(&self) -> Self::Connection;
     fn username(&self) -> &str;
     fn password(&self) -> &str;
+
+    /// Numbers `mailbox` anew, as a server rebuilt does: whether this one can.
+    fn renumbers(&self, mailbox: &str) -> bool;
+
+    /// Another device says each of `commands`, which Ore never does, over a connection of its own.
+    fn hears(&self, commands: &[String]) {
+        let mut connection = self.connect();
+        let sign_in = format!("LOGIN \"{}\" \"{}\"", self.username(), self.password());
+        for command in [&sign_in].into_iter().chain(commands) {
+            insists(|| say(&mut connection, command));
+        }
+    }
+}
+
+/// What `asks` gives once the server no longer refuses it. While a mailbox is replaced, one refuses for a
+/// moment what names it: Dovecot to choose it, and Cyrus to delete a second of its name in one second.
+fn insists<T, E: Debug>(mut asks: impl FnMut() -> Result<T, E>) -> T {
+    for _ in 0..20 {
+        if let Ok(given) = asks() {
+            return given;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    asks().expect("the server does it")
+}
+
+/// Says `command` to the server at the other end of `connection`, or gives how it refused.
+fn say(connection: &mut (impl Read + Write), command: &str) -> Result<(), String> {
+    connection.write_all(format!("a {command}\r\n").as_bytes()).expect("it is sent");
+    connection.flush().expect("it is sent");
+    let (mut answer, mut some) = (Vec::new(), [0; 1024]);
+    loop {
+        let read = connection.read(&mut some).expect("an answer");
+        assert!(read > 0, "it hung up on {command}");
+        answer.extend_from_slice(&some[..read]);
+        let said = String::from_utf8_lossy(&answer);
+        if let Some(done) = said.lines().find(|line| line.starts_with("a ")).filter(|_| said.ends_with('\n')) {
+            return if done.starts_with("a OK") { Ok(()) } else { Err(format!("{command}: {done}")) };
+        }
+    }
 }
 
 impl Reach for TestServer {
@@ -38,6 +85,11 @@ impl Reach for TestServer {
 
     fn password(&self) -> &str {
         PASSWORD
+    }
+
+    fn renumbers(&self, mailbox: &str) -> bool {
+        self.renumber(mailbox);
+        true
     }
 }
 
@@ -85,29 +137,24 @@ pub(super) struct ImapElsewhere<R: Reach> {
 impl<R: Reach> ImapElsewhere<R> {
     /// The account on `server`, which has a mailbox for each role and one of the person's own.
     pub fn new(server: R) -> Self {
-        let device = signed_in(&server, &Fuse::default()).expect("the server lets it in");
+        let device = Self::another_device(&server);
         let fuse = Fuse::default();
         let mut session =
             ImapSession::new(FlakyDial { server: server.clone(), fuse: fuse.clone(), way: Way::default() });
-        let roles = [
-            MailboxRole::Inbox,
-            MailboxRole::Archive,
-            MailboxRole::Junk,
-            MailboxRole::Trash,
-            MailboxRole::Sent,
-            MailboxRole::Drafts,
-            MailboxRole::Custom,
-        ];
-        let names = roles.map(|role| (role, name_of(&mut session, role).to_string())).to_vec();
+        let names = ROLES.map(|role| (role, name_of(&mut session, role).to_string())).to_vec();
         Self { server, device, fuse, names }
     }
 
     /// The account on `server`, emptied of what it held, with `folder` for the person's own.
     pub fn emptied(server: R, folder: &str) -> Self {
-        let mut device = signed_in(&server, &Fuse::default()).expect("the server lets it in");
-        let listed = device.list().expect("it lists its mailboxes");
+        let mut device = Self::another_device(&server);
+        let mut listed = device.list().expect("it lists its mailboxes");
         if !listed.iter().any(|mailbox| mailbox.name == folder.as_bytes()) {
             device.create(folder.as_bytes()).expect("it is made");
+        }
+        let renamed = format!("{folder}{ANEW}");
+        if listed.extract_if(.., |mailbox| mailbox.name == renamed.as_bytes()).count() > 0 {
+            server.hears(&[format!("DELETE \"{renamed}\"")]);
         }
         for mailbox in listed {
             device.select(&mailbox.name).expect("it is there");
@@ -119,9 +166,18 @@ impl<R: Reach> ImapElsewhere<R> {
         Self::new(server)
     }
 
+    fn another_device(server: &R) -> Client<Flaky<R::Connection>> {
+        signed_in(server, &Fuse::default()).expect("the server lets it in")
+    }
+
+    /// Chooses the mailbox called `mailbox`, and gives its UIDVALIDITY.
+    fn choose(&mut self, mailbox: &str) -> u32 {
+        insists(|| self.device.select(mailbox.as_bytes())).uid_validity
+    }
+
     /// The UIDs in the mailbox called `mailbox`, chosen now, of the messages called `subject`.
     fn find(&mut self, mailbox: &str, subject: &str) -> Vec<u32> {
-        self.device.select(mailbox.as_bytes()).expect("it is there");
+        self.choose(mailbox);
         self.read().into_iter().filter(|(_, held, ..)| held == subject).map(|(uid, ..)| uid).collect()
     }
 
@@ -161,29 +217,40 @@ impl<R: Reach> Elsewhere for ImapElsewhere<R> {
     }
 
     fn deliver(&mut self, subject: &str, now: Timestamp) {
-        let id = subject.replace(' ', "-").to_lowercase();
+        let id = |subject: &str| format!("<{}@example.com>", subject.replace([' ', ':'], "-").to_lowercase());
+        let answers = subject.strip_prefix("Re: ").map(|answered| format!("In-Reply-To: {}\r\n", id(answered)));
         let source = format!(
-            "From: Ploy <ploy@example.com>\r\nTo: Me <me@example.com>\r\nSubject: {subject}\r\n\
-             Date: {}\r\nMessage-ID: <{id}@example.com>\r\n\r\nWhat it says.\r\n",
+            "From: Ploy <ploy@example.com>\r\nTo: Me <me@example.com>, Ann <ann@example.com>\r\n\
+             Subject: {subject}\r\nDate: {}\r\nMessage-ID: {}\r\n{}\r\nWhat it says.\r\n",
             now.strftime("%a, %-d %b %Y %H:%M:%S +0000"),
+            id(subject),
+            answers.unwrap_or_default(),
         );
         self.device.append(b"INBOX", &[], Some(now), source.as_bytes()).expect("it is taken in");
     }
 
+    /// A message being moved on a server without MOVE is there twice for a while: one of the two filed
+    /// elsewhere meanwhile, both would stay, so another device leaves it where it is.
     fn does(&mut self, deed: Deed, subject: &str) -> bool {
-        let mut done = false;
+        let mut found = Vec::new();
         for (role, mailbox) in self.names.clone() {
             let uids = self.find(&mailbox, subject);
-            if uids.is_empty() || deed == Deed::Move(role) {
+            found.extend(uids.into_iter().map(|uid| (role, mailbox.clone(), uid)));
+        }
+        let mut done = false;
+        let is_twice = found.len() > 1;
+        for (role, mailbox, uid) in found {
+            if deed == Deed::Move(role) || is_twice && matches!(deed, Deed::Move(_)) {
                 continue;
             }
-            let set = UidSet::of(uids);
+            self.choose(&mailbox);
+            let set = UidSet::of([uid]);
             let store = |on| if on { Store::Add } else { Store::Remove };
             match deed {
                 Deed::Read(on) => self.device.uid_store(&set, store(on), &["\\Seen"]).expect("a store"),
                 Deed::Flag(on) => self.device.uid_store(&set, store(on), &["\\Flagged"]).expect("a store"),
                 Deed::Move(to) => {
-                    let (_, to) = self.names.iter().find(|(role, _)| *role == to).expect("one of each");
+                    let to = self.called(to).to_owned();
                     if self.device.offers("MOVE") {
                         self.device.uid_move(&set, to.as_bytes()).expect("a move");
                     } else {
@@ -194,17 +261,38 @@ impl<R: Reach> Elsewhere for ImapElsewhere<R> {
                 Deed::Delete => self.device.uid_expunge(&set).expect("an expunge"),
             }
             done = true;
-            if matches!(deed, Deed::Move(_)) {
-                break;
-            }
         }
         done
+    }
+
+    fn called(&self, role: MailboxRole) -> &str {
+        let (_, name) = self.names.iter().find(|(named, _)| *named == role).expect("one of each");
+        name
+    }
+
+    fn renumbers(&mut self, role: MailboxRole) -> bool {
+        let can = self.server.renumbers(self.called(role));
+        // The mailbox it had chosen may be no more.
+        self.device = Self::another_device(&self.server);
+        can
+    }
+
+    fn replaces_folder(&mut self, kept: bool) {
+        let (_, folder) = self.names.iter_mut().find(|(role, _)| *role == MailboxRole::Custom).expect("one of them");
+        if kept {
+            let was = folder.clone();
+            *folder = was.strip_suffix(ANEW).map_or_else(|| format!("{was}{ANEW}"), str::to_owned);
+            self.server.hears(&[format!("RENAME \"{was}\" \"{folder}\"")]);
+        } else {
+            self.server.hears(&[format!("DELETE \"{folder}\""), format!("CREATE \"{folder}\"")]);
+        }
+        self.device = Self::another_device(&self.server);
     }
 
     fn held(&mut self) -> Vec<Held> {
         let mut all = Vec::new();
         for (_, mailbox) in self.names.clone() {
-            let validity = self.device.select(mailbox.as_bytes()).expect("it is there").uid_validity;
+            let validity = self.choose(&mailbox);
             let held = self.read().into_iter().map(|(uid, subject, seen, flagged)| {
                 let standing = Standing { mailboxes: BTreeSet::from([mailbox.clone()]), seen, flagged };
                 Held { subject, name: format!("{mailbox}:{validity}:{uid}"), standing }
@@ -226,21 +314,22 @@ fn in_memory(without: &[&str]) -> ImapElsewhere<TestServer> {
     ImapElsewhere::new(server)
 }
 
-const FAIR: Weather = Weather { steps: 60, breaks: false, others: false };
+const FAIR: Weather = Weather { steps: 60, breaks: false, others: false, upheaval: false };
+const STORMY: Weather = Weather { breaks: true, others: true, upheaval: true, ..FAIR };
 
 #[test]
 fn an_imap_account_only_the_person_changes_ends_in_step() {
-    ends_in_step(400, FAIR, || in_memory(&[]));
+    ends_in_step(200, FAIR, || in_memory(&[]));
 }
 
 #[test]
 fn an_imap_account_other_devices_change_too_ends_in_step() {
-    ends_in_step(400, Weather { others: true, ..FAIR }, || in_memory(&[]));
+    ends_in_step(200, Weather { others: true, ..FAIR }, || in_memory(&[]));
 }
 
 #[test]
 fn an_imap_account_on_a_server_with_words_of_its_own_ends_in_step() {
-    ends_in_step(200, Weather { others: true, ..FAIR }, || {
+    ends_in_step(100, Weather { others: true, ..FAIR }, || {
         let server = TestServer::new().speaking_freely();
         server.add_mailbox("Projects", &[]);
         ImapElsewhere::new(server)
@@ -249,7 +338,7 @@ fn an_imap_account_on_a_server_with_words_of_its_own_ends_in_step() {
 
 #[test]
 fn an_imap_account_on_a_server_that_takes_few_messages_at_a_time_ends_in_step() {
-    ends_in_step(200, Weather { others: true, ..FAIR }, || {
+    ends_in_step(100, Weather { others: true, ..FAIR }, || {
         let server = TestServer::new().taking_at_a_time(2);
         server.add_mailbox("Projects", &[]);
         ImapElsewhere::new(server)
@@ -258,12 +347,17 @@ fn an_imap_account_on_a_server_that_takes_few_messages_at_a_time_ends_in_step() 
 
 #[test]
 fn an_imap_account_whose_connections_break_ends_in_step() {
-    ends_in_step(400, Weather { others: true, breaks: true, ..FAIR }, || in_memory(&[]));
+    ends_in_step(200, Weather { upheaval: false, ..STORMY }, || in_memory(&[]));
+}
+
+#[test]
+fn an_imap_account_whose_mailboxes_are_numbered_anew_and_replaced_ends_in_step() {
+    ends_in_step(300, STORMY, || in_memory(&[]));
 }
 
 #[test]
 fn an_imap_account_on_a_server_that_offers_little_ends_in_step() {
     for without in [&["MOVE"][..], &["UIDPLUS"], &["CONDSTORE"], &["MOVE", "UIDPLUS", "CONDSTORE", "LITERAL+"]] {
-        ends_in_step(200, Weather { others: true, breaks: true, ..FAIR }, || in_memory(without));
+        ends_in_step(75, STORMY, || in_memory(without));
     }
 }

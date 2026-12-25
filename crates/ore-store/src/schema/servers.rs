@@ -242,14 +242,15 @@ ALTER TABLE server_copy DROP COLUMN name;
 ALTER TABLE server_copy RENAME COLUMN called TO name;
 
 CREATE TABLE sought (
-    -- The message it was here.
-    message INTEGER PRIMARY KEY,
-    account INTEGER NOT NULL REFERENCES account (id) ON DELETE CASCADE,
-    -- Where it is to be found, and by what (ore_core::Likeness).
+    -- The message it was here, and a mailbox it may be in there.
+    message INTEGER NOT NULL,
     mailbox INTEGER NOT NULL REFERENCES mailbox (id) ON DELETE CASCADE,
+    account INTEGER NOT NULL REFERENCES account (id) ON DELETE CASCADE,
+    -- What it is to be found by (ore_core::Likeness).
     likeness TEXT NOT NULL,
     -- What its server called it where it was being moved from, NULL once that was answered.
     was TEXT,
-    since INTEGER NOT NULL
-) STRICT;
+    since INTEGER NOT NULL,
+    PRIMARY KEY (message, mailbox)
+) STRICT, WITHOUT ROWID;
 ";

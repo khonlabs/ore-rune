@@ -26,7 +26,8 @@ sources:
 
 ## draft
 
-- **`changeKey` หรือ body ของ draft ใหม่เปลี่ยนเองไหม** โดยไม่มีใครแตะ — ถือว่า `changeKey` เปลี่ยนได้ จึงดูว่า draft *พูดอะไร*
+- **`changeKey` หรือ body ของ draft ใหม่เปลี่ยนเองไหม** โดยไม่มีใครแตะ — ถือว่า `changeKey` เปลี่ยนได้ จึงดูว่า draft *พูดอะไร*. ถ้าเปลี่ยนเองช้ากว่าหนึ่งนาทีหลังสร้าง
+  [สำเนาที่คำตอบหาย](draft-copies.md)จะดูเหมือนถูกเขียนต่อ: อย่างมากเหลือ draft ซ้ำ. ลอง: สร้าง draft จาก MIME แล้ว GET `changeKey,createdDateTime,lastModifiedDateTime` ที่ 0, 10, 60 s และหนึ่งวัน
 - **`DELETE` ของ draft** ผ่าน Deleted Items หรือไป Recoverable Items เลย — ถือว่ากู้ได้ทั้งสองทาง
 
 ## เปลี่ยน

@@ -146,7 +146,7 @@ pub(crate) fn saved(changes: &Changes) -> Kept {
         requests: changes.messages().filter_map(|m| Some((m.id, changes.request(m.id)?.clone()))).collect(),
         waiting: changes.messages().filter_map(|m| Some((m.id, changes.waiting(m.id)?))).collect(),
         doomed: changes.doomed().map(|(account, name, deletion)| (account, name.clone(), deletion.clone())).collect(),
-        sought: changes.sought().map(|(id, sought)| (id, sought.clone())).collect(),
+        sought: changes.sought().map(|(id, mailbox, sought)| (id, mailbox, sought.clone())).collect(),
         uploads: changes.messages().filter_map(|m| Some((m.id, changes.upload(m.id)?.clone()))).collect(),
         strays: changes.strays().map(|(upload, since)| (upload.clone(), since)).collect(),
         secrets_to_forget: changes.secrets_to_forget().collect(),
@@ -1009,6 +1009,7 @@ pub(crate) fn header(name: &str, mailbox: &str) -> Header {
         attachments: Attachments::default(),
         draft_id: None,
         version: None,
+        revised: false,
         list_id: None,
         category: ore_core::Category::Primary,
     }

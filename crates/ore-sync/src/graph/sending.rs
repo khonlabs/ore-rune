@@ -34,7 +34,7 @@ pub(super) fn prepare(api: &Api, message: &Built, left: &Left, sought: &Sought) 
     {
         return Ok(kept);
     }
-    making::make(api, &RemoteMailboxId::new(DRAFTS), &fitted).map(Prepared::Ready)
+    making::make(api, &RemoteMailboxId::new(DRAFTS), &fitted).map(|made| Prepared::Ready(made.name))
 }
 
 /// Has Outlook send `draft` to the recipients it names, which it may have been `asked_before`.

@@ -13,7 +13,7 @@ use jiff::Timestamp;
 use crate::store::same_message_id;
 use crate::{
     Address, Attachments, Category, Change, Discarded, DraftId, Flags, MailboxId, MailboxRole, MessageId, Placement,
-    new_mail,
+    ServerError, new_mail,
 };
 
 macro_rules! name {
@@ -309,6 +309,9 @@ pub struct Header {
     /// Which version of the draft it is, one its server changes in place. None of any other
     /// message: what it says never changes.
     pub version: Option<DraftVersion>,
+    /// Whether that server says that the draft was changed a while after it was made, as another device
+    /// writing on in it does.
+    pub revised: bool,
     /// The tab of the Inbox it belongs in: the server's word where it sorts mail itself (Gmail's
     /// categories), else Ore's guess from its header block ([`Category::guess`]).
     pub category: Category,
@@ -398,6 +401,9 @@ pub struct ChangeSet {
     /// Of one that leaves more to read on: since when all the mail that came is in, so that what is
     /// left brings no newer. `None` while it may.
     pub all_since: Option<Timestamp>,
+    /// Of one that leaves more to read on: why the server wouldn't tell it now. It is asked again with the
+    /// next pass over the account, not at once.
+    pub refused: Option<ServerError>,
 }
 
 /// Which way a change set reads its scope.
@@ -431,6 +437,7 @@ impl ChangeSet {
             reading: Reading::On { more: false },
             is_through: false,
             all_since: None,
+            refused: None,
         }
     }
 
@@ -448,16 +455,17 @@ impl ChangeSet {
     /// What it leaves to read on of its scope, at `now`: new mail is what came
     /// [recently](new_mail::is_recent).
     pub fn rest(&self, now: Timestamp) -> Rest {
-        match self.all_since {
+        match (&self.refused, self.all_since) {
             _ if !self.more() => Rest::Nothing,
-            Some(since) if !new_mail::is_recent(since, now) => Rest::Old,
-            _ => Rest::New,
+            (Some(why), _) => Rest::Refused(why.clone()),
+            (None, Some(since)) if !new_mail::is_recent(since, now) => Rest::Old,
+            (None, _) => Rest::New,
         }
     }
 }
 
 /// What a change set leaves to read on of its scope.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Rest {
     /// Nothing, or nothing it was to read: it is read up to the present, or was read back.
     Nothing,
@@ -465,6 +473,8 @@ pub enum Rest {
     Old,
     /// New mail too, perhaps.
     New,
+    /// What the server wouldn't tell now, for this.
+    Refused(ServerError),
 }
 
 /// A synced message's copy on its server: its name there, and where the server last said it is

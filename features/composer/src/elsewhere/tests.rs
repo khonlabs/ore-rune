@@ -36,6 +36,7 @@ fn lists(host: &mut Host, version: &str) {
         attachments: Attachments::Unlisted { files: false },
         draft_id: None,
         version: Some(DraftVersion::new(version)),
+        revised: false,
         category: Category::default(),
     };
     let listed = ChangeSet { upserts: vec![draft], ..ChangeSet::new(SyncScope::Mailbox(drafts)) };

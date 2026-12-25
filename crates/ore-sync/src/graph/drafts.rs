@@ -5,12 +5,13 @@
 //! besides its key what the draft says ([`DraftVersion::saying`]): whom it goes to, its subject, its
 //! text without how that is set, and its files.
 
-use ore_core::{DraftVersion, RemoteRef, SavedCopy, ServerError, Wording};
+use ore_core::{DraftVersion, SavedCopy, ServerError, Wording};
 use ore_mime::text;
 use serde::Deserialize;
 
 use super::api::{Api, Outcome, Page, query, read, segment};
 use super::batch::Item;
+use super::making::MadeDraft;
 use super::messages::{Message, Recipient, header, listed_with};
 use crate::digest::fnv_1a;
 
@@ -60,6 +61,17 @@ fn told(api: &Api, mut message: Message, files: Outcome) -> Message {
     message
 }
 
+/// `message`, as Outlook answered that it made it, with what it says, where it carries no file. Whether it
+/// does, as Outlook says it, leaves out the pictures its text shows
+/// (<https://learn.microsoft.com/en-us/graph/api/resources/message>).
+fn told_alone(mut message: Message) -> Message {
+    let text = message.body.as_ref().and_then(|body| body.content.as_deref()).unwrap_or_default();
+    if message.has_attachments == Some(false) && !text.contains("cid:") {
+        message.says = Some(says(&message, &[]));
+    }
+    message
+}
+
 /// What stands for all `message` says, carrying `files`: the same for two that say the same.
 fn says(message: &Message, files: &[File]) -> String {
     let mut said = String::new();
@@ -86,22 +98,25 @@ fn text_of(body: Option<&ItemBody>) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The copy of a draft Outlook has just made as `reference`, as it keeps it. Whether it can be read back
-/// or not, it was made.
-pub(super) fn as_saved(api: &Api, reference: RemoteRef) -> SavedCopy {
+/// `made`, the copy of a draft Outlook has just made, as it keeps it. Whether it can be read back or not, it
+/// was made, and says what Outlook answered then: nothing known of it, one written on elsewhere before Ore
+/// hears of it again would pass for what Ore uploaded.
+pub(super) fn as_saved(api: &Api, made: MadeDraft) -> SavedCopy {
+    let MadeDraft { name: reference, answered } = made;
     let read = read_whole(api, &[reference.as_str()]).ok().and_then(|mut read| read.pop()?.ok()?);
-    match read.as_ref().and_then(|message| Some(header(message, message.folder()?))) {
+    let kept = read.or_else(|| answered.map(told_alone));
+    match kept.and_then(|message| Some(header(&message, message.folder()?))) {
         Some(header) => SavedCopy { reference, wording: Some(Wording::of(&header)), version: header.version },
         None => reference.into(),
     }
 }
 
-/// Whether `message`, read whole, is a draft still, saying what it said in version `known`; being a draft
-/// is enough where that isn't known. None where Outlook wouldn't say now all that it carries.
+/// Whether `message`, read whole, is a draft still, saying what it said in version `known`; where that isn't
+/// known, one never changed since it was made. None where Outlook wouldn't say now all that it carries.
 pub(super) fn is_as_known(message: &Message, known: Option<&DraftVersion>) -> Option<bool> {
     match (message.version(), known) {
         (None, _) => Some(false),
-        (Some(_), None) => Some(true),
+        (Some(_), None) => Some(!message.is_revised()),
         (Some(version), Some(known)) => version.says_as(known).or_else(|| message.says.as_ref().map(|_| false)),
     }
 }

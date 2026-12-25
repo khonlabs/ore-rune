@@ -55,23 +55,21 @@ pub(crate) fn save(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error>
     for (account, reference) in changes.undoomed() {
         remove(tx, "doomed", &[("account", &key(account.0)?), ("name", &reference.as_str())])?;
     }
-    for (message, sought) in changes.sought() {
-        let SoughtDeletion { account, mailbox, likeness, was, since } = sought;
+    for (message, mailbox, SoughtDeletion { account, likeness, was, since }) in changes.sought() {
         put(
             tx,
             "sought",
-            &[("message", &key(message.0)?)],
+            &[("message", &key(message.0)?), ("mailbox", &key(mailbox.0)?)],
             &[
                 ("account", &key(account.0)?),
-                ("mailbox", &key(mailbox.0)?),
                 ("likeness", &likeness.as_str()),
                 ("was", &was.as_ref().map(|was| was.as_str())),
                 ("since", &micros(*since)),
             ],
         )?;
     }
-    for message in changes.no_longer_sought() {
-        remove(tx, "sought", &[("message", &key(message.0)?)])?;
+    for (message, mailbox) in changes.no_longer_sought() {
+        remove(tx, "sought", &[("message", &key(message.0)?), ("mailbox", &key(mailbox.0)?)])?;
     }
     for (UploadTry { account, draft, message_id }, since) in changes.strays() {
         let tried: [Cell<'_>; 3] =
@@ -215,18 +213,18 @@ pub(crate) fn doomed(connection: &Connection) -> Result<Vec<(AccountId, RemoteRe
     })
 }
 
-/// The messages gone for good whose names on their servers Ore was yet to know, by the messages they were.
-pub(crate) fn sought(connection: &Connection) -> Result<Vec<(MessageId, SoughtDeletion)>, Error> {
-    let sought = "SELECT message, account, mailbox, likeness, was, since FROM sought ORDER BY message";
+/// The messages gone for good whose names on their servers Ore was yet to know, by the message each was and
+/// a mailbox it may be in.
+pub(crate) fn sought(connection: &Connection) -> Result<Vec<(MessageId, MailboxId, SoughtDeletion)>, Error> {
+    let sought = "SELECT message, mailbox, account, likeness, was, since FROM sought ORDER BY message, mailbox";
     rows::read(connection, sought, |row| {
         let deletion = SoughtDeletion {
-            account: AccountId(id(row.get(1)?)?),
-            mailbox: MailboxId(id(row.get(2)?)?),
+            account: AccountId(id(row.get(2)?)?),
             likeness: Likeness::new(row.get::<_, String>(3)?),
             was: row.get::<_, Option<String>>(4)?.map(RemoteRef::new),
             since: timestamp(row.get(5)?)?,
         };
-        Ok((MessageId(id(row.get(0)?)?), deletion))
+        Ok((MessageId(id(row.get(0)?)?), MailboxId(id(row.get(1)?)?), deletion))
     })
 }
 

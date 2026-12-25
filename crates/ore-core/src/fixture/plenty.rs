@@ -168,6 +168,7 @@ impl Remotes {
             attachments: files.into_iter().collect::<Attachments>(),
             draft_id: None,
             version: None,
+            revised: false,
             category: [Category::Primary, Category::Updates, Category::Promotions][dice.below(3)],
         }
     }

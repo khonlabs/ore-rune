@@ -27,8 +27,8 @@ pub(super) struct Journal {
     pub progress: BTreeSet<ScopeKey>,
     /// The messages deleted for good whose deleting moved on, or is over.
     pub doomed: BTreeSet<NameKey>,
-    /// Those whose names on their servers weren't known, by the messages they were: sought, or no more.
-    pub sought: BTreeSet<MessageId>,
+    /// Those whose names on their servers weren't known: sought, or no more.
+    pub sought: BTreeSet<SoughtKey>,
     /// The deeds noted or over.
     pub deeds: BTreeSet<DeedId>,
     /// The drafts whose uploads may have left a copy on their server, or no longer may.
@@ -42,6 +42,10 @@ pub(super) type ScopeKey = (AccountId, SyncScope);
 
 /// A message by what its account's server calls it, here or not.
 pub(super) type NameKey = (AccountId, RemoteRef);
+
+/// A message deleted for good here that is sought on its server: the message it was here, and a mailbox it
+/// may be in there.
+pub(super) type SoughtKey = (MessageId, MailboxId);
 
 /// One of a message's files: the message, and the file's part in it.
 pub(super) type FileKey = (MessageId, String);
@@ -105,7 +109,7 @@ pub struct Changes {
     pub(super) files: BTreeMap<FileKey, Arc<[u8]>>,
     pub(super) progress: BTreeMap<ScopeKey, Option<Progress>>,
     pub(super) doomed: BTreeMap<NameKey, Option<Deletion>>,
-    pub(super) sought: BTreeMap<MessageId, Option<SoughtDeletion>>,
+    pub(super) sought: BTreeMap<SoughtKey, Option<SoughtDeletion>>,
     pub(super) deeds: BTreeMap<DeedId, Option<Deed>>,
     /// When each upload that may have left a copy went or was lost; none once it may have no more.
     pub(super) strays: BTreeMap<UploadTry, Option<Timestamp>>,
@@ -286,16 +290,16 @@ impl Changes {
         self.doomed.iter().filter(|(_, deletion)| deletion.is_none()).map(|((account, name), _)| (*account, name))
     }
 
-    /// Messages deleted for good here before their names on their servers were known, by the messages they
-    /// were here.
-    pub fn sought(&self) -> impl Iterator<Item = (MessageId, &SoughtDeletion)> {
-        self.sought.iter().filter_map(|(id, sought)| Some((*id, sought.as_ref()?)))
+    /// Messages deleted for good here before their names on their servers were known, by the message each was
+    /// here and a mailbox it may be in there.
+    pub fn sought(&self) -> impl Iterator<Item = (MessageId, MailboxId, &SoughtDeletion)> {
+        self.sought.iter().filter_map(|((id, mailbox), sought)| Some((*id, *mailbox, sought.as_ref()?)))
     }
 
     /// Messages no longer sought for their servers to delete: found, or not there, or their account is
     /// gone.
-    pub fn no_longer_sought(&self) -> impl Iterator<Item = MessageId> + '_ {
-        self.sought.iter().filter(|(_, sought)| sought.is_none()).map(|(id, _)| *id)
+    pub fn no_longer_sought(&self) -> impl Iterator<Item = (MessageId, MailboxId)> + '_ {
+        self.sought.iter().filter(|(_, sought)| sought.is_none()).map(|(key, _)| *key)
     }
 
     /// What was done to conversations whole, newly kept for what is to come of each.

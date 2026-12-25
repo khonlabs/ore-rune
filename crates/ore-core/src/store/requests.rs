@@ -192,7 +192,8 @@ impl MailStore {
     pub fn unsent_changes(&self, account: AccountId) -> usize {
         let requested = self.requests_of(account).map(|(id, _)| id);
         let changed: BTreeSet<MessageId> = requested.chain(self.waiting_of(account).map(|(id, _)| id)).collect();
-        let sought = self.servers.sought.values().filter(|sought| sought.account == account).count();
+        let sought = self.servers.sought.iter().filter(|(_, sought)| sought.account == account);
+        let sought = sought.map(|((id, _), _)| id).collect::<BTreeSet<_>>().len();
         changed.len() + self.doomed_of(account).filter(|(_, deletion)| deletion.stage().is_some()).count() + sought
     }
 

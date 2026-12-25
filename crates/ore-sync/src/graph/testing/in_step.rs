@@ -20,10 +20,13 @@ pub(crate) const START: i64 = 1_796_600_000;
 
 /// An account kept in step with an Outlook in memory.
 pub(crate) struct InStep {
+    graph: Arc<Graph>,
     pub(crate) store: MailStore,
     pub(crate) syncing: Syncing,
     pub(crate) session: GraphSession,
     pub(crate) now: Timestamp,
+    /// How often a draft was saved, each save its own.
+    saves: u128,
 }
 
 impl InStep {
@@ -34,13 +37,14 @@ impl InStep {
         let outlook = Account::new(ACCOUNT, Provider::Microsoft(Directory::Personal), "me@outlook.com", "Me");
         store.add_account(outlook, Vec::new()).unwrap();
         let (syncing, session) = (Syncing::new(ACCOUNT, now), account(graph).session());
-        let mut this = Self { store, syncing, session, now };
+        let mut this = Self { graph: graph.clone(), store, syncing, session, now, saves: 0 };
         this.wake();
         this
     }
 
     /// Runs `job` and every job after it: what came of them all.
     pub(crate) fn work(&mut self, mut job: Option<Job>) -> News {
+        self.graph.turn_to(self.now);
         let mut all = News::default();
         while let Some(next) = job {
             let done = run(&mut self.session as &mut dyn Session, next);
@@ -92,7 +96,9 @@ impl InStep {
         draft.to = "ploy@example.com".to_owned();
         draft.subject = "Lunch".to_owned();
         draft.text = text.to_owned();
-        self.store.save_draft(draft, None, Stamp { date: self.now, unique: self.now.as_second() as u128 }).unwrap()
+        self.saves += 1;
+        // Each try at uploading a save counts on from the save's number.
+        self.store.save_draft(draft, None, Stamp { date: self.now, unique: self.saves * 1000 }).unwrap()
     }
 
     /// Hands over what waits, once its hold ends, before anything is read.

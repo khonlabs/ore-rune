@@ -88,14 +88,14 @@ impl SystemKeychain {
         Side::BOTH.into_iter().try_for_each(|side| self.clear(name, side))
     }
 
-    /// Forgets the pieces on `side` of the secret kept as `name`.
+    /// Forgets the pieces on `side` of the secret kept as `name`, from the last to the first: where the
+    /// store fails partway, those that stay are still found, counting from the first.
     fn clear(&self, name: &str, side: Side) -> Result<(), Error> {
-        for piece in 0.. {
-            if !self.take(&side.named(name, piece))? {
-                break;
-            }
+        let mut count = 0;
+        while self.text(&side.named(name, count))?.is_some() {
+            count += 1;
         }
-        Ok(())
+        (0..count).rev().try_for_each(|piece| self.take(&side.named(name, piece)).map(drop))
     }
 
     /// What the entry at `name` holds.

@@ -10,14 +10,14 @@
 //! nothing of what has no name. Once the mailbox was read through without it
 //! ([`ChangeSet::is_through`](crate::ChangeSet::is_through)), it isn't there: its server has it no more.
 //!
-//! One deleted for good here before its name was known is sought as well ([`SoughtDeletion`]), for its
-//! server to delete it under the name it lists it by.
+//! One deleted for good here before its name was known is sought as well ([`SoughtDeletion`]), in each
+//! mailbox it may be in, for its server to delete it under the name it lists it by.
 //!
 //! A message being moved, by a try whose answer Ore lacks, is in one mailbox or the other. What the server
 //! lists where it was to go that says the same may be it, and it is here already: that is passed over, for
 //! what the next try finds to say, and listed again after ([`SyncState::sought`]).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use jiff::Timestamp;
 
@@ -26,12 +26,13 @@ use crate::{
     Stage, StoreError, SyncScope,
 };
 
+use super::journal::SoughtKey;
+
 /// A message deleted for good here whose name on its server Ore doesn't know: it is to be deleted there
-/// once it is listed in the mailbox it is in.
+/// once it is listed in a mailbox it may be in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SoughtDeletion {
     pub account: AccountId,
-    pub mailbox: MailboxId,
     /// What it is known by.
     pub likeness: Likeness,
     /// What its server called it where it was being moved from, that move yet to be answered.
@@ -45,8 +46,8 @@ pub struct SoughtDeletion {
 pub(super) struct Adrift<'c> {
     /// The names the set says are gone.
     pub vanished: HashSet<&'c RemoteRef>,
-    /// Those that came to the person, by when each was received: a new name of one is told by what it says,
-    /// held to these few alone, however many a mailbox numbered anew has.
+    /// Those that came to the person when any of what the set brings did, by when: a new name of one is told
+    /// by what it says, held to these few alone, however many a mailbox numbered anew has.
     came: HashMap<Timestamp, Vec<MessageId>>,
     /// The drafts written here among them, whose copies are told by the drafts' ids.
     drafts: Vec<MessageId>,
@@ -59,8 +60,8 @@ pub(super) enum Found {
     Is(MessageId),
     /// Perhaps one that was to be moved there: the next try tells.
     MayBe,
-    /// The one that was deleted for good here as this message.
-    Deleted(MessageId),
+    /// The one that was deleted for good here as this message, sought in this mailbox.
+    Deleted(SoughtKey),
 }
 
 impl MailStore {
@@ -95,21 +96,28 @@ impl MailStore {
     /// The mailboxes `account`'s messages are sought in, one for each message.
     fn sought_in(&self, account: AccountId) -> impl Iterator<Item = MailboxId> {
         let nameless = self.servers.nameless(account).filter_map(|id| self.servers.copy(id)?.mailboxes.first());
-        let deleted = self.servers.sought.values().filter(move |sought| sought.account == account);
-        nameless.copied().chain(deleted.map(|sought| sought.mailbox))
+        let deleted = self.servers.sought.iter().filter(move |(_, sought)| sought.account == account);
+        nameless.copied().chain(deleted.map(|((_, mailbox), _)| *mailbox))
     }
 
-    /// The messages of `account` that a change set which says `vanished` are gone may bring by other names.
-    pub(super) fn adrift<'c>(&self, account: AccountId, vanished: &'c [RemoteRef]) -> Adrift<'c> {
+    /// The messages of `account` that a change set which says `vanished` are gone may bring by other names,
+    /// it bringing mail received at `times`.
+    pub(super) fn adrift<'c>(
+        &self,
+        account: AccountId,
+        vanished: &'c [RemoteRef],
+        times: impl Iterator<Item = Timestamp>,
+    ) -> Adrift<'c> {
         let is_draft = |id: &MessageId| self.drafts.contains_key(id);
         let gone = vanished.iter().filter_map(|name| self.servers.named(account, name)).filter(|id| !is_draft(id));
         let moving = self.requests_of(account).map(|(id, _)| id);
         let moving = moving.filter(|id| self.may_have_gone_to(account, *id).is_some());
-        let mut adrift = Adrift { vanished: vanished.iter().collect(), came: HashMap::new(), drafts: Vec::new() };
+        let came = times.map(|time| (time, Vec::new())).collect();
+        let mut adrift = Adrift { vanished: vanished.iter().collect(), came, drafts: Vec::new() };
         for id in gone.chain(self.servers.nameless(account)).chain(moving) {
             match self.messages.get(&id) {
                 _ if is_draft(&id) => adrift.drafts.push(id),
-                Some(message) => adrift.came.entry(message.received).or_default().push(id),
+                Some(message) => adrift.came.get_mut(&message.received).into_iter().for_each(|came| came.push(id)),
                 None => {}
             }
         }
@@ -127,11 +135,12 @@ impl MailStore {
         adrift: &Adrift<'_>,
     ) -> Option<Found> {
         let is_known = self.servers.named(account, &header.reference).is_some();
-        if is_known || adrift.came.is_empty() && adrift.drafts.is_empty() && self.servers.sought.is_empty() {
+        let came = adrift.came.get(&header.received).map_or(&[][..], Vec::as_slice);
+        if is_known || came.is_empty() && adrift.drafts.is_empty() && self.servers.sought.is_empty() {
             return None;
         }
         let likeness = Likeness::of_header(header);
-        let came = adrift.came.get(&header.received).into_iter().flatten().copied();
+        let came = came.iter().copied();
         let came = came.filter(|id| self.messages.get(id).is_some_and(|message| Likeness::of(message) == likeness));
         let is_its_copy = |id: &MessageId| header.draft_id.as_ref() == self.drafts.get(id).map(|draft| &draft.id);
         let drafts = adrift.drafts.iter().copied().filter(is_its_copy);
@@ -152,18 +161,18 @@ impl MailStore {
             return Some(Found::MayBe);
         }
         let of_draft = header.draft_id.as_ref().map(Likeness::of_draft);
-        let deleted = self.servers.sought.iter().find(|(_, sought)| {
+        let deleted = self.servers.sought.iter().find(|((_, mailbox), sought)| {
             let is_like = sought.likeness == likeness || Some(&sought.likeness) == of_draft.as_ref();
-            is_like && sought.account == account && mailboxes.contains(&sought.mailbox)
+            is_like && sought.account == account && mailboxes.contains(mailbox)
         });
-        deleted.map(|(id, _)| Found::Deleted(*id))
+        deleted.map(|(key, _)| Found::Deleted(*key))
     }
 
-    /// Has the message deleted for good here as `id` deleted from `account`'s server by the name
-    /// `reference`, which it was found under.
-    pub(super) fn doom_found(&mut self, account: AccountId, id: MessageId, reference: RemoteRef) {
-        if let Some(SoughtDeletion { since, .. }) = self.servers.sought.remove(&id) {
-            self.journal.sought.insert(id);
+    /// Has the message deleted for good here that was sought as `key` deleted from `account`'s server by
+    /// the name `reference`, which it was found under.
+    pub(super) fn doom_found(&mut self, account: AccountId, key: SoughtKey, reference: RemoteRef) {
+        if let Some(SoughtDeletion { since, .. }) = self.servers.sought.remove(&key) {
+            self.journal.sought.insert(key);
             self.doom_named(account, reference, Deletion::first(since));
         }
     }
@@ -177,7 +186,7 @@ impl MailStore {
         for id in lost {
             self.copy_gone(account, id);
         }
-        self.forget_sought(|sought| sought.mailbox == mailbox);
+        self.forget_sought(|(_, sought_in), _| *sought_in == mailbox);
     }
 
     /// `account`'s server answered, by `outcome`, what it was asked at the try `tries` to change of the
@@ -191,14 +200,14 @@ impl MailStore {
             Outcome::Later | Outcome::Elsewhere => false,
         };
         if tells {
-            self.forget_sought(|sought| sought.account == account && sought.was.as_ref() == Some(was));
+            self.forget_sought(|_, sought| sought.account == account && sought.was.as_ref() == Some(was));
         }
     }
 
     /// Forgets the messages deleted for good here that `forgotten` picks: their servers have them no more.
-    pub(super) fn forget_sought(&mut self, forgotten: impl Fn(&SoughtDeletion) -> bool) {
-        let over = self.servers.sought.extract_if(.., |_, sought| forgotten(sought));
-        self.journal.sought.extend(over.map(|(id, _)| id));
+    pub(super) fn forget_sought(&mut self, forgotten: impl Fn(&SoughtKey, &SoughtDeletion) -> bool) {
+        let over = self.servers.sought.extract_if(.., |key, sought| forgotten(key, sought));
+        self.journal.sought.extend(over.map(|(key, _)| key));
     }
 
     /// `account`'s server calls message `id` by another name than Ore knew, and didn't say which.
@@ -215,13 +224,16 @@ impl MailStore {
         let (Some(message), Some(copy)) = (self.messages.get(&id), self.servers.copy(id)) else { return };
         let (account, reference) = (message.account, copy.reference.clone());
         let nameless_in = copy.mailboxes.first().copied().filter(|_| reference.is_none());
-        let mailbox = self.may_have_gone_to(account, id).or(nameless_in);
-        if let (Some(mailbox), Some(since)) = (mailbox, deletion.stage().and_then(|stage| stage.due())) {
+        let may_be_in: BTreeSet<MailboxId> =
+            nameless_in.into_iter().chain(self.may_have_gone_to(account, id)).collect();
+        if let Some(since) = deletion.stage().and_then(|stage| stage.due()) {
             let likeness = self.drafts.get(&id).map(|draft| Likeness::of_draft(&draft.id));
             let likeness = likeness.unwrap_or_else(|| Likeness::of(message));
-            let was = reference.clone();
-            self.servers.sought.insert(id, SoughtDeletion { account, mailbox, likeness, was, since });
-            self.journal.sought.insert(id);
+            let sought = SoughtDeletion { account, likeness, was: reference.clone(), since };
+            for key in may_be_in.into_iter().map(|mailbox| (id, mailbox)) {
+                self.servers.sought.insert(key, sought.clone());
+                self.journal.sought.insert(key);
+            }
         }
         if let Some(reference) = reference {
             self.doom_named(account, reference, deletion);
@@ -245,13 +257,13 @@ impl MailStore {
         may_be_done && self.may_have_gone_to(account, id).is_some()
     }
 
-    /// Takes back a message deleted for good here as `id` that its server was yet to name, as it was saved.
-    pub(super) fn restore_sought(&mut self, id: MessageId, sought: SoughtDeletion) -> Result<(), StoreError> {
+    /// Takes back a message deleted for good here that was sought as `key`, as it was saved.
+    pub(super) fn restore_sought(&mut self, key: SoughtKey, sought: SoughtDeletion) -> Result<(), StoreError> {
         if self.account(sought.account).is_none() {
             return Err(StoreError::UnknownAccount(sought.account));
         }
-        self.check_filing(sought.account, &[sought.mailbox])?;
-        self.servers.sought.insert(id, sought);
+        self.check_filing(sought.account, &[key.1])?;
+        self.servers.sought.insert(key, sought);
         Ok(())
     }
 }

@@ -79,7 +79,7 @@ pub(super) fn sync<D: Dial>(
     let mut is_settled = false;
     if pass.cursor.unlisted.is_empty() {
         if changes.reset {
-            changes.is_through = true;
+            changes.is_through = pass.is_said(&changes, &batch);
         } else {
             is_settled = recheck(link, &mut changes, &pass, state)?;
         }

@@ -431,16 +431,19 @@ fn a_change_set_naming_an_unlisted_mailbox_lists_them_again_once_before_reading_
 
 #[test]
 fn a_scope_that_fails_for_itself_is_skipped_and_the_pass_goes_on() {
-    let mut state = reading_inbox();
-    assert_eq!(step(&mut state, Event::Failed(refused()), at(2)), sync(archive()));
-    assert_eq!(step(&mut state, synced(Rest::Nothing), at(3)), Effect::Changed);
-    assert_eq!(
-        state,
-        State::Resting {
-            next: at(3) + FULL_PASS_EVERY,
-            last: Last::Synced { at: at(3), skipped: vec![(inbox(), refused())] }
-        }
-    );
+    // Whether or not some of it was read first.
+    for failed in [Event::Failed(refused()), synced(Rest::Refused(refused()))] {
+        let mut state = reading_inbox();
+        assert_eq!(step(&mut state, failed, at(2)), sync(archive()));
+        assert_eq!(step(&mut state, synced(Rest::Nothing), at(3)), Effect::Changed);
+        assert_eq!(
+            state,
+            State::Resting {
+                next: at(3) + FULL_PASS_EVERY,
+                last: Last::Synced { at: at(3), skipped: vec![(inbox(), refused())] }
+            }
+        );
+    }
 
     // Listing again for a scope and failing to.
     let mut state = reading_inbox();

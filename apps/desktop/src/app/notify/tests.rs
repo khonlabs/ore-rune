@@ -59,6 +59,7 @@ fn header(remote: &str) -> Header {
         attachments: Attachments::default(),
         draft_id: None,
         version: None,
+        revised: false,
         list_id: None,
         category: Category::Primary,
     }
