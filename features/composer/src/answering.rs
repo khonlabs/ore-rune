@@ -14,7 +14,7 @@ use crate::ComposerHost;
 use crate::asking::{stop_asking, tell};
 use crate::autosave::Effect;
 use crate::dock::{ComposerId, Opened};
-use crate::leaving::go_on_closing;
+use crate::leaving::go_on_leaving;
 use crate::left_out::LeftOut;
 use crate::start::{Enclosing, Original, Reads};
 
@@ -131,16 +131,16 @@ pub(crate) fn carry<H: ComposerHost>(host: &mut H, id: ComposerId, original: Ori
     if let Some(alert) = alert {
         tell(host, id, alert);
     }
-    go_on_closing(host, id);
+    go_on_leaving(host, id);
 }
 
 /// The person waits no longer for the files composer `id` came to carry: it forwards its message without
-/// them, and goes on closing, if that waited for them.
+/// them, and goes on closing or being sent, if that waited for them.
 pub(crate) fn carry_none<H: ComposerHost>(host: &mut H, id: ComposerId) {
     let Some(composer) = host.dock_mut().composer_mut(id) else { return };
     if composer.carrying == Carrying::Asked {
         composer.carrying = Carrying::Carried { files: Vec::new(), left_out: LeftOut::default() };
-        go_on_closing(host, id);
+        go_on_leaving(host, id);
     }
 }
 

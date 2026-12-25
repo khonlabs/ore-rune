@@ -2,6 +2,7 @@
 
 use jiff::SignedDuration;
 use ore_core::formatting::{Mark, Marked};
+use ore_core::later::SendLater;
 use ore_core::outbox::Failure;
 use ore_core::{
     AccountId, Address, Answer, Attachment, Draft, InlineImage, OutboxId, OutgoingAttachment, Phase, Prefill,
@@ -31,7 +32,14 @@ pub(super) fn from_gone(s: &mut App) {
     scene_reading(s, fixture::WORK_INBOX);
     let Some(mut draft) = scene_draft(s, "Quarterly plan", "Pim <pim@ore.example>") else { return };
     draft.from = "sales@ore.example".to_owned();
-    composer::go_on(s, draft);
+    composer::go_on(s, draft, None);
+}
+
+/// A message that was scheduled, taken back to be changed.
+pub(super) fn taken_back(s: &mut App) {
+    scene_reading(s, fixture::WORK_INBOX);
+    let Some(draft) = scene_draft(s, "Quarterly plan", "Pim <pim@ore.example>") else { return };
+    composer::go_on(s, draft, Some(SendLater::MondayMorning.at(format::now(), &format::zone())));
 }
 
 /// A forward of a message with a file that is neither here nor to be had from its server.
@@ -90,7 +98,7 @@ pub(super) fn with_picture(s: &mut App) {
     let picture = Mark::Picture { id: content_id.clone(), width: Some(400) };
     draft.formatting.marks = vec![Marked { range: says.len()..says.len() + label.len(), mark: picture }];
     draft.pictures = vec![InlineImage { content_id, mime_type, data }];
-    composer::go_on(s, draft);
+    composer::go_on(s, draft, None);
 }
 
 /// A message from the work account to `to` about `subject`, for a scene.

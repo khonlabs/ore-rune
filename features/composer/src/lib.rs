@@ -46,6 +46,7 @@ mod picked;
 mod pictures;
 mod preparing;
 mod quitting;
+mod ready;
 mod recipients;
 mod scheduling;
 mod sheet;
@@ -63,8 +64,8 @@ use ore_ui::keys::{Keyboard, Keymap, ShortcutGroup};
 use rune::{El, Tx};
 
 use autosave::{Effect, Event};
+use dock::Stage;
 use leaving::discard;
-use writing::Writing;
 
 pub use assist::assisted;
 pub use dock::{ComposerId, Dock, Seat};
@@ -153,11 +154,12 @@ pub fn open<H: ComposerHost>(host: &mut H, request: Request) -> bool {
     start::open(host, request)
 }
 
-/// Opens a composer going on with `draft`, which left Drafts to be sent and didn't go, as it stands,
-/// and puts it back there at once. With no Drafts to put it in, the composer holds it until there is
-/// one, and asks before it closes.
-pub fn go_on<H: ComposerHost>(host: &mut H, draft: Draft) {
-    start::go_on(host, draft);
+/// Goes on with `draft`, which left Drafts to be sent and is to be written on: taken back, or it couldn't go.
+/// The composer that sent it opens as it was, or another does where none here did, and puts it back in Drafts
+/// at once. With no Drafts to put it in, the composer holds it until there is one, and asks before it
+/// closes. `was_for` is the time it waited for, which the composer offers to schedule it for again.
+pub fn go_on<H: ComposerHost>(host: &mut H, draft: Draft, was_for: Option<Timestamp>) {
+    start::go_on(host, draft, was_for);
 }
 
 /// Opens a composer for a new message as `prefill` fills it in, carrying `files`, as Gmail's
@@ -223,8 +225,15 @@ pub fn assist<H: ComposerHost>(host: &mut H) -> bool {
 
 /// Puts the files that have come where they can go now, and keeps each draft due to be kept at `now`, but
 /// for one that left Drafts by other hands ([`follow_drafts`]). True when one was kept, a file went in, or
-/// a composer began to ask: what shows changed.
+/// a composer began to ask: what shows changed. Lets go of the composers whose messages left the outbox: none
+/// of those can come back.
 pub fn poll<H: ComposerHost>(host: &mut H, now: f64) -> bool {
+    let store = host.store();
+    let waits = |draft: &DraftId| store.outbox().any(|queued| queued.draft.id == *draft);
+    let gone: Vec<DraftId> = host.dock().sent().filter(|draft| !waits(draft)).cloned().collect();
+    for draft in &gone {
+        host.dock_mut().forget_sent(draft);
+    }
     let asked = follow_drafts(host);
     let open: Vec<ComposerId> = host.dock().composers().iter().map(|composer| composer.id).collect();
     let mut took = false;
@@ -235,10 +244,7 @@ pub fn poll<H: ComposerHost>(host: &mut H, now: f64) -> bool {
     let due: Vec<ComposerId> = host
         .dock_mut()
         .composers_mut()
-        .filter_map(|composer| {
-            let writing = composer.writing_mut()?;
-            (writing.tick(now) == Effect::Save).then_some(composer.id)
-        })
+        .filter_map(|composer| (composer.tick(now) == Effect::Save).then_some(composer.id))
         .collect();
     let mut kept = false;
     for id in due {
@@ -316,9 +322,8 @@ pub fn inline<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -
 /// its conversation to show again. What the draft says is there, as the person writes it, and in
 /// the message only as it was last kept.
 pub fn written_in<H: ComposerHost>(host: &H, message: MessageId) -> Option<Seat> {
-    let writes = |writing: &Writing| writing.filed == Some(message);
-    let writing = host.dock().composers().iter().find(|composer| composer.writing().is_some_and(writes))?;
-    inline::shown_at(host, writing)
+    let composer = host.dock().composers().iter().find(|composer| composer.filed() == Some(message))?;
+    inline::shown_at(host, composer)
 }
 
 /// Moves each answer written under a conversation on from what the reader shows now: ask it
@@ -353,22 +358,24 @@ pub fn shortcuts(keymap: &Keymap) -> ShortcutGroup {
 }
 
 /// Keeps composer `id`'s draft as it stands, unless there is nothing in it: what was kept before
-/// stays until the composer closes. With nowhere to keep it, it waits for somewhere
-/// ([`follow_accounts`]). True when it was kept.
+/// stays until the composer closes. One yet to start keeps what is typed ahead of that ([`start::ahead`]).
+/// With nowhere to keep it, it waits for somewhere ([`follow_accounts`]). True when it was kept.
 pub(crate) fn save<H: ComposerHost>(host: &mut H, id: ComposerId) -> bool {
     let somewhere = following::is_kept_somewhere(host, id);
     elsewhere::part_if_moved_on(host, id);
-    let Some(writing) = host.dock_mut().writing_mut(id).filter(|writing| writing.draft.has_content()) else {
-        return false;
+    let Some(composer) = host.dock().composer(id) else { return false };
+    let draft = match &composer.stage {
+        Stage::Writing(writing) => Some(writing.draft.clone()),
+        Stage::Preparing(preparing) => start::ahead(host.store(), composer.opened_for, preparing),
     };
+    let filed = composer.filed();
+    let Some(draft) = draft.filter(Draft::has_content) else { return false };
+    let filed = if somewhere { host.save_draft(draft, filed).or(filed) } else { filed };
+    let Some(composer) = host.dock_mut().composer_mut(id) else { return false };
     if somewhere {
-        let (draft, filed) = (writing.draft.clone(), writing.filed);
-        let filed = host.save_draft(draft, filed).or(filed);
-        if let Some(writing) = host.dock_mut().writing_mut(id) {
-            (writing.filed, writing.elsewhere) = (filed, None);
-        }
+        composer.kept_as(filed);
     } else {
-        let waits = writing.saving.step(Event::NowhereToKeep);
+        let waits = composer.saving_mut().step(Event::NowhereToKeep);
         debug_assert_eq!(waits, Effect::None, "there is nothing to do until there is somewhere");
     }
     somewhere

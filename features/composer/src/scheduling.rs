@@ -1,21 +1,60 @@
 //! Sending later: beside Send, a menu of times to send the message at instead, tomorrow morning,
 //! tomorrow afternoon or Monday morning, each saying when that is, and Pick Date & Time…, which asks
 //! for any time to come. The composer closes as Send closes it, and the host keeps the message
-//! until then ([`ComposerHost::schedule`]).
+//! until then ([`ComposerHost::schedule`]). One taken back to be changed goes then no more, which a line
+//! over the composer's buttons says, offering that time again while it is still to come ([`taken_back`]).
 
 use ore_core::later::SendLater;
 use ore_core::{TimeZone, Timestamp};
 use ore_ui::{format, icons, space, widgets};
-use rune::{El, col, row, text};
+use rune::{El, col, icon, row, text};
 use rune_kit::{
-    Button, ButtonVariant, DateTimeField, DateTimeFieldState, DateTimeValue, DateValue, Dialog, IconButton,
-    IconButtonVariant, Kit, Menu, MenuItem, State, TimeValue,
+    Button, ButtonVariant, ControlSize, DateTimeField, DateTimeFieldState, DateTimeValue, DateValue, Dialog,
+    IconButton, IconButtonVariant, Kit, Menu, MenuItem, State, TimeValue,
 };
 
 use crate::ComposerHost;
 use crate::asking::{Asking, InMenu, ask, has_open, stop_asking, toggle};
 use crate::dock::ComposerId;
 use crate::leaving::schedule;
+use crate::writing::Writing;
+
+/// What a scheduled message waits for, beside its time: Ore sends it, not the account's server.
+const NEEDS_ORE: &str = "Ore sends it if it’s open then, or as soon as it opens after.";
+
+/// How wide the menu's note is, in points: no wider than the times over it need.
+const NOTE_WIDTH: f32 = 28.0 * space::GRID;
+
+/// Whether composer `id`'s message can't be scheduled yet, as it can't be sent.
+fn is_off<H: ComposerHost>(host: &H, id: ComposerId) -> bool {
+    host.dock().ready(id).is_err_and(|why| !why.is_waited_for())
+}
+
+/// That composer `id`'s message goes no more at the time it was scheduled for, the person having taken it
+/// back to change it, and Schedule Again, which has it go then after all. None once that time has passed.
+pub(crate) fn taken_back<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Kit) -> Option<El> {
+    let now = format::now();
+    let at = writing.was_for.filter(|&at| at > now)?;
+    let mut again = Button::new("Schedule Again")
+        .variant(ButtonVariant::Neutral)
+        .control_size(ControlSize::Small)
+        .on_press(move |host: &mut H| schedule(host, id, at));
+    if is_off(host, id) {
+        again = again.state(State::Disabled);
+    }
+    let says = format!("No longer scheduled for {}.", format::coming(at, now));
+    let line = row()
+        .key(id.key("taken-back"))
+        .w_full()
+        .px(space::MD)
+        .pt(space::SM)
+        .gap(space::SM)
+        .center_y()
+        .child(icon(&icons::CLOCK, 16.0).color(k.c.icon_muted))
+        .child(text(says).font(k.ty.small).color(k.c.text_muted).wrap().grow(1.0).min_w(0.0))
+        .child(again.build(k).key(id.key("schedule-again")));
+    Some(line)
+}
 
 /// The button beside Send and the menu of times it opens, laid in `layer`: off while Send is.
 pub(crate) fn button<H: ComposerHost>(host: &H, id: ComposerId, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -25,7 +64,7 @@ pub(crate) fn button<H: ComposerHost>(host: &H, id: ComposerId, k: &Kit, layer: 
         .label("Schedule Send")
         .expanded(open)
         .on_press(move |host: &mut H| toggle(host, id, InMenu::Schedule));
-    if !host.dock().can_send(id) {
+    if is_off(host, id) {
         trigger = trigger.state(State::Disabled);
     }
     let now = format::now();
@@ -46,7 +85,9 @@ pub(crate) fn button<H: ComposerHost>(host: &H, id: ComposerId, k: &Kit, layer: 
         .trigger(trigger.build(k).key(id.key("schedule")))
         .open(open)
         .on_close(move |host: &mut H| stop_asking(host, id));
-    offered.fold(menu, Menu::item).separator().item(pick).build(k, layer)
+    let note = text(NEEDS_ORE).font(k.ty.small).color(k.c.text_muted).wrap();
+    let note = col().key(id.key("schedule-note")).w(NOTE_WIDTH).px(space::SM + space::XS).py(space::SM).child(note);
+    offered.fold(menu, Menu::item).separator().item(pick).separator().custom(note).build(k, layer)
 }
 
 /// Pick Date & Time…: asks for when to send it, starting from the first time the menu offers.
@@ -73,13 +114,12 @@ pub(crate) fn dialog<H: ComposerHost>(id: ComposerId, when: &DateTimeFieldState,
         Some(_) => "Choose a time that hasn’t passed.".to_owned(),
         None => "Choose a date and a time.".to_owned(),
     };
-    let note = "Ore sends it if it’s open then, or as soon as it opens after.";
     let body = col()
         .w_full()
         .gap(space::SM)
         .child(field)
         .child(text(said).key(id.key("schedule-said")).font(k.ty.small).color(k.c.text_muted).wrap())
-        .child(text(note).font(k.ty.small).color(k.c.text_muted).wrap());
+        .child(text(NEEDS_ORE).font(k.ty.small).color(k.c.text_muted).wrap());
     let mut go = Button::new("Schedule Send").variant(ButtonVariant::Submit);
     match at.filter(|&at| at > now) {
         Some(at) => go = go.on_press(move |host: &mut H| schedule(host, id, at)),

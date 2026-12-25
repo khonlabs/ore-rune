@@ -6,8 +6,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use ore_core::{
-    Account, Address, Draft, Enclosed, Enclosure, MessageId, OutgoingAttachment, OutgoingMessage, Prefill, Typed,
-    parse_typed,
+    Account, Address, Draft, Enclosed, Enclosure, MessageId, OutgoingAttachment, OutgoingMessage, Prefill, Timestamp,
+    Typed, parse_typed,
 };
 use rune::machine::Attempt;
 use rune::{RetainedRegion, TextEdit};
@@ -126,6 +126,9 @@ pub(crate) struct Writing {
     /// draft written elsewhere it was taken up from, whose place its first save takes. None while it
     /// is in no Drafts.
     pub(crate) filed: Option<MessageId>,
+    /// When it was to go, before the person took it back to change it: it goes then no more, unless they
+    /// schedule it again.
+    pub(crate) was_for: Option<Timestamp>,
     /// The draft written elsewhere it was taken up from, while its first save is to take that one's
     /// place and its server may have another version of it under the same name.
     pub(crate) elsewhere: Option<Box<Elsewhere>>,
@@ -187,6 +190,7 @@ impl Writing {
             body,
             draft,
             filed,
+            was_for: None,
             elsewhere: None,
             resume,
             asked_for_bcc: false,
@@ -228,9 +232,8 @@ impl Writing {
     /// Gives `field` the keyboard, and takes it from the others. Bcc shows to take it, and so do
     /// the rows of who it goes to.
     pub(crate) fn focus(&mut self, field: Field) {
-        for each in Field::ALL {
-            self.edit_mut(each).focused = each == field;
-        }
+        self.blur();
+        self.edit_mut(field).focused = true;
         self.resume = field;
         if field == Field::Bcc {
             self.asked_for_bcc = true;
@@ -275,11 +278,12 @@ impl Writing {
         }
     }
 
-    /// Its fields let go of the keyboard.
+    /// Its fields let go of the keyboard, the assistant's among them.
     pub(crate) fn blur(&mut self) {
         for field in Field::ALL {
             self.edit_mut(field).focused = false;
         }
+        self.assist.instructions.focused = false;
     }
 
     /// Takes what the person typed in `field` into the draft at `now`, each address they finished
@@ -371,6 +375,12 @@ impl Writing {
     /// Whether another version of the draft it took up is being read, before it may take its place.
     pub(crate) fn awaits_version(&self) -> bool {
         self.elsewhere.as_ref().is_some_and(|elsewhere| elsewhere.is_awaited)
+    }
+
+    /// It left as `draft`, which was sent, and is back, in no Drafts: that names what it answers as it is known
+    /// now.
+    pub(crate) fn come_back(&mut self, draft: Draft) {
+        (self.draft, self.filed, self.elsewhere, self.saving) = (draft, None, None, Saving::Saved);
     }
 
     /// It is a draft apart from the one it took up, whose place it takes no more.
@@ -667,11 +677,6 @@ impl Writing {
     /// Whether anyone is typed in Bcc, so the row can't be hidden.
     pub(crate) fn has_bcc(&self) -> bool {
         !self.draft.bcc.trim().is_empty()
-    }
-
-    /// Whether anything is typed in To, Cc or Bcc.
-    pub(crate) fn names_anyone(&self) -> bool {
-        [&self.draft.to, &self.draft.cc, &self.draft.bcc].into_iter().any(|field| !field.trim().is_empty())
     }
 
     fn edited(&mut self, now: f64) {

@@ -227,6 +227,14 @@ impl Phase {
         }
     }
 
+    /// The time the person chose for it to go, while it waits for that.
+    pub fn scheduled_for(&self) -> Option<Timestamp> {
+        match self {
+            Self::Scheduled { at } => Some(*at),
+            _ => None,
+        }
+    }
+
     /// Whether a try failed: it is late, and the person may want to know why.
     pub fn has_failed(&self) -> bool {
         match self {

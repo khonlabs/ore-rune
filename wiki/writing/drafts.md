@@ -8,7 +8,7 @@ sources:
 
 # เขียนเมล (`ore_core::draft`, `features/composer`, `app/compose`)
 
-เกี่ยวข้อง: [ตอบและส่งต่อ](answers.md), [Draft ที่เขียนที่อื่น](drafts-elsewhere.md), [Composer](composer.md), [ไฟล์ในข้อความ](files.md), [รูปในเนื้อความ](pictures.md), [ส่งเมล](sending.md)
+เกี่ยวข้อง: [ตอบและส่งต่อ](answers.md), [Draft ที่เขียนที่อื่น](drafts-elsewhere.md), [Composer](composer.md), [เก็บ ส่ง ปิด และเอากลับ](leaving.md), [ไฟล์ในข้อความ](files.md), [รูปในเนื้อความ](pictures.md), [ส่งเมล](sending.md)
 
 composer เขียน `Draft` และไม่เปลี่ยนเมลเอง: เก็บ ทิ้ง และส่ง ผ่าน `ComposerHost` ซึ่ง app ทำกับ store
 
@@ -58,7 +58,7 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
   - draft ที่เขียนที่อื่น (เมลใน Drafts ที่ไม่มี draft ของ Ore อยู่ข้าง ๆ) ถูก take up เป็น draft ของ Ore: [Draft ที่เขียนที่อื่น](drafts-elsewhere.md)
 - **Drafts ใน store (`store/drafts.rs`)** — `save_draft` file draft เป็นเมลใน Drafts ของ account (list, เปิด, ค้น และอยู่ใน
   conversation แบบเมลทั่วไป) แล้วเก็บ `Draft` ไว้ข้างเมลนั้น; save ครั้งถัดไป file ใหม่ใต้ `MessageId` เดิม และสิ่งที่ผู้ใช้ทำกับมันแล้ว
-  ยังอยู่ (`Kept`: ดาว, label, snooze, การปิดเสียง — label ของฉบับที่อยู่ใน Trash ไม่ตามมา, ย้าย account แล้วเหลือแค่ดาว; label ไปถึงสำเนาใหม่บน
+  ยังอยู่ (`Kept`: ดาว, label, snooze, การปิดเสียง — label ของฉบับที่อยู่ใน Trash ไม่ตามมา, ย้าย account แล้วเหลือแค่ดาว; ส่งแล้วเอาคืนก็กลับมาครบ (`MailStore::sent_kept` จำไว้จนเมลไปถึงหรือ Ore ปิด); label ไปถึงสำเนาใหม่บน
   server เป็นการเปลี่ยนตามหลัง upload เพราะ server file สำเนาใหม่ไว้ใน Drafts อย่างเดียว); คำขอที่ถาม server เรื่องสำเนาเดิมไปแล้วยังรอคำตอบ
   ต่อ: draft ที่เขียนต่อขณะกำลังย้ายลง Trash ได้ชื่อใหม่ของสำเนาจากคำตอบนั้น ไม่อย่างนั้นสำเนาค้างอยู่ใน Trash; draft
   ที่ take up มา save ครั้งแรกแทนที่เมลต้นทาง — คนเขียนต่อเมลฉบับเดียว ไม่มีสำเนา; ไฟล์ที่ยังเป็น bytes เดิม (`Arc::ptr_eq`)

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use ore_core::{
     Account, AccountId, Answer, Draft, DraftId, DraftVersion, InlineImage, MailStore, MessageId, OutgoingAttachment,
-    Prefill, TakenUp, compose,
+    Prefill, TakenUp, Timestamp, compose,
 };
 use ore_ui::format;
 
@@ -16,6 +16,7 @@ use crate::autosave::{Effect, Event};
 use crate::dock::{ComposerId, Opened, Seat, Stage};
 use crate::elsewhere::Elsewhere;
 use crate::files::{self, Place};
+use crate::leaving::go_on_leaving;
 use crate::left_out::{LeftOut, Missing};
 use crate::preparing::{Given, Preparing};
 use crate::writing::{Field, Writing};
@@ -124,7 +125,10 @@ pub(crate) fn open_saying<H: ComposerHost>(host: &mut H, request: Request, sayin
             && let Some(composer) = host.dock_mut().composer_mut(open)
         {
             match &mut composer.stage {
-                Stage::Preparing(preparing) => preparing.saying = saying,
+                Stage::Preparing(preparing) => {
+                    preparing.saying = saying;
+                    keep(host, open);
+                }
                 Stage::Writing(writing) => writing.insert(&saying, now),
             }
         }
@@ -148,7 +152,7 @@ pub(crate) fn open_saying<H: ComposerHost>(host: &mut H, request: Request, sayin
             }
             None if host.store().message(message).is_some() => {
                 let version = host.store().draft_version(message).cloned();
-                let preparing = Box::new(Preparing { version, ..Preparing::default() });
+                let preparing = Box::new(Preparing { version, ..Preparing::new(host.new_draft_id()) });
                 let id = host.dock_mut().add(Opened::Edit(message), Seat::Corner, Stage::Preparing(preparing));
                 host.read_message(id, message, Reads::Draft);
             }
@@ -160,20 +164,31 @@ pub(crate) fn open_saying<H: ComposerHost>(host: &mut H, request: Request, sayin
             }
             // Under its conversation where the reader shows that, as Gmail writes an answer.
             let seat = if host.answers_here(message) { Seat::Inline } else { Seat::Corner };
-            let id = host.dock_mut().add(
-                Opened::Answer(message, answer),
-                seat,
-                Stage::Preparing(Box::new(Preparing::saying(saying))),
-            );
+            let written = !saying.is_empty();
+            let preparing = Box::new(Preparing { saying, ..Preparing::new(host.new_draft_id()) });
+            let id = host.dock_mut().add(Opened::Answer(message, answer), seat, Stage::Preparing(preparing));
+            if written {
+                keep(host, id);
+            }
             host.read_message(id, message, if answer == Answer::Forward { Reads::Forwarded } else { Reads::Quoted });
         }
     }
     true
 }
 
-/// Opens a composer going on with `draft`, kept in Drafts no longer, and puts it back there at once.
-pub(crate) fn go_on<H: ComposerHost>(host: &mut H, draft: Draft) {
-    let id = add_writing(host, Opened::New, Writing::new(draft, None));
+/// Goes on with `draft`, kept in Drafts no longer, and puts it back there at once: in the composer that sent
+/// it, as that was, where the person sees it, or in one of its own. It waited for `was_for`, if for any time.
+pub(crate) fn go_on<H: ComposerHost>(host: &mut H, draft: Draft, was_for: Option<Timestamp>) {
+    let id = match host.dock_mut().take_back(&draft) {
+        Some(id) => {
+            inline::bring_in_sight(host, id);
+            id
+        }
+        None => add_writing(host, Opened::New, Writing::new(draft, None)),
+    };
+    if let Some(writing) = host.dock_mut().writing_mut(id) {
+        writing.was_for = was_for;
+    }
     following::follow_accounts(host);
     keep(host, id);
 }
@@ -181,7 +196,8 @@ pub(crate) fn go_on<H: ComposerHost>(host: &mut H, draft: Draft) {
 /// Keeps composer `id`'s draft at once, as it holds something of the person's from its start that is
 /// kept nowhere yet: closed without a word more, it is in Drafts.
 fn keep<H: ComposerHost>(host: &mut H, id: ComposerId) {
-    if host.dock_mut().writing_mut(id).map(|writing| writing.saving.step(Event::Changed)) == Some(Effect::Save) {
+    let changed = host.dock_mut().composer_mut(id).map(|composer| composer.saving_mut().step(Event::Changed));
+    if changed == Some(Effect::Save) {
         save(host, id);
     }
 }
@@ -225,7 +241,7 @@ pub(crate) fn read<H: ComposerHost>(host: &mut H, id: ComposerId, original: Orig
     }
     let Stage::Preparing(preparing) = &composer.stage else { return };
     let (opened_for, saying, version) = (composer.opened_for, preparing.saying.clone(), preparing.version.clone());
-    let draft_id = host.new_draft_id();
+    let draft_id = preparing.draft.clone();
     let store = host.store();
     let started = match opened_for {
         Opened::Answer(message, answer) => answered(store, message, answer, draft_id, original, saying),
@@ -246,6 +262,7 @@ pub(crate) fn read<H: ComposerHost>(host: &mut H, id: ComposerId, original: Orig
             if let Some(alert) = alert {
                 tell(host, id, alert);
             }
+            go_on_leaving(host, id);
         }
         // No account left to write from.
         None => {
@@ -266,7 +283,7 @@ pub(crate) fn go_on_without<H: ComposerHost>(host: &mut H, id: ComposerId, accou
         return;
     }
     let prefill = Prefill { body: saying, ..Prefill::default() };
-    let writing = Writing::new(Draft::start(host.new_draft_id(), &prefill, account), None);
+    let writing = Writing::new(Draft::start(preparing.draft.clone(), &prefill, account), None);
     let dock = host.dock_mut();
     if let Some(composer) = dock.composer_mut(id) {
         composer.opened_for = Opened::New;
@@ -277,12 +294,13 @@ pub(crate) fn go_on_without<H: ComposerHost>(host: &mut H, id: ComposerId, accou
 
 /// Composer `id`, which waited for this, starts writing `writing`, and takes up what the person had it
 /// hold meanwhile: what they typed ahead goes on in `field`, where they typed it, and what they attached
-/// goes in after. What is theirs of it is kept at once.
+/// goes in after. It is kept at once where any of it is theirs, or was kept already.
 fn start<H: ComposerHost>(host: &mut H, id: ComposerId, mut writing: Writing, field: Option<Field>) {
     let Some(Stage::Preparing(preparing)) = host.dock_mut().composer_mut(id).map(|composer| &mut composer.stage) else {
         return;
     };
-    let mut theirs = !preparing.saying.is_empty();
+    let mut theirs = !preparing.saying.is_empty() || preparing.filed.is_some();
+    writing.filed = writing.filed.or(preparing.filed);
     if let Some(field) = field {
         theirs |= writing.take_up(field, preparing.ahead.clone());
     }
@@ -358,6 +376,17 @@ fn answered(
         }
     };
     Some((Writing::new(draft, None), carrying, alert))
+}
+
+/// What `preparing`, opened for `opened_for`, holds of a reply yet to start, for that to be in Drafts
+/// meanwhile: who it goes to, its subject and what the person typed, without what it quotes, which is yet
+/// to come. None of what a forward or a draft written elsewhere starts from can be left out so.
+pub(crate) fn ahead(store: &MailStore, opened_for: Opened, preparing: &Preparing) -> Option<Draft> {
+    let Opened::Answer(message, answer @ (Answer::Reply | Answer::ReplyAll)) = opened_for else { return None };
+    let (id, saying) = (preparing.draft.clone(), preparing.saying.clone());
+    let (mut writing, ..) = answered(store, message, answer, id, Original::default(), saying)?;
+    writing.take_up(Field::Body, preparing.ahead.clone());
+    Some(Draft { enclosure: None, ..writing.draft })
 }
 
 /// The draft written elsewhere `message` is, taken up as draft `id` with what `original` read of

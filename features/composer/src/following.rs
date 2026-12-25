@@ -13,12 +13,13 @@
 //! with what it holds, rather than put back what the person was done with, or send it a second time.
 //! Back in Drafts by itself, the person having undone deleting it, it is gone on with unasked.
 
-use ore_core::{Account, AccountId, MailStore, MailboxRole, Message, MessageId};
+use ore_core::{Account, AccountId, Answer, MailStore, MailboxRole, Message, MessageId};
 
 use crate::answering::Carrying;
 use crate::asking::{Alert, Asking, stop_asking, tell_anew};
 use crate::autosave::{Effect, Event};
-use crate::dock::{Composer, ComposerId, Opened};
+use crate::dock::{Composer, ComposerId, Opened, Stage};
+use crate::leaving::go_on_leaving;
 use crate::left_out::{LeftOut, Missing};
 use crate::{ComposerHost, elsewhere, save, start};
 
@@ -72,9 +73,13 @@ pub(crate) fn account_removed<H: ComposerHost>(host: &mut H, account: AccountId)
             (true, false) => moved.clone(),
             (false, true) => format!("The account of the message this one forwards has been removed. {without}"),
             // It goes on whole.
-            (false, false) => continue,
+            (false, false) => {
+                go_on_leaving(host, id);
+                continue;
+            }
         };
         tell_anew(host, id, Alert::new("Account Removed", message));
+        go_on_leaving(host, id);
     }
 }
 
@@ -123,7 +128,7 @@ fn keep_unkept<H: ComposerHost>(host: &mut H) -> bool {
             composer.questions.settle();
             kept = true;
         }
-        if composer.writing_mut().map(|writing| writing.saving.step(Event::SomewhereToKeep)) == Some(Effect::Save) {
+        if composer.saving_mut().step(Event::SomewhereToKeep) == Effect::Save {
             save(host, id);
             kept = true;
         }
@@ -200,9 +205,19 @@ fn move_to<H: ComposerHost>(host: &mut H, id: ComposerId, account: &Account) {
 }
 
 /// Whether composer `id`'s message has a Drafts to be kept in: none while its account is gone with
-/// no other to take it, or is one whose Drafts isn't listed.
+/// no other to take it, or is one whose Drafts isn't listed. A forward yet to start is kept nowhere: without
+/// the message it is to carry it would say nothing of that.
 pub(crate) fn is_kept_somewhere<H: ComposerHost>(host: &H, id: ComposerId) -> bool {
-    host.dock().writing(id).is_some_and(|writing| keeps_drafts(host.store(), writing.draft.account))
+    let store = host.store();
+    let Some(composer) = host.dock().composer(id) else { return false };
+    let account = match (&composer.stage, composer.opened_for) {
+        (Stage::Writing(writing), _) => Some(writing.draft.account),
+        (Stage::Preparing(_), Opened::New | Opened::Answer(_, Answer::Forward)) => None,
+        (Stage::Preparing(_), Opened::Edit(message) | Opened::Answer(message, _)) => {
+            store.message(message).map(|message| message.account)
+        }
+    };
+    account.is_some_and(|account| keeps_drafts(store, account))
 }
 
 /// Whether `account` has a Drafts to keep messages in: one just added has none until its server's

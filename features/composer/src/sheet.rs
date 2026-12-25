@@ -29,8 +29,8 @@ pub(crate) fn message<H: ComposerHost>(
         .children(enclosed::view(host, id, writing, scheme))
 }
 
-/// What stands under the message: the files, the formatting and assistant bars while they show,
-/// and the actions.
+/// What stands under the message: the files, the formatting and assistant bars while they show, the time
+/// a message taken back was scheduled for, and the actions.
 pub(crate) fn foot<H: ComposerHost>(
     host: &H,
     id: ComposerId,
@@ -43,6 +43,7 @@ pub(crate) fn foot<H: ComposerHost>(
     foot.extend(files::shelf::view(host, id, scheme));
     foot.extend(formatting::bar(host, id, writing, k, layer));
     foot.extend(assist::bar(host, id, writing, k, layer));
+    foot.extend(scheduling::taken_back(host, id, writing, k));
     foot.push(actions::<H>(host, id, writing, k, layer));
     foot
 }
@@ -51,7 +52,6 @@ pub(crate) fn foot<H: ComposerHost>(
 /// them, Discard.
 fn actions<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Kit, layer: &mut Vec<El>) -> El {
     let keyboard = host.keyboard();
-    let can_send = host.dock().can_send(id);
     let mut send_button = Button::new("Send")
         .variant(ButtonVariant::Submit)
         .icon(&icons::SEND)
@@ -59,8 +59,11 @@ fn actions<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Kit
     if let Some(hint) = keyboard.hint(&keys::SEND) {
         send_button = send_button.shortcut(hint);
     }
-    if !can_send {
-        send_button = send_button.state(State::Disabled);
+    if let Err(why) = host.dock().ready(id) {
+        send_button = send_button.help(why.help());
+        if !why.is_waited_for() {
+            send_button = send_button.state(State::Disabled);
+        }
     }
     let mut attach = IconButton::new(&icons::PAPERCLIP)
         .variant(IconButtonVariant::GhostMuted)

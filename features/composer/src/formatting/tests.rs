@@ -197,7 +197,8 @@ fn what_was_undone_the_moment_before_sending_goes_undone() {
     rt.update(|host, _| {
         let id = host.dock.expanded().expect("expanded");
         let writing = host.dock.writing_mut(id).unwrap();
-        writing.draft.to = "nok@ore.example".to_owned();
+        writing.edit_mut(Field::To).insert("nok@ore.example");
+        writing.typed(Field::To, 0.0);
         writing.draft.subject = "Lunch".to_owned();
         writing.edit_mut(Field::Body).undo();
         crate::leaving::send(host, id);

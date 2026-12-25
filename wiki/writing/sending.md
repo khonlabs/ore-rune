@@ -87,7 +87,7 @@ Schedule Send ([ถามก่อนส่ง](drafts.md)): ไฟล์ที�
     ลบ account เอาสำเนาไปด้วย และ `pending_work.changes` นับมัน; ผู้ใช้ลบฉบับใน Sent ที่นี่ถาวรก่อน (`SentCopy::filed_as`) →
     ไม่ file แล้ว (`leave_unfiled`) ไม่งั้นมันกลับมาจาก server
 - **app** — `App::send` (จาก composer หลัง save draft ล่าสุด): `queue` ด้วย hold `choices.undo_send` (เลือกใน Settings: ปิด, 5–30 s) → notice
-  "Sending…" + Undo และ ⌘Z (`Change::Send` ใน `History`) → `unsend` เอาคืนแล้วเปิด composer อีกครั้ง (`composer::go_on`)
+  "Sending…" + Undo และ ⌘Z (`Change::Send` ใน `History`) → `unsend` เอาคืนแล้วเปิด composer [ตามที่มันเป็น](leaving.md) (`composer::go_on`)
   - ทุก poll สองจังหวะ: `take_reports` ก่อน sync, `start_due` หลัง `poll_sync` (sync อาจเพิ่งถึง server และเร่งเมลที่รออยู่: ออกใน poll
     เดียวกัน). `Errand` (`ore_sync`) คือสิ่งที่ phase นั้นให้ถาม server หนึ่งอย่าง: ประกอบ, ส่ง, ถามว่าไปหรือยัง, file สำเนา, ลบของที่ค้าง; รันบน worker ได้ `Report` ซึ่ง
     `Report::keep` ใส่ลง store แล้วบอกสิ่งที่เหลือให้ทำ (`Upshot`): ไปขั้นต่อไป, บอกผู้ใช้. อยู่ใน `ore-sync` ไม่ใช่ app เพื่อให้ทดสอบทั้งเส้นทางกับ `MailStore` จริงและ Outlook ใน memory ได้

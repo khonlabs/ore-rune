@@ -155,7 +155,7 @@ fn an_address_its_account_no_longer_sends_from_stays_the_one_chosen_and_nothing_
     let edited = host.dock.composers().last().unwrap().id;
     assert_eq!(draft(&host, edited).from, "hello@example.com");
     host.dock.remove(edited);
-    crate::go_on(&mut host, written);
+    crate::go_on(&mut host, written, None);
     let back = host.dock.composers().last().unwrap().id;
     assert_eq!(draft(&host, back).from, "hello@example.com");
 
@@ -240,7 +240,7 @@ fn a_forward_whose_original_goes_with_its_account_waits_for_its_files_no_longer(
         let written = host.dock.writing_mut(id).unwrap();
         written.edit_mut(crate::Field::To).replace_text("ploy@ore.example".to_owned());
         written.typed(crate::Field::To, 2.0);
-        assert!(!host.dock.is_preparing(id) && host.dock.can_send(id), "nothing more is to come");
+        assert!(!host.dock.is_preparing(id) && host.dock.ready(id).is_ok(), "nothing more is to come");
         crate::asking::stop_asking(&mut host, id);
         send(&mut host, id);
         assert_eq!(host.sent.is_empty(), has_files, "without them it goes once the person says so");

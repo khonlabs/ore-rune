@@ -3,7 +3,7 @@ use ore_core::{AccountEdit, Answer, Prefill, SenderAlias, fixture};
 use rune::{Key, Runtime};
 
 use super::*;
-use crate::tests::{Host, click, command, message, only, read_original, settle, texts, window, writing_new};
+use crate::tests::{Host, click, command, message, only, read_original, settle, texts, type_text, window, writing_new};
 use crate::{Request, open};
 
 const FIRST: AskId = AskId(1);
@@ -477,4 +477,28 @@ fn a_rewrite_keeps_the_pictures_links_and_lists_it_writes_over_and_takes_back_as
     settle(&mut rt);
     command(&mut rt, Key::Command('z'), false, false);
     assert_eq!((&only(&rt).draft.text[..], &only(&rt).draft.formatting), (text, &was), "one step");
+}
+
+#[test]
+fn the_key_that_sends_has_the_assistant_write_while_the_person_tells_it_what_to() {
+    let mut rt = new_message(Offer::Ready);
+    type_text(&mut rt, "ploy@ore.example");
+    command(&mut rt, Key::Command('4'), false, true);
+    type_text(&mut rt, "Lunch");
+    click(&mut rt, "composer-1-assist");
+    type_text(&mut rt, "Ask about Friday");
+    command(&mut rt, Key::Enter, false, false);
+    assert!(rt.state.sent.is_empty(), "the message isn’t what the key was for");
+    assert_eq!(rt.state.tasks.len(), 1, "it asks the assistant");
+
+    // Pressed again as it writes, it says what the message waits for.
+    command(&mut rt, Key::Enter, false, false);
+    assert!(rt.state.sent.is_empty() && rt.state.tasks.len() == 1);
+    assert!(texts(&rt).iter().any(|said| said.starts_with("The assistant is still writing. Send the message once")));
+    click(&mut rt, "composer-1-alert-ok");
+    answer(&mut rt, AskId(1), Ok("Is Friday good?"));
+    writing_mut(&mut rt).focus(Field::Body);
+    settle(&mut rt);
+    command(&mut rt, Key::Enter, false, false);
+    assert_eq!(rt.state.sent.len(), 1, "written, it goes");
 }

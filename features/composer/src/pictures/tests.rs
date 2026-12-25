@@ -336,9 +336,9 @@ mod with_words {
             host.dock.writing_mut(id).unwrap().typed(Field::To, 0.0);
         });
         let id = rt.state.dock.composers()[0].id;
-        assert!(!rt.state.dock.can_send(id), "a picture is still to come");
+        assert!(rt.state.dock.ready(id).is_err(), "a picture is still to come");
         fetched(&mut rt, 0, Ok(png(120, 80)));
-        assert!(!rt.state.dock.can_send(id));
+        assert!(rt.state.dock.ready(id).is_err());
         // The other is taken out: Backspace after it takes it whole.
         rt.update(|host, _| {
             let at = host.dock.writing(id).unwrap().edit(Field::Body).text.find(" dog").unwrap();
@@ -347,7 +347,7 @@ mod with_words {
         rt.key(rune::KeyEvent { key: Key::Backspace, mods: rune::Mods::default() });
         settle(&mut rt);
         assert_eq!(body(&rt), "Here: A [image: cat] and a  dog");
-        assert!(rt.state.dock.can_send(id));
+        assert!(rt.state.dock.ready(id).is_ok());
         click(&mut rt, "composer-1-send");
         let [sent] = rt.state.sent.as_slice() else { panic!("sent") };
         assert_eq!(sent.pictures.len(), 1);

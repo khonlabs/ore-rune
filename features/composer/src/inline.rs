@@ -106,7 +106,8 @@ fn card<H: ComposerHost>(host: &H, composer: &Composer, scheme: &Scheme, layer: 
         .role("group")
         .label(composer.title().to_owned())
         .preserve_focus_on_press(true)
-        .on_press(move |host: &mut H| host.dock_mut().bring_forward(id));
+        .on_press(move |host: &mut H| host.dock_mut().bring_forward(id))
+        .on_key_preview(move |host: &mut H, ev: &KeyEvent, tx: &mut Tx| keys::on_key(host, id, ev, tx));
     frame = match &composer.stage {
         Stage::Writing(writing) => {
             let head = head::<H>(host, composer, writing, scheme, layer);
@@ -118,9 +119,7 @@ fn card<H: ComposerHost>(host: &H, composer: &Composer, scheme: &Scheme, layer: 
                 .child(sheet::message(host, id, writing, head, BODY_ROWS, scheme))
                 .children(sheet::foot(host, id, writing, scheme, layer))
                 .transition(Transition::opacity());
-            frame
-                .on_key_preview(move |host: &mut H, ev: &KeyEvent, tx: &mut Tx| keys::on_key(host, id, ev, tx))
-                .child(written)
+            frame.child(written)
         }
         Stage::Preparing(preparing) => {
             let waits = preparing::view::<H>(id, composer.opened_for, preparing, BODY_ROWS, k).min_h(PREPARING_HEIGHT);

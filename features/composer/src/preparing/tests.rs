@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use ore_core::{Answer, DraftId, MessageId};
+use ore_core::{Answer, Draft, DraftId, MessageId};
 use rune::{ClipboardContent, ClipboardImage, Key, Runtime};
 
 use crate::tests::{
@@ -152,8 +152,70 @@ fn what_is_typed_ahead_is_not_lost_as_the_answer_is_left_or_closed() {
     });
     settle(&mut rt);
     click(&mut rt, "composer-1-close");
-    assert!(rt.find("composer-1-close-dialog").is_some(), "asked first, as it is kept nowhere yet");
-    command(&mut rt, Key::Escape, false, false);
+    assert!(rt.state.dock.is_empty(), "nothing is asked, as nothing is lost");
+    assert!(ahead_kept(&rt).is_some_and(|draft| draft.text.starts_with("Friday works")));
+}
+
+/// The draft kept of the one answer opened, if one is.
+fn ahead_kept(rt: &Runtime<Host>) -> Option<&Draft> {
+    let store = &rt.state.store;
+    store.draft(store.draft_message(&DraftId::new("D-1"))?)
+}
+
+#[test]
+fn what_is_typed_ahead_in_a_reply_is_in_drafts_once_typing_pauses() {
+    let (mut rt, lunch) = waiting(Answer::Reply);
+    type_text(&mut rt, "Friday works");
+    let due = rt.state.dock.next_due().expect("the window wakes to keep it");
+    assert!(crate::poll(&mut rt.state, due));
+    let kept = ahead_kept(&rt).expect("kept before what it answers came");
+    let answered = rt.state.store.message(lunch).unwrap();
+    assert!(kept.text.starts_with("Friday works"));
+    assert_eq!(kept.subject, format!("Re: {}", answered.subject));
+    assert!(kept.to.contains(&answered.from.email) && kept.enclosure.is_none(), "to whom it goes, quoting nothing yet");
+
+    let filed = rt.state.store.draft_message(&DraftId::new("D-1"));
+    assert!(crate::written_in(&rt.state, filed.unwrap()).is_some(), "the reader leaves it to its composer");
+    come(&mut rt);
+    let writing = only(&rt);
+    assert_eq!((writing.filed, writing.draft.id.clone()), (filed, DraftId::new("D-1")), "it goes on as that draft");
+    assert!(ahead_kept(&rt).unwrap().enclosure.is_some(), "kept with what it quotes");
+}
+
+#[test]
+fn what_was_typed_ahead_and_taken_back_leaves_no_draft() {
+    let (mut rt, _) = waiting(Answer::Reply);
+    type_text(&mut rt, "F");
+    assert!(crate::poll(&mut rt.state, 60.0));
+    rt.key(rune::KeyEvent { key: Key::Backspace, mods: rune::Mods::default() });
+    settle(&mut rt);
+    rt.update(|host, _| crate::leaving::close(host, host.dock.composers()[0].id));
+    assert!(rt.state.dock.is_empty() && ahead_kept(&rt).is_none());
+}
+
+#[test]
+fn who_a_forward_goes_to_is_kept_once_it_carries_its_message() {
+    let (mut rt, _) = waiting(Answer::Forward);
+    type_text(&mut rt, "nok@ore.example");
+    assert!(!crate::poll(&mut rt.state, 60.0));
+    assert!(ahead_kept(&rt).is_none(), "kept now, it would read as a message of its own that says nothing");
+    rt.update(|host, _| crate::leaving::close(host, host.dock.composers()[0].id));
+    settle(&mut rt);
+    assert!(rt.find("composer-1-close-dialog").is_some(), "so closing it asks");
+    click(&mut rt, "composer-1-close-cancel");
+    come(&mut rt);
+    assert!(ahead_kept(&rt).is_some_and(|draft| draft.enclosure.is_some()));
+}
+
+#[test]
+fn send_says_that_an_answer_getting_ready_cant_go_yet() {
+    let (mut rt, _) = waiting(Answer::Reply);
+    type_text(&mut rt, "Friday works");
+    command(&mut rt, Key::Enter, false, false);
+    assert!(says(&rt, "This message is still being opened. Send it once it’s here."));
+    click(&mut rt, "composer-1-alert-ok");
+    come(&mut rt);
+    assert!(only(&rt).draft.text.starts_with("Friday works"));
 }
 
 /// Lets go of the file at `path` on the answer, wherever it shows.

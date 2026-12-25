@@ -372,6 +372,8 @@ const ALL: &[Scene] = &[
     ("compose-draft-left", composing::draft_left),
     // …from an address its account sends from no more.
     ("compose-from-gone", composing::from_gone),
+    // …scheduled, and taken back to be changed.
+    ("compose-taken-back", composing::taken_back),
     // A reply to everyone the open message went to, quoting it, beside a new message minimized,
     // with a notice keeping clear of them.
     ("reply", |s: &mut App| {

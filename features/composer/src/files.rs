@@ -16,7 +16,7 @@ use rune::{FileDialogOptions, Tx};
 use crate::ComposerHost;
 use crate::asking::{Alert, tell};
 use crate::dock::{ComposerId, Stage};
-use crate::leaving::go_on_closing;
+use crate::leaving::go_on_leaving;
 use crate::pictures;
 use crate::preparing::{self, Given};
 
@@ -142,14 +142,14 @@ pub(crate) fn take_in<H: ComposerHost>(host: &mut H, id: ComposerId, now: f64) -
 }
 
 /// Composer `id` waits for fewer files than it did, `unattached` those that couldn't be attached: they are
-/// said together, and a composer the person was closing goes on.
+/// said together, and a composer the person was closing or sending goes on.
 fn waited_less<H: ComposerHost>(host: &mut H, id: ComposerId, unattached: &[Unattached]) {
     if !unattached.is_empty() {
         let only_pictures = unattached.iter().all(|file| matches!(file, Unattached::Unavailable));
         let title = if only_pictures { "Couldn’t Paste Pictures" } else { "Couldn’t Attach" };
         tell(host, id, Alert::new(title, said(unattached)));
     }
-    go_on_closing(host, id);
+    go_on_leaving(host, id);
 }
 
 /// Why each of `unattached` isn't attached, a sentence or two for each reason.

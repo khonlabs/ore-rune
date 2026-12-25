@@ -82,7 +82,7 @@ fn a_draft_written_on_elsewhere_meanwhile_is_never_put_out_of_the_way() {
     types(&mut host, id, " we spoke of", 1.0);
     poll(&mut host, 60.0);
     assert_eq!(host.reads, [(id, theirs, Reads::Draft)], "read anew, before anything is kept");
-    assert_eq!((host.saves, host.dock.can_send(id)), (0, false));
+    assert_eq!((host.saves, host.dock.ready(id).is_ok()), (0, false));
 
     crate::read(&mut host, id, drafted("The terms, and the price"));
     poll(&mut host, 61.0);

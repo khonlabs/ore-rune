@@ -156,9 +156,10 @@ impl Assist {
         self.is_working() || !self.instructions.text.trim().is_empty()
     }
 
-    /// Whether the person is telling it what to write: what they type is its own.
+    /// Whether the person is telling it what to write: what they type is its own, and so is the key that
+    /// sends.
     pub(crate) fn is_told(&self) -> bool {
-        self.instructions.focused
+        self.phase == Phase::Open && self.instructions.focused
     }
 
     /// Whether what it works on is to be written as the person told it to.
@@ -207,12 +208,16 @@ pub(crate) fn toggle<H: ComposerHost>(host: &mut H, id: ComposerId) {
     step(&mut writing.assist.phase, Event::Toggle);
     writing.assist.rewrites = Rewrites::Closed;
     if writing.assist.phase == Phase::Closed {
-        writing.assist.instructions.focused = false;
         writing.refocus();
     } else {
         writing.blur();
         writing.assist.instructions.focused = true;
     }
+}
+
+/// Has the assistant of composer `id` write what the person told it, as Write does.
+pub(crate) fn write<H: ComposerHost>(host: &mut H, id: ComposerId) {
+    ask(host, id, Kind::Write);
 }
 
 /// Asks the assistant of composer `id` for `kind`: on what is selected in the message, or on the
@@ -340,16 +345,16 @@ fn asking<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Kit,
         .placeholder(placeholder)
         .leading_icon(&icons::SPARKLES)
         .on_edit_opt(move |host: &mut H| Some(&mut host.dock_mut().writing_mut(id)?.assist.instructions))
-        .on_submit(move |host: &mut H, _: &mut Tx| ask(host, id, Kind::Write))
+        .on_submit(move |host: &mut H, _: &mut Tx| write(host, id))
         .build(k)
         .key(id.key("assist-instructions"))
         .grow(1.0)
         .min_w(0.0);
-    let mut write = Button::new("Write").variant(ButtonVariant::Submit).control_size(ControlSize::Small);
+    let mut button = Button::new("Write").variant(ButtonVariant::Submit).control_size(ControlSize::Small);
     if can_write(writing) {
-        write = write.on_press(move |host: &mut H| ask(host, id, Kind::Write));
+        button = button.on_press(move |host: &mut H| write(host, id));
     } else {
-        write = write.state(State::Disabled);
+        button = button.state(State::Disabled);
     }
     let rewrite = rewrites(host, id, writing, k, layer);
     row()
@@ -357,7 +362,7 @@ fn asking<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Kit,
         .gap(space::SM)
         .center_y()
         .child(field)
-        .child(write.build(k).key(id.key("assist-write")))
+        .child(button.build(k).key(id.key("assist-write")))
         .child(rewrite)
 }
 

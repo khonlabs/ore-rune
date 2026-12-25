@@ -159,6 +159,7 @@ pub(crate) fn ahead<H: ComposerHost>(id: ComposerId, field: Field, edit: &TextEd
         .rows(rows)
         .label(field.name())
         .on_edit_opt(move |host: &mut H| host.dock_mut().ahead_mut(id))
+        .on_change(move |host: &mut H, tx: &mut Tx| host.dock_mut().typed_ahead(id, tx.clock()))
         .on_focus_change(entered)
         .on_input_paste(move |host: &mut H, content: &ClipboardContent, tx: &mut Tx| {
             pictures::pasted(host, id, content, Place::Text, tx.clock())

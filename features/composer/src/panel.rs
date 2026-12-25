@@ -2,7 +2,7 @@
 //! and while it is expanded its fields, the message and its foot ([`sheet`]).
 
 use ore_ui::{Scheme, icons, space, widgets};
-use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
+use rune::{El, KeyEvent, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Menu, MenuItem};
 
 use crate::dock::{Composer, ComposerId, Dock, Seat, Stage};
@@ -204,15 +204,13 @@ fn panel<H: ComposerHost>(host: &H, composer: &Composer, expanded: bool, scheme:
         // does; one on a button inside leaves the keyboard where it was.
         panel = panel
             .on_press(move |host: &mut H| host.dock_mut().bring_forward(id))
+            .on_key_preview(move |host: &mut H, ev: &KeyEvent, tx: &mut Tx| keys::on_key(host, id, ev, tx))
             .child(el().w_full().h(1.0).fill(c.border_muted));
         panel = match &composer.stage {
             Stage::Writing(writing) => {
                 let head = fields::header(host, id, writing, scheme, layer);
                 let message = sheet::message(host, id, writing, head, BODY_ROWS, scheme);
                 panel
-                    .on_key_preview(move |host: &mut H, ev: &rune::KeyEvent, tx: &mut Tx| {
-                        keys::on_key(host, id, ev, tx)
-                    })
                     .child(message.grow(1.0).shrink_by(PAGE_YIELDS).min_h(LEAST_PAGE).scroll(ScrollSpec::default()))
                     .children(sheet::foot(host, id, writing, scheme, layer))
             }

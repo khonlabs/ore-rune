@@ -912,9 +912,9 @@ pub(crate) fn read_original(host: &mut Host, composer: ComposerId, text: String)
     read(host, composer, quoting(&text));
 }
 
-/// Whether the menu bar offers to send the message in front.
+/// Whether the message in front can go now.
 pub(crate) fn can_send(rt: &Runtime<Host>) -> bool {
-    offers(&rt.state).iter().any(|offer| offer.title == "Send" && offer.enabled)
+    rt.state.dock.front().is_some_and(|id| rt.state.dock.ready(id).is_ok())
 }
 
 /// Whether the composer asks the person something.
@@ -1023,7 +1023,7 @@ fn the_menu_bar_is_offered_the_composers_commands_on_the_expanded_one() {
     assert_eq!(
         offered(&rt),
         [
-            ("Send", false),
+            ("Send", true),
             ("Attach Files…", true),
             ("Discard Draft", true),
             ("Write with AI…", false),
@@ -1043,10 +1043,13 @@ fn the_menu_bar_is_offered_the_composers_commands_on_the_expanded_one() {
             ("Remove Formatting", true),
             ("Insert Link…", true),
         ],
-        "Send waits for someone to send to, Write with AI… for a provider; the fields go as their labels name them",
+        "Send says what it waits for, Write with AI… is there with a provider; the fields go as their labels name them",
     );
+    rt.update(|host, tx| ran = run(host, Command::Send, tx));
+    settle(&mut rt);
+    assert!(ran && says(&rt, "Add at least one recipient."), "it says why it can’t go yet");
+    click(&mut rt, "composer-1-alert-ok");
     type_text(&mut rt, "ploy@ore.example");
-    assert_eq!(offered(&rt)[0], ("Send", true));
 
     click(&mut rt, "composer-1-minimize");
     assert!(offered(&rt).iter().all(|&(_, enabled)| !enabled), "minimized, it isn't the one written in");

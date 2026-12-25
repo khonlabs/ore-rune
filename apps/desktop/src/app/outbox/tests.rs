@@ -228,7 +228,7 @@ fn undo_takes_a_held_message_back_to_drafts_and_opens_it_again() {
     assert_eq!(rt.state.store.outbox().count(), 0);
     assert!(told(&rt).is_empty(), "the notice closed");
     assert!(writing(&rt, SUBJECT), "open again");
-    assert!(shows(&rt, SUBJECT));
+    assert!(rt.find("composer-1-inline").is_some(), "under what it answers, where it was written");
     let back = in_mailbox(&rt.state, fixture::WORK_DRAFTS);
     assert!(back.iter().any(|m| rt.state.store.message(*m).is_some_and(|m| m.subject == SUBJECT)), "in Drafts");
     assert!(server.taken().is_empty());
@@ -1018,6 +1018,21 @@ fn a_message_scheduled_waits_in_the_outbox_until_the_person_sends_it_now() {
     press(&mut rt, Key::Command('z'), command());
     settle(&mut rt, &woken);
     assert!(!writing(&rt, SUBJECT), "⌘Z has nothing of it to take back");
+}
+
+#[test]
+fn a_scheduled_message_changed_from_the_outbox_is_scheduled_for_its_time_again_in_one_press() {
+    let server = Server::default();
+    let (mut rt, woken, _) = sending(&server, Duration::from_secs(5));
+    reply_and_schedule(&mut rt, &woken);
+    let (id, phase) = only_queued(&rt.state);
+    click(&mut rt, &woken, "outbox-button");
+    click(&mut rt, &woken, &format!("outbox-{}-edit", id.0));
+    assert_eq!(rt.state.store.outbox().count(), 0, "it goes no more while it is changed");
+    assert!(writing(&rt, SUBJECT));
+
+    click(&mut rt, &woken, "composer-1-schedule-again");
+    assert_eq!(only_queued(&rt.state).1, phase, "for the time it had");
 }
 
 #[test]

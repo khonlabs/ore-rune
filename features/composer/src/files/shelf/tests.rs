@@ -131,7 +131,7 @@ fn made_a_forward() -> Runtime<Host> {
 fn a_forward_waiting_for_its_messages_files_says_so_until_they_come() {
     let mut rt = made_a_forward();
     assert!(says(&rt, "Original message’s files"), "why Send waits");
-    assert!(!rt.state.dock.can_send(only_id(&rt)));
+    assert!(rt.state.dock.ready(only_id(&rt)).is_err());
     let composer = only_id(&rt);
     let original = Original { files: vec![file("menu.pdf", "application/pdf")], ..Original::default() };
     rt.update(|host, _| read(host, composer, original));
@@ -145,7 +145,7 @@ fn a_forward_goes_without_its_messages_files_when_the_person_wont_wait() {
     let mut rt = made_a_forward();
     click(&mut rt, "composer-1-file-0-remove");
     assert!(!says(&rt, "Original message’s files"));
-    assert!(rt.state.dock.can_send(only_id(&rt)));
+    assert!(rt.state.dock.ready(only_id(&rt)).is_ok());
     let composer = only_id(&rt);
     let original = Original { files: vec![file("menu.pdf", "application/pdf")], ..Original::default() };
     rt.update(|host, _| read(host, composer, original));

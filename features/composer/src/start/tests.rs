@@ -131,7 +131,7 @@ fn a_forward_that_left_something_behind_goes_only_once_the_person_says_so() {
         let read_of = if text { quoting("Hey!") } else { Original::default() };
         read(&mut host, id, Original { missing, ..read_of });
         crate::asking::stop_asking(&mut host, id);
-        host.dock.writing_mut(id).unwrap().draft.to = "ploy@ore.example".to_owned();
+        host.dock.edit_mut(id, Field::To).unwrap().insert("ploy@ore.example");
         (host, id)
     };
     for (text, missing, title) in [
@@ -377,7 +377,12 @@ fn what_the_assistant_wrote_is_kept_at_once() {
     let mut host = Host::new();
     let lunch = message(&host.store, "lunch@example.org");
     assert!(open_saying(&mut host, Request::Answer(lunch, Answer::Reply), "Friday works.".to_owned(), 0.0));
+    let kept = |host: &Host| {
+        let kept = host.store.draft_message(&DraftId::new("D-1")).expect("in Drafts");
+        host.store.draft(kept).cloned().expect("a draft kept here")
+    };
+    assert_eq!((kept(&host).text.as_str(), kept(&host).enclosure), ("Friday works.", None), "before what it quotes");
     let id = only(&host).0;
     read(&mut host, id, quoting("Lunch?"));
-    assert_eq!(host.saves, 1);
+    assert!(kept(&host).enclosure.is_some(), "and with that, once it came");
 }

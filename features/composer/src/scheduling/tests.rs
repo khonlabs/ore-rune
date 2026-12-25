@@ -98,3 +98,31 @@ fn a_message_with_nothing_in_it_is_scheduled_once_the_person_says_so() {
     click(&mut rt, "composer-1-send-anyway-confirm");
     assert_eq!(rt.state.scheduled.iter().map(|(_, at)| *at).collect::<Vec<_>>(), [tomorrow_morning()]);
 }
+
+#[test]
+fn a_scheduled_message_taken_back_is_scheduled_for_its_time_again_in_one_press() {
+    let mut rt = addressed();
+    click(&mut rt, "composer-1-schedule");
+    click(&mut rt, "composer-1-schedule-tomorrow-morning");
+    let (draft, at) = rt.state.scheduled.pop().expect("scheduled");
+    rt.update(|host, _| crate::go_on(host, draft, Some(at)));
+    crate::tests::settle(&mut rt);
+    let said = format!("No longer scheduled for {}.", format::coming(at, format::now()));
+    assert!(texts(&rt).contains(&said), "{said}");
+
+    type_text(&mut rt, " on Friday");
+    click(&mut rt, "composer-1-schedule-again");
+    let [(draft, then)] = &rt.state.scheduled[..] else { panic!("scheduled again") };
+    assert_eq!((draft.subject.as_str(), *then), ("Lunch on Friday", at));
+}
+
+#[test]
+fn a_time_gone_by_isnt_offered_again() {
+    let mut rt = addressed();
+    let id = rt.state.dock.composers()[0].id;
+    rt.update(|host, _| crate::leaving::send(host, id));
+    let draft = rt.state.sent.pop().expect("sent");
+    rt.update(|host, _| crate::go_on(host, draft, Some(format::now() - jiff::SignedDuration::from_hours(1))));
+    crate::tests::settle(&mut rt);
+    assert!(rt.find("composer-1-taken-back").is_none());
+}

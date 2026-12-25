@@ -83,7 +83,7 @@ impl App {
             Ok(_) => {}
             Err(err) => {
                 self.tell(format!("Couldn’t send your message: {err}."));
-                composer::go_on(self, draft);
+                composer::go_on(self, draft, None);
             }
         }
         self.follow_change(stood, Cause::Elsewhere);
@@ -103,7 +103,7 @@ impl App {
             }
             Err(err) => {
                 self.tell(format!("Couldn’t schedule your message: {err}."));
-                composer::go_on(self, draft);
+                composer::go_on(self, draft, Some(at));
             }
         }
         self.follow_change(stood, Cause::Elsewhere);
@@ -113,8 +113,9 @@ impl App {
     /// and the message goes back to Drafts and opens again for the person to go on with.
     pub(crate) fn unsend(&mut self, id: OutboxId, change: ChangeId, now: f64) {
         self.notices.withdraw(change, now);
+        let was_for = self.scheduled_for(id);
         match self.store.take_back(id) {
-            Some(draft) => composer::go_on(self, draft),
+            Some(draft) => composer::go_on(self, draft, was_for),
             None => self.tell("Your message was already on its way, so it couldn’t be taken back.".to_owned()),
         }
     }
@@ -218,9 +219,15 @@ impl App {
     /// Takes message `id` out of the Outbox, scheduled or its tries having failed, back to Drafts,
     /// and opens it for the person to change.
     pub(crate) fn edit_unsent(&mut self, id: OutboxId) {
+        let was_for = self.scheduled_for(id);
         if let Some(draft) = self.store.withdraw(id) {
-            composer::go_on(self, draft);
+            composer::go_on(self, draft, was_for);
         }
+    }
+
+    /// The time message `id` waits for, scheduled.
+    fn scheduled_for(&self, id: OutboxId) -> Option<Timestamp> {
+        self.store.queued(id)?.phase.scheduled_for()
     }
 
     /// Throws message `id` away, scheduled or its tries having failed: the Outbox's Discard.

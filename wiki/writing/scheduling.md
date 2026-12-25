@@ -8,7 +8,7 @@ sources:
 
 # ตั้งเวลาส่ง (`composer/scheduling`, `store/scheduled`)
 
-เกี่ยวข้อง: [ส่งเมล](sending.md)
+เกี่ยวข้อง: [ส่งเมล](sending.md), [เก็บ ส่ง ปิด และเอากลับ](leaving.md)
 
 - **Schedule send (`composer/scheduling`, `Phase::Scheduled`, `MailStore::schedule`)** — แบบ Gmail ในเครื่อง: ปุ่มนาฬิกาข้าง Send
   เปิดเมนู Tomorrow morning (08:00) / Tomorrow afternoon (13:00) / Monday morning (08:00, ไม่แสดงถ้าพรุ่งนี้เป็นวันจันทร์) จาก
@@ -18,6 +18,10 @@ sources:
   Send Now) store ลงวันที่ stamp ใหม่เป็นเวลาที่ส่งจริง. notice "Scheduled for …" มี Undo / ⌘Z (`TakeBack` ได้ทั้ง Held และ
   Scheduled — `Phase::can_take_back`); `App::forget_sent` ปล่อย `Change::Send` ของเมลที่เลยจุดเอาคืนแล้วทุกทาง. Outbox แสดง
   "N Scheduled Messages" ท้ายสุด เรียงเวลาใกล้สุดก่อน พร้อม Sends …, Send Now, Edit, Discard…
+  - **Ore เป็นคนส่ง ไม่ใช่ server** จึงไปได้เฉพาะเมื่อ Ore เปิดอยู่: เมนูและ dialog บอกไว้ตรงที่เลือกเวลา (`NEEDS_ORE`) เพราะคนที่มาจาก Gmail คาดว่าปิดเครื่องได้
+  - **เอากลับมาแก้แล้วไม่ไปตามเวลาเดิมอีก** (Undo หรือ Edit จาก Outbox) ไม่งั้นเมลที่แก้ค้างอยู่ไปเองทั้งครึ่ง ๆ กลาง ๆ. composer จำเวลา (`Writing::was_for`)
+    และบอกเหนือปุ่มว่า "No longer scheduled for …" พร้อม Schedule Again กดครั้งเดียว ตราบที่เวลานั้นยังไม่ผ่าน (`scheduling::taken_back`)
+  - เวลาที่ผ่านไปขณะ composer ถามอะไรอยู่ → [ไปทันที](leaving.md)
 - **เมลที่ตั้งเวลาส่งไว้บน server (`store/scheduled`, `reader/scheduled`, `app/scheduled`)** — ตั้งจากหน้า Gmail เอง ไม่ได้อยู่ใน
   outbox ของ Ore. Gmail ไม่มีเครื่องหมายของมันในเอกสารของ API หรือ IMAP จึงดูจากสิ่งที่เอกสารบอก: วันที่ของเมลคือเวลาที่มันจะไป
   และ Gmail ติด Sent ให้ทุกฉบับที่ส่งแล้ว, Drafts ให้ draft — `MailStore::scheduled_for(message, now)` = เมลจาก address ที่ account

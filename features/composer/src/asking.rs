@@ -1,9 +1,9 @@
 //! What a composer asks of the person, one thing at a time, over the window while it is in front:
 //! what it offers in a menu built with the button that opens it ([`InMenu`]), any time to come to
 //! send it at, where a link goes, whether to throw the draft away, close a message kept nowhere or
-//! before its files have come, whether to go on with one whose draft was dealt with elsewhere,
-//! whether to send one that might not be what they meant, whether to open a file that could harm
-//! them, and what they have to know. A minimized composer's question waits until it is in front
+//! before its files have come, whether to go on waiting for those of one sent, whether to go on with
+//! one whose draft was dealt with elsewhere, whether to send one that might not be what they meant,
+//! whether to open a file that could harm them, and what they have to know. A minimized composer's question waits until it is in front
 //! again, and what there is to tell the person waits for what they are being asked ([`Questions`]).
 
 use std::borrow::Cow;
@@ -36,6 +36,9 @@ pub(crate) enum Asking {
     SendAnyway { doubt: Doubt, going: Going },
     /// Whether to send a forward as `going` says without what it left out of its message.
     SendIncomplete { going: Going },
+    /// Whether to go on waiting for the files still on their way, before it goes as `going` says: it does
+    /// once they have come ([`go_on_leaving`](crate::leaving::go_on_leaving)), unless the person calls it off.
+    OnceAttached { going: Going },
     /// Whether to throw the draft away.
     Discard,
     /// Whether to close a message kept nowhere: its account has no Drafts, or is gone with no other
@@ -165,6 +168,7 @@ pub(crate) fn overlays<H: ComposerHost>(host: &H, scheme: &Scheme, layer: &mut V
                 confirm::<H>(id, &question, |host, id, _| go_incomplete(host, id), stop_asking, scheme, layer);
             }
         }
+        Some(Asking::OnceAttached { going }) => once_attached::<H>(id, *going, scheme, layer),
         Some(Asking::PickTime(when)) => scheduling::dialog::<H>(id, when, &scheme.kit, layer),
         Some(Asking::Link(address)) => {
             if let Some(writing) = host.dock().writing(id) {
@@ -279,7 +283,7 @@ fn send_anyway<H: ComposerHost>(
             format!("You wrote “{said}” in your message, but there are no files attached."),
         ),
     };
-    let go_ahead = Button::new(going.anyway()).on_press(move |host: &mut H| {
+    let go_ahead = Button::new(going.as_of(format::now()).anyway()).on_press(move |host: &mut H| {
         stop_asking(host, id);
         go(host, id, going, Asked::Anyway);
     });
@@ -296,6 +300,28 @@ fn send_anyway<H: ComposerHost>(
     Dialog::new(id.key("send-anyway"), title)
         .child(widgets::dialog_text(k, message))
         .footer(row().gap(space::SM).child(go_ahead).child(cancel))
+        .fit()
+        .open(true)
+        .on_close(move |host: &mut H| stop_asking(host, id))
+        .build(k, layer);
+}
+
+/// That a message sent goes once its files have come, as `going` says: Cancel, or closing this, goes back to
+/// it instead.
+fn once_attached<H: ComposerHost>(id: ComposerId, going: Going, scheme: &Scheme, layer: &mut Vec<El>) {
+    let k = &scheme.kit;
+    let says = match going {
+        Going::Now => "Your message goes once they’re attached.",
+        Going::At(_) => "Your message is scheduled once they’re attached.",
+    };
+    let cancel = Button::new("Cancel")
+        .on_press(move |host: &mut H| stop_asking(host, id))
+        .build(k)
+        .key(id.key("once-attached-cancel"))
+        .autofocus();
+    Dialog::new(id.key("once-attached"), "Attaching files…")
+        .child(widgets::dialog_body(k, widgets::working(k, says)))
+        .footer(row().child(cancel))
         .fit()
         .open(true)
         .on_close(move |host: &mut H| stop_asking(host, id))

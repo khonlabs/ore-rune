@@ -93,15 +93,12 @@ fn a_forward_goes_only_once_the_files_of_its_message_have_come() {
     switch_to(&mut rt, "forward");
     type_text(&mut rt, "nok@ore.example");
     command(&mut rt, Key::Enter, false, false);
-    click(&mut rt, "composer-1-send");
     assert!(rt.state.sent.is_empty() && !rt.state.dock.is_empty(), "it would go without them");
-    assert!(!can_send(&rt), "nor does the menu bar offer to send it");
+    assert!(!can_send(&rt));
 
     let menu = file("menu.txt");
     rt.update(|host, _| read(host, composer, read_as("Lunch? Khao soi!", vec![menu.clone()])));
     settle(&mut rt);
-    assert!(can_send(&rt));
-    command(&mut rt, Key::Enter, false, false);
     let [sent] = &rt.state.sent[..] else { panic!("one message sent: {:?}", rt.state.sent) };
     assert_eq!(sent.files, [menu]);
 }

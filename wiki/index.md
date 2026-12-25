@@ -81,7 +81,8 @@
 - [Draft ที่เขียนที่อื่น](writing/drafts-elsewhere.md) — เริ่มจาก Gmail หรือโทรศัพท์แล้วเขียนต่อที่นี่: อะไรไปต่อ อะไรไม่ได้ และเมื่อไรแทนต้นทาง
 - [ไฟล์ในข้อความ](writing/files.md) — แนบอย่างไร ข้อความหนักเท่าไร และแต่ละบริการรับได้เท่าไร
 - [รูปในเนื้อความ](writing/pictures.md) — วางรูปจากที่ไหนได้ คลิกเพื่อเปลี่ยนขนาด และรูปแบบไหนเอามาไม่ได้
-- [Composer](writing/composer.md) — dock และที่ของ composer, autosave, การปิดและออกจาก Ore
+- [Composer](writing/composer.md) — dock และที่ของ composer, คำตอบใต้ conversation, สิ่งที่ถาม, คีย์ และช่องผู้รับ
+- [เก็บ ส่ง ปิด และเอากลับ](writing/leaving.md) — autosave, อะไรทำให้ยังส่งไม่ได้, การปิดและออกจาก Ore, Undo Send กลับมาที่เดิม
 - [ส่งเมล](writing/sending.md) — `Phase` ของ outbox, Undo Send, การลองใหม่ และสำเนาใน Sent
 - [Outbox](writing/outbox.md) — รายการของเมลที่ยังไม่ไปและ draft ที่ไม่ได้ save: แต่ละแถวบอกอะไรและให้ทำอะไร
 - [ตั้งเวลาส่ง](writing/scheduling.md) — ตั้งใน Ore และเมลที่ตั้งไว้บน Gmail
