@@ -73,8 +73,9 @@ use ore_core::{
     Tabs, Timestamp,
 };
 use ore_ui::format::Period;
+use ore_ui::keys::Paging;
 use ore_ui::{Scheme, format, space, widgets};
-use rune::{El, GrowthSpec, Image, PointerPress, ScrollSpec, Selector, TextEdit, col};
+use rune::{El, GrowthSpec, Image, PointerPress, ScrollSpec, Selector, TextEdit, Tx, col};
 
 pub use checking::{Pick, check, move_on, open, pick};
 pub use excerpts::ExcerptRequest;
@@ -525,6 +526,11 @@ fn scroll_key<H: MessageListHost>(host: &H) -> Cow<'static, str> {
         Some(_) => Cow::Borrowed("message-scroll-search"),
         None => Cow::Owned(tabs::scroll_key(scope_key(host.scope()), tabs::filter(host).map(|(category, _)| category))),
     }
+}
+
+/// Moves the list by a key of its page ([`Paging`]), choosing nothing.
+pub fn page<H: MessageListHost>(host: &H, by: Paging, tx: &mut Tx) {
+    by.scroll(scroll_key(host), tx);
 }
 
 /// Chooses the row `by` rows down from what is chosen (up, when negative) on its own: ↓ and ↑.

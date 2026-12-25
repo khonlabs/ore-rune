@@ -186,7 +186,12 @@ pub(crate) fn view<H: ReaderHost>(host: &H, open: &Message, answering: Option<El
         .gap(space::SM)
         .child(bubbles)
         .children(answering.map(|answer| col().w_full().px(space::SM).child(answer)));
-    conversation::page(format!("reader-chat-{}", open.id.0), header, said)
+    conversation::page(page_key(open.id), header, said)
+}
+
+/// The key of the page showing the conversation of `open` as a chat.
+pub(crate) fn page_key(open: MessageId) -> String {
+    format!("reader-chat-{}", open.0)
 }
 
 fn day_key(day: jiff::civil::Date) -> String {
