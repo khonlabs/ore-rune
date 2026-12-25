@@ -63,7 +63,7 @@ fn sending_waits_for_someone_to_send_to_and_for_every_file_on_its_way() {
 
     dock.composer_mut(id).unwrap().carrying = Carrying::Asked;
     assert!(!dock.can_send(id), "those of the message it forwards");
-    dock.composer_mut(id).unwrap().carrying = Carrying::Carried(Vec::new());
+    dock.composer_mut(id).unwrap().carrying = Carrying::Carried { files: Vec::new(), left_out: Default::default() };
     assert!(dock.can_send(id));
 }
 

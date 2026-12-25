@@ -1,47 +1,19 @@
 ---
 sources:
-  - crates/ore-core/src/compose.rs
   - crates/ore-core/src/draft.rs
   - crates/ore-core/src/formatting.rs
   - crates/ore-core/src/store/drafts.rs
   - apps/desktop/src/app/compose.rs
 ---
 
-# เขียนเมล (`ore_core::{compose, draft}`, `features/composer`, `app/compose`)
+# เขียนเมล (`ore_core::draft`, `features/composer`, `app/compose`)
 
-เกี่ยวข้อง: [Composer](composer.md), [ไฟล์ในข้อความ](files.md), [รูปในเนื้อความ](pictures.md), [ส่งเมล](sending.md)
+เกี่ยวข้อง: [ตอบและส่งต่อ](answers.md), [Draft ที่เขียนที่อื่น](drafts-elsewhere.md), [Composer](composer.md), [ไฟล์ในข้อความ](files.md), [รูปในเนื้อความ](pictures.md), [ส่งเมล](sending.md)
 
 composer เขียน `Draft` และไม่เปลี่ยนเมลเอง: เก็บ ทิ้ง และส่ง ผ่าน `ComposerHost` ซึ่ง app ทำกับ store
 
-- **เริ่มจากอะไร** — `Prefill` (ค่าล้วน): ข้อความใหม่, ลิงก์ `mailto:` หรือคำตอบจาก `compose::answer(store, original, text,
-  Answer, zone)` ตามกติกาที่ mail client ใช้ร่วมกัน
-  - "ตัวเอง" คือทุกแบบที่ mailbox เดียวกันถูกเขียน (`Account::owns`): `me+shop@` ของ Gmail, iCloud และ Microsoft และจุดใน
-    address ของ gmail.com ไม่ทำให้เป็นคนอื่น — Reply All จึงไม่ cc กลับมาหาตัวเอง; ส่งจากได้ไหม (`can_send_from`) ยังเทียบตรงตัว
-  - Reply ไปที่ Reply-To ไม่มีก็ผู้ส่ง; ตอบเมลของตัวเอง (`is_own`: From เป็น address ของ account หรือเป็น alias ที่ใช้ร่วมกันซึ่ง
-    เมลอยู่ใน Sent, และ Reply-To ไม่ได้ชี้ไปหาคนอื่น) ไปหาคนที่เมลนั้นไปถึงแทน (To ที่ไม่ใช่ตัวเอง ไม่มีก็ Cc); Reply All cc ทุกคนที่เหลือ
-    ไม่รวมตัวเองและไม่มีใครซ้ำ; ส่งจาก address ที่เมลส่งมาถึงเมื่อ account ส่งจากมันได้ (`Account::reply_sender`); quote ใต้
-    "On …, … wrote:"; References ต่อ conversation (เมลขยะ: แค่ตัวมันเอง ไม่ต่อ conversation ที่ขยะอ้าง)
-  - `text` ที่ quote คือ `ore_mime::text::quotable_text` (disk ทำใน `original`): text part หรือ HTML ที่ blockquote แต่ละชั้น
-    เป็น `>` อีกตัว (`>> ` สองชั้น) — แบบเดียวกับที่ `compose::quote` ซ้อน quote เดิม (`> a` → `>> a`) คำตอบจึงเห็นว่าใครเขียน
-    อะไรทุกชั้น ไม่ใช่ `body.plain` ที่ลบชั้นทิ้งไว้สำหรับค้น
-  - Forward ส่งจาก address ของ account ยังไม่มีผู้รับ พร้อม block "Forwarded message" และไฟล์ของเมล
-  - หัวเรื่อง "Re:" / "Fwd:" ไม่ซ้อน (`reply_subject`, `forward_subject`)
-  - เมลต้นทางไม่อยู่ในกล่องพิมพ์: `Prefill::enclosure` = `Enclosure { kind: Forward | Quote, head, said, html, images }` แบบ
-    Gmail — `head` คือบรรทัด "On …, … wrote:" หรือ block "Forwarded message", `said` คือ text ที่ quote ได้, `html` คือ HTML
-    เดิมที่ปลอดภัยจะห่อ (`ore_mime::enclosing::enclosable`: หน้าจาก `document::enclosed` กับ style ของมันที่จำกัดอยู่ในหน้านั้น,
-    `cid:` เป็น id ปกติ, รูปที่ Ore วางไว้แทนไฟล์แนบไม่ติดไปอีกครั้งเมื่อไฟล์นั้นไปกับ forward อยู่แล้ว; `None` = ไปเป็น text) และ
-    `images` คือรูป inline ที่หน้านั้นอ้างจริง (disk เปลี่ยนชื่อเป็น id เดียวกับที่หน้าเรียก). composer แสดง Forward ใต้ข้อความทันที, Quote หลัง "…" (`composer-{n}-quoted`)
-    พร้อม "Remove Quoted Text"; `Enclosure::text()` คือรูป text ของมัน (`> ` ทีละบรรทัดสำหรับ Quote). เมลที่เขียนเป็น HTML
-    แสดงตามที่มันถูกเขียน: `Dock::enclosures()` คือที่ composer แสดงอยู่, app อ่านมันเป็น `Document` แบบ body ของ reader
-    (`app/bodies/enclosed.rs`: สั้นอ่านบน frame, ยาวบน worker; รูปที่มันพกมา และรูปบนเว็บเมื่อผู้ใช้ตั้งให้โหลดเอง) แล้ว
-    composer วาดด้วย `ore_page` (`composer-{n}-enclosed-body`, ลิงก์เป็นแค่คำ); ระหว่างอ่านแสดงแค่ head ไม่แสดง text แล้วเปลี่ยน
-  - ส่ง: `OutgoingMessage::plain()` = ข้อความของผู้ใช้ + `Enclosure::text()`; HTML = ข้อความของผู้ใช้ (`html` หรือ
-    `enclosing::lines`) ตามด้วย `div.gmail_quote` (head แล้ว HTML เดิม, ใน `blockquote.gmail_quote` เมื่อเป็น Quote) และรูปที่
-    HTML อ้างจริงเป็น multipart/related — ผู้รับเห็นเมลต้นทางตามที่มันถูกเขียน ไม่ใช่แค่ text. style ของเมลที่ห่ออยู่ใน `<head>` ของ
-    เมลที่ไป ไม่ใช่กลางเนื้อความ: Gmail อ่านแต่ที่นั่น และทีละ sheet ต่อ `<style>` ตามที่ผู้ส่งวาง (`Enclosed::sheets`) เพราะ Gmail ทิ้ง
-    `<style>` ที่ใหญ่เกินราว 8 KB ทั้งอัน รวมเป็นอันเดียวแล้วหายหมด. ช่องว่างติดกัน เยื้องต้นบรรทัด
-    และ tab ของผู้ใช้อยู่ครบใน HTML (`linkify::line_into`: `&nbsp;` แบบ Gmail) และ web address เป็นลิงก์ทั้งอันแม้บางส่วนมี
-    รูปแบบ
+- **เริ่มจากอะไร** — `Prefill` (ค่าล้วน): ข้อความใหม่, ลิงก์ `mailto:` หรือ[คำตอบ](answers.md) (reply, forward) ซึ่งเมลต้นทางไปกับมันใน
+  `Prefill::enclosure` แยกจากสิ่งที่ผู้ใช้เขียน
 - **รูปแบบข้อความ (`ore_core::formatting`, `composer/formatting.rs`, `composer/link.rs`, `ore_mime::formatted`)** — แบบ Gmail:
   แถบ Formatting Options ใต้ข้อความ (`composer-{n}-format-bar`, ปุ่ม Aa `composer-{n}-formatting` ซ่อน/แสดง) มี Bold, Italic,
   Underline, Strikethrough, สีตัวอักษร (เมนูสีของ Gmail), Numbered / Bulleted List, Indent Less / More, Quote, Remove
@@ -82,11 +54,7 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     `outbox_image`; `enclosures.rs` กับ `drafts.rs` ของ `ore-store`) และเมลที่ draft file ไว้คือ `Draft::plain()`
   - signature ของ account วางใต้ข้อความของผู้ใช้ เหนือ quote (`Signature { block, after }` จำว่าวางที่ไหน): เปลี่ยน From
     ข้าม account แล้ว signature ตามไป จนกว่าผู้ใช้จะแก้มัน; signature อย่างเดียวไม่นับเป็นเนื้อหา (`has_content`)
-  - `Draft::take_up` — draft ที่เขียนที่อื่น (เมลใน Drafts ที่ไม่มี draft ของ Ore อยู่ข้าง ๆ) เป็น draft ของ Ore ที่ไม่มี signature
-    ให้ย้าย. รูปในเนื้อความของมันมาเป็นไฟล์แนบ (`start::taken_up`) และ composer บอก: Ore เขียนต่อเป็นคำ รูปจึงไม่มีที่ยืน แต่ไม่หาย
-  - save แรกของ draft ที่ take up แทนที่ต้นทางทั้งที่นี่และบน server จึงทำได้**เฉพาะเมื่ออ่านต้นทางได้ครบ** (`Original::is_whole`): body
-    หรือไฟล์ที่ไม่อยู่ที่นี่ถูกขอจาก server ก่อนหนึ่งครั้ง ยังขาดอยู่ → composer เริ่มเป็นสำเนาที่ไม่ผูกกับต้นทาง (`filed: None`) แล้วบอกว่าขาดอะไร
-    ต้นทางกับไฟล์ของมันอยู่ใน Drafts ตามเดิม และเปิดมันอีกครั้งคือเปิดตัวมัน ไม่ใช่สำเนา
+  - draft ที่เขียนที่อื่น (เมลใน Drafts ที่ไม่มี draft ของ Ore อยู่ข้าง ๆ) ถูก take up เป็น draft ของ Ore: [Draft ที่เขียนที่อื่น](drafts-elsewhere.md)
 - **Drafts ใน store (`store/drafts.rs`)** — `save_draft` file draft เป็นเมลใน Drafts ของ account (list, เปิด, ค้น และอยู่ใน
   conversation แบบเมลทั่วไป) แล้วเก็บ `Draft` ไว้ข้างเมลนั้น; save ครั้งถัดไป file ใหม่ใต้ `MessageId` เดิม และสิ่งที่ผู้ใช้ทำกับมันแล้ว
   ยังอยู่ (`Kept`: ดาว, label, snooze, การปิดเสียง — label ของฉบับที่อยู่ใน Trash ไม่ตามมา, ย้าย account แล้วเหลือแค่ดาว; label ไปถึงสำเนาใหม่บน
@@ -129,4 +97,5 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     → notice "Ore can’t open its mail right now…" แทนการทิ้งเงียบ ๆ; ไม่มี account ให้ส่งจาก → "Add an account first…"
   - ทั้งสองทางปิด Settings ก่อน (`App::close_settings`, ตัวเดียวกับที่ notification และ alert ใช้): Settings คลุมทั้งหน้าต่าง
     composer หรือ notice จะจมอยู่ข้างหลัง
-  - เขียนจาก account ของ mailbox ที่หน้าต่างแสดง (`Scope::Mailbox`) ไม่งั้น account แรก — New Message (⌘N, ปุ่ม) ก็เหมือนกัน
+  - เขียนจาก account ของ mailbox ที่หน้าต่างแสดง (`Scope::Mailbox`) ไม่งั้น account แรก — เหมือนกันทุกข้อความใหม่ (`App::new_here`):
+    New Message (⌘N, ปุ่ม) และเมลที่ผู้ช่วย AI เขียนให้

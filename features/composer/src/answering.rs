@@ -15,7 +15,8 @@ use crate::asking::{stop_asking, tell};
 use crate::autosave::Effect;
 use crate::dock::{ComposerId, Opened};
 use crate::leaving::go_on_closing;
-use crate::start::{Original, forward_incomplete};
+use crate::left_out::LeftOut;
+use crate::start::{Enclosing, Original, Reads};
 
 /// The files of the message a composer forwards, as far as it carries them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -26,16 +27,32 @@ pub(crate) enum Carrying {
     /// Asked of the host, for an answer the person made a forward of: it goes once they have
     /// come.
     Asked,
-    /// These, among its files.
-    Carried(Vec<OutgoingAttachment>),
+    /// `files`, among its own, and what it goes without of its message, until the person says that
+    /// it may.
+    Carried { files: Vec<OutgoingAttachment>, left_out: LeftOut },
 }
 
 impl Carrying {
     /// Whether `file` is one of those carried.
     pub(crate) fn carries(&self, file: &OutgoingAttachment) -> bool {
         match self {
-            Self::Carried(files) => files.iter().any(|carried| Arc::ptr_eq(&carried.data, &file.data)),
+            Self::Carried { files, .. } => files.iter().any(|carried| Arc::ptr_eq(&carried.data, &file.data)),
             Self::Nothing | Self::Asked => false,
+        }
+    }
+
+    /// What the forward goes without that the person hasn't said it may.
+    pub(crate) fn left_out(&self) -> Option<&LeftOut> {
+        match self {
+            Self::Carried { left_out, .. } => Some(left_out),
+            Self::Nothing | Self::Asked => None,
+        }
+    }
+
+    /// The person said that the forward may go without what it left out.
+    pub(crate) fn accept(&mut self) {
+        if let Self::Carried { left_out, .. } = self {
+            *left_out = LeftOut::default();
         }
     }
 }
@@ -85,7 +102,7 @@ pub(crate) fn switch<H: ComposerHost>(host: &mut H, id: ComposerId, answer: Answ
         writing.comes_up = true;
     }
     if forwards {
-        host.read_message(id, message, true);
+        host.read_message(id, message, Reads::Forwarded);
     }
 }
 
@@ -98,17 +115,15 @@ pub(crate) fn carry<H: ComposerHost>(host: &mut H, id: ComposerId, original: Ori
     };
     let Opened::Answer(message, Answer::Forward) = composer.opened_for else { return };
     let store = host.store();
-    let enclosure = match (store.message(message), original.text.as_deref()) {
-        (Some(found), Some(text)) => {
-            compose::answer(store, found, text, original.html.as_deref(), Answer::Forward, &format::zone())
-                .and_then(|forward| forward.enclosure)
-                .map(|enclosure| ore_core::Enclosure { images: original.images, ..enclosure })
-        }
-        _ => None,
-    };
-    let alert = forward_incomplete(original.text.is_none(), &original.missing);
+    let enclosing = original.enclosing();
+    let enclosure = store.message(message).zip(enclosing).and_then(|(found, Enclosing { text, html, images })| {
+        let forward = compose::answer(store, found, text, html.as_deref(), Answer::Forward, &format::zone())?;
+        Some(ore_core::Enclosure { images: images.clone(), ..forward.enclosure? })
+    });
+    let left_out = LeftOut { text: enclosing.is_none(), files: original.missing };
+    let alert = left_out.alert();
     let Some(composer) = host.dock_mut().composer_mut(id) else { return };
-    composer.carrying = Carrying::Carried(original.files.clone());
+    composer.carrying = Carrying::Carried { files: original.files.clone(), left_out };
     let carried = composer.writing_mut().map(|writing| writing.carry(enclosure, original.files));
     if carried == Some(Effect::Save) {
         crate::save(host, id);
@@ -124,7 +139,7 @@ pub(crate) fn carry<H: ComposerHost>(host: &mut H, id: ComposerId, original: Ori
 pub(crate) fn carry_none<H: ComposerHost>(host: &mut H, id: ComposerId) {
     let Some(composer) = host.dock_mut().composer_mut(id) else { return };
     if composer.carrying == Carrying::Asked {
-        composer.carrying = Carrying::Carried(Vec::new());
+        composer.carrying = Carrying::Carried { files: Vec::new(), left_out: LeftOut::default() };
         go_on_closing(host, id);
     }
 }

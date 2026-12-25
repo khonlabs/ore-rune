@@ -65,8 +65,8 @@ fn listed_aliases_count_each_address_once_and_none_that_names_no_mailbox() {
     let alias = |email: &str, name: &str| SenderAlias { name: name.into(), ..SenderAlias::new(email) };
 
     let listed = vec![
+        alias("ME@home.example", ""),
         alias(" sales@home.example ", "Sales"),
-        alias("ME@home.example", "Me"),
         alias("SALES@home.example", "Sales again"),
         alias("nobody", ""),
         alias("team@work.example", ""),
@@ -132,4 +132,58 @@ fn an_address_mail_comes_to_all_the_same_is_the_persons_too() {
     assert!(account(Provider::Icloud(servers()), "ploy@icloud.com").owns("ploy+x@icloud.com"));
     assert!(account(Provider::Microsoft(Directory::Personal), "ploy@outlook.com").owns("ploy+x@outlook.com"));
     assert!(!account(Provider::Imap(servers()), "ploy@home.example").owns("ploy+x@home.example"));
+}
+
+#[test]
+fn an_icloud_address_is_one_mailbox_at_each_of_apples_domains() {
+    let icloud = Account::new(AccountId(1), Provider::Icloud(crate::fixture::servers()), "ploy@icloud.com", "Me");
+    for theirs in ["ploy@me.com", "Ploy@MAC.com", "ploy+shop@me.com"] {
+        assert!(icloud.owns(theirs), "{theirs}");
+    }
+    assert!(!icloud.owns("ploy@example.com"));
+
+    let elsewhere = Account::new(AccountId(1), Provider::Imap(crate::fixture::servers()), "ploy@icloud.com", "Me");
+    assert!(!elsewhere.owns("ploy@me.com"), "another server's rules are its own");
+    let outlook = Account::new(AccountId(1), Provider::Microsoft(Directory::Personal), "ploy@outlook.com", "Me");
+    assert!(!outlook.owns("ploy@hotmail.com"), "someone else may have the name there");
+}
+
+#[test]
+fn mail_is_answered_from_the_address_it_came_to_however_it_was_written() {
+    let mut account = Account::new(AccountId(1), Provider::Gmail, "me@gmail.com", "Me");
+    account.aliases = vec![SenderAlias::new("support@work.example"), SenderAlias::new("me+shop@gmail.com")];
+    let answers = |to: &[&str]| {
+        let recipients: Vec<Address> = to.iter().map(|email| Address::email(*email)).collect();
+        account.reply_sender(&recipients).email
+    };
+
+    assert_eq!(answers(&["anan@example.com", "Support+x@Work.example"]), "support@work.example");
+    assert_eq!(answers(&["m.e@googlemail.com", "support@work.example"]), "me@gmail.com", "the first that is theirs");
+    assert_eq!(answers(&["me+shop@gmail.com"]), "me+shop@gmail.com", "the very address, when mail goes from it");
+    assert_eq!(answers(&["anan@example.com"]), "me@gmail.com");
+}
+
+#[test]
+fn new_mail_goes_from_the_address_the_server_sends_from_by_default() {
+    let mut account = Account::new(AccountId(1), Provider::Gmail, "me@gmail.com", "Me");
+    let work = SenderAlias { name: "Me at Work".into(), ..SenderAlias::new("me@work.example") };
+    let own = SenderAlias { reply_to: "replies@work.example".into(), ..SenderAlias::new("Me@gmail.com") };
+    let emails = |account: &Account| account.senders().into_iter().map(|sender| sender.email).collect::<Vec<_>>();
+    account.aliases = vec![work.clone()];
+    assert_eq!(account.default_sender().email, "me@gmail.com", "its own, unless the server says otherwise");
+    assert_eq!(emails(&account), ["me@gmail.com", "me@work.example"]);
+
+    account.aliases = account.listed_aliases(vec![work.clone(), own.clone()]);
+    assert_eq!(account.default_sender(), Address::new("Me at Work", "me@work.example"));
+    assert_eq!(emails(&account), ["me@work.example", "Me@gmail.com"], "each once");
+    assert_eq!(account.sender("me@gmail.com"), Address::new("Me", "Me@gmail.com"), "under the account's name");
+    assert_eq!(account.reply_to("me@gmail.com"), Some(Address::email("replies@work.example")));
+    assert_eq!(account.reply_sender(&[Address::email("me@gmail.com")]).email, "Me@gmail.com");
+    assert_eq!(account.reply_sender(&[]).email, "me@work.example", "mail that came to none of them");
+    assert_eq!(account.aliases_text(), "me@work.example", "its own is no other address");
+
+    account.aliases = account.listed_aliases(vec![own, work.clone()]);
+    assert_eq!(account.default_sender().email, "Me@gmail.com");
+    assert!(account.reply_to("me@gmail.com").is_some());
+    assert_eq!(account.listed_aliases(vec![SenderAlias::new("me@gmail.com"), work.clone()]), [work], "nothing to say");
 }

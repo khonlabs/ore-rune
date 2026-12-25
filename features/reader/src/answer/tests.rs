@@ -1,5 +1,6 @@
 use ore_core::selection::{self, Event};
-use ore_core::{Answer, Document, MessageId, Scope, Selection, fixture};
+use ore_core::{Action, Answer, Document, MailIntent, MessageId, Scope, Selection, fixture};
+use ore_ui::format;
 use rune::{ElementInfo, Key, Mods, PointerPress, Runtime};
 
 use crate::open_menu;
@@ -86,7 +87,8 @@ fn the_bar_names_whom_the_persons_own_message_went_to() {
     let to: Vec<String> = store.message(sent).unwrap().to.iter().map(|a| a.display_name().to_owned()).collect();
     let rt = reading(store, Scope::Mailbox(fixture::WORK_SENT), sent, Document::default());
     let label = shown(&rt, "reader-reply-to").label;
-    assert_eq!(label, Some(format!("Reply to {}…", to.join(", "))), "a reply goes on to them, not back to the person");
+    let label = label.expect("it says");
+    assert!(label.starts_with(&format!("Reply to {}", to.join(", "))), "on to them, not back to the person: {label}");
 }
 
 #[test]
@@ -215,4 +217,58 @@ fn the_menu_on_one_message_answers_it_and_on_a_draft_goes_on_with_it() {
     assert!(rt.find("reader-menu-reply").is_none());
     click(&mut rt, "reader-menu-edit-draft");
     assert_eq!(rt.state.edited, [draft]);
+}
+
+/// A window listing the work Inbox by conversation when `conversations`, with the design conversation's
+/// first message open in it, though Nok and Ploy wrote again since.
+fn earlier_open(conversations: bool) -> (Runtime<Host>, [MessageId; 3]) {
+    let store = fixture::demo();
+    let newest = store.messages_in(Scope::Mailbox(fixture::WORK_INBOX))[0];
+    let [first, sent, last] = store.conversation(newest)[..] else { panic!("three messages") };
+    let mut rt = reading(store, Scope::Mailbox(fixture::WORK_INBOX), first, Document::default());
+    rt.update(|host, _| host.conversations = conversations);
+    settle(&mut rt);
+    (rt, [first, sent, last])
+}
+
+#[test]
+fn a_conversation_is_answered_at_its_last_message_whichever_of_it_was_opened() {
+    let (mut rt, [first, _, last]) = earlier_open(true);
+    assert!(type_key(&mut rt, 'r'));
+    click(&mut rt, "reader-reply-all");
+    click(&mut rt, &format!("reader-message-{}-reply", first.0));
+    assert_eq!(
+        rt.state.answers,
+        [(last, Answer::Reply), (last, Answer::ReplyAll), (first, Answer::Reply)],
+        "an earlier one by its own button"
+    );
+    rt.update(|host, _| open_menu(host, first, PointerPress { x: 200.0, y: 120.0 }));
+    settle(&mut rt);
+    click(&mut rt, "reader-menu-forward");
+    assert_eq!(rt.state.answers.last(), Some(&(last, Answer::Forward)), "the row's menu, as the keys do");
+}
+
+#[test]
+fn a_conversation_the_person_wrote_last_in_is_answered_to_whom_they_wrote() {
+    let (mut rt, [_, sent, last]) = earlier_open(true);
+    rt.update(|host, _| {
+        let trash = MailIntent::one(Action::Trash, last);
+        host.store.apply(&trash, fixture::DAY0).unwrap();
+    });
+    settle(&mut rt);
+    let label = shown(&rt, "reader-reply-to").label;
+    let to = rt.state.store.message(sent).unwrap().to[0].display_name().to_owned();
+    assert_eq!(label, Some(format!("Reply to {to}…")), "not to the person, whom the message is from");
+    assert!(type_key(&mut rt, 'r'));
+    assert_eq!(rt.state.answers, [(sent, Answer::Reply)]);
+}
+
+#[test]
+fn listed_message_by_message_the_one_chosen_is_answered_and_the_bar_says_which_it_is() {
+    let (mut rt, [first, _, _]) = earlier_open(false);
+    let message = rt.state.store.message(first).unwrap();
+    let (sender, date) = (message.from.display_name(), format::short_date(message.received, format::now()));
+    assert_eq!(shown(&rt, "reader-reply-to").label, Some(format!("Reply to {sender} ({date})…")));
+    assert!(type_key(&mut rt, 'r'));
+    assert_eq!(rt.state.answers, [(first, Answer::Reply)]);
 }

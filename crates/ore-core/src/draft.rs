@@ -28,7 +28,9 @@ const PREVIEW_LEN: usize = 200;
 pub struct Draft {
     pub id: DraftId,
     pub account: AccountId,
-    /// The address it goes from: the account's own, or one of its aliases.
+    /// The address it goes from: the account's own, or one of its aliases. One the account doesn't
+    /// send from, removed since or not listed yet, stays what the person chose, and nothing goes from
+    /// it ([`Unsendable::NotFrom`]).
     pub from: String,
     /// Addresses as typed, separated by commas.
     pub to: String,
@@ -60,8 +62,8 @@ pub struct Draft {
 /// Why a draft can't be sent as it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Unsendable {
-    /// Its account sends from this address, the one it goes from, no more: an alias removed since
-    /// it was written. It never goes from another than the one the person chose.
+    /// Its account doesn't send from this address, the one it goes from: an alias removed since it
+    /// was written, or not listed yet. It never goes from another than the one the person chose.
     NotFrom(String),
     /// It goes to no one.
     NoRecipients,
@@ -81,19 +83,34 @@ pub struct Signature {
     pub after: usize,
 }
 
+/// What a draft written elsewhere says, as Ore goes on with it: read from how it was written there.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TakenUp {
+    /// What the person wrote, lines broken by LF, how they formatted it and the pictures they set in it,
+    /// as [`Draft`] keeps them.
+    pub text: String,
+    pub formatting: Formatting,
+    pub pictures: Vec<InlineImage>,
+    /// The conversation it goes on from, where the program it was written in set it apart.
+    pub enclosure: Option<Enclosure>,
+    /// Whether it was written with what a message Ore writes has none of, such as a table or text of
+    /// another size: once it goes on here, that is gone.
+    pub is_reduced: bool,
+}
+
 impl Draft {
     /// A draft starting with `prefill`, from `account`: from the address the prefill asks for when
-    /// the account sends from it, else from the account's own. The account's signature goes under
-    /// the person's text: at the end of a new message, set apart by "-- " as signatures are, or
-    /// above the quote or the forwarded message, without the "-- " that would make what follows
-    /// read as part of it.
+    /// the account sends from it, else from the one its new mail goes from. The account's signature
+    /// goes under the person's text: at the end of a new message, set apart by "-- " as signatures
+    /// are, or above the quote or the forwarded message, without the "-- " that would make what
+    /// follows read as part of it.
     pub fn start(id: DraftId, prefill: &Prefill, account: &Account) -> Self {
         let block = signature_block(&account.signature, prefill.enclosure.is_some());
-        let from = prefill.from.as_deref().map(str::trim).filter(|email| account.can_send_from(email));
+        let asked_for = prefill.from.as_deref().map(str::trim).filter(|email| account.can_send_from(email));
         Self {
             id,
             account: account.id,
-            from: from.unwrap_or(&account.email).to_owned(),
+            from: asked_for.map_or_else(|| account.default_sender().email, str::to_owned),
             to: written(&prefill.to),
             cc: written(&prefill.cc),
             bcc: written(&prefill.bcc),
@@ -110,32 +127,37 @@ impl Draft {
     }
 
     /// Draft `id`, going on with `message`, a draft written elsewhere, from `account`: addressed as
-    /// it was filed, saying `text` and carrying `files`, as read from its body. Ore placed no
-    /// signature in it, so none follows a change of account.
+    /// it was filed, from the address it was written from even where the account doesn't send from
+    /// that, saying `said`, as read from its body, and carrying `files`. The account's signature where Ore
+    /// places it, as another of the person's devices did, say, is the one it placed: it follows a change
+    /// of account. Any other end of the text is the person's.
     pub fn take_up(
         id: DraftId,
         message: &Message,
         account: &Account,
-        text: &str,
+        said: TakenUp,
         files: Vec<OutgoingAttachment>,
     ) -> Self {
-        let from = if account.can_send_from(&message.from.email) { &message.from.email } else { &account.email };
+        let from = message.from.email.trim();
+        let TakenUp { text, formatting, pictures, enclosure, is_reduced: _ } = said;
+        let block = signature_block(&account.signature, enclosure.is_some());
+        let is_signed = !block.is_empty() && text.ends_with(&block);
         Self {
             id,
             account: account.id,
-            from: from.clone(),
+            from: if from.is_empty() { account.default_sender().email } else { from.to_owned() },
             to: written(&message.to),
             cc: written(&message.cc),
             bcc: written(&message.bcc),
             subject: single_line(&message.subject).trim().to_owned(),
-            text: normalized(text),
-            formatting: Formatting::default(),
-            pictures: Vec::new(),
+            text,
+            formatting,
+            pictures,
             files,
             in_reply_to: message.in_reply_to.as_deref().map(str::to_owned),
             references: message.references.iter().map(ToString::to_string).collect(),
-            signature: None,
-            enclosure: None,
+            signature: is_signed.then_some(Signature { block, after: 0 }),
+            enclosure,
         }
     }
 
@@ -199,9 +221,13 @@ impl Draft {
     }
 
     /// Answers as `answer` does instead, the person switching a reply to one to everyone, say, or
-    /// to a forward: who it goes to, its subject, the conversation it continues and what it
-    /// encloses come from that. What they wrote, whom they put in Bcc and where it goes from stay.
+    /// to a forward: who it goes to, the address of its account it goes from, its subject, the
+    /// conversation it continues and what it encloses come from that. What they wrote and whom they
+    /// put in Bcc stay.
     pub fn answer_as(&mut self, answer: &Prefill) {
+        if let Some(from) = answer.from.as_ref().filter(|_| answer.account == Some(self.account)) {
+            self.from.clone_from(from);
+        }
         self.to = written(&answer.to);
         self.cc = written(&answer.cc);
         self.subject = single_line(&answer.subject).trim().to_owned();
@@ -210,7 +236,7 @@ impl Draft {
         self.enclosure.clone_from(&answer.enclosure);
     }
 
-    /// Sends it from `email` of `account`, or from the account's own address when the account
+    /// Sends it from `email` of `account`, or from the address its new mail goes from when the account
     /// doesn't send from that. Moving to another account swaps in its signature, unless the person
     /// changed the one Ore placed.
     pub fn send_from(&mut self, account: &Account, email: &str) {
@@ -226,7 +252,7 @@ impl Draft {
             self.account = account.id;
         }
         let email = email.trim();
-        self.from = if account.can_send_from(email) { email.to_owned() } else { account.email.clone() };
+        self.from = if account.can_send_from(email) { email.to_owned() } else { account.default_sender().email };
     }
 
     /// The addresses typed in `field` (its To, Cc or Bcc), leaving out what names none: who the

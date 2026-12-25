@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
@@ -8,8 +9,11 @@ use ore_core::{
     MailboxRole, MessageId, OutgoingAttachment, OutgoingMessage, Prefill, Provider, RemoteMailbox, RemoteMailboxId,
     RemoteRef, Scope, ServerError, Timestamp, fixture,
 };
+use ore_feature_assistant::Drafted;
 use ore_feature_composer::{self as composer, Request, Unattached};
 use ore_mime::builder::{Purpose, build};
+use ore_mime::document::taken_up;
+use ore_mime::message::ParsedMessage;
 use ore_mime::text::plain_text;
 use ore_sync::demo::DemoServer;
 use rune::{Key, QuitReason, QuitResponse, Runtime};
@@ -103,6 +107,16 @@ fn a_reply_quotes_the_open_message_once_the_disk_has_read_it() {
     assert!(!shows(&rt, "Ploy Srisuk wrote:"), "its quote waits behind three dots, as Gmail's does");
     click(&mut rt, &woken, "composer-1-quoted");
     assert!(shows(&rt, "Ploy Srisuk wrote:"), "it quotes the message: {:?}", texts(&rt));
+}
+
+#[test]
+fn an_email_the_assistant_wrote_goes_from_the_account_the_window_shows_as_a_new_message_does() {
+    let (app, _) = reading(Scope::Mailbox(fixture::WORK_INBOX));
+    let (mut rt, woken) = window(app);
+    rt.update(|app, tx| app.write_drafted(Drafted::New, "Khao soi on Friday?".to_owned(), tx.clock()));
+    settle(&mut rt, &woken);
+    let work = rt.state.store.account(fixture::WORK).unwrap().address();
+    assert_eq!(sent_from(&rt, 1), work.to_string());
 }
 
 /// The messages the reader shows of the conversation it shows, by the key of each one's card.
@@ -291,6 +305,46 @@ fn a_draft_written_elsewhere_opens_from_the_reader_and_the_list() {
     rt.click(&format!("message-{}", draft.0));
     settle(&mut rt, &woken);
     assert!(rt.find("composer-2-panel").is_none());
+}
+
+#[test]
+fn a_draft_begun_in_gmail_goes_on_with_its_formatting_its_pictures_and_what_it_quotes() {
+    let (app, draft) = reading(Scope::Mailbox(fixture::WORK_DRAFTS));
+    let (mut rt, woken) = window(app);
+    let picture = |content_id: &str| InlineImage {
+        content_id: content_id.to_owned(),
+        mime_type: "image/svg+xml".to_owned(),
+        data: Arc::from(&br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="2"/>"#[..]),
+    };
+    let html = concat!(
+        r#"<div dir="ltr">As <b>drawn</b>: <img src="cid:Sketch@ore" alt="Sketch"></div><br>"#,
+        r#"<div class="gmail_quote"><div dir="ltr" class="gmail_attr">On Mon, Ploy wrote:<br></div>"#,
+        r#"<blockquote class="gmail_quote"><p>Shall we <i>meet</i>? <img src="cid:logo@ore"></p></blockquote></div>"#,
+    );
+    let images = vec![picture("sketch@ore"), picture("logo@ore")];
+    let body = Body { html: Some(html.to_owned()), plain: plain_text(html), images, ..Body::default() };
+    rt.update(|app, _| app.store.set_body(draft, body).unwrap());
+    settle(&mut rt, &woken);
+
+    click(&mut rt, &woken, "reader-edit-draft");
+    assert!(!shows(&rt, "Some Formatting Not Kept"), "{:?}", texts(&rt));
+    click(&mut rt, &woken, "composer-1-quoted");
+    assert!(shows(&rt, "Shall we meet?"), "quoted as it was written: {:?}", texts(&rt));
+    click(&mut rt, &woken, "composer-1-body");
+    type_text(&mut rt, " Now.");
+    click(&mut rt, &woken, "composer-1-close");
+    let kept = rt.state.store.draft(draft).expect("kept in its place").clone();
+    let sent = kept.filed(rt.state.store.account(kept.account).unwrap());
+    let built = build(&sent, Purpose::Draft, fixture::stamp(fixture::DAY0));
+    let filed = ParsedMessage::parse(&built.bytes()).content().body;
+    let html = filed.html.as_deref().expect("written with formatting");
+    for part in ["<b>drawn</b>", "cid:sketch@ore", "On Mon, Ploy wrote:", "<i>meet</i>", "cid:logo@ore"] {
+        assert!(html.contains(part), "{part} in {html}");
+    }
+    let again = taken_up(&filed, &HashSet::new());
+    assert_eq!((&again.text, &again.formatting), (&kept.text, &kept.formatting), "read on another device");
+    assert_eq!(again.pictures, kept.pictures);
+    assert_eq!(again.enclosure.map(|quote| quote.images), kept.enclosure.map(|quote| quote.images));
 }
 
 #[test]
@@ -645,6 +699,53 @@ fn a_forward_carries_each_picture_once_in_its_page_or_as_a_file() {
     assert_eq!(enclosure.html.as_deref().map(str::trim), Some(html), "the photo is not in the page too");
     let named: Vec<&str> = enclosure.images.iter().map(|image| image.content_id.as_str()).collect();
     assert_eq!(named, ["my=20logo@x"], "under the name the page shows it by");
+}
+
+#[test]
+fn a_forward_carries_a_file_under_the_name_its_sender_gave_it() {
+    // Longer than a disk takes a name, in Thai's three bytes a letter.
+    let name = format!("{}.pdf", "รายงานการประชุม".repeat(7));
+    let server = keeping(&PLANS.replace("plan.pdf", &name));
+    let (mut rt, woken) = synced(&server);
+
+    answer_plans(&mut rt, &woken, Answer::Forward);
+    type_text(&mut rt, "ploy@ore.example,");
+    click(&mut rt, &woken, "composer-1-send");
+    let sent = rt.state.store.outbox().find(|sent| sent.draft.subject == "Fwd: Plans").expect("sent");
+    let names: Vec<&str> = sent.draft.files.iter().map(|file| file.name.as_str()).collect();
+    assert_eq!(names, [name]);
+}
+
+#[test]
+fn a_forward_carries_the_pictures_of_a_page_too_deep_to_go_with_it_as_files() {
+    let page = "<p>The full plan</p><img src=\"cid:My%20Logo@x\">";
+    let deep = format!("{}{page}{}", "<div>".repeat(600), "</div>".repeat(600));
+    let server = keeping(&ILLUSTRATED.replace(page, &deep));
+    let (mut rt, woken) = synced(&server);
+
+    answer_plans(&mut rt, &woken, Answer::Forward);
+    assert_eq!(rt.state.dock.enclosures().count(), 0, "no page: it goes as text");
+    assert!(shows(&rt, "logo.png") && shows(&rt, "beach.jpg"), "{:?}", texts(&rt));
+}
+
+#[test]
+fn a_forward_of_mail_its_server_cant_give_says_its_files_arent_there_and_asks_before_it_goes() {
+    let server = keeping_plans();
+    let (mut rt, woken) = synced(&server);
+    server.fail_with(Some(ServerError::Unavailable("No connection.".to_owned())));
+
+    answer_plans(&mut rt, &woken, Answer::Forward);
+    assert!(shows(&rt, "Forward Incomplete"));
+    let said = "only its preview is included, and its files couldn’t be attached.";
+    assert!(texts(&rt).iter().any(|text| text.contains(said)), "{:?}", texts(&rt));
+    click(&mut rt, &woken, "composer-1-alert-ok");
+    type_text(&mut rt, "ploy@ore.example,");
+    let outgoing = rt.state.store.outbox().count();
+    click(&mut rt, &woken, "composer-1-send");
+    assert!(texts(&rt).iter().any(|text| text.contains("Send an incomplete forward?")), "{:?}", texts(&rt));
+    assert_eq!(rt.state.store.outbox().count(), outgoing);
+    click(&mut rt, &woken, "composer-1-incomplete-confirm");
+    assert_eq!(rt.state.store.outbox().count(), outgoing + 1, "the person said it may");
 }
 
 #[test]

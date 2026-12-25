@@ -15,6 +15,7 @@ use rune::{RetainedRegion, TextEdit};
 use crate::answering::Carrying;
 use crate::assist::Assist;
 use crate::autosave::{Effect, Event, Saving};
+use crate::elsewhere::Elsewhere;
 use crate::files::coming::{Come, Coming, Spot};
 use crate::files::removed::{Removed, Says, Taken};
 use crate::files::{Place, Unattached};
@@ -116,6 +117,8 @@ pub(crate) struct Writing {
     /// Whom it went to and what it was about before the person changed any of it: for an answer,
     /// what its message and the way it answers make it ([`answer_as`](Self::answer_as)).
     started: Heading,
+    /// The person chose the address it goes from: that stays, however it comes to answer.
+    chose_from: bool,
     /// Whom the person had added to the reply this was before they made it a forward, for them to
     /// get the reply it may be made again.
     added_to_reply: Added,
@@ -123,6 +126,9 @@ pub(crate) struct Writing {
     /// draft written elsewhere it was taken up from, whose place its first save takes. None while it
     /// is in no Drafts.
     pub(crate) filed: Option<MessageId>,
+    /// The draft written elsewhere it was taken up from, while its first save is to take that one's
+    /// place and its server may have another version of it under the same name.
+    pub(crate) elsewhere: Option<Box<Elsewhere>>,
     to: TextEdit,
     cc: TextEdit,
     bcc: TextEdit,
@@ -171,6 +177,7 @@ impl Writing {
         let shows_enclosure = draft.enclosure.as_ref().is_some_and(|enclosure| enclosure.kind == Enclosed::Forward);
         Self {
             started: Heading::of(&draft),
+            chose_from: false,
             added_to_reply: Added::default(),
             quotes: true,
             to: recipients::edit(&draft.to),
@@ -180,6 +187,7 @@ impl Writing {
             body,
             draft,
             filed,
+            elsewhere: None,
             resume,
             asked_for_bcc: false,
             saving: Saving::Saved,
@@ -360,6 +368,16 @@ impl Writing {
         matches!(self.saving, Saving::Left { .. })
     }
 
+    /// Whether another version of the draft it took up is being read, before it may take its place.
+    pub(crate) fn awaits_version(&self) -> bool {
+        self.elsewhere.as_ref().is_some_and(|elsewhere| elsewhere.is_awaited)
+    }
+
+    /// It is a draft apart from the one it took up, whose place it takes no more.
+    pub(crate) fn part(&mut self) {
+        (self.filed, self.elsewhere) = (None, None);
+    }
+
     /// Takes up what the person typed ahead of its start in `ahead`: it goes on in `field`, where they
     /// typed it, the caret where it was in it. A word they still compose there is finished, as in any
     /// field left. True when that changed it: it is kept nowhere yet.
@@ -413,16 +431,17 @@ impl Writing {
         self.focus(Field::Body);
     }
 
-    /// Sends it from `email` of `account`. Another account's signature takes the place of the one
-    /// Ore placed, and the caret stays where it was in the person's own text.
+    /// Sends it from `email` of `account`, which the person chose. Another account's signature takes the
+    /// place of the one Ore placed, and the caret stays where it was in the person's own text.
     pub(crate) fn send_from(&mut self, account: &Account, email: &str, now: f64) {
+        self.chose_from = true;
         if self.go_from(account, email) {
             self.edited(now);
         }
     }
 
-    /// Goes from `email` of `account` because the account or address it went from went: what
-    /// changes is kept at once ([`Event::Changed`]).
+    /// Goes from `email` of `account` because the account it went from went: what changes is kept at
+    /// once ([`Event::Changed`]).
     pub(crate) fn moved_to(&mut self, account: &Account, email: &str) -> Effect {
         if self.go_from(account, email) { self.saving.step(Event::Changed) } else { Effect::None }
     }
@@ -464,9 +483,10 @@ impl Writing {
     /// Answers as `answer` does instead at `now`, leaving behind the files `carried` holds, those
     /// a forward carried ([`Draft::answer_as`](ore_core::Draft::answer_as)). Whom the person added to
     /// a reply gets this one too; whom they forwarded to, seen or not, don't get a reply, which goes
-    /// to those in the conversation and whom they had added to it. Its fields show who it goes to and
-    /// its subject anew, a forward shows what it carries at once, and the keyboard goes to To while it
-    /// goes to no one.
+    /// to those in the conversation and whom they had added to it. The address it goes from and the
+    /// subject stay as they are where the person chose the one or changed the other. Its fields show
+    /// who it goes to and its subject anew, a forward shows what it carries at once, and the keyboard
+    /// goes to To while it goes to no one.
     pub(crate) fn answer_as(&mut self, answer: &Prefill, carried: &Carrying, now: f64) {
         let was = Heading::of(&self.draft);
         let added = if self.forwards() {
@@ -476,16 +496,24 @@ impl Writing {
             self.added_to_reply = Added { to, cc, bcc: was.bcc };
             self.added_to_reply.clone()
         };
+        let from = self.chose_from.then(|| self.draft.from.clone());
+        let subject = (was.subject != self.started.subject).then(|| self.draft.subject.clone());
         self.draft.answer_as(answer);
         self.started = Heading { bcc: std::mem::take(&mut self.started.bcc), ..Heading::of(&self.draft) };
         self.draft.to = recipients::joined(&self.started.to, &self.started.added(&added.to));
         self.draft.cc = recipients::joined(&self.started.cc, &self.started.added(&added.cc));
         self.draft.bcc = recipients::joined(&[], &added.bcc);
+        if let Some(chosen) = from {
+            self.draft.from = chosen;
+        }
         self.draft.files.retain(|file| !carried.carries(file));
         self.to = recipients::edit(&self.draft.to);
         self.cc = recipients::edit(&self.draft.cc);
         self.bcc = recipients::edit(&self.draft.bcc);
-        self.subject = TextEdit::new(self.draft.subject.clone());
+        match subject {
+            Some(theirs) => self.draft.subject = theirs,
+            None => self.subject = TextEdit::new(self.draft.subject.clone()),
+        }
         self.shows_enclosure = self.forwards();
         if self.draft.to.trim().is_empty() {
             self.focus(Field::To);

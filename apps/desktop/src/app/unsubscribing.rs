@@ -82,8 +82,9 @@ impl App {
         let id = self.new_draft_id();
         let Some(m) = self.store.message(message) else { return };
         let Some(account) = self.store.account(m.account) else { return };
-        let from = m.recipients().find(|person| account.can_send_from(&person.email));
-        let prefill = Prefill { to: vec![to], from: from.map(|person| person.email.clone()), ..Prefill::default() };
+        let recipients: Vec<_> = m.recipients().cloned().collect();
+        let from = account.reply_sender(&recipients).email;
+        let prefill = Prefill { to: vec![to], from: Some(from), ..Prefill::default() };
         let mut draft = Draft::start(id, &prefill, account);
         draft.subject = if asked.subject.trim().is_empty() { SAYS.to_owned() } else { asked.subject };
         draft.text = if asked.body.trim().is_empty() { SAYS.to_owned() } else { asked.body };

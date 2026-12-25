@@ -5,7 +5,7 @@ sources:
 
 # Composer ในหน้าต่าง (`features/composer`)
 
-เกี่ยวข้อง: [เขียนเมล: เนื้อหาและ draft](drafts.md), [ไฟล์ในข้อความ](files.md), [รูปในเนื้อความ](pictures.md), [ตั้งเวลาส่ง](scheduling.md)
+เกี่ยวข้อง: [เขียนเมล: เนื้อหาและ draft](drafts.md), [ตอบและส่งต่อ](answers.md), [ไฟล์ในข้อความ](files.md), [รูปในเนื้อความ](pictures.md), [ตั้งเวลาส่ง](scheduling.md)
 
 - **`Dock`** — composer ทั้งหมดของหน้าต่าง แต่ละอันมีที่ (`Seat`): `Corner` เกาะมุมล่างด้านท้าย หรือ `Inline` ใต้ conversation ที่มัน
   ตอบ. `Shown` = `Minimized` | `Corner(id)` | `FullSize(id)` | `Inline(id)` คืออันที่อยู่ข้างหน้า (กำลังเขียน: `front()`; key,
@@ -35,10 +35,11 @@ sources:
   - **เปลี่ยนชนิดคำตอบ (`answering.rs`)** — ไอคอนชนิดคำตอบ + ▾ บนการ์ดเปิดเมนูแบบ Gmail (`InMenu::Answering`): Reply / Reply All /
     Forward (radio; ชนิดที่ composer อื่นตอบข้อความนั้นอยู่แล้วกดไม่ได้), Edit Subject (pop out แล้ว keyboard ที่ Subject), Pop Out.
     `answering::switch` คิดคำตอบใหม่จาก `compose::answer` ด้วยสิ่งที่ enclosure เก็บไว้ (`said`, `html`, รูป) แล้ว
-    `Draft::answer_as` เปลี่ยนผู้รับ หัวเรื่อง in-reply-to/references และ enclosure — สิ่งที่คนเขียน Bcc และ From คงอยู่ และคนที่ผู้ใช้
+    `Draft::answer_as` เปลี่ยนผู้รับ From หัวเรื่อง in-reply-to/references และ enclosure — From ที่ผู้ใช้เลือกเอง (`Writing::chose_from`) และ
+    หัวเรื่องที่เขาแก้ คงอยู่เหมือนสิ่งที่เขาเขียนกับ Bcc (reply กับ forward ไปจากคนละ address ได้: [ตอบและส่งต่อ](answers.md)) และคนที่ผู้ใช้
     เพิ่มเองใน To/Cc ก็อยู่ (`Heading` จำว่าคำตอบเริ่มจากใคร จึงแยกได้ว่าใครถูกเพิ่ม); Forward ที่กลับเป็น reply ไปหาแค่คนใน
-    conversation กับคนที่เพิ่มไว้ตอนเป็น reply (`Added`) ไม่ใช่คนที่ตั้งใจจะ forward ให้ รวมทั้งใน Bcc; reply ที่ถูกเอา quote ออกยังไม่มี quote. `Carrying` (`Nothing` | `Asked` | `Carried(files)`) ของแต่ละ composer: เปลี่ยนเป็น Forward ขอ
-    `read_message(files: true)` (`Asked`; `Dock::is_preparing`/`is_settled` รอมัน) → `start::read` ส่งให้ `answering::carry` ซึ่งแนบไฟล์
+    conversation กับคนที่เพิ่มไว้ตอนเป็น reply (`Added`) ไม่ใช่คนที่ตั้งใจจะ forward ให้ รวมทั้งใน Bcc; reply ที่ถูกเอา quote ออกยังไม่มี quote. `Carrying` (`Nothing` | `Asked` | `Carried { files, left_out }`) ของแต่ละ composer: เปลี่ยนเป็น Forward ขอ
+    `read_message(Reads::Forwarded)` (`Asked`; `Dock::is_preparing`/`is_settled` รอมัน) → `start::read` ส่งให้ `answering::carry` ซึ่งแนบไฟล์
     และใส่ข้อความเต็มของเมล เก็บทันที (`autosave::Event::Changed`); เปลี่ยนกลับเป็น reply เอาเฉพาะไฟล์ที่ forward พามาออก. ไฟล์ที่
     พามาไม่นับว่าคนเขียน (`Composer::holds_theirs`, `Draft::says_anything` ไม่นับไฟล์) forward ที่ไม่ได้เขียนอะไรจึงหายไปเมื่อออกจาก
     conversation
@@ -70,10 +71,13 @@ sources:
       composer ที่ยัง `Preparing` คำตอบหรือ draft ของเมลของมันปิด เพราะสิ่งที่จะเริ่มจากไปกับ account — เว้นแต่ผู้ใช้พิมพ์ไว้แล้ว
       ซึ่งไปต่อเป็นข้อความใหม่ (`start::go_on_without`); Forward ที่ยังรอไฟล์ของเมล
       ของมัน (แม้ส่งจาก account อื่น) เลิกรอ ส่งได้โดยไม่มีไฟล์เหล่านั้น และบอกในข้อความเดียวกัน
-    - `composer::follow_accounts(host)` หลัง `edit_account` และ sync poll ที่เปลี่ยน store: address ที่ account ไม่ส่งจากแล้ว
-      (alias ที่เอาออก หรือรายชื่อ send-as ใหม่ของ Gmail) → address ของ account เอง + "From Address Unavailable"; ข้อความที่ไม่มีที่เก็บ
+    - `composer::follow_accounts(host)` หลัง sync poll ที่เปลี่ยน store: ข้อความที่ไม่มีที่เก็บ
       → account แรกที่มี Drafts (account ที่เพิ่งเพิ่มมีเมื่อ server list mailbox แล้ว) และคำถามก่อนปิดหายไป; เรียกซ้ำโดยไม่มีอะไร
-      หายไม่เปลี่ยนอะไร
+      มาใหม่ไม่เปลี่ยนอะไร
+    - address ที่ account ไม่ส่งจาก (alias ที่เอาออก, หรือ draft จากที่อื่นซึ่งใช้ alias ที่ Ore ยังไม่ได้ list) ยังเป็นที่ผู้ใช้เลือก: `Draft::from`
+      ไม่เปลี่ยนเองเลย จึงไม่มีทางไปในนามอื่นหรือถูกเก็บทับในนามอื่น. ว่ามันส่งไม่ได้อ่านจาก account ทุกครั้ง (`fields::is_from_unavailable`): แถว From
+      แสดงมันพร้อมคำเตือนแม้ account มี address เดียว (การ์ดใต้ conversation กางแถวผู้รับออกให้เห็น), กด Send แล้วบอก "From Address Unavailable";
+      เลือก address อื่น หรือ alias กลับมาในรายการ ก็ส่งได้
   - **draft ที่ไปจาก Drafts โดยไม่ใช่ composer ของมัน (`following::follow_drafts`)** — ส่ง ลบ หรือเขียนทับจากเครื่องอื่นขณะ composer
     เปิดอยู่: ถ้าเก็บต่อเงียบ ๆ draft ที่จบไปแล้วจะกลับมา และกด Send คือส่งซ้ำ. `Writing::filed` คือเมลที่ draft file ไว้ (ที่ save ล่าสุดคืนมา
     หรือ draft ที่เขียนที่อื่นที่ take up มา); เมลนั้นไม่ใช่ draft แล้ว (`MailStore::is_draft`: อยู่ใน Drafts และไม่อยู่ใน Trash — Gmail ยังติด
@@ -102,7 +106,7 @@ sources:
     field address ต่อท้าย entry ที่มีอยู่ (`pasted_entries` แบบเดียวกับที่วาง) เพราะวางกลาง entry อื่นจะทำให้ทั้งคู่เสีย; field นั้นได้ keyboard,
     undo ได้ทีละครั้ง; ลากไฟล์ (พร้อมข้อความ) ยังไปที่การแนบไฟล์ของ composer
   - ผู้รับเป็นชิปแบบ Gmail (`recipients.rs`): แต่ละคนใน To/Cc/Bcc เป็น `Mark::Pill` ของ Rune ที่ id คือ entry ตามที่ส่ง
-    (`Ploy Srisuk <ploy@example.com>`) และแสดงชื่อ (ไม่มีชื่อก็ address) — caret ข้ามทั้งชิป, Backspace ลบทั้งคน, copy ได้
+    (`Ploy Srisuk <ploy@example.com>`) และแสดงชื่อ (ไม่มีชื่อก็ address; ชื่อที่อ่านเป็น address อื่นก็ทั้งคู่ ไม่ให้ส่งผิดคน) — caret ข้ามทั้งชิป, Backspace ลบทั้งคน, copy ได้
     address (`pill_copy_text`). draft ยังเก็บ field เป็นข้อความ (`recipients::field`: id ของชิปกับคำที่พิมพ์ คั่นด้วย comma).
     entry กลายเป็นชิปเมื่อจบแล้ว (`ore_core::finished_entries`: หลัง `,` `;` `>` หรือ address ครบแล้วตามด้วยช่องว่าง — ที่ยัง
     พิมพ์อยู่อย่าง `ploy@x.co` ไม่นับ), เมื่อเลือกจากคำแนะนำ, เมื่อวาง/ลากมา, และทุก entry ที่เป็น address เมื่อออกจาก field;

@@ -66,7 +66,7 @@ fn a_reply_goes_back_to_the_sender_quoting_them() {
     assert_eq!(reply.from.as_deref(), Some("me@home.example"));
     assert_eq!(reply.in_reply_to.as_deref(), Some("m3@example.com"));
     assert_eq!(reply.references, ["m1@example.com", "m2@example.com", "m3@example.com"]);
-    assert_eq!((reply.body.as_str(), reply.forwards), ("", None));
+    assert_eq!(reply.body, "");
 }
 
 #[test]
@@ -74,6 +74,29 @@ fn a_reply_goes_where_the_message_asks_replies_to_go() {
     let list = Address::new("Lunch Club", "club@lists.example");
     let new = NewMessage { reply_to: [list.clone(), Address::email("CLUB@lists.example")].into(), ..received() };
     assert_eq!(answered(&mut store(), new, "", Answer::Reply).to, [list]);
+}
+
+#[test]
+fn a_message_asking_for_replies_at_an_address_of_the_persons_is_answered_to_its_sender() {
+    let mine = |reply_to: Vec<Address>| NewMessage { reply_to: reply_to.into(), ..received() };
+    let to_me = answered(&mut store(), mine(vec![Address::email("Me@Home.example")]), "", Answer::Reply);
+    assert_eq!(to_me.to, [ploy()], "a reply to oneself reaches no one");
+    let team = Address::email("team@example.com");
+    let to_both =
+        answered(&mut store(), mine(vec![Address::email("me@alias.example"), team.clone()]), "", Answer::Reply);
+    assert_eq!(to_both.to, [team], "the others it asks for are whom it goes to");
+}
+
+#[test]
+fn replying_to_all_goes_where_the_message_asks_and_copies_whom_it_went_to_as_gmail_does() {
+    let new = NewMessage {
+        reply_to: [Address::email("club@lists.example")].into(),
+        to: [Address::email("Club@lists.example"), Address::email("me@home.example")].into(),
+        cc: [Address::email("anan@example.com")].into(),
+        ..received()
+    };
+    let reply = answered(&mut store(), new, "", Answer::ReplyAll);
+    assert_eq!((emails(&reply.to), emails(&reply.cc)), (vec!["club@lists.example"], vec!["anan@example.com"]));
 }
 
 #[test]
@@ -141,6 +164,14 @@ fn a_reply_to_the_persons_own_message_goes_to_whoever_it_went_to() {
     assert_eq!(reply.from.as_deref(), Some("me@alias.example"), "from the address it went from");
     let all = answered(&mut store(), mine, "", Answer::ReplyAll);
     assert_eq!(emails(&all.cc), ["anan@example.com"]);
+
+    let phone = NewMessage { from: Address::email("me+phone@gmail.com").into(), to: [ploy()].into(), ..received() };
+    let mut gmail = MailStore::new();
+    let account = Account::new(ME, Provider::Gmail, "me@gmail.com", "Me");
+    gmail.add_account(account, vec![Mailbox::new(INBOX, ME, MailboxRole::Inbox, "INBOX")]).unwrap();
+    let reply = answered(&mut gmail, phone, "", Answer::Reply);
+    assert_eq!(reply.to, [ploy()]);
+    assert_eq!(reply.from.as_deref(), Some("me@gmail.com"), "or the one it sends from, where mail to that comes");
 
     let note = NewMessage {
         from: Address::email("me@home.example").into(),
@@ -218,9 +249,11 @@ fn a_message_asking_for_replies_elsewhere_is_not_the_persons_own() {
 }
 
 #[test]
-fn a_reply_to_junk_continues_no_conversation_it_claims() {
-    let junk = NewMessage { mailboxes: vec![JUNK], ..received() };
-    assert_eq!(answered(&mut store(), junk, "", Answer::Reply).references, ["m3@example.com"]);
+fn an_answer_to_junk_continues_no_conversation_it_claims() {
+    for answer in [Answer::Reply, Answer::Forward] {
+        let junk = NewMessage { mailboxes: vec![JUNK], ..received() };
+        assert_eq!(answered(&mut store(), junk, "", answer).references, ["m3@example.com"]);
+    }
 }
 
 #[test]
@@ -233,21 +266,6 @@ fn references_fall_back_to_in_reply_to_and_hold_each_id_once() {
     assert_eq!(references(&looped, false), ["m1", "m3@example.com"]);
     let unnamed = Message { message_id: None, ..message };
     assert_eq!(references(&unnamed, false), ["m2@example.com"]);
-}
-
-#[test]
-fn subjects_say_once_that_they_answer() {
-    assert_eq!(reply_subject("Lunch"), "Re: Lunch");
-    assert_eq!(reply_subject("  RE: Lunch "), "RE: Lunch");
-    assert_eq!(reply_subject("re:Lunch"), "re:Lunch");
-    assert_eq!(reply_subject("Fwd: Lunch"), "Re: Fwd: Lunch");
-    assert_eq!(reply_subject(""), "Re:");
-    assert_eq!(reply_subject("Ré: ข่าว"), "Re: Ré: ข่าว", "a prefix only in ASCII is known");
-    assert_eq!(forward_subject("Lunch"), "Fwd: Lunch");
-    assert_eq!(forward_subject("FW: Lunch"), "FW: Lunch");
-    assert_eq!(forward_subject("fwd: Lunch"), "fwd: Lunch");
-    assert_eq!(forward_subject("Re: Lunch"), "Fwd: Re: Lunch");
-    assert_eq!(forward_subject(" "), "Fwd:");
 }
 
 #[test]
@@ -295,8 +313,9 @@ fn a_forward_carries_the_message_under_who_it_was_from_and_to() {
     assert_eq!(forward.subject, "Fwd:");
     assert!(forward.to.is_empty() && forward.cc.is_empty());
     assert_eq!(forward.from.as_deref(), Some("me@home.example"), "from the account's own address");
-    assert_eq!(forward.forwards, Some(id), "its files go along");
-    assert_eq!((forward.in_reply_to, forward.references), (None, Vec::new()), "a forward starts a conversation");
+    assert_eq!(forward.in_reply_to, None, "it answers no one");
+    let conversation = ["m1@example.com", "m2@example.com", "m3@example.com"];
+    assert_eq!(forward.references, conversation, "it stays in the conversation, as a reply does");
 }
 
 #[test]

@@ -40,9 +40,9 @@ pub trait Session: Send {
     /// whole account at once, or each mailbox apart, the Inbox first.
     fn scopes(&self, mailboxes: &[RemoteMailbox]) -> Vec<SyncScope>;
 
-    /// The addresses besides its own the server lets the account send from, as it lists them now
-    /// ([`Provider::lists_senders`](ore_core::Provider::lists_senders)). None from a server that
-    /// doesn't say: the person writes them.
+    /// The addresses the server lets the account send from, as it lists them now, the one new mail
+    /// goes from first and its own among them ([`Provider::lists_senders`](ore_core::Provider::lists_senders)).
+    /// None from a server that doesn't say: the person writes them.
     fn senders(&mut self) -> Result<Option<Vec<SenderAlias>>, ServerError> {
         Ok(None)
     }

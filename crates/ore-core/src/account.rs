@@ -172,18 +172,22 @@ impl Provider {
 
     /// The mailbox mail to `email` comes to, as the provider's servers read an address of their own:
     /// one with a tag after a `+` comes to the address without it, and at Gmail one with dots in its
-    /// name, or at `googlemail.com`, to the one without. Any other IMAP server's rules are its own,
-    /// so there an address is the mailbox it says.
+    /// name, or at `googlemail.com`, to the one without. An iCloud address made while Apple's domain
+    /// was another has the same name at each since. Any other IMAP server's rules are its own, so
+    /// there an address is the mailbox it says.
     fn mailbox_of(&self, email: &str) -> String {
         let email = email.trim();
         let tags = matches!(self, Self::Gmail | Self::GmailImap(_) | Self::Icloud(_) | Self::Microsoft(_));
         let Some((name, domain)) = email.rsplit_once('@').filter(|_| tags) else { return email.to_owned() };
         let name = name.split_once('+').map_or(name, |(name, _)| name);
-        let is_gmail = ["gmail.com", "googlemail.com"].iter().any(|gmail| domain.eq_ignore_ascii_case(gmail));
-        if is_gmail && self.sorts_mail() {
-            return format!("{}@gmail.com", name.replace('.', ""));
+        let is_at = |domains: &[&str]| domains.iter().any(|known| domain.eq_ignore_ascii_case(known));
+        match self {
+            Self::Gmail | Self::GmailImap(_) if is_at(&["gmail.com", "googlemail.com"]) => {
+                format!("{}@gmail.com", name.replace('.', ""))
+            }
+            Self::Icloud(_) if is_at(&["icloud.com", "me.com", "mac.com"]) => format!("{name}@icloud.com"),
+            _ => format!("{name}@{domain}"),
         }
-        format!("{name}@{domain}")
     }
 
     /// Whether the account's server lists the other addresses it sends from, as the Gmail API
@@ -205,8 +209,8 @@ pub enum Organization {
     Labels,
 }
 
-/// An address an account may send from besides its own: a Gmail "send as" alias, an iCloud+
-/// custom domain, or a shared mailbox.
+/// An address an account may send from: a Gmail "send as" alias, an iCloud+ custom domain, a shared
+/// mailbox, or its own, with what its server says of it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SenderAlias {
     pub email: String,
@@ -235,6 +239,9 @@ pub struct Account {
     pub display_name: String,
     /// What the person calls this account ("Work"); empty when they haven't named it.
     pub nickname: String,
+    /// The other addresses it sends from. Its own is among them only where its server says more of it
+    /// than that mail goes from it: new mail goes from another, the first here, or replies to it go
+    /// elsewhere ([`Account::listed_aliases`]).
     pub aliases: Vec<SenderAlias>,
     /// Plain text the composer puts under new messages from this account; empty for none.
     pub signature: String,
@@ -332,9 +339,27 @@ impl Account {
         same_email(&self.email, email) || self.aliases.iter().any(|a| same_email(&a.email, email))
     }
 
-    /// Every address the account sends from, its own first, each under the name it goes out with.
+    /// Every address the account sends from, the one new mail goes from first, each under the name it
+    /// goes out with.
     pub fn senders(&self) -> Vec<Address> {
-        std::iter::once(self.address()).chain(self.aliases.iter().map(|a| self.alias_address(a))).collect()
+        let own = self.aliases.iter().all(|alias| !self.is_at(alias)).then(|| self.address());
+        own.into_iter().chain(self.aliases.iter().map(|alias| self.alias_address(alias))).collect()
+    }
+
+    /// The address new mail goes from: the one the account's server sends from by default, where it
+    /// says, else its own.
+    pub fn default_sender(&self) -> Address {
+        self.senders().into_iter().next().unwrap_or_else(|| self.address())
+    }
+
+    /// The addresses it sends from besides its own.
+    pub fn other_senders(&self) -> impl Iterator<Item = &SenderAlias> {
+        self.aliases.iter().filter(|alias| !self.is_at(alias))
+    }
+
+    /// Whether `alias` is the account's own address.
+    fn is_at(&self, alias: &SenderAlias) -> bool {
+        same_email(&alias.email, &self.email)
     }
 
     /// The From for mail written from `email`: that alias, or the account's own address, under the
@@ -349,16 +374,24 @@ impl Account {
         }
     }
 
-    /// Who to answer as when a message went to `recipients`: the first of them the account can
-    /// send from, else the account's own address.
+    /// Who to answer as when a message went to `recipients`: the first of them that is an address the
+    /// account sends from, or whose mail comes to one, as mail to `support+x@` does to `support@`;
+    /// else the one new mail goes from.
     pub fn reply_sender(&self, recipients: &[Address]) -> Address {
-        recipients
-            .iter()
-            .find(|r| self.can_send_from(&r.email))
-            .map_or_else(|| self.address(), |r| self.sender(&r.email))
+        let reached = recipients.iter().find_map(|recipient| self.sender_reached(&recipient.email));
+        reached.unwrap_or_else(|| self.default_sender())
     }
 
-    /// Where replies to mail sent from `email` go, when not back to it: that alias's Reply-To.
+    /// The address the account sends from that mail to `email` comes to: itself, when it is one.
+    fn sender_reached(&self, email: &str) -> Option<Address> {
+        if self.can_send_from(email) {
+            return Some(self.sender(email));
+        }
+        let mailbox = self.provider.mailbox_of(email);
+        self.senders().into_iter().find(|sender| same_email(&self.provider.mailbox_of(&sender.email), &mailbox))
+    }
+
+    /// Where replies to mail sent from `email` go, when not back to it: that address's Reply-To.
     pub fn reply_to(&self, email: &str) -> Option<Address> {
         let alias = self.aliases.iter().find(|a| same_email(&a.email, email))?;
         let reply_to = alias.reply_to.trim();
@@ -385,7 +418,7 @@ impl Account {
 
     /// The other addresses the account sends from, as the person writes them: separated by commas.
     pub fn aliases_text(&self) -> String {
-        self.aliases.iter().map(|alias| alias.email.as_str()).collect::<Vec<_>>().join(", ")
+        self.other_senders().map(|alias| alias.email.as_str()).collect::<Vec<_>>().join(", ")
     }
 
     /// `typed`, the other addresses the account sends from as the person wrote them (separated by
@@ -409,18 +442,19 @@ impl Account {
         Ok(aliases)
     }
 
-    /// `listed`, the other addresses the account's server lists it as sending from, as its aliases:
-    /// its own address, and one listed twice, count once; one no server could take mail for, not
-    /// at all.
+    /// `listed`, the addresses the account's server lists it as sending from, the one it sends new mail
+    /// from first, as its aliases: one listed twice counts once; one no server could take mail for, not
+    /// at all; and its own only where that says anything.
     pub fn listed_aliases(&self, listed: Vec<SenderAlias>) -> Vec<SenderAlias> {
         let mut aliases: Vec<SenderAlias> = Vec::with_capacity(listed.len());
         for mut alias in listed {
             alias.email = alias.email.trim().to_owned();
-            let counted =
-                same_email(&alias.email, &self.email) || aliases.iter().any(|a| same_email(&a.email, &alias.email));
-            if !counted && names_a_mailbox(&alias.email) {
+            if names_a_mailbox(&alias.email) && !aliases.iter().any(|kept| same_email(&kept.email, &alias.email)) {
                 aliases.push(alias);
             }
+        }
+        if aliases.first().is_some_and(|first| self.is_at(first) && first.reply_to.trim().is_empty()) {
+            aliases.remove(0);
         }
         aliases
     }

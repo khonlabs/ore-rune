@@ -3,8 +3,8 @@ use rune::Runtime;
 
 use crate::start::Original;
 use crate::tests::{
-    Host, attached, click, command, drop_on, file, holding_keys, message, offering, only, press_space, rect, rest,
-    says, settle, type_text, window, writing_new,
+    Host, attached, click, command, drop_on, file, holding_keys, message, offering, only, press_space, quoting, rect,
+    rest, says, settle, type_text, window, writing_new,
 };
 use crate::writing::Field;
 use crate::{Request, attach, open, read};
@@ -119,7 +119,7 @@ fn made_a_forward() -> Runtime<Host> {
     rt.update(|host, _| assert!(open(host, Request::Answer(lunch, Answer::Reply))));
     settle(&mut rt);
     let composer = rt.state.reads[0].0;
-    rt.update(|host, _| read(host, composer, Original { text: Some("Lunch?".into()), ..Original::default() }));
+    rt.update(|host, _| read(host, composer, quoting("Lunch?")));
     settle(&mut rt);
     click(&mut rt, "composer-1-kind");
     click(&mut rt, "composer-1-answer-forward");

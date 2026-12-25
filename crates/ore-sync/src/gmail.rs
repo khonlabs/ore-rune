@@ -111,7 +111,7 @@ impl Session for GmailSession {
     }
 
     fn senders(&mut self) -> Result<Option<Vec<SenderAlias>>, ServerError> {
-        senders::aliases(&self.api).map(Some)
+        senders::listed(&self.api).map(Some)
     }
 
     fn sync(&mut self, scope: &SyncScope, state: &SyncState) -> Result<ChangeSet, ServerError> {

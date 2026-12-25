@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use foldhash::HashMap;
 
-use crate::search::is_thai;
+use crate::subject::base_subject;
 use crate::{AccountId, Message, MessageId, NewMessage, ThreadId};
 
 /// Message ids beyond this many in a `References` header are ignored, except the root: a long
@@ -348,46 +348,6 @@ pub(super) fn read_out_of(raw: &Arc<str>, read: &str) -> Arc<str> {
 /// Whether `a` and `b` are one `Message-ID`, however either is written.
 pub(crate) fn same_message_id(a: &str, b: &str) -> bool {
     normalize_message_id(a) == normalize_message_id(b)
-}
-
-/// A subject reduced to what names the conversation: list tags (`[dev]`) and reply or forward
-/// prefixes (`Re:`, `RE[2]:`, `Fwd:`, `AW:`…) dropped, whitespace runs made one space, any case.
-pub fn base_subject(subject: &str) -> String {
-    const PREFIXES: &[&str] = &["re", "fw", "fwd", "aw", "wg", "sv", "vs", "antw", "tr", "rif", "res"];
-    /// A prefix ends before this many characters, whatever number it carries.
-    const LONGEST: usize = 12;
-    let mut rest = subject;
-    loop {
-        rest = rest.trim_start();
-        if rest.starts_with('[')
-            && let Some(close) = rest.find(']')
-        {
-            rest = &rest[close + 1..];
-            continue;
-        }
-        let Some((word, after)) = rest.split_once(':').filter(|(word, _)| word.chars().count() < LONGEST) else {
-            break;
-        };
-        let (stem, counter) = word.split_at(word.find(|c: char| !c.is_alphabetic()).unwrap_or(word.len()));
-        let is_counter = counter.is_empty() || counter.starts_with(['[', '(']);
-        if !is_counter || !PREFIXES.iter().any(|prefix| stem.eq_ignore_ascii_case(prefix)) {
-            break;
-        }
-        rest = after;
-    }
-    let mut base = String::with_capacity(rest.len());
-    for word in rest.split_whitespace() {
-        if !base.is_empty() {
-            base.push(' ');
-        }
-        base.push_str(word);
-    }
-    // Thai has no case, and most mail has no letters but it and ASCII's.
-    if base.chars().all(|c| c.is_ascii() || is_thai(c)) {
-        base.make_ascii_lowercase();
-        return base;
-    }
-    base.to_lowercase()
 }
 
 /// Whether two base subjects name one conversation: the same, or one extends the other with words

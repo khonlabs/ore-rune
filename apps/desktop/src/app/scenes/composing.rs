@@ -4,10 +4,11 @@ use jiff::SignedDuration;
 use ore_core::formatting::{Mark, Marked};
 use ore_core::outbox::Failure;
 use ore_core::{
-    Address, Draft, InlineImage, OutboxId, OutgoingAttachment, Phase, Prefill, RemoteRef, SaveOutcome, fixture,
-    picture_label,
+    Address, Answer, Attachment, Draft, InlineImage, OutboxId, OutgoingAttachment, Phase, Prefill, RemoteRef,
+    SaveOutcome, fixture, picture_label,
 };
 use ore_feature_composer::{self as composer, Request};
+use ore_feature_reader as reader;
 use ore_ui::format;
 
 use super::{scene_outlook_account, scene_reading};
@@ -23,6 +24,31 @@ pub(super) fn draft_left(s: &mut App) {
     let Some(kept) = s.save_draft(draft, None) else { return };
     composer::open(s, Request::Edit(kept));
     s.store.discard_draft(&id, None, format::now());
+}
+
+/// A message being written from an alias its account sends from no more.
+pub(super) fn from_gone(s: &mut App) {
+    scene_reading(s, fixture::WORK_INBOX);
+    let Some(mut draft) = scene_draft(s, "Quarterly plan", "Pim <pim@ore.example>") else { return };
+    draft.from = "sales@ore.example".to_owned();
+    composer::go_on(s, draft);
+}
+
+/// A forward of a message with a file that is neither here nor to be had from its server.
+pub(super) fn forward_incomplete(s: &mut App) {
+    scene_reading(s, fixture::WORK_INBOX);
+    let Some(open) = s.selection.open() else { return };
+    let contract = Attachment {
+        part: "9".to_owned(),
+        name: "สัญญาเช่า 2570.pdf".to_owned(),
+        mime_type: "application/pdf".to_owned(),
+        size: 2_360_000,
+        ..Attachment::default()
+    };
+    if let Err(err) = s.store.read_files(open, vec![contract]) {
+        return s.report(err);
+    }
+    reader::answer(s, Answer::Forward);
 }
 
 /// A message being written with `count` files attached, the first of `step` bytes and each larger by that

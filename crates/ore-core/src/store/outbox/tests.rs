@@ -630,10 +630,15 @@ fn a_copy_to_file_is_work_left_undone_and_goes_with_its_account() {
 
 /// An answer to `asked`, sent from HOME and taken by its server: the copy filed in Sent.
 fn answer_goes(store: &mut MailStore, asked: MessageId) -> MessageId {
-    let original = store.message(asked).unwrap().clone();
-    let prefill =
-        crate::compose::answer(store, &original, "", None, crate::Answer::Reply, &jiff::tz::TimeZone::UTC).unwrap();
-    let draft = Draft::start(DraftId::new("D-9"), &prefill, store.account(HOME).unwrap());
+    goes(store, asked, crate::Answer::Reply)
+}
+
+/// What answering `original` as `answer` makes, sent as [`answer_goes`] sends it.
+fn goes(store: &mut MailStore, original: MessageId, answer: crate::Answer) -> MessageId {
+    let original = store.message(original).unwrap().clone();
+    let prefill = crate::compose::answer(store, &original, "", None, answer, &jiff::tz::TimeZone::UTC).unwrap();
+    let mut draft = Draft::start(DraftId::new("D-9"), &prefill, store.account(HOME).unwrap());
+    draft.to = "ploy@ore.example".to_owned();
     let id = store.queue(draft, stamp(), at(0)).unwrap();
     store.send_due(at(5));
     store.delivered(id, &unnamed("abc@home.example"), at(6)).unwrap()
@@ -651,6 +656,18 @@ fn an_answer_to_a_message_taken_out_of_junk_joins_it_and_marks_it_answered() {
     let sent = answer_goes(&mut store, asked);
     assert_eq!(store.message(sent).unwrap().thread, store.message(asked).unwrap().thread, "one conversation");
     assert!(store.message(asked).unwrap().flags.contains(Flags::ANSWERED));
+}
+
+#[test]
+fn a_forward_stays_in_the_conversation_and_answers_no_one() {
+    let mut store = filing();
+    let inbox = SyncScope::Mailbox(crate::RemoteMailboxId::new("INBOX"));
+    store.apply_changes(HOME, upserts(inbox, vec![header("1", &["INBOX"], 0)])).unwrap();
+    let original = named(&store, HOME, "1");
+
+    let sent = goes(&mut store, original, crate::Answer::Forward);
+    assert_eq!(store.conversation(original), [original, sent]);
+    assert!(!store.message(original).unwrap().flags.contains(Flags::ANSWERED));
 }
 
 #[test]

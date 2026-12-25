@@ -13,6 +13,13 @@ fn each_address_opens_as_a_chip_by_name_and_what_names_none_as_words() {
 }
 
 #[test]
+fn a_name_that_reads_as_another_address_shows_with_the_one_it_goes_to() {
+    let label = |name: &str| label(&Address::new(name, "nok@evil.example"));
+    assert_eq!(label("ploy@example.com"), "\"ploy@example.com\" <nok@evil.example>");
+    assert_eq!([label("Nok@Evil.example"), label("Nok")], ["Nok@Evil.example", "Nok"]);
+}
+
+#[test]
 fn an_entry_becomes_a_chip_once_finished_and_not_while_still_typed() {
     let mut edit = edit("Jane <jane@x.com>");
     edit.insert("ploy@x.co");

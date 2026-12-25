@@ -370,6 +370,8 @@ const ALL: &[Scene] = &[
     ("compose-picture", composing::with_picture),
     // …going on with a draft that has left Drafts since, sent from the person's phone say.
     ("compose-draft-left", composing::draft_left),
+    // …from an address its account sends from no more.
+    ("compose-from-gone", composing::from_gone),
     // A reply to everyone the open message went to, quoting it, beside a new message minimized,
     // with a notice keeping clear of them.
     ("reply", |s: &mut App| {
@@ -383,6 +385,8 @@ const ALL: &[Scene] = &[
         scene_reading(s, fixture::WORK_INBOX);
         reader::answer(s, Answer::Forward);
     }),
+    // …and one whose file can't be had, saying so.
+    ("forward-incomplete", composing::forward_incomplete),
     // A reply just sent, held a moment beside the notice that takes it back.
     ("sending", |s: &mut App| {
         scene_reading(s, fixture::WORK_INBOX);

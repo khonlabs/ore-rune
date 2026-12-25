@@ -85,8 +85,8 @@ impl MailStore {
         Ok(())
     }
 
-    /// The other addresses `account`'s server lists it as sending from, in place of the aliases it
-    /// had ([`Account::listed_aliases`]).
+    /// The addresses `account`'s server lists it as sending from, the one new mail goes from first, in
+    /// place of the aliases it had ([`Account::listed_aliases`]).
     pub fn list_senders(&mut self, account: AccountId, listed: Vec<SenderAlias>) -> Result<(), StoreError> {
         let aliases = self.account(account).ok_or(StoreError::UnknownAccount(account))?.listed_aliases(listed);
         self.edit_account(account, AccountEdit::Aliases(aliases))

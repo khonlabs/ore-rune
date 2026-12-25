@@ -30,6 +30,7 @@ mod assist;
 mod autosave;
 mod dock;
 mod dropping;
+mod elsewhere;
 mod enclosed;
 mod fields;
 mod files;
@@ -38,6 +39,7 @@ mod formatting;
 mod inline;
 mod keys;
 mod leaving;
+mod left_out;
 mod link;
 mod panel;
 mod picked;
@@ -69,8 +71,9 @@ pub use dock::{ComposerId, Dock, Seat};
 pub use files::{FileBatch, Unattached};
 pub use formatting::Format;
 pub use keys::{ASSIST, Command, offers, run};
+pub use left_out::Missing;
 pub use quitting::Quit;
-pub use start::{Original, Request};
+pub use start::{Enclosing, Original, Reads, Request, Says};
 pub use writing::Field;
 
 /// What the composer needs from the app that embeds it.
@@ -82,9 +85,9 @@ pub trait ComposerHost: 'static {
     fn keyboard(&self) -> Keyboard<'_>;
     /// A draft id no draft has had, here or on any other device.
     fn new_draft_id(&mut self) -> DraftId;
-    /// Reads `message`'s text, and its files when `files`, off the UI thread, for composer
-    /// `composer` to start from; hands them back with [`read`].
-    fn read_message(&mut self, composer: ComposerId, message: MessageId, files: bool);
+    /// Reads what `reads` says of `message` off the UI thread, for composer `composer` to start from;
+    /// hands it back with [`read`].
+    fn read_message(&mut self, composer: ComposerId, message: MessageId, reads: Reads);
     /// Reads the files at `paths` off the UI thread, one after the other, for a composer to
     /// attach; hands each back with [`attach`] as it is read. Each is read no further than
     /// [`Dock::takes`] says as its turn comes, and one no longer waited for gives its turn to the next:
@@ -168,20 +171,10 @@ pub fn open_with_files<H: ComposerHost>(
     start::open_with_files(host, prefill, files)
 }
 
-/// Starts a message from `text`, an email the assistant wrote for the person to read over and
-/// send, at `now`: an answer to a message, as `answering` says, or a new one from the first
-/// account. An answer to that message already being written comes forward and takes the text
-/// where the person is in it. False when there is nothing to write from.
-pub fn open_drafted<H: ComposerHost>(
-    host: &mut H,
-    answering: Option<(MessageId, ore_core::Answer)>,
-    text: String,
-    now: f64,
-) -> bool {
-    let request = match answering {
-        Some((message, answer)) => Request::Answer(message, answer),
-        None => Request::New(Box::default()),
-    };
+/// Opens a composer for `request` as [`open`] does, its message saying `text`, an email the assistant
+/// wrote for the person to read over and send, at `now`. An answer already being written comes
+/// forward and takes the text where the person is in it. False when there is nothing to write from.
+pub fn open_drafted<H: ComposerHost>(host: &mut H, request: Request, text: String, now: f64) -> bool {
     start::open_saying(host, request, text, now)
 }
 
@@ -284,11 +277,9 @@ pub fn account_removed<H: ComposerHost>(host: &mut H, account: AccountId) {
     following::account_removed(host, account);
 }
 
-/// Moves each composer on from what the accounts no longer offer: ask it once an account is added
-/// or edited, or its server lists its mailboxes or the addresses it sends from. An address its
-/// account no longer sends from gives way to the account's own, saying so; a message kept nowhere is
-/// kept in its account's Drafts once there is one, or goes to the first account that has one, its
-/// own gone. True when a composer changed.
+/// Keeps each message kept nowhere, once an account can: in its account's Drafts, or, its own gone,
+/// in those of the first account that has one. Ask it once an account is added, or its server lists
+/// its mailboxes. True when a composer changed.
 pub fn follow_accounts<H: ComposerHost>(host: &mut H) -> bool {
     following::follow_accounts(host)
 }
@@ -366,6 +357,7 @@ pub fn shortcuts(keymap: &Keymap) -> ShortcutGroup {
 /// ([`follow_accounts`]). True when it was kept.
 pub(crate) fn save<H: ComposerHost>(host: &mut H, id: ComposerId) -> bool {
     let somewhere = following::is_kept_somewhere(host, id);
+    elsewhere::part_if_moved_on(host, id);
     let Some(writing) = host.dock_mut().writing_mut(id).filter(|writing| writing.draft.has_content()) else {
         return false;
     };
@@ -373,7 +365,7 @@ pub(crate) fn save<H: ComposerHost>(host: &mut H, id: ComposerId) -> bool {
         let (draft, filed) = (writing.draft.clone(), writing.filed);
         let filed = host.save_draft(draft, filed).or(filed);
         if let Some(writing) = host.dock_mut().writing_mut(id) {
-            writing.filed = filed;
+            (writing.filed, writing.elsewhere) = (filed, None);
         }
     } else {
         let waits = writing.saving.step(Event::NowhereToKeep);

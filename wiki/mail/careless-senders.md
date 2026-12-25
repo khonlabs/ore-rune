@@ -8,6 +8,8 @@ sources:
   - crates/ore-mime/src/headers.rs
   - crates/ore-core/src/address/list.rs
   - crates/ore-core/src/address/comments.rs
+  - crates/ore-mime/src/message.rs
+  - crates/ore-mime/src/listing.rs
   - crates/ore-mime/src/encoded_word.rs
   - crates/ore-mime/src/transfer.rs
   - crates/ore-mime/src/charset.rs
@@ -73,8 +75,10 @@ server ไม่มองเข้าไปข้างใน ก่อนเป
 - **comment `(…)`** อยู่ได้ทุกที่ที่มีช่องว่างได้ (RFC 5322 §3.2.2) — ใน `Date`, ระหว่าง parameter (`charset=us-ascii (Plain text)`) และในตัว
   address (`pete(his account)@x.test`) เอาออกก่อนอ่าน (`ore_core::without_comments`). ในชื่อคนเก็บไว้ เพราะคนเขียน `Ploy (Sales) <…>` ให้เห็น;
   ข้าง address เปล่ามันคือชื่อ. ที่ไม่ปิดไม่ใช่ comment. `filename=report (1).pdf` ที่ลืมคำพูดคือชื่อไฟล์ ไม่ใช่ comment
-- **`To` หรือ `Cc` หลายอัน** — ผิด (RFC 5322 §3.6) แต่อ่านรวมกันตาม §4.5.3: อ่านแค่อันแรก Reply All จะตกคน. `From` ใช้อันแรก:
-  อันที่สองมักเป็นของปลอม
+- **`To:`, `Cc:`, `Reply-To:` หรือ `References:` หลายอัน** — ผิด (RFC 5322 §3.6) แต่ script จำนวนมากเขียนหนึ่ง field ต่อหนึ่งคน จึงอ่านรวมกันตาม
+  §4.5.3: อ่านแค่อันแรก Reply All จะลืมคนที่เหลือเงียบ ๆ. `From:` ใช้อันแรกอันเดียว: อันที่ server ตรวจและที่อื่นแสดง อันที่สองมักเป็นของปลอม
+- **`From:` หลายคนใน field เดียว** (ถูกตาม RFC แต่หายาก) — แสดงว่ามาจากคนแรก และเมื่อไม่มี `Reply-To` คำตอบไปหาทุกคนที่เขียน (§3.6.2): `header_of` ใส่พวกเขาเป็น
+  `reply_to`
 - **บรรทัดที่พับกลาง id หรือ address** — ช่องว่างใน `<…>` ของ id และข้างจุดกับ `@` ของ address มาจากการพับ จึงเอาออก
 
 ## ชื่อไฟล์

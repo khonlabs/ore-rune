@@ -6,7 +6,7 @@ use crate::search::BodyHits;
 use crate::store::tests::{delete_forever, open_from, saved};
 use crate::{
     Account, AccountId, Action, Address, Answer, MailIntent, Mailbox, MailboxId, Prefill, Provider, Scope, SearchQuery,
-    ServerHits, TimeZone,
+    ServerHits, TakenUp, TimeZone,
 };
 
 fn at(seconds: i64) -> Timestamp {
@@ -190,7 +190,8 @@ fn a_draft_taken_up_from_elsewhere_is_saved_in_its_place() {
     let elsewhere = in_drafts(&store)[0];
     let message = store.message(elsewhere).unwrap();
     let account = store.account(message.account).unwrap();
-    let mut taken = Draft::take_up(DraftId::new("D-1"), message, account, "Friday works! 12:00?", Vec::new());
+    let said = TakenUp { text: "Friday works! 12:00?".to_owned(), ..TakenUp::default() };
+    let mut taken = Draft::take_up(DraftId::new("D-1"), message, account, said, Vec::new());
     taken.text.push_str(" Or 12:30.");
     assert_eq!(store.save_draft(taken.clone(), Some(elsewhere), fixture::stamp(at(60))), Ok(elsewhere), "in its place");
     assert_eq!(in_drafts(&store), [elsewhere], "the one message, never a copy");

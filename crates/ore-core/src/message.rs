@@ -4,7 +4,7 @@ use jiff::Timestamp;
 
 use crate::document::ImageSource;
 use crate::store::bare_message_id;
-use crate::{AccountId, Address, Category, MailboxId, MessageId, OutgoingMessage, Platform, ThreadId};
+use crate::{AccountId, Address, Category, MailboxId, MessageId, OutgoingMessage, Platform, ThreadId, display_subject};
 
 /// A message's state flags, as IMAP and every other provider keep them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -95,6 +95,12 @@ impl Attachment {
     /// ([`filename::on_disk`](crate::filename::on_disk)).
     pub fn file_name(&self, platform: Platform) -> String {
         crate::filename::on_disk(&self.name, platform)
+    }
+
+    /// The name it goes on under in another message: the one its sender gave it, whatever the disks here
+    /// take for one. A file with none has one to go by.
+    pub fn sent_name(&self) -> String {
+        if self.name.trim().is_empty() { self.file_name(Platform::current()) } else { self.name.clone() }
     }
 
     /// Whether it is a calendar file the reader reads as an invitation: `text/calendar`,
@@ -277,12 +283,6 @@ impl Message {
     pub fn display_subject(&self) -> &str {
         display_subject(&self.subject)
     }
-}
-
-/// A subject as rows and headers show it.
-pub fn display_subject(subject: &str) -> &str {
-    let subject = subject.trim();
-    if subject.is_empty() { "(No subject)" } else { subject }
 }
 
 /// A message arriving in the store: from a provider's sync, or the demo. The store gives it its

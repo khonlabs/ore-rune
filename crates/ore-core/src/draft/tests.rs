@@ -174,15 +174,19 @@ fn an_answer_switched_to_another_way_keeps_what_the_person_wrote() {
         in_reply_to: Some("plans@ore.example".to_owned()),
         references: vec!["plans@ore.example".to_owned()],
         enclosure: Some(crate::fixture::quote("On Friday, Ploy wrote:", "Lunch?")),
+        from: Some("me@alias.example".to_owned()),
         ..Prefill::default()
     };
     let mut draft = Draft::start(id(), &reply, &home());
     type_text(&mut draft, "Sounds good");
     draft.bcc = "nok@ore.example".to_owned();
-    let (text, from) = (draft.text.clone(), draft.from.clone());
+    let text = draft.text.clone();
+    assert_eq!(draft.from, "me@alias.example", "it came to that one");
 
     let forward = Prefill {
         subject: "Fwd: Plans".to_owned(),
+        account: Some(draft.account),
+        from: Some("me@home.example".to_owned()),
         enclosure: Some(crate::fixture::forward("---------- Forwarded message ----------", "Lunch?")),
         ..Prefill::default()
     };
@@ -191,7 +195,13 @@ fn an_answer_switched_to_another_way_keeps_what_the_person_wrote() {
     assert_eq!(draft.subject, "Fwd: Plans");
     assert_eq!((draft.in_reply_to.as_deref(), draft.references.len()), (None, 0), "nor continues the conversation");
     assert_eq!(draft.enclosure, forward.enclosure);
-    assert_eq!((draft.text, draft.from, draft.bcc.as_str()), (text, from, "nok@ore.example"));
+    assert_eq!(draft.from, "me@home.example");
+    assert_eq!((draft.text.as_str(), draft.bcc.as_str()), (text.as_str(), "nok@ore.example"));
+
+    // Moved to another account, it goes from there still.
+    draft.send_from(&work(), "anan@work.example");
+    draft.answer_as(&forward);
+    assert_eq!(draft.from, "anan@work.example");
 }
 
 #[test]
@@ -336,13 +346,18 @@ fn unfinished_it_is_filed_in_drafts_to_what_its_fields_name_so_far() {
     assert_eq!(draft.filed(&home()).to, [], "to no one yet");
 }
 
+/// What a draft written elsewhere that says `text` alone says.
+fn said(text: &str) -> TakenUp {
+    TakenUp { text: text.to_owned(), ..TakenUp::default() }
+}
+
 #[test]
 fn a_draft_taken_up_from_elsewhere_goes_on_as_it_was_filed() {
     let store = crate::fixture::demo();
     let filed = store.messages_in(crate::Scope::Mailbox(crate::fixture::PERSONAL_DRAFTS))[0];
     let message = store.message(filed).unwrap();
     let account = store.account(message.account).unwrap();
-    let mut draft = Draft::take_up(id(), message, account, "Friday works!\r\n12:00?", Vec::new());
+    let mut draft = Draft::take_up(id(), message, account, said("Friday works!\n12:00?"), Vec::new());
     assert_eq!(draft.account, message.account);
     assert_eq!(draft.from, message.from.email, "it goes from where it was written to go from");
     assert_eq!(draft.to, "Anan Thongdee <anan@example.org>");
@@ -354,6 +369,44 @@ fn a_draft_taken_up_from_elsewhere_goes_on_as_it_was_filed() {
     draft.send_from(&home(), "me@home.example");
     assert_eq!(draft.text, "Friday works!\n12:00?", "Ore placed no signature, so none comes with an account");
     assert_eq!(draft.from, "me@home.example");
+}
+
+#[test]
+fn the_signature_of_a_draft_taken_up_from_elsewhere_follows_a_change_of_account() {
+    let store = crate::fixture::demo();
+    let filed = store.messages_in(crate::Scope::Mailbox(crate::fixture::PERSONAL_DRAFTS))[0];
+    let mut message = store.message(filed).unwrap().clone();
+    message.from = std::sync::Arc::new(Address::email("me@home.example"));
+    let quoted = said("Friday works.\n\nAnan\nBangkok");
+    let quoted = TakenUp { enclosure: reply().enclosure, ..quoted };
+    for (written, own) in [(said("Hello,\n\n-- \nAnan\nBangkok"), "Hello,"), (quoted, "Friday works.")] {
+        let mut draft = Draft::take_up(id(), &message, &home(), written, Vec::new());
+        assert_eq!(&draft.text[..draft.own_text_end()], own);
+        draft.send_from(&unsigned(), "anan@plain.example");
+        assert_eq!(draft.text, own, "none from an account without one");
+    }
+
+    let mut other = Draft::take_up(id(), &message, &home(), said("Hello,\n\n-- \nNok"), Vec::new());
+    other.send_from(&unsigned(), "anan@plain.example");
+    assert_eq!(other.text, "Hello,\n\n-- \nNok", "one Ore knows nothing of stays");
+}
+
+#[test]
+fn a_draft_taken_up_from_elsewhere_keeps_the_address_it_was_written_from() {
+    let store = crate::fixture::demo();
+    let filed = store.messages_in(crate::Scope::Mailbox(crate::fixture::PERSONAL_DRAFTS))[0];
+    let mut message = store.message(filed).unwrap().clone();
+    let mut account = store.account(message.account).unwrap().clone();
+    message.from = std::sync::Arc::new(Address::new("Nok", "sales@example.com"));
+    let taken = Draft::take_up(id(), &message, &account, said("Friday works!"), Vec::new());
+    assert_eq!(taken.from, "sales@example.com", "though the account doesn't send from it, now or yet");
+    assert_eq!(taken.outgoing(&account), Err(Unsendable::NotFrom("sales@example.com".to_owned())));
+    account.aliases = vec![SenderAlias::new("sales@example.com")];
+    assert_eq!(taken.outgoing(&account).map(|going| going.from.email), Ok("sales@example.com".to_owned()));
+
+    message.from = std::sync::Arc::new(Address::email(""));
+    let taken = Draft::take_up(id(), &message, &account, said("Friday works!"), Vec::new());
+    assert_eq!(taken.from, account.default_sender().email, "one that names none goes from where new mail does");
 }
 
 #[test]

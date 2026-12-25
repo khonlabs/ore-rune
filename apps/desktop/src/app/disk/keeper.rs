@@ -1,6 +1,7 @@
 //! The disk thread's side: the file while it is open, what a failed save left to write, and each
 //! [`Job`] done in turn.
 
+use std::collections::HashMap;
 use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -13,11 +14,11 @@ use ore_calendar::store::CalendarChanges;
 use ore_core::avatar::Kept;
 use ore_core::search::{BodyHits, excerpt};
 use ore_core::{Body, Changes, InlineImage, MessageId, OutgoingAttachment};
-use ore_feature_composer::Original;
+use ore_feature_composer::{Enclosing, Missing, Original, Reads, Says};
 use ore_feature_message_list::{BodySearch, ExcerptRequest};
-use ore_mime::content_id;
-use ore_mime::enclosing::enclosable;
+use ore_mime::document::taken_up;
 use ore_mime::text::quotable_text;
+use ore_mime::{content_id, enclosing};
 use ore_store::Database;
 
 use super::opening::{Unloaded, load};
@@ -251,31 +252,42 @@ impl Keeper {
         database.without_bodies(&unsaved).map_err(|err| err.to_string())
     }
 
-    /// What a composer starts from, as `wanted` asks: a message's text, plain with its quotes
-    /// marked, its HTML with the pictures that shows, and its files. A body or a file that isn't
-    /// here, or can't be read, is left out.
+    /// What a composer starts from, as `wanted` asks: what a message says, to enclose or to go on
+    /// with, and its files. A body or a file that isn't here, or can't be read, is left out.
     fn original(&self, wanted: OriginalWanted) -> Original {
-        let OriginalWanted { message, listed, files } = wanted;
-        let body = self.body(message).ok().flatten();
+        let OriginalWanted { message, reads, listed, files, unlisted, pictures } = wanted;
         let mut original = Original::default();
-        if let Some(body) = body {
-            original.text = Some(quotable_text(body.text.as_deref(), body.html.as_deref()).into_owned());
-            original.html = body.html.as_deref().and_then(|html| enclosable(html, &listed));
-            let shown = original.html.as_deref().map(content_id::referenced).unwrap_or_default();
-            let named = body
-                .images
-                .into_iter()
-                .map(|image| InlineImage { content_id: content_id::plain(&image.content_id).into_owned(), ..image });
-            original.images = named.filter(|image| shown.contains(&image.content_id)).collect();
-        }
+        let mut missing = Vec::new();
         for file in files {
             match self.file(message, &file.part) {
                 Ok(Some(data)) => {
                     original.files.push(OutgoingAttachment { name: file.name, mime_type: file.mime_type, data });
                 }
-                Ok(None) | Err(_) => original.missing.push(file.name),
+                Ok(None) | Err(_) => missing.push(file.name),
             }
         }
+        original.missing = match missing.is_empty() {
+            _ if unlisted => Missing::Unnamed,
+            true => Missing::Nothing,
+            false => Missing::Named(missing),
+        };
+        let Some(body) = self.body(message).ok().flatten() else { return original };
+        let says = match reads {
+            Reads::Draft => Says::Draft(Box::new(taken_up(&body, &listed))),
+            Reads::Quoted | Reads::Forwarded => {
+                let html = body.html.as_deref().and_then(|html| enclosing::enclosable(html, &listed));
+                let images = html.as_deref().map(|html| enclosing::shown(html, &body.images)).unwrap_or_default();
+                let text = quotable_text(body.text.as_deref(), body.html.as_deref()).into_owned();
+                Says::Enclosed(Enclosing { text, html, images })
+            }
+        };
+        if reads != Reads::Quoted {
+            // A picture shown nowhere in what goes on is lost with the page: it goes as a file.
+            let left = body.images.into_iter().filter(|image| !listed.contains(&image.content_id));
+            let left = left.filter(|image| !says.shows(&content_id::plain(&image.content_id)));
+            original.files.extend(left.map(|image| as_file(image, &pictures)));
+        }
+        original.says = Some(says);
         original
     }
 
@@ -345,4 +357,16 @@ impl Keeper {
             self.wake.wake();
         }
     }
+}
+
+/// `image`, which a page shows, as a file of its own: under what `names` calls it by its Content-ID, or
+/// failing that its type.
+fn as_file(image: InlineImage, names: &HashMap<String, String>) -> OutgoingAttachment {
+    let InlineImage { content_id, mime_type, data } = image;
+    let named = names.get(&content_id).map(|name| name.trim()).filter(|name| !name.is_empty());
+    let name = named.map_or_else(
+        || mime_type.split_once('/').map_or_else(|| "image".to_owned(), |(_, kind)| format!("image.{kind}")),
+        str::to_owned,
+    );
+    OutgoingAttachment { name, mime_type, data }
 }

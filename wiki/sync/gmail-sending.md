@@ -40,7 +40,7 @@ request ที่สองส่งทั้งฉบับไปที่นั
 
 ## อยู่ conversation ไหน
 
-reply (draft และที่ส่ง) ได้ `threadId` ของเมลที่ตอบ: ค้น `rfc822msgid:` ของ In-Reply-To, หาไม่เจอ → ของ References ก่อนหน้าทีเดียว `{…}` ไม่เกิน 20 อัน (เมลที่ตอบอาจถูกลบไปแล้ว)
+reply และ forward (draft และที่ส่ง) ได้ `threadId` ของเมลต้นทาง: ค้น `rfc822msgid:` ของ In-Reply-To หรือตัวท้ายของ References, หาไม่เจอ → ของ References ก่อนหน้าทีเดียว `{…}` ไม่เกิน 20 อัน (เมลที่ตอบอาจถูกลบไปแล้ว)
 
 - Message-ID ที่มีช่องว่าง วงเล็บ หรือปีกกา (Outlook บางรุ่นให้ `<{GUID}@…>`) อยู่ใน `"…"`: [ปีกกาและวงเล็บเป็นคำสั่งของการค้น](https://developers.google.com/workspace/gmail/api/guides/filtering)
   ไม่อย่างนั้นได้เมลของ domain เดียวกันแทน. ที่มี `"` ข้างใน Gmail ค้นไม่ได้ จึงข้าม
@@ -49,7 +49,7 @@ reply (draft และที่ส่ง) ได้ `threadId` ของเม�
 
 ## ส่งในนามใคร (`senders`)
 
-- `GET /settings/sendAs` (ได้ด้วย `gmail.modify`) อ่านทุก `List`: ไม่มี entry หลัก → `Garbled`; alias = ที่ไม่ใช่ address หลักและ Gmail verify แล้ว (`verificationStatus` ไม่ใช่ `pending`), ชื่อจาก
-  `displayName` (trim), `replyToAddress`, `treatAsAlias` (ไม่มี = จริง) → `is_own`
+- `GET /settings/sendAs` (ได้ด้วย `gmail.modify`) อ่านทุก `List`: ไม่มี entry หลัก → `Garbled`; ให้ทุก address ที่ Gmail verify แล้ว (`verificationStatus` ไม่ใช่ `pending`) โดย address
+  ที่เมลใหม่ส่งจาก (`isDefault`) มาก่อน รวม address หลักด้วยเพราะมันมี `replyToAddress` ของตัวเองได้; ชื่อจาก `displayName` (trim) ยกเว้น address หลักที่ใช้ชื่อซึ่งผู้ใช้ตั้งให้ account ใน Ore, `treatAsAlias` (ไม่มี = จริง) → `is_own`
 - `confirm(api, from)` ก่อนส่งจาก address ที่ไม่ใช่ของ account เอง (address หลัก Gmail ส่งได้เสมอ จึงไม่ถาม) อ่านรายการทุกครั้ง เพราะเปลี่ยนได้ใน settings ของ Gmail: address ที่ไม่อยู่ในรายการหรือรอ verify → `Refused`
   พร้อมเหตุผลที่บอกว่าแก้ที่ไหน (Gmail จะส่งในนาม address หลักแทนเงียบ ๆ), รายการที่หยุดทุกอย่าง → error นั้น, ที่อ่านไม่ได้ด้วยเหตุอื่น → ส่งต่อ (ให้ Gmail ตัดสิน)

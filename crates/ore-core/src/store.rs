@@ -60,7 +60,7 @@ pub use moving::Seen;
 pub use saving::{Saved, SavedMessage};
 pub use sorting::TabCounts;
 pub use sought::SoughtDeletion;
-pub use threading::{base_subject, normalize_message_id};
+pub use threading::normalize_message_id;
 
 use alike::Alike;
 use deeds::Deeds;

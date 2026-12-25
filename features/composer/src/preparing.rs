@@ -8,7 +8,7 @@
 
 use std::path::PathBuf;
 
-use ore_core::{OutgoingAttachment, filename};
+use ore_core::{DraftVersion, OutgoingAttachment, filename};
 use ore_ui::space;
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, row};
 use rune_kit::{Kit, Loader};
@@ -22,6 +22,8 @@ use crate::{ComposerHost, fields};
 pub(crate) struct Preparing {
     /// What its message starts out saying, written for the person: nothing, mostly.
     pub(crate) saying: String,
+    /// Which version of the draft it takes up its server had when it was asked for, where a server says.
+    pub(crate) version: Option<DraftVersion>,
     /// What the person types ahead.
     pub(crate) ahead: TextEdit,
     /// What the person attached ahead, in the order they did.

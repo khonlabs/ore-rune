@@ -1016,7 +1016,10 @@ fn a_message_scheduled_from_an_address_gone_by_then_waits_for_the_person() {
 
     click(&mut rt, &woken, "outbox-button");
     click(&mut rt, &woken, &format!("outbox-{}-edit", id.0));
-    assert!(shows(&rt, "From Address Unavailable"), "opened again, it says where it goes from now");
+    assert!(
+        shows(&rt, "Not one of this account’s addresses. Choose another to send from."),
+        "opened again, it still goes from there, and says nothing can"
+    );
 }
 
 #[test]

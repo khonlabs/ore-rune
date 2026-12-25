@@ -5,9 +5,9 @@ use ore_core::{
 
 use super::*;
 use crate::asking::ask;
-use crate::leaving::{close, let_go, send};
-use crate::start::{Original, Request};
-use crate::tests::{Host, added, message};
+use crate::leaving::{Asked, Going, close, go, let_go, send};
+use crate::start::Request;
+use crate::tests::{Host, added, message, quoting};
 use crate::{leave_all, open, poll};
 
 /// Opens a new message to someone from `from` of `account`, its own address when `None`.
@@ -125,53 +125,43 @@ fn with_no_account_left_a_message_is_kept_nowhere_until_one_is_added() {
 }
 
 #[test]
-fn an_address_its_account_no_longer_sends_from_gives_way_to_the_accounts_own_and_says_so() {
+fn an_address_its_account_no_longer_sends_from_stays_the_one_chosen_and_nothing_goes_from_it() {
     let mut host = Host::new();
-    let aliases = vec![SenderAlias::new("hello@example.com")];
-    host.store.edit_account(fixture::PERSONAL, AccountEdit::Aliases(aliases)).unwrap();
+    let aliases = |emails: &[&str]| AccountEdit::Aliases(emails.iter().copied().map(SenderAlias::new).collect());
+    host.store.edit_account(fixture::PERSONAL, aliases(&["hello@example.com"])).unwrap();
     let id = writing(&mut host, fixture::PERSONAL, Some("hello@example.com"));
-    assert_eq!(draft(&host, id).from, "hello@example.com");
-    assert!(!follow_accounts(&mut host), "nothing gone");
+    let written = draft(&host, id).clone();
+    save(&mut host, id);
 
-    host.store.edit_account(fixture::PERSONAL, AccountEdit::Aliases(Vec::new())).unwrap();
-    assert!(follow_accounts(&mut host));
-    let moved = draft(&host, id);
-    assert_eq!((moved.account, moved.from.as_str()), (fixture::PERSONAL, "nok@example.com"));
-    assert_eq!(host.saves, 1);
+    host.store.edit_account(fixture::PERSONAL, aliases(&[])).unwrap();
+    assert!(!follow_accounts(&mut host), "it goes on from where the person chose");
+    assert_eq!(draft(&host, id).from, "hello@example.com");
+    assert_eq!(host.saves, 1, "nor is it kept as from another");
+    send(&mut host, id);
+    assert!(host.sent.is_empty());
     assert_eq!(
         said(&host, id),
         (
             "From Address Unavailable",
-            "hello@example.com is no longer one of this account’s addresses. The message will be sent from \
-             nok@example.com instead."
+            "hello@example.com isn’t one of this account’s addresses. Choose another in From, then send it."
         )
     );
-    assert!(!follow_accounts(&mut host), "said once");
-    assert_eq!(host.saves, 1);
-}
-
-#[test]
-fn a_message_gone_on_with_from_an_address_gone_meanwhile_says_where_it_goes_from_now() {
-    let mut host = Host::new();
-    let aliases = vec![SenderAlias::new("hello@example.com")];
-    host.store.edit_account(fixture::PERSONAL, AccountEdit::Aliases(aliases)).unwrap();
-    let id = writing(&mut host, fixture::PERSONAL, Some("hello@example.com"));
-    let written = draft(&host, id).clone();
-    save(&mut host, id);
-    close(&mut host, id);
-    let kept = host.store.draft_message(&written.id).expect("kept in Drafts");
-    host.store.edit_account(fixture::PERSONAL, AccountEdit::Aliases(Vec::new())).unwrap();
+    crate::asking::stop_asking(&mut host, id);
 
     // From Drafts, and back from the outbox.
+    close(&mut host, id);
+    let kept = host.store.draft_message(&written.id).expect("kept in Drafts");
     assert!(open(&mut host, Request::Edit(kept)));
     let edited = host.dock.composers().last().unwrap().id;
-    assert_eq!(draft(&host, edited).from, "nok@example.com");
-    assert_eq!(said(&host, edited).0, "From Address Unavailable");
+    assert_eq!(draft(&host, edited).from, "hello@example.com");
     host.dock.remove(edited);
     crate::go_on(&mut host, written);
     let back = host.dock.composers().last().unwrap().id;
-    assert_eq!(draft(&host, back).from, "nok@example.com");
-    assert_eq!(said(&host, back).0, "From Address Unavailable");
+    assert_eq!(draft(&host, back).from, "hello@example.com");
+
+    host.store.edit_account(fixture::PERSONAL, aliases(&["hello@example.com"])).unwrap();
+    go(&mut host, back, Going::Now, Asked::Anyway);
+    assert_eq!(host.sent[0].from, "hello@example.com", "listed again, it goes as it was meant to");
 }
 
 #[test]
@@ -231,24 +221,30 @@ fn a_message_kept_nowhere_is_kept_once_the_person_sends_it_from_an_account_with_
 
 #[test]
 fn a_forward_whose_original_goes_with_its_account_waits_for_its_files_no_longer() {
-    let mut host = Host::new();
-    let lunch = message(&host.store, "lunch@example.org");
-    let going = host.store.message(lunch).unwrap().account;
-    assert!(open(&mut host, Request::Answer(lunch, Answer::Reply)));
-    let id = host.dock.composers()[0].id;
-    crate::read(&mut host, id, Original { text: Some("Lunch?".to_owned()), ..Original::default() });
-    crate::answering::switch(&mut host, id, Answer::Forward, 1.0);
-    assert!(host.dock.composers()[0].awaits_files());
+    for has_files in [true, false] {
+        let mut host = Host::new();
+        let inbox = host.store.messages_in(ore_core::Scope::Mailbox(fixture::WORK_INBOX));
+        let forwarded = inbox.into_iter().find(|&id| host.store.message(id).unwrap().has_files() == has_files).unwrap();
+        assert!(open(&mut host, Request::Answer(forwarded, Answer::Reply)));
+        let id = host.dock.composers()[0].id;
+        crate::read(&mut host, id, quoting("Lunch?"));
+        crate::answering::switch(&mut host, id, Answer::Forward, 1.0);
+        assert!(host.dock.composers()[0].awaits_files());
 
-    account_removed(&mut host, going);
-    host.store.remove_account(going).unwrap();
-    let (title, message) = said(&host, id);
-    assert_eq!(title, "Account Removed");
-    assert!(message.ends_with("It goes without the files of the message it forwards."), "{message}");
-    let written = host.dock.writing_mut(id).unwrap();
-    written.edit_mut(crate::Field::To).replace_text("ploy@ore.example".to_owned());
-    written.typed(crate::Field::To, 2.0);
-    assert!(!host.dock.is_preparing(id) && host.dock.can_send(id), "nothing more is to come");
+        account_removed(&mut host, fixture::WORK);
+        host.store.remove_account(fixture::WORK).unwrap();
+        let (title, message) = said(&host, id);
+        assert_eq!(title, "Account Removed");
+        let goes_without = message.ends_with("It goes without the files of the message it forwards.");
+        assert_eq!(goes_without, has_files, "{message}");
+        let written = host.dock.writing_mut(id).unwrap();
+        written.edit_mut(crate::Field::To).replace_text("ploy@ore.example".to_owned());
+        written.typed(crate::Field::To, 2.0);
+        assert!(!host.dock.is_preparing(id) && host.dock.can_send(id), "nothing more is to come");
+        crate::asking::stop_asking(&mut host, id);
+        send(&mut host, id);
+        assert_eq!(host.sent.is_empty(), has_files, "without them it goes once the person says so");
+    }
 }
 
 /// Opens a new message, kept as a draft, which then leaves Drafts: sent or deleted on the person's

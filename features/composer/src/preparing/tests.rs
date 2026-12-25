@@ -4,8 +4,8 @@ use ore_core::{Answer, DraftId, MessageId};
 use rune::{ClipboardContent, ClipboardImage, Key, Runtime};
 
 use crate::tests::{
-    Host, click, command, compose, enter, file, focused, holding_keys, message, only, press_space, read_original, says,
-    settle, type_text, window,
+    Host, click, command, compose, drafted, enter, file, focused, holding_keys, message, only, press_space,
+    read_original, says, settle, type_text, window,
 };
 use crate::writing::Field;
 use crate::{Request, attach, follow_reader, open};
@@ -97,7 +97,7 @@ fn a_draft_written_elsewhere_isnt_typed_in_before_its_words_are_there() {
     assert!(rt.find("composer-1-body").is_none(), "nothing shows where its words will be but that they come");
     type_text(&mut rt, "PS");
     let composer = rt.state.reads[0].0;
-    rt.update(|host, _| read_original(host, composer, "Regards, Ann".to_owned()));
+    rt.update(|host, _| crate::read(host, composer, drafted("Regards, Ann")));
     settle(&mut rt);
     assert_eq!(only(&rt).draft.text, "Regards, Ann");
     assert_eq!(rt.state.saves, 0, "as it was");
@@ -116,7 +116,7 @@ fn a_draft_written_elsewhere_has_the_keyboard_as_it_starts_unless_the_person_too
             settle(&mut rt);
         }
         let composer = rt.state.reads[0].0;
-        rt.update(|host, _| read_original(host, composer, "Regards, Ann".to_owned()));
+        rt.update(|host, _| crate::read(host, composer, drafted("Regards, Ann")));
         settle(&mut rt);
         assert_eq!(focused(only(&rt)).is_none(), left);
     }

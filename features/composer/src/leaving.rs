@@ -112,6 +112,16 @@ pub(crate) enum Going {
     At(Timestamp),
 }
 
+impl Going {
+    /// What the button that has a message go so says, for one there is something to ask about.
+    pub(crate) fn anyway(self) -> &'static str {
+        match self {
+            Self::Now => "Send Anyway",
+            Self::At(_) => "Schedule Anyway",
+        }
+    }
+}
+
 /// Whether to ask about a message that could go but might not be what the person meant to send
 /// ([`ore_core::Doubt`]), or send it as they already said to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,6 +142,16 @@ pub(crate) fn schedule<H: ComposerHost>(host: &mut H, id: ComposerId, at: Timest
     go(host, id, Going::At(at), Asked::Not);
 }
 
+/// Sends composer `id`'s forward as it was going without what it left out of its message, which the
+/// person said it may: anything else there is to ask of it is asked still.
+pub(crate) fn go_incomplete<H: ComposerHost>(host: &mut H, id: ComposerId) {
+    let Some(composer) = host.dock_mut().composer_mut(id) else { return };
+    let Some(&Asking::SendIncomplete { going }) = composer.questions.asked() else { return };
+    composer.carrying.accept();
+    stop_asking(host, id);
+    go(host, id, going, Asked::Not);
+}
+
 /// Sends composer `id`'s message as `going` says, once it can go and, unless `asked` already,
 /// the person meant to send it as it is.
 pub(crate) fn go<H: ComposerHost>(host: &mut H, id: ComposerId, going: Going, asked: Asked) {
@@ -147,7 +167,8 @@ pub(crate) fn go<H: ComposerHost>(host: &mut H, id: ComposerId, going: Going, as
 /// from, an address its account sends from no more, no one to send it to, or an entry in To, Cc or
 /// Bcc that names no address), or, unless
 /// `asked` already, asking whether to send it as it is: larger than its account's service takes, with
-/// nothing in it, or with a file spoken of but none attached. One whose draft left Drafts by other
+/// nothing in it, or with a file spoken of but none attached. A forward that left out some of its message
+/// asks about that first. One whose draft left Drafts by other
 /// hands asks about that first, however it is sent: it may have gone already, from the person's phone
 /// say.
 fn ready<H: ComposerHost>(host: &mut H, id: ComposerId, going: Going, asked: Asked) -> Option<Draft> {
@@ -170,11 +191,7 @@ fn ready<H: ComposerHost>(host: &mut H, id: ComposerId, going: Going, asked: Ask
     };
     let problem = match writing.draft.outgoing(account) {
         Ok(_) => None,
-        Err(Unsendable::NotFrom(_)) => {
-            // It moves to the account's own address, and says so: the person sends it from there.
-            following::follow_accounts(host);
-            return None;
-        }
+        Err(Unsendable::NotFrom(address)) => Some(not_from(&address)),
         Err(Unsendable::NoRecipients) => {
             let then = Some(Field::To);
             Some(Alert { then, ..Alert::new("Couldn’t Send", "Add at least one recipient.") })
@@ -188,7 +205,11 @@ fn ready<H: ComposerHost>(host: &mut H, id: ComposerId, going: Going, asked: Ask
         Asked::Not => writing.draft.doubt(account),
         Asked::Anyway => None,
     };
-    let problem = problem.map(Asking::Alert).or_else(|| doubt.map(|doubt| Asking::SendAnyway { doubt, going }));
+    let left_out = host.dock().composer(id)?.carrying.left_out().is_some_and(|left_out| !left_out.is_nothing());
+    let problem = problem
+        .map(Asking::Alert)
+        .or_else(|| left_out.then_some(Asking::SendIncomplete { going }))
+        .or_else(|| doubt.map(|doubt| Asking::SendAnyway { doubt, going }));
     if let Some(problem) = problem {
         ask(host, id, problem);
         return None;
@@ -202,6 +223,12 @@ fn ready<H: ComposerHost>(host: &mut H, id: ComposerId, going: Going, asked: Ask
         host.discard_draft(&draft.id, filed);
     }
     Some(draft)
+}
+
+/// What says that nothing goes from `address`, the one the person chose.
+fn not_from(address: &str) -> Alert {
+    let message = format!("{address} isn’t one of this account’s addresses. Choose another in From, then send it.");
+    Alert::new("From Address Unavailable", message)
 }
 
 /// The first of To, Cc and Bcc holding an entry that names no address a server would take.

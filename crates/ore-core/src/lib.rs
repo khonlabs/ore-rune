@@ -47,6 +47,7 @@ pub mod selection;
 mod server;
 pub mod server_search;
 mod store;
+mod subject;
 pub mod sync;
 pub mod thread_search;
 mod unsubscribe;
@@ -64,7 +65,7 @@ pub use category::{Categories, Category, Tabs, Traits};
 pub use change::{Change, Placement, Refile};
 pub use compose::{Answer, replies_to};
 pub use document::Document;
-pub use draft::{Doubt, Draft, Signature, Unsendable, picture_label};
+pub use draft::{Doubt, Draft, Signature, TakenUp, Unsendable, picture_label};
 pub use filter::Filter;
 pub use formatting::Formatting;
 pub use ids::{AccountId, MailboxId, MessageId, OutboxId, ThreadId};
@@ -73,7 +74,7 @@ pub use jiff::Timestamp;
 pub use jiff::tz::TimeZone;
 pub use likeness::Likeness;
 pub use mailbox::{Discarded, Labeled, Mailbox, MailboxRole};
-pub use message::{Attachment, Attachments, Flags, Message, NewMessage, display_subject};
+pub use message::{Attachment, Attachments, Flags, Message, NewMessage};
 pub use open_conversation::OpenConversation;
 pub use outbox::{Left, Leftover, Phase, Queued, Receipt, SentCopy};
 pub use outgoing::{DraftId, Enclosed, Enclosure, Envelope, OutgoingAttachment, OutgoingMessage, Prefill, Stamp};
@@ -91,8 +92,9 @@ pub use server::{Protocol, Security, Server, Servers};
 pub use server_search::{Reached, SearchArea, SearchHits, SearchPage, ServerHits, ServerSearch};
 pub use store::{
     AccountRecord, Changes, Deed, DeedId, Gathered, Gathering, MailStore, PendingWork, Saved, SavedMessage, Seen,
-    SoughtDeletion, StoreError, TabCounts, Undo, base_subject, normalize_message_id,
+    SoughtDeletion, StoreError, TabCounts, Undo, normalize_message_id,
 };
+pub use subject::{base_subject, display_subject, forward_subject, reply_subject};
 pub use sync::ServerError;
 pub use thread_search::ThreadSearch;
 pub use unsubscribe::Unsubscribe;
