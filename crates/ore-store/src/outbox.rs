@@ -6,13 +6,14 @@
 //! away, it leaves at once: what it may have left among the drafts on its server is one `leftover`
 //! row, of its names there and nothing it says, until that is taken away.
 
+use ore_core::outbox::{Looks, Unclear};
 use ore_core::{
     AccountId, Changes, Draft, Left, Leftover, MessageId, OutboxId, Phase, Queued, RemoteRef, SentCopy, Stage, Stamp,
     Timestamp,
 };
 use rusqlite::{Connection, Row, Transaction, params};
 
-use crate::codec::{id, key, micros, timestamp, unique, unique_hex};
+use crate::codec::{Tagged, id, key, micros, tagged, tags, timestamp, unique, unique_hex};
 use crate::drafts::{self, Holder};
 use crate::rows::{put, remove};
 use crate::{Error, requests, rows};
@@ -129,13 +130,7 @@ impl Stamped {
 }
 
 /// Writes message `id`, `draft` stamped `stamp`, standing as `columns` say, and its files the first time.
-fn message(
-    tx: &Transaction<'_>,
-    id: OutboxId,
-    draft: &Draft,
-    stamp: &Stamped,
-    columns: &Columns<&str>,
-) -> Result<(), Error> {
+fn message(tx: &Transaction<'_>, id: OutboxId, draft: &Draft, stamp: &Stamped, columns: &Columns) -> Result<(), Error> {
     let id = key(id.0)?;
     let (left, name) = left_columns(&columns.left);
     drafts::save(
@@ -218,13 +213,30 @@ enum Standing {
     Copy { stage: Stage, filed_as: Option<MessageId> },
 }
 
+/// The tags of a message its server is to be asked after, and is being: what the last looks for it found
+/// follows, after a `-`.
+const SETTLING_DUE: &str = "settling-due";
+const SETTLING_ASKED: &str = "settling-asked";
+
+/// `tag` without what looks found, and that, where it is of a message being settled that has it.
+fn settling_tag(tag: &str) -> Result<(&str, Option<Unclear>), Error> {
+    for settling in [SETTLING_DUE, SETTLING_ASKED] {
+        if let Some(found) = tag.strip_prefix(settling).and_then(|rest| rest.strip_prefix('-')) {
+            return Ok((settling, Some(tagged(found)?)));
+        }
+    }
+    Ok((tag, None))
+}
+
 /// Where a message stands as its columns hold it: a tag, and what each place carries, the rest
 /// left empty. A copy for Sent is due from `due`, or was asked for at `due`, and stands here
 /// meanwhile as the message `filed_as`. What became of a message is asked of its server from `due`,
-/// or was at `due`, for the `asked`th time since it last answered one of `looks`. What a message is sent
-/// or looked for by, where its server named it, is what is `left` there, ready to go.
-struct Columns<T> {
-    tag: T,
+/// or was at `due`, for the `asked`th time since it last answered. What its last `looks` in a row found
+/// ends the tag, where there were any: a file from before that was kept has their number alone, of whatever
+/// they found, and they are begun anew. What a message is sent or looked for by, where its server named
+/// it, is what is `left` there, ready to go.
+struct Columns {
+    tag: String,
     due: Option<Timestamp>,
     tries: u32,
     error: Option<String>,
@@ -235,9 +247,15 @@ struct Columns<T> {
     asked: u32,
 }
 
-impl Columns<&'static str> {
+tags!("what a look found", Unclear {
+    Draft => "draft",
+    Going => "going",
+    Nothing => "nothing",
+});
+
+impl Columns {
     const EMPTY: Self = Columns {
-        tag: "",
+        tag: String::new(),
         due: None,
         tries: 0,
         error: None,
@@ -250,29 +268,33 @@ impl Columns<&'static str> {
 
     fn of(phase: &Phase) -> Self {
         match phase.clone() {
-            Phase::Held { until } => Columns { tag: "held", due: Some(until), ..Self::EMPTY },
-            Phase::Scheduled { at } => Columns { tag: "scheduled", due: Some(at), ..Self::EMPTY },
+            Phase::Held { until } => Columns { tag: "held".to_owned(), due: Some(until), ..Self::EMPTY },
+            Phase::Scheduled { at } => Columns { tag: "scheduled".to_owned(), due: Some(at), ..Self::EMPTY },
             Phase::Preparing { tries, maybe_sent, left } => {
-                Columns { tag: "preparing", tries, maybe_sent, left, ..Self::EMPTY }
+                Columns { tag: "preparing".to_owned(), tries, maybe_sent, left, ..Self::EMPTY }
             }
             Phase::Sending { tries, maybe_sent, name } => {
                 let left = name.map_or(Left::Nothing, Left::Ready);
-                Columns { tag: "sending", tries, maybe_sent, left, ..Self::EMPTY }
+                Columns { tag: "sending".to_owned(), tries, maybe_sent, left, ..Self::EMPTY }
             }
             Phase::Settling { tries, maybe_sent, name, error, looks, stage } => {
                 let (tag, due, asked) = match stage {
-                    Stage::Due { at, tries } => ("settling-due", at, tries),
-                    Stage::Asked { since, tries } => ("settling-asked", since, tries),
+                    Stage::Due { at, tries } => (SETTLING_DUE, at, tries),
+                    Stage::Asked { since, tries } => (SETTLING_ASKED, since, tries),
+                };
+                let (tag, looks) = match looks {
+                    Some(Looks { found, times }) => (format!("{tag}-{}", found.tag()), times),
+                    None => (tag.to_owned(), 0),
                 };
                 let (due, error, left) = (Some(due), Some(error), name.map_or(Left::Nothing, Left::Ready));
                 Columns { tag, due, tries, error, maybe_sent, left, looks, asked, ..Self::EMPTY }
             }
             Phase::Retrying { at, tries, error, maybe_sent, left } => {
                 let (due, error) = (Some(at), Some(error));
-                Columns { tag: "retrying", due, tries, error, maybe_sent, left, ..Self::EMPTY }
+                Columns { tag: "retrying".to_owned(), due, tries, error, maybe_sent, left, ..Self::EMPTY }
             }
             Phase::Unsent { tries, error, maybe_sent, left } => {
-                Columns { tag: "unsent", tries, error: Some(error), maybe_sent, left, ..Self::EMPTY }
+                Columns { tag: "unsent".to_owned(), tries, error: Some(error), maybe_sent, left, ..Self::EMPTY }
             }
         }
     }
@@ -283,28 +305,28 @@ impl Columns<&'static str> {
             Stage::Asked { since, tries } => ("copy-asked", since, tries),
         };
         let filed_as = copy.filed_as.map(|message| key(message.0)).transpose()?;
-        Ok(Columns { tag, due: Some(due), tries, filed_as, ..Self::EMPTY })
+        Ok(Columns { tag: tag.to_owned(), due: Some(due), tries, filed_as, ..Self::EMPTY })
     }
-}
 
-impl Columns<String> {
     /// Where these columns say the message stands; a tag no Ore writes, or a place missing what it
     /// carries, is corrupt.
     fn standing(self) -> Result<Standing, Error> {
         let Columns { tag, due, tries, error, maybe_sent, filed_as, left, looks, asked } = self;
         let filed_as = filed_as.map(|message| id(message).map(MessageId)).transpose()?;
+        let (stage, found) = settling_tag(&tag)?;
+        let looks = found.map(|found| Looks { found, times: looks });
         let settling = |name, error, stage| Phase::Settling { tries, maybe_sent, name, error, looks, stage };
-        let phase = match (tag.as_str(), due, error, left) {
+        let phase = match (stage, due, error, left) {
             ("held", Some(until), None, Left::Nothing) => Phase::Held { until },
             ("scheduled", Some(at), None, Left::Nothing) => Phase::Scheduled { at },
             ("preparing", None, None, left) => Phase::Preparing { tries, maybe_sent, left },
             ("sending", None, None, left @ (Left::Nothing | Left::Ready(_))) => {
                 Phase::Sending { tries, maybe_sent, name: left.into_name() }
             }
-            ("settling-due", Some(at), Some(error), left @ (Left::Nothing | Left::Ready(_))) => {
+            (SETTLING_DUE, Some(at), Some(error), left @ (Left::Nothing | Left::Ready(_))) => {
                 settling(left.into_name(), error, Stage::Due { at, tries: asked })
             }
-            ("settling-asked", Some(since), Some(error), left @ (Left::Nothing | Left::Ready(_))) => {
+            (SETTLING_ASKED, Some(since), Some(error), left @ (Left::Nothing | Left::Ready(_))) => {
                 settling(left.into_name(), error, Stage::Asked { since, tries: asked })
             }
             ("retrying", Some(at), Some(error), left) => Phase::Retrying { at, tries, error, maybe_sent, left },

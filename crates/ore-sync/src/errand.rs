@@ -4,7 +4,7 @@
 //! ([`Errand::run`]), and what came of it ([`Report`]), which the store keeps, saying what is left to do
 //! ([`Report::keep`]).
 
-use ore_core::outbox::Look;
+use ore_core::outbox::{Look, Unclear};
 use ore_core::{
     AccountId, Left, Leftover, MailStore, MailboxRole, OutboxId, OutgoingMessage, Phase, Queued, Receipt,
     RemoteMailboxId, RemoteRef, SentCopy, ServerError, Stage, Stamp, StoreError, Timestamp, display_subject,
@@ -95,8 +95,8 @@ pub enum Upshot {
     /// The message hasn't gone, or isn't known to have: its phase says what is next, or that it waits
     /// for the person.
     Waits,
-    /// The message hasn't gone, as its account's server didn't let Ore in: it goes once the person signs in
-    /// again.
+    /// The message hasn't gone, or isn't known to have, as its account's server didn't let Ore in: it goes,
+    /// or what became of it is found out, once the person signs in again.
     Barred,
     /// The message by this subject went, and no copy of it was kept: its account has no Sent.
     Uncopied(String),
@@ -206,14 +206,14 @@ impl Errand {
             Ask::Settle { name, sought } => match transport.settle(name, sought) {
                 Ok(Settled::Went(receipt)) => Came::Went(receipt),
                 Ok(Settled::Unsent) => Came::Sought(Ok(Look::Unsent)),
-                Ok(Settled::Draft) => Came::Sought(Ok(Look::Draft)),
-                Ok(Settled::Going) => Came::Sought(Ok(Look::Going)),
-                Ok(Settled::Nothing) => Came::Sought(Ok(Look::Nothing)),
+                Ok(Settled::Draft) => Came::Sought(Ok(Look::Unclear(Unclear::Draft))),
+                Ok(Settled::Going) => Came::Sought(Ok(Look::Unclear(Unclear::Going))),
+                Ok(Settled::Nothing) => Came::Sought(Ok(Look::Unclear(Unclear::Nothing))),
                 Err(error) => Came::Sought(Err(error)),
             },
             Ask::Find(sought) => match transport.find_sent(sought) {
                 Ok(Some(receipt)) => Came::Went(receipt),
-                Ok(None) => Came::Sought(Ok(Look::Nothing)),
+                Ok(None) => Came::Sought(Ok(Look::Unclear(Unclear::Nothing))),
                 Err(error) => Came::Sought(Err(error)),
             },
             Ask::File { written, sent } => Came::Filed(transport.file_sent(&written.built(), sent)),
@@ -268,22 +268,40 @@ fn hand_over(transport: &mut dyn Transport, written: &Written, before: Option<&S
     Ok(Receipt { message_id: built.message_id, kept_as })
 }
 
+/// What a look for a message comes to that couldn't be made, for `error`.
+fn unmade(error: ServerError) -> Look {
+    match error {
+        error if error.wants_sign_in() => Look::Barred,
+        error if error.stops_all() => Look::Unanswered,
+        // Something on the way answered in the server's place, more likely than not.
+        ServerError::Garbled(_) => Look::Unanswered,
+        // It can be asked, and doesn't tell.
+        _ => Look::Unclear(Unclear::Nothing),
+    }
+}
+
 impl Report {
     /// Whether its account's server is to be asked what changed: it took the message or its copy, or
     /// wants the person to sign in again.
     pub fn is_news(&self) -> bool {
+        matches!(self.came, Came::Went(_) | Came::Filed(Ok(()))) || self.wants_sign_in()
+    }
+
+    /// Whether its account's server didn't let Ore in.
+    fn wants_sign_in(&self) -> bool {
         match &self.came {
-            Came::Went(_) | Came::Filed(Ok(())) => true,
             Came::Failed(unfinished) => unfinished.why.wants_sign_in(),
             Came::Sought(Err(error)) | Came::Filed(Err(error)) | Came::Cleared(Err(error)) => error.wants_sign_in(),
-            Came::Ready(_) | Came::Sought(Ok(_)) | Came::Cleared(Ok(())) | Came::Unasked => false,
+            Came::Ready(_) | Came::Went(_) | Came::Sought(Ok(_)) => false,
+            Came::Filed(Ok(())) | Came::Cleared(Ok(())) | Came::Unasked => false,
         }
     }
 
     /// Keeps it in `store`, as it came at `at`: what is left to do.
     pub fn keep(self, store: &mut MailStore, at: Timestamp) -> Upshot {
         let id = self.id;
-        let waits = |changed: bool| if changed { Upshot::Waits } else { Upshot::Settled };
+        let still_waits = if self.wants_sign_in() { Upshot::Barred } else { Upshot::Waits };
+        let waits = |changed: bool| if changed { still_waits } else { Upshot::Settled };
         match self.came {
             Came::Ready(draft) => {
                 if store.prepared(id, draft, at) {
@@ -297,18 +315,8 @@ impl Report {
                 let filed = store.delivered(id, &receipt, at);
                 subject.filter(|_| filed.is_none()).map_or(Upshot::Settled, Upshot::Uncopied)
             }
-            Came::Failed(unfinished) => {
-                let is_barred = unfinished.why.wants_sign_in();
-                let upshot = waits(store.not_delivered(id, unfinished, at));
-                if is_barred && upshot == Upshot::Waits { Upshot::Barred } else { upshot }
-            }
-            Came::Sought(sought) => {
-                let look = sought.unwrap_or_else(|error| {
-                    // One that can be asked, and says nothing of this message, leaves it untold.
-                    if error.stops_all() { Look::Unanswered } else { Look::Nothing }
-                });
-                waits(store.not_settled(id, look, at))
-            }
+            Came::Failed(unfinished) => waits(store.not_delivered(id, unfinished, at)),
+            Came::Sought(sought) => waits(store.not_settled(id, sought.unwrap_or_else(unmade), at)),
             Came::Filed(Ok(())) => {
                 store.copy_filed(id);
                 Upshot::Settled

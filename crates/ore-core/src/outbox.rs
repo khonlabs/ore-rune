@@ -65,8 +65,8 @@ const LOOKS_FOR_NOTHING: u32 = 5;
 /// person to deal with: a day's worth.
 const LOOKS_AT_ONE_GOING: u32 = 29;
 
-/// How many looks in a row a server gives no answer to, unreachable or its account signed out, before the
-/// message is given back to the person: a day's worth. Nothing of it can be changed or saved until then.
+/// How many looks in a row a server out of reach gives no answer to before the message is given back to the
+/// person: a day's worth. Nothing of it can be changed or saved until then.
 const LOOKS_UNANSWERED: u32 = 32;
 
 /// How long Ore leaves a server that took a message before it files the copy in Sent: some file one
@@ -219,8 +219,15 @@ pub enum Phase {
     /// whole, was handed this one.
     Sending { tries: u32, maybe_sent: bool, name: Option<RemoteRef> },
     /// The answer to a try never came, but `error`: its server is asked what became of the message, by
-    /// the `name` it had there or in Sent, as `stage` says, `looks` answers so far not having told.
-    Settling { tries: u32, maybe_sent: bool, name: Option<RemoteRef>, error: String, looks: u32, stage: Stage },
+    /// the `name` it had there or in Sent, as `stage` says, its last `looks`, if any, not having told.
+    Settling {
+        tries: u32,
+        maybe_sent: bool,
+        name: Option<RemoteRef>,
+        error: String,
+        looks: Option<Looks>,
+        stage: Stage,
+    },
     /// Waiting to be tried again at `at`, the last try having failed for a reason that passes,
     /// `error`.
     Retrying { at: Timestamp, tries: u32, error: String, maybe_sent: bool, left: Left },
@@ -374,25 +381,52 @@ impl From<Failure> for Failed {
 pub enum Look {
     /// The message by its name, which certainly hasn't gone.
     Unsent,
+    /// What doesn't tell yet whether it went.
+    Unclear(Unclear),
+    /// The server couldn't be asked.
+    Unanswered,
+    /// The server didn't let Ore in: only the person's signing in again lets it be asked.
+    Barred,
+}
+
+/// What a look finds of a message that may yet go, or have gone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unclear {
     /// A draft by its name, which nothing seems to be sending: its server may be about to.
     Draft,
     /// Its server is sending it.
     Going,
     /// Nothing, by its name or by its Message-ID in Sent.
     Nothing,
-    /// The server couldn't be asked.
-    Unanswered,
 }
 
-impl Look {
-    /// How many of these in a row, or of others that don't tell either, are enough to go by.
+impl Unclear {
+    /// How many looks in a row that find it are enough to go by.
     fn enough(self) -> u32 {
         match self {
-            Self::Unsent => 1,
             Self::Draft => LOOKS_AT_A_DRAFT,
             Self::Going => LOOKS_AT_ONE_GOING,
-            Self::Nothing | Self::Unanswered => LOOKS_FOR_NOTHING,
+            Self::Nothing => LOOKS_FOR_NOTHING,
         }
+    }
+}
+
+/// The last looks for a message: how many in a row found the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Looks {
+    pub found: Unclear,
+    pub times: u32,
+}
+
+impl Looks {
+    /// These, and one more that `found` this.
+    fn and(looks: Option<Self>, found: Unclear) -> Self {
+        let before = looks.filter(|looks| looks.found == found).map_or(0, |looks| looks.times);
+        Self { found, times: before + 1 }
+    }
+
+    fn are_enough(self) -> bool {
+        self.times >= self.found.enough()
     }
 }
 
@@ -577,7 +611,7 @@ fn lost(
 ) -> Phase {
     match delivery {
         Delivery::Named | Delivery::Kept => {
-            Phase::Settling { tries, maybe_sent, name, error, looks: 0, stage: Stage::first(at) }
+            Phase::Settling { tries, maybe_sent, name, error, looks: None, stage: Stage::first(at) }
         }
         Delivery::Untold => Phase::Unsent { tries, error, maybe_sent: true, left: Left::Nothing },
     }
@@ -598,15 +632,22 @@ fn settle(phase: &mut Phase, event: Event) -> Effect {
         (Event::Looked(Look::Unanswered, now), Stage::Asked { tries, .. }) if tries < LOOKS_UNANSWERED => {
             request::Event::Later(now)
         }
+        (Event::Looked(Look::Barred, now), Stage::Asked { tries, .. }) => {
+            // Not counted, as the person can have it asked: but for one, which has it hurried once they do.
+            *stage = Stage::Due { at: now + LONGEST_WAIT, tries: tries.saturating_sub(1).max(1) };
+            return Effect::Changed;
+        }
         (Event::Looked(look, now), Stage::Asked { .. }) => {
-            *looks += 1;
-            if look != Look::Unanswered && *looks < look.enough() {
-                *stage = Stage::first(now + look_after(*looks));
-                return Effect::Changed;
+            if let Look::Unclear(found) = look {
+                let so_far = Looks::and(*looks, found);
+                if !so_far.are_enough() {
+                    (*looks, *stage) = (Some(so_far), Stage::first(now + look_after(so_far.times)));
+                    return Effect::Changed;
+                }
             }
             let (tries, error, name) = (*tries, std::mem::take(error), name.take());
             *phase = match (look, name) {
-                (Look::Unsent | Look::Draft, Some(name)) => {
+                (Look::Unsent | Look::Unclear(Unclear::Draft), Some(name)) => {
                     let (at, maybe_sent, left) = (now + wait_after(tries), *maybe_sent, Left::Ready(name));
                     Phase::Retrying { at, tries, error, maybe_sent, left }
                 }

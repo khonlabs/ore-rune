@@ -44,6 +44,8 @@ use ore_core::{
 use ore_mime::builder::Built;
 
 pub use dial::ImapServer;
+#[cfg(test)]
+pub(crate) use dial::sign_in;
 pub use gmail::{GmailImapSession, GmailImapTransport, GmailImapWatch};
 use link::Link;
 pub use link::{Dial, Way};

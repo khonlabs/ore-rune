@@ -214,6 +214,29 @@ fn a_message_gmail_took_unheard_is_found_in_its_sent_however_late_it_lists_it() 
 }
 
 #[test]
+fn a_message_that_may_have_gone_waits_for_the_person_to_sign_in_and_is_found_once_they_do() {
+    let mut ore = Ore::new(Servings::of(Host::Gmail));
+    ore.world.smtp.hang_up_after_message();
+    ore.world.imap.change_password("another");
+    ore.send(Vec::new());
+    ore.work();
+    let mut asked = 0;
+    while asked < 50 {
+        assert!(ore.wait(), "it is asked after for as long as it takes: {:?}", ore.phase());
+        for id in ore.store.ask_due(ore.now) {
+            assert_eq!(ore.ask(id), Upshot::Barred, "for the person to be told");
+            asked += 1;
+        }
+    }
+    assert!(matches!(ore.phase(), Some(Phase::Settling { .. })), "{:?}", ore.phase());
+
+    ore.world.imap.change_password(PASSWORD);
+    ore.store.hurry_outbox(ACCOUNT, ore.now);
+    ore.work();
+    ore.went_once("found once the person signed in");
+}
+
+#[test]
 fn a_message_that_may_have_gone_unkept_waits_until_sent_can_be_looked_in() {
     let mut ore = Ore::new(Servings::of(Host::Gmail));
     let id = ore.send(Vec::new());

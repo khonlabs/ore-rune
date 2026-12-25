@@ -1,5 +1,5 @@
 use jiff::Timestamp;
-use ore_core::outbox::{Failed, Failure, Look};
+use ore_core::outbox::{Failed, Failure, Look, Looks, Unclear};
 use ore_core::{
     Account, ChangeSet, Directory, Draft, DraftId, Header, Left, MailStore, MailboxRole, Phase, Prefill, Provider,
     Receipt, RemoteMailbox, RemoteRef, ServerError, Stage, Stamp, SyncScope, fixture,
@@ -201,10 +201,25 @@ fn a_message_gone_from_the_outbox_leaves_nothing_behind() {
     assert!(db.kept().unwrap().outbox.is_empty());
 }
 
+/// It counted looks whatever they found.
+#[test]
+fn a_file_from_before_what_looks_found_was_kept_has_them_begun_anew() {
+    let (mut store, id, mut db) = preparing(Database::in_memory().unwrap());
+    store.prepared(id, RemoteRef::new("AAk1"), at(1));
+    store.not_delivered(id, Failure::Uncertain("The connection dropped.".to_owned()), at(2));
+    db.save(&store.take_changes()).unwrap();
+    for stage in ["settling-due", "settling-asked"] {
+        db.connection.execute("UPDATE outbox SET looks = 4, stage = ?1", [stage]).unwrap();
+        assert!(matches!(phase(&db), Phase::Settling { looks: None, .. }), "{stage}: {:?}", phase(&db));
+    }
+}
+
 #[test]
 fn a_message_in_the_outbox_holding_what_no_ore_writes_is_refused() {
     for corrupt in [
         "UPDATE outbox SET stage = 'flying'",
+        "UPDATE outbox SET stage = 'held-draft'",
+        "UPDATE outbox SET stage = 'settling-due-flying', error = 'Late.'",
         "UPDATE outbox SET due = NULL",
         "UPDATE outbox SET error = 'Late.'",
         "UPDATE outbox SET stamp = 'abc'",
@@ -364,14 +379,21 @@ fn a_message_sent_as_its_servers_draft_reads_back_as_it_stands_with_its_name() {
     store.prepared(id, name(), at(3));
     assert!(matches!(stood(&mut store, &mut db), Phase::Sending { name: Some(kept), .. } if kept == name()));
     store.not_delivered(id, Failure::Uncertain("The connection dropped.".to_owned()), at(4));
-    assert!(matches!(stood(&mut store, &mut db), Phase::Settling { looks: 0, stage: Stage::Due { .. }, .. }));
+    assert!(matches!(stood(&mut store, &mut db), Phase::Settling { looks: None, stage: Stage::Due { .. }, .. }));
     store.ask_due(at(9));
     assert!(matches!(stood(&mut store, &mut db), Phase::Settling { stage: Stage::Asked { tries: 1, .. }, .. }));
-    store.not_settled(id, Look::Nothing, at(9));
-    assert!(matches!(stood(&mut store, &mut db), Phase::Settling { looks: 1, stage: Stage::Due { .. }, .. }));
+    for found in [Unclear::Draft, Unclear::Going, Unclear::Nothing] {
+        let now = store.outbox_due().unwrap_or(at(9));
+        store.ask_due(now);
+        store.not_settled(id, Look::Unclear(found), now);
+        let once = Some(Looks { found, times: 1 });
+        assert!(
+            matches!(stood(&mut store, &mut db), Phase::Settling { looks, stage: Stage::Due { .. }, .. } if looks == once)
+        );
+    }
     while let Some(due) = store.outbox_due() {
         store.ask_due(due);
-        store.not_settled(id, Look::Nothing, due);
+        store.not_settled(id, Look::Unclear(Unclear::Nothing), due);
     }
     assert!(matches!(stood(&mut store, &mut db), Phase::Unsent { left: Left::Spoiled(draft), .. } if draft == name()));
     db.connection.execute("UPDATE outbox SET left_name = NULL", []).unwrap();
