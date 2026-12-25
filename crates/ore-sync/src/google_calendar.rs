@@ -5,13 +5,15 @@
 //! the token the last read ended with ([`api`]). Each calendar's events are read a page at a time:
 //! series whole, with the instances changed or cancelled on their own beside them, which is how the
 //! calendar keeps them ([`mapping`]). A read of what changed lists what was deleted too, and one
-//! whose token has run out says so, for the calendar to be read whole again. Changes made here are
+//! whose token has run out says so, for the calendar to be read whole again. One shared for its free
+//! and busy times alone is read only so far ahead ([`free_busy`]). Changes made here are
 //! carried out one call at a time ([`performing`]), each written as only what it changes
 //! ([`body`]). A calendar added by its id is put on the list shown; one already there is shown
 //! again. When people are busy is asked of as many at a time as Google Calendar answers for.
 
 mod api;
 mod body;
+mod free_busy;
 mod mapping;
 mod performing;
 mod resources;
@@ -32,6 +34,7 @@ use ore_oauth::AccessTokens;
 use crate::Timer;
 use crate::calendar::{CalendarSession, CallError, EventsRead, Next};
 use api::{Api, BUSY_PER_QUERY, Events, Reply};
+use free_busy::Asking;
 use mapping::Mapped;
 
 /// A Google account's calendars: what its calendar sessions ask Google Calendar's API through,
@@ -121,7 +124,12 @@ impl CalendarSession for GoogleCalendarSession {
     }
 
     fn events(&mut self, calendar: &Calendar, read: &EventRead, page: Option<&str>) -> Result<EventsRead, ServerError> {
-        let listed = match self.api.events(&calendar.remote, read, page)? {
+        let (asked, until) = match free_busy::asking(calendar, read, page.is_none(), self.api.now()) {
+            Asking::Of(asked) => (asked, None),
+            Asking::Until { read, until } => (read, Some(until)),
+            Asking::Whole => return Ok(EventsRead::Expired),
+        };
+        let listed = match self.api.events(&calendar.remote, &asked, page)? {
             Events::Page(listed) => listed,
             Events::Expired => return Ok(EventsRead::Expired),
             Events::Missing => {
@@ -141,9 +149,10 @@ impl CalendarSession for GoogleCalendarSession {
         let next = match (listed.next_page_token, read) {
             (Some(next), _) => Next::Page(next),
             (None, EventRead::Between(_) | EventRead::Past(_) | EventRead::Matching(_)) => Next::End { token: None },
-            (None, EventRead::Since(_) | EventRead::Changes(_)) => match listed.next_sync_token {
-                Some(token) => Next::End { token: Some(token) },
-                None => {
+            (None, EventRead::Since(_) | EventRead::Changes(_)) => match (until, listed.next_sync_token) {
+                (Some(until), token) => Next::End { token: Some(free_busy::next_from(until, token)) },
+                (None, Some(token)) => Next::End { token: Some(token) },
+                (None, None) => {
                     return Err(ServerError::Garbled(
                         "Google Calendar ended a read without saying where the next one starts.".to_owned(),
                     ));

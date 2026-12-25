@@ -22,7 +22,7 @@ use crate::draft::{Draft, new_event_start, usual_time};
 use crate::event::{Event, Series};
 use crate::intent::new_event;
 use crate::recurrence::Recurrence;
-use crate::rule::Rule;
+use crate::rule::{Frequency, Rule};
 use crate::store::CalendarStore;
 use crate::time::{EventTime, minutes_after};
 
@@ -34,7 +34,7 @@ mod scan;
 mod thai;
 
 use clock::{Clock, Hint};
-use day::{Day, in_week};
+use day::{Day, Every, in_week};
 use said::{Piece, Said, Time};
 use scan::At;
 
@@ -76,8 +76,10 @@ impl Sentence {
                 at = at.next();
                 continue;
             }
-            let passed_over = passed_over(at);
-            let read = until(at).filter(|&(_, piece)| said.take(piece)).or_else(|| {
+            let of_every = of_every(at);
+            let passed_over = passed_over(at).or_else(|| of_every.filter(is_of_a_day).map(|(past, _)| past));
+            let said_first = until(at).or_else(|| of_every.filter(|_| after_a_day));
+            let read = said_first.filter(|&(_, piece)| said.take(piece)).or_else(|| {
                 let read = piece(at, after_a_day).filter(|_| passed_over.is_none());
                 read.filter(|&(_, piece)| said.take(piece))
             });
@@ -92,6 +94,9 @@ impl Sentence {
             }
         }
         go_on(&mut title, &words[kept_from..]);
+        if let Some(noon) = thai::at_noon(&title) {
+            said.usually_at(noon);
+        }
         let (when, repeats) = said.when(told_by(&title.to_ascii_lowercase()), now, zone);
         Self { title: tidy(&title), when, repeats }
     }
@@ -132,6 +137,19 @@ impl Sentence {
 /// day or a time it only speaks of.
 fn passed_over(at: At) -> Option<At> {
     at.address().or_else(|| english::passed_over(at)).or_else(|| thai::passed_over(at))
+}
+
+/// How often a day comes again, said as what it is a day of: "the 1st of every month", "5 ธ.ค. ของทุกปี".
+fn of_every(at: At) -> Option<(At, Piece)> {
+    let past = at.word("of ").filter(|_| at.starts_word()).or_else(|| at.word("ของ"))?.spaced();
+    let (past, piece) = english::piece(past).or_else(|| thai::piece(past))?;
+    matches!(piece, Piece::Every(..)).then_some((past, piece))
+}
+
+/// Whether what [`of_every`] read leaves the day out unless it comes before it: "the first Monday of
+/// every month", "วันสุดท้ายของทุกเดือน".
+fn is_of_a_day(&(_, piece): &(At, Piece)) -> bool {
+    matches!(piece, Piece::Every(Every { frequency: Frequency::Monthly | Frequency::Yearly, .. }, _))
 }
 
 /// The last day of what repeats, or the day and the time one that began at another ends: "until Dec

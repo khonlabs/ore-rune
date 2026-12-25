@@ -200,6 +200,18 @@ fn a_series_and_its_instances_changed_on_their_own() {
 }
 
 #[test]
+fn dates_added_to_a_series_under_a_rules_name_are_dates() {
+    let series = mapped(json!({
+        "id": "workshop", "summary": "Workshop",
+        "recurrence": ["RRULE:DATE;TZID=Asia/Bangkok:20261209T093000,20261216T093000", "RRULE:FREQ=MONTHLY;COUNT=2"],
+        "start": { "dateTime": "2026-12-07T09:30:00+07:00", "timeZone": "Asia/Bangkok" },
+        "end": { "dateTime": "2026-12-07T10:30:00+07:00", "timeZone": "Asia/Bangkok" },
+    }));
+    let Series::Recurring(Recurrence { lines }) = series.series else { panic!("no series") };
+    assert_eq!(lines, ["RDATE;TZID=Asia/Bangkok:20261209T093000,20261216T093000", "RRULE:FREQ=MONTHLY;COUNT=2"]);
+}
+
+#[test]
 fn what_is_cancelled_with_no_place_in_a_series_is_gone() {
     for json in [
         json!({ "id": "lunch", "status": "cancelled" }),

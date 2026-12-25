@@ -3,7 +3,7 @@ use ore_core::sync::Status;
 use ore_core::{
     Account, AccountEdit, AccountId, Directory, PendingWork, Provider, Revocation, SenderAlias, ServerError, Timestamp,
 };
-use rune::{Key, KeyEvent, Mods, Runtime};
+use rune::{Key, KeyEvent, KeyPlatform, Mods, Runtime};
 
 use crate::account::{access, lost};
 use crate::tests::{Host, element, opened, pick, settle, shown};
@@ -113,6 +113,15 @@ fn an_account_dragged_below_another_moves_there_in_the_sidebar_and_opens_nothing
 
     assert_eq!(order(&rt), [WORK, PERSONAL]);
     assert_eq!(rt.state.settings.opened_account(), None);
+}
+
+#[test]
+fn the_keys_that_move_an_account_are_named_as_this_system_names_them() {
+    let rt = accounts();
+    let is_hint = |element: &rune::ElementInfo| element.text.as_deref().is_some_and(|text| text.contains("Drag an"));
+    let hint = element(&rt, is_hint).and_then(|element| element.text).expect("the hint");
+    assert_eq!(hint.contains('⌥'), KeyPlatform::current() == KeyPlatform::Mac, "{hint}");
+    assert_eq!(hint.contains("Alt+"), KeyPlatform::current() != KeyPlatform::Mac, "{hint}");
 }
 
 #[test]
