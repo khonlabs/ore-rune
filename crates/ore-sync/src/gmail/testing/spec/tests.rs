@@ -72,6 +72,16 @@ fn an_answer_holds_the_fields_asked_for_alone() {
 }
 
 #[test]
+fn an_answer_with_none_of_the_fields_asked_for_holds_nothing() {
+    let given = |fields: &str| {
+        let url = format!("https://gmail.googleapis.com/gmail/v1/users/me/history?startHistoryId=7&fields={fields}");
+        Asked::of(Method::Get, &url, None, b"").unwrap().given(Some(json!({ "historyId": "7" })))
+    };
+    assert_eq!(given("nextPageToken,history(id)"), None);
+    assert_eq!(given("historyId,nextPageToken,history(id)"), Some(json!({ "historyId": "7" })));
+}
+
+#[test]
 fn ore_asks_the_person_to_let_it_do_all_it_does() {
     let allowed = client(String::new(), None).scopes;
     for method in &API.methods {
