@@ -66,7 +66,7 @@ fn a_reply_goes_back_to_the_sender_quoting_them() {
     assert_eq!(reply.from.as_deref(), Some("me@home.example"));
     assert_eq!(reply.in_reply_to.as_deref(), Some("m3@example.com"));
     assert_eq!(reply.references, ["m1@example.com", "m2@example.com", "m3@example.com"]);
-    assert_eq!((reply.body.as_str(), reply.forwards), ("", None));
+    assert_eq!(reply.body, "");
 }
 
 #[test]
@@ -249,9 +249,11 @@ fn a_message_asking_for_replies_elsewhere_is_not_the_persons_own() {
 }
 
 #[test]
-fn a_reply_to_junk_continues_no_conversation_it_claims() {
-    let junk = NewMessage { mailboxes: vec![JUNK], ..received() };
-    assert_eq!(answered(&mut store(), junk, "", Answer::Reply).references, ["m3@example.com"]);
+fn an_answer_to_junk_continues_no_conversation_it_claims() {
+    for answer in [Answer::Reply, Answer::Forward] {
+        let junk = NewMessage { mailboxes: vec![JUNK], ..received() };
+        assert_eq!(answered(&mut store(), junk, "", answer).references, ["m3@example.com"]);
+    }
 }
 
 #[test]
@@ -311,8 +313,9 @@ fn a_forward_carries_the_message_under_who_it_was_from_and_to() {
     assert_eq!(forward.subject, "Fwd:");
     assert!(forward.to.is_empty() && forward.cc.is_empty());
     assert_eq!(forward.from.as_deref(), Some("me@home.example"), "from the account's own address");
-    assert_eq!(forward.forwards, Some(id), "its files go along");
-    assert_eq!((forward.in_reply_to, forward.references), (None, Vec::new()), "a forward starts a conversation");
+    assert_eq!(forward.in_reply_to, None, "it answers no one");
+    let conversation = ["m1@example.com", "m2@example.com", "m3@example.com"];
+    assert_eq!(forward.references, conversation, "it stays in the conversation, as a reply does");
 }
 
 #[test]

@@ -102,7 +102,7 @@ sources:
     ตัดที่หายออกจาก `remove` แล้วขออีกครั้ง (label ที่จะ *ใส่* หายไป → ปฏิเสธตามเดิม); draft = upload `/drafts` เป็น draft ใหม่ทุก save
     (ไม่ใช้ `drafts.update`: Gmail ให้ message id ใหม่ทุกครั้งอยู่ดี, ต้องรู้ id ของ draft ซึ่งได้จาก `drafts.list` เท่านั้น, และมันเขียนทับสิ่งที่ผู้ใช้แก้จากที่อื่น),
     draft เดิมลบด้วย `DeleteForever`; Gmail ไม่รับ flag พร้อม draft (`Provider::flags_kept`: อ่านแล้ว ไม่ติดดาว) ดาวจึงขอทีหลังแบบการเปลี่ยนอื่น;
-    reply (draft และที่ส่ง) ได้ `threadId` ของเมลที่ตอบ (`rfc822msgid:` ของ In-Reply-To, หาไม่เจอ → ของ References ก่อนหน้าทีเดียว
+    reply และ forward (draft และที่ส่ง) ได้ `threadId` ของเมลต้นทาง (`rfc822msgid:` ของ In-Reply-To หรือตัวท้ายของ References, หาไม่เจอ → ของ References ก่อนหน้าทีเดียว
     `{…}` ไม่เกิน 20 อัน: เมลที่ตอบอาจถูกลบไปแล้ว)
   - send-as (`senders`) — `GET /settings/sendAs` (ได้ด้วย `gmail.modify`): ไม่มี entry หลัก → `Garbled`; ให้ทุก address
     ที่ Gmail verify แล้ว (`verificationStatus` ไม่ใช่ `pending`) โดย address ที่เมลใหม่ส่งจาก (`isDefault`) มาก่อน รวม address หลักด้วยเพราะมันมี

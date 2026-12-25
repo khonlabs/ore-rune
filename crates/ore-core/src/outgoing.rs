@@ -7,7 +7,7 @@ use jiff::Timestamp;
 
 use crate::filename::on_disk;
 use crate::picture::{picture_type, shows_in_mail};
-use crate::{AccountId, Address, Formatting, InlineImage, MessageId, Platform, addr_spec, ascii_domain, file_risk};
+use crate::{AccountId, Address, Formatting, InlineImage, Platform, addr_spec, ascii_domain, file_risk};
 
 /// What a composer opens with: what a `mailto:` link asks for, or a reply's or a forward's
 /// recipients, subject and quote ([`compose`](crate::compose)).
@@ -27,8 +27,6 @@ pub struct Prefill {
     pub in_reply_to: Option<String>,
     /// The conversation it continues, oldest first, without angle brackets.
     pub references: Vec<String>,
-    /// The message whose files go along with it: a forward's.
-    pub forwards: Option<MessageId>,
     /// The message it answers as it was written: a reply's quote, or the message a forward
     /// carries. `None` for a new message.
     pub enclosure: Option<Enclosure>,

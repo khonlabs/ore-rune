@@ -37,7 +37,9 @@ pub enum Answer {
 /// ([`Account::reply_sender`]), and quotes the original under who wrote it and when.
 ///
 /// A forward goes from the address the account's new mail does, to no one yet, carrying the original
-/// under a block naming who it was from and to, and its files.
+/// under a block naming who it was from and to, and its files. It continues the original's
+/// conversation as a reply does ([`references`]), as every client's does, but names nothing it
+/// answers: the original isn't answered by it.
 pub fn answer(
     store: &MailStore,
     original: &Message,
@@ -61,6 +63,7 @@ pub fn answer(
         html: html.map(str::to_owned),
         images: Vec::new(),
     });
+    prefill.references = references(original, store.discarded(original) == Some(Discarded::Junk));
     Some(prefill)
 }
 
@@ -90,7 +93,6 @@ fn reply(store: &MailStore, account: &Account, original: &Message, all: bool) ->
     } else {
         account.reply_sender(&recipients)
     };
-    let spam = store.discarded(original) == Some(Discarded::Junk);
     Prefill {
         to,
         cc,
@@ -98,7 +100,6 @@ fn reply(store: &MailStore, account: &Account, original: &Message, all: bool) ->
         account: Some(account.id),
         from: Some(from.email),
         in_reply_to: original.message_id.as_deref().map(str::to_owned),
-        references: references(original, spam),
         ..Prefill::default()
     }
 }
@@ -123,15 +124,14 @@ fn forward(account: &Account, original: &Message) -> Prefill {
         subject: forward_subject(&original.subject),
         account: Some(account.id),
         from: Some(account.default_sender().email),
-        forwards: Some(original.id),
         ..Prefill::default()
     }
 }
 
-/// The conversation a reply to `original` continues: the original's References (its In-Reply-To
+/// The conversation an answer to `original` continues: the original's References (its In-Reply-To
 /// when it has none), then the original itself, each once and as it was written. Only the original
-/// when it is junk, so a reply doesn't carry on whatever conversation junk claimed to belong to.
-pub fn references(original: &Message, spam: bool) -> Vec<String> {
+/// when it is junk, so an answer doesn't carry on whatever conversation junk claimed to belong to.
+fn references(original: &Message, spam: bool) -> Vec<String> {
     let before = if spam {
         &[]
     } else if original.references.is_empty() {

@@ -28,7 +28,9 @@ sources:
 - `text` ที่ quote คือ `ore_mime::text::quotable_text` (disk ทำใน `original`): text part หรือ HTML ที่ blockquote แต่ละชั้น
   เป็น `>` อีกตัว (`>> ` สองชั้น) — แบบเดียวกับที่ `compose::quote` ซ้อน quote เดิม (`> a` → `>> a`) คำตอบจึงเห็นว่าใครเขียน
   อะไรทุกชั้น ไม่ใช่ `body.plain` ที่ลบชั้นทิ้งไว้สำหรับค้น
-- Forward ส่งจาก `default_sender` ยังไม่มีผู้รับ พร้อม block "Forwarded message" และไฟล์ของเมล
+- Forward ส่งจาก `default_sender` ยังไม่มีผู้รับ พร้อม block "Forwarded message" และไฟล์ของเมล. อยู่ใน conversation เดิมแบบ Gmail:
+  References เหมือน reply แต่ไม่มี In-Reply-To เพราะไม่ได้ตอบใคร เมลต้นทางจึงไม่ถูกทำเครื่องหมายว่าตอบแล้ว (`MailStore::mark_answered`)
+- เมลต้นทางที่ไม่มี Message-ID เรียกชื่อไม่ได้: คำตอบอ้างได้แค่เมลก่อนหน้ามัน ไม่มีเลยก็เริ่ม conversation ใหม่
 - หัวเรื่อง "Re:" / "Fwd:" ไม่ซ้อน (`ore_core::subject`): หัวเรื่องที่บอกอยู่แล้วว่าเป็นคำตอบไม่ว่าภาษาไหน (`AW:`, `ตอบ:`, `回复：`, `Re[2]:`)
   ไปตามเดิมทั้งบรรทัด. รายการคำเดียวกันตัดออกตอนเทียบว่าเป็น conversation เดียวกัน (`base_subject`)
 
