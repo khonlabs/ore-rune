@@ -213,6 +213,33 @@ fn a_message_gmail_took_unheard_is_found_in_its_sent_however_late_it_lists_it() 
     }
 }
 
+#[test]
+fn a_message_that_may_have_gone_unkept_waits_until_sent_can_be_looked_in() {
+    let mut ore = Ore::new(Servings::of(Host::Gmail));
+    let id = ore.send(Vec::new());
+    let saved = ore.saved.len();
+    ore.work();
+    assert_eq!(ore.store.queued(id), None, "it went");
+    ore.world.imap.change_password("another");
+    ore.reopen_as_of(saved, at(60));
+    ore.work();
+    assert!(matches!(ore.phase(), Some(Phase::Retrying { maybe_sent: false, .. })), "{:?}", ore.phase());
+
+    ore.world.imap.change_password(PASSWORD);
+    ore.go_on();
+    ore.went_once("found once Sent could be looked in");
+}
+
+#[test]
+fn a_message_goes_though_its_server_never_lets_sent_be_looked_in() {
+    let mut ore = Ore::new(Servings::of(Host::Own));
+    ore.schedule(at(3_600));
+    ore.reopen();
+    ore.world.imap.break_mailbox("Sent");
+    ore.go_on();
+    assert_eq!((ore.phase(), ore.world.smtp.taken().len()), (None, 1));
+}
+
 /// Zoho files what it sends in Sent itself, and so does Exchange, a moment after it took it.
 #[test]
 fn a_server_that_files_its_own_copy_has_no_second_one_from_ore() {

@@ -52,7 +52,7 @@ impl MailStore {
         self.discard_draft(&draft.id, None, stamp.date);
         self.next_queued += 1;
         let id = OutboxId(self.next_queued);
-        self.outbox.insert(id, Queued { id, draft, stamp, phase });
+        self.outbox.insert(id, Queued { id, draft, stamp, given: stamp.date, phase });
         self.journal.outbox.insert(id);
         self.revision += 1;
         Ok(id)

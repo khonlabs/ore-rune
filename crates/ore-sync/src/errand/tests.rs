@@ -19,8 +19,11 @@ const ACCOUNT: AccountId = AccountId(1);
 /// The Message-ID of the message in the Inbox, which what is sent answers.
 const ANSWERED: &str = "noon@example.com";
 
-/// Two days on: whatever moves by the clock has long done so.
-const LATER: Timestamp = Timestamp::constant(1_796_600_000 + 172_800, 0);
+/// A week on: whatever moves by the clock has long done so.
+const LATER: Timestamp = Timestamp::constant(1_796_600_000 + 7 * DAY, 0);
+
+/// A day, in seconds.
+const DAY: i64 = 86_400;
 
 fn at(second: i64) -> Timestamp {
     Timestamp::from_second(1_796_600_000 + second).unwrap()
@@ -82,6 +85,7 @@ struct Ore<W> {
 impl<W: World> Ore<W> {
     /// Ore opened at 0, in step with `world`, which has a message in its Inbox.
     fn new(mut world: W) -> Self {
+        world.pass(at(0));
         world.arrives(&crate::gmail::testing::message("Ploy <ploy@example.com>", "Noon?", ANSWERED), at(-100));
         let mut store = MailStore::new();
         let (provider, email) = world.provider();
@@ -115,8 +119,31 @@ impl<W: World> Ore<W> {
         self.transport = self.world.transport();
     }
 
+    /// Ore ends, what it kept past its first `saved` changes never having reached the disk, and opens again
+    /// at `now`.
+    fn reopen_as_of(&mut self, saved: usize, now: Timestamp) {
+        self.saved.truncate(saved);
+        self.now = now;
+        self.world.pass(now);
+        self.reopen();
+    }
+
     /// Answers the message in the Inbox, with `files`, not held to be taken back.
     fn send(&mut self, files: Vec<OutgoingAttachment>) -> OutboxId {
+        let id = self.store.queue(self.answer(files), fixture::stamp(self.now), self.now).unwrap();
+        self.save();
+        id
+    }
+
+    /// Answers the message in the Inbox, to go at `at`.
+    fn schedule(&mut self, at: Timestamp) -> OutboxId {
+        let id = self.store.schedule(self.answer(Vec::new()), fixture::stamp(self.now), at).unwrap();
+        self.save();
+        id
+    }
+
+    /// An answer to the message in the Inbox, with `files`.
+    fn answer(&self, files: Vec<OutgoingAttachment>) -> Draft {
         let mut draft = Draft::start(DraftId::new("D-1"), &Prefill::default(), self.store.account(ACCOUNT).unwrap());
         draft.to = "ploy@example.com".to_owned();
         draft.bcc = "nok@example.com".to_owned();
@@ -125,9 +152,7 @@ impl<W: World> Ore<W> {
         draft.in_reply_to = Some(ANSWERED.to_owned());
         draft.references = vec![ANSWERED.to_owned()];
         draft.files = files;
-        let id = self.store.queue(draft, fixture::stamp(self.now), self.now).unwrap();
-        self.save();
-        id
+        draft
     }
 
     /// Runs what is due now, and what follows from it at once.
@@ -166,7 +191,7 @@ impl<W: World> Ore<W> {
         upshot
     }
 
-    /// Lets time pass until something is due by the clock: whether anything is within two days.
+    /// Lets time pass until something is due by the clock: whether anything is within the week.
     fn wait(&mut self) -> bool {
         let due = self.store.outbox_due().into_iter().chain(self.world.moves()).min();
         let Some(due) = due.filter(|due| *due < LATER) else { return false };

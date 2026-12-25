@@ -3,6 +3,8 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use jiff::SignedDuration;
+
 use super::wire::{Wire, breaks_at_each_request};
 use super::*;
 use crate::gmail::testing::{Break, Gmail, account, account_over};
@@ -13,12 +15,14 @@ struct Google {
     wire: Arc<Wire>,
     /// Whether it lets go of the uploads it has whenever time passes, as it does of each after a week.
     forgets: bool,
+    /// How many seconds its clock is behind the computer's.
+    behind: i64,
     now: Timestamp,
 }
 
 impl Google {
     fn new(gmail: Arc<Gmail>) -> Self {
-        Self { wire: Wire::to(gmail.clone()), gmail, forgets: false, now: at(0) }
+        Self { wire: Wire::to(gmail.clone()), gmail, forgets: false, behind: 0, now: at(0) }
     }
 
     /// What it has in Sent.
@@ -50,6 +54,7 @@ impl World for Google {
             self.gmail.forget_uploads();
         }
         self.now = now;
+        self.gmail.is_at(now - SignedDuration::from_secs(self.behind));
     }
 
     fn closed_ore(&mut self) -> bool {
@@ -90,6 +95,38 @@ fn a_message_goes_once_wherever_ore_ends_and_opens_again() {
             || opens(forgets),
             |mut ore, how| ore.went_once(&format!("{how}, uploads forgotten: {forgets}")),
         );
+    }
+}
+
+#[test]
+fn a_message_that_went_unkept_is_found_as_ore_opens_again_however_late_that_is() {
+    for forgets in [false, true] {
+        for (days, scheduled) in [(0, false), (3, false), (0, true), (3, true)] {
+            let mut ore = opens(forgets);
+            let id = if scheduled { ore.schedule(at(3_600)) } else { ore.send(Vec::new()) };
+            let saved = ore.saved.len();
+            ore.go_on();
+            ore.work();
+            assert_eq!(ore.store.queued(id), None, "it went");
+            ore.reopen_as_of(saved, at(3_600 + days * DAY));
+            assert!(ore.store.queued(id).is_some(), "as far as the disk knows it is yet to go");
+            ore.work();
+            ore.went_once(&format!("opened {days} days later, scheduled: {scheduled}, uploads forgotten: {forgets}"));
+        }
+    }
+}
+
+/// Set by hand to another zone's time, a clock is up to a day ahead.
+#[test]
+fn a_message_sent_from_a_computer_whose_clock_is_ahead_is_found_in_sent() {
+    for closes in [false, true] {
+        let mut ore = Ore::new(Google { forgets: true, behind: DAY, ..Google::new(Gmail::new()) });
+        ore.world.gmail.break_uploads([Break::Spared, Break::After(usize::MAX)]);
+        ore.world.gmail.break_uploads(std::iter::repeat_n(Break::Unreachable, 5));
+        ore.ends = closes.then_some((2, End::After));
+        ore.send(Vec::new());
+        ore.go_on();
+        ore.went_once(&format!("closed: {closes}"));
     }
 }
 

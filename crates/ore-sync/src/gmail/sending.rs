@@ -12,9 +12,8 @@
 
 use std::time::Duration;
 
-use ore_core::{Left, Receipt, RemoteRef, ServerError, Timestamp, same_email};
+use ore_core::{Left, Receipt, RemoteRef, ServerError, same_email};
 use ore_mime::builder::Built;
-use ore_mime::message::HeaderSummary;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -27,8 +26,9 @@ use super::uploading::{self, Standing, Stopped};
 use crate::digest::fnv_1a;
 use crate::{Prepared, ReadyMessage, SendError, Settled, Sought, Unfinished};
 
-/// How much earlier than it was sent by this computer's clock a message may have gone by Gmail's.
-const APART: Duration = Duration::from_secs(60 * 60);
+/// How much earlier than it was sent by this computer's clock a message may have gone by Gmail's: a clock
+/// set by hand to another zone's time, or to the day after, is as far ahead.
+const APART: Duration = Duration::from_secs(2 * 24 * 60 * 60);
 
 /// How many of the messages in Sent are read at once as one is looked for.
 const AT_ONCE: usize = 50;
@@ -65,15 +65,22 @@ impl Place {
 }
 
 /// Has Gmail open a place for `message`, sent from the account at `address`, which joins the conversation
-/// of the message it answers: unless what an earlier try left, `left`, turns out to have gone.
-pub(super) fn prepare(api: &Api, address: &str, message: &Built, left: &Left) -> Result<Prepared, Unfinished> {
+/// of the message it answers: unless what an earlier try left, `left`, turns out to have gone, looked for as
+/// `sought`.
+pub(super) fn prepare(
+    api: &Api,
+    address: &str,
+    message: &Built,
+    left: &Left,
+    sought: &Sought,
+) -> Result<Prepared, Unfinished> {
     // Asked before anything goes, so that a failure turns the message back whole.
     let from = &message.envelope.from;
     if !same_email(from, address) {
         senders::confirm(api, from).map_err(SendError::TurnedBack)?;
     }
     if *left != Left::Nothing
-        && let Some(receipt) = gone_since(api, left, message).map_err(for_now)?
+        && let Some(receipt) = gone_since(api, left, sought).map_err(for_now)?
     {
         return Ok(Prepared::Went(receipt));
     }
@@ -147,12 +154,10 @@ pub(super) fn find_sent(api: &Api, sought: &Sought) -> Result<Option<Receipt>, S
     Ok(None)
 }
 
-/// What `message` went as, where an earlier try did that left `left`.
-fn gone_since(api: &Api, left: &Left, message: &Built) -> Result<Option<Receipt>, ServerError> {
-    let since = HeaderSummary::of_message(&message.header()).date.unwrap_or(Timestamp::UNIX_EPOCH);
-    let sought = Sought { message_id: message.message_id.clone(), since, sent: None };
-    let Some(name) = left.name() else { return find_sent(api, &sought) };
-    match settle(api, name, &sought)? {
+/// What the message `sought` went as, where an earlier try did that left `left`.
+fn gone_since(api: &Api, left: &Left, sought: &Sought) -> Result<Option<Receipt>, ServerError> {
+    let Some(name) = left.name() else { return find_sent(api, sought) };
+    match settle(api, name, sought)? {
         Settled::Went(receipt) => Ok(Some(receipt)),
         Settled::Going => Err(ServerError::Unavailable("Gmail is still sending it.".to_owned())),
         Settled::Unsent | Settled::Draft | Settled::Nothing => Ok(None),

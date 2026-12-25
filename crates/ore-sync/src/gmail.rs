@@ -170,8 +170,8 @@ impl Transport for GmailTransport {
         sending::find_sent(&self.api, sought)
     }
 
-    fn prepare(&mut self, message: &Built, left: &Left) -> Result<Prepared, Unfinished> {
-        sending::prepare(&self.api, &self.address, message, left)
+    fn prepare(&mut self, message: &Built, left: &Left, sought: &Sought) -> Result<Prepared, Unfinished> {
+        sending::prepare(&self.api, &self.address, message, left, sought)
     }
 
     fn send_ready(&mut self, message: &ReadyMessage<'_>) -> Result<Receipt, Unfinished> {

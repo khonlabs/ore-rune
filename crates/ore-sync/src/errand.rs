@@ -23,13 +23,14 @@ pub struct Errand {
 
 #[derive(Clone, Debug)]
 enum Ask {
-    /// To have it ready to be sent by a name, once what an earlier try left of it is dealt with.
-    Prepare { written: Written, left: Left },
+    /// To have it ready to be sent by a name, once what an earlier try left of it is dealt with: unless it
+    /// went then.
+    Prepare { written: Written, left: Left, sought: Sought },
     /// To send what it has ready by this name.
     SendReady { name: RemoteRef, message_id: String, written: Written },
-    /// To take it, whole, and deliver it: unless it is in Sent already, where `before` says that an earlier
-    /// try may have gone.
-    Send { written: Written, before: Option<Before> },
+    /// To take it, whole, and deliver it: unless it is in Sent already, looked for there as `before` says
+    /// where an earlier try may have gone.
+    Send { written: Written, before: Option<Sought> },
     /// What became of it, which it was asked to send by this name.
     Settle { name: RemoteRef, sought: Sought },
     /// Whether it is in Sent, which it was handed to be sent.
@@ -38,15 +39,6 @@ enum Ask {
     File { written: Written, sent: RemoteMailboxId },
     /// To let go of what it left there.
     Clear { left: Left, message_id: String },
-}
-
-/// An earlier try to send a message, which may have gone without Ore keeping so.
-#[derive(Clone, Debug)]
-struct Before {
-    sought: Sought,
-    /// Whether it is known to have been handed over, and nothing told since what became of it; else Ore
-    /// was closed since the message was last kept, as not having gone.
-    maybe_sent: bool,
 }
 
 /// A message as the person wrote it, and what it goes with: built from them, it is the same bytes
@@ -131,7 +123,7 @@ impl Errand {
         let account = store.account(queued.account())?;
         let sought = || {
             let sent = store.mailbox_with_role(account.id, MailboxRole::Sent).and_then(|sent| sent.remote.clone());
-            Sought { message_id: queued.message_id(account), since: queued.stamp.date, sent }
+            Sought { message_id: queued.message_id(account), since: queued.given, sent }
         };
         // The store took it only as it can go: a Settings change since could still leave it short.
         let written = || {
@@ -144,16 +136,15 @@ impl Errand {
         let ask = match &queued.phase {
             Phase::Preparing { tries, left, .. } => {
                 let left = if is_first_try(*tries) { left.clone() } else { left.clone().unheard() };
-                written().map(|written| Ask::Prepare { written, left })
+                written().map(|written| Ask::Prepare { written, left, sought: sought() })
             }
             Phase::Sending { name: Some(name), .. } => {
                 let (name, message_id) = (name.clone(), queued.message_id(account));
                 written().map(|written| Ask::SendReady { name, message_id, written })
             }
             Phase::Sending { name: None, maybe_sent, .. } => {
-                let maybe_sent = *maybe_sent;
-                let before =
-                    (maybe_sent || store.is_reopened(queued.id)).then(|| Before { sought: sought(), maybe_sent });
+                // One that was in the outbox as Ore opened may have gone since the disk last had it.
+                let before = (*maybe_sent || store.is_reopened(queued.id)).then(sought);
                 written().map(|written| Ask::Send { written, before })
             }
             Phase::Settling { name: Some(name), .. } => Ok(Ask::Settle { name: name.clone(), sought: sought() }),
@@ -188,7 +179,7 @@ impl Errand {
     /// Asks the server through `transport`, its account's.
     pub fn run(&self, transport: &mut dyn Transport) -> Report {
         self.report(match &self.ask {
-            Ask::Prepare { written, left } => match transport.prepare(&written.built(), left) {
+            Ask::Prepare { written, left, sought } => match transport.prepare(&written.built(), left, sought) {
                 Ok(Prepared::Ready(name)) => Came::Ready(name),
                 Ok(Prepared::Went(receipt)) => Came::Went(receipt),
                 Err(unfinished) => Came::Failed(unfinished),
@@ -255,15 +246,13 @@ impl Errand {
 }
 
 /// Has the server take the message `written` whole, unless its Sent has it from a try `before`: what it
-/// went as.
-fn hand_over(transport: &mut dyn Transport, written: &Written, before: Option<&Before>) -> Result<Receipt, SendError> {
-    if let Some(Before { sought, maybe_sent }) = before {
-        match transport.find_sent(sought) {
-            Ok(Some(receipt)) => return Ok(receipt),
-            // Out of reach, it can tell later. Where it never will, the person asked for the message to go.
-            Err(why) if *maybe_sent && why.stops_all() => return Err(SendError::TurnedBack(why)),
-            Ok(None) | Err(_) => {}
-        }
+/// went as. It isn't handed over while Sent can't be looked in, as it may be there.
+fn hand_over(transport: &mut dyn Transport, written: &Written, before: Option<&Sought>) -> Result<Receipt, SendError> {
+    match before.map(|sought| transport.find_sent(sought)) {
+        Some(Ok(Some(receipt))) => return Ok(receipt),
+        // A server that won't have Sent looked in never tells, and the person asked for the message to go.
+        None | Some(Ok(None) | Err(ServerError::Refused(_))) => {}
+        Some(Err(why)) => return Err(SendError::TurnedBack(why)),
     }
     let built = written.built();
     let kept_as = transport.send(&built)?;

@@ -19,10 +19,12 @@ use crate::{Error, requests, rows};
 
 pub(crate) fn save(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error> {
     for queued in changes.queued() {
-        message(tx, queued.id, &queued.draft, queued.stamp, &Columns::of(&queued.phase))?;
+        let stamp = Stamped { stamp: queued.stamp, given: queued.given };
+        message(tx, queued.id, &queued.draft, &stamp, &Columns::of(&queued.phase))?;
     }
     for copy in changes.sent_copies() {
-        message(tx, copy.id, &copy.draft, copy.stamp, &Columns::of_copy(copy)?)?;
+        let stamp = Stamped { stamp: copy.stamp, given: copy.stamp.date };
+        message(tx, copy.id, &copy.draft, &stamp, &Columns::of_copy(copy)?)?;
     }
     for left in changes.leftovers() {
         leftover(tx, left)?;
@@ -101,12 +103,37 @@ fn left(tag: Option<String>, name: Option<String>) -> Result<Left, Error> {
     })
 }
 
+/// When a message is dated and what its Message-ID is made from, and when it was given to Ore to send. On
+/// disk its date has a column; the rest is one text, the number in hex, and after an `@` when it was
+/// given, where that is another time than its date.
+struct Stamped {
+    stamp: Stamp,
+    given: Timestamp,
+}
+
+impl Stamped {
+    fn text(&self) -> String {
+        let Self { stamp: Stamp { date, unique }, given } = *self;
+        let unique = unique_hex(unique);
+        if given == date { unique } else { format!("{unique}@{}", micros(given)) }
+    }
+
+    /// The one dated `date` whose [`text`](Self::text) reads so.
+    fn read(date: Timestamp, text: &str) -> Result<Self, Error> {
+        let Some((hex, given)) = text.split_once('@') else {
+            return Ok(Self { stamp: Stamp { date, unique: unique(text)? }, given: date });
+        };
+        let given = given.parse().map_err(|_| Error::Corrupt(format!("a message given to send at “{given}”")))?;
+        Ok(Self { stamp: Stamp { date, unique: unique(hex)? }, given: timestamp(given)? })
+    }
+}
+
 /// Writes message `id`, `draft` stamped `stamp`, standing as `columns` say, and its files the first time.
 fn message(
     tx: &Transaction<'_>,
     id: OutboxId,
     draft: &Draft,
-    stamp: Stamp,
+    stamp: &Stamped,
     columns: &Columns<&str>,
 ) -> Result<(), Error> {
     let id = key(id.0)?;
@@ -119,8 +146,8 @@ fn message(
         &[
             ("account", &key(draft.account.0)?),
             ("draft", &draft.id.as_str()),
-            ("sent", &micros(stamp.date)),
-            ("stamp", &unique_hex(stamp.unique)),
+            ("sent", &micros(stamp.stamp.date)),
+            ("stamp", &stamp.text()),
             ("stage", &columns.tag),
             ("due", &columns.due.map(micros)),
             ("tries", &columns.tries),
@@ -152,10 +179,10 @@ pub(crate) fn load(connection: &Connection) -> Result<Loaded, Error> {
     let standing = rows::read(connection, standing, read)?;
 
     let mut loaded = Loaded { outbox: Vec::new(), sent_copies: Vec::new(), leftovers: leftovers(connection)? };
-    for ((key, draft), (stamp, standing)) in drafts.into_iter().zip(standing) {
+    for ((key, draft), (Stamped { stamp, given }, standing)) in drafts.into_iter().zip(standing) {
         let id = OutboxId(id(key)?);
         match standing {
-            Standing::Queued(phase) => loaded.outbox.push(Queued { id, draft, stamp, phase }),
+            Standing::Queued(phase) => loaded.outbox.push(Queued { id, draft, stamp, given, phase }),
             Standing::Copy { stage, filed_as } => {
                 loaded.sent_copies.push(SentCopy { id, draft, stamp, filed_as, stage });
             }
@@ -165,8 +192,8 @@ pub(crate) fn load(connection: &Connection) -> Result<Loaded, Error> {
 }
 
 /// When a row's message was sent, and where it stands.
-fn read(row: &Row<'_>) -> Result<(Stamp, Standing), Error> {
-    let stamp = Stamp { date: timestamp(row.get(0)?)?, unique: unique(rows::text(row, 1)?)? };
+fn read(row: &Row<'_>) -> Result<(Stamped, Standing), Error> {
+    let stamp = Stamped::read(timestamp(row.get(0)?)?, rows::text(row, 1)?)?;
     let count = |column: usize| -> Result<u32, Error> {
         u32::try_from(row.get::<_, i64>(column)?).map_err(|_| Error::Corrupt("a count of tries".to_owned()))
     };

@@ -3,7 +3,7 @@
 
 use std::cmp::Reverse;
 
-use ore_core::Timestamp;
+use jiff::SignedDuration;
 use ore_mime::part;
 use ore_net::{Method, Response};
 use serde_json::{Value, json};
@@ -263,7 +263,8 @@ pub(super) fn take_in(state: &mut State, path: &str, metadata: &Value, source: V
     if let Some(message) = state.deleted_before_upload.take() {
         state.delete(&message);
     }
-    let received = Timestamp::from_second(1_800_000_000 + i64::try_from(state.next).unwrap_or(0)).unwrap();
+    // No two in the same moment, so that each comes after the last.
+    let received = state.now + SignedDuration::from_millis(i64::try_from(state.next).unwrap_or(0));
     let (label, asked) = match path {
         "/messages/send" => (SENT, &metadata["threadId"]),
         "/drafts" => (DRAFT, &metadata["message"]["threadId"]),

@@ -42,9 +42,9 @@ pub trait Transport: Send {
     }
 
     /// Has the server get `message`, built to be sent, ready to go by a name it gives it, once what an
-    /// earlier try left of it there, `left`, is dealt with. It sends nothing: failed, or never answered,
-    /// the message hasn't gone.
-    fn prepare(&mut self, _message: &Built, _left: &Left) -> Result<Prepared, Unfinished> {
+    /// earlier try left of it there, `left`, is dealt with, and looked for as `sought` where that try may
+    /// have gone. It sends nothing: failed, or never answered, the message hasn't gone.
+    fn prepare(&mut self, _message: &Built, _left: &Left, _sought: &Sought) -> Result<Prepared, Unfinished> {
         Err(SendError::TurnedBack(not_its_way()).into())
     }
 
@@ -86,7 +86,7 @@ pub struct ReadyMessage<'a> {
 pub struct Sought {
     /// The Message-ID it was handed over with.
     pub message_id: String,
-    /// When the person sent it: it went no earlier.
+    /// When the person gave it to Ore to send, by this computer's clock as it was then: it went no earlier.
     pub since: Timestamp,
     /// The account's Sent there, where Ore knows of one.
     pub sent: Option<RemoteMailboxId>,

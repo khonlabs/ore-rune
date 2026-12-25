@@ -151,6 +151,7 @@ fn a_message_scheduled_reads_back_with_its_time_and_is_dated_again_when_it_goes(
     db.save(&store.take_changes()).unwrap();
     let loaded = db.kept().unwrap();
     assert_eq!(loaded.outbox[0].stamp, Stamp { date: at(4000), ..STAMP }, "the date it went with");
+    assert_eq!(loaded.outbox[0].given, STAMP.date, "looked for from when it was scheduled on");
     assert_eq!(loaded.outbox, [store.queued(id).unwrap().clone()]);
 }
 
@@ -207,6 +208,7 @@ fn a_message_in_the_outbox_holding_what_no_ore_writes_is_refused() {
         "UPDATE outbox SET due = NULL",
         "UPDATE outbox SET error = 'Late.'",
         "UPDATE outbox SET stamp = 'abc'",
+        "UPDATE outbox SET stamp = stamp || '@noon'",
         "UPDATE outbox SET tries = -1",
     ] {
         let (_, _, db) = sent(&[]);

@@ -119,6 +119,7 @@ fn reply(gmail: &Arc<Gmail>, store: &mut MailStore, original: MessageId) -> (Out
     let queued = store.queued(id).unwrap();
     let outgoing = queued.draft.outgoing(store.account(ACCOUNT).unwrap()).unwrap();
     let built = builder::build(&outgoing, Purpose::Transmission, queued.stamp);
+    gmail.is_at(at(10));
     let mut transport = testing::account(gmail).transport();
     let name = prepared(&mut transport, &built).unwrap();
     assert!(store.prepared(id, name.clone(), at(10)));

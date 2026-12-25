@@ -86,6 +86,8 @@ pub struct Queued {
     pub draft: Draft,
     /// When it was sent, and what its Message-ID is made from: every try sends the same bytes.
     pub stamp: Stamp,
+    /// When the person gave it to Ore to send, whatever it is dated: no try of it was made before.
+    pub given: Timestamp,
     pub phase: Phase,
 }
 

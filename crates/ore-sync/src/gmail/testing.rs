@@ -55,12 +55,17 @@ const SYSTEM: [&str; 14] = [
     "CATEGORY_FORUMS",
 ];
 
+/// When it is on Gmail, until a test says: the day its [`note`]s are written.
+const DAY: Timestamp = Timestamp::constant(1_796_428_800, 0);
+
 /// Gmail in memory. Clones of the handle are the same Gmail.
 pub(crate) struct Gmail {
     state: Mutex<State>,
 }
 
 struct State {
+    /// What its clock says: when it takes in what comes to it by an upload.
+    now: Timestamp,
     /// Each label's id, name and kind (`system`, `user`).
     labels: Vec<(String, String, &'static str)>,
     messages: BTreeMap<String, Kept>,
@@ -139,6 +144,7 @@ impl Gmail {
     pub fn new() -> Arc<Self> {
         let labels = SYSTEM.iter().map(|id| ((*id).to_owned(), (*id).to_owned(), "system")).collect();
         let state = State {
+            now: DAY,
             labels,
             messages: BTreeMap::new(),
             threads: BTreeMap::new(),
@@ -163,6 +169,11 @@ impl Gmail {
             trades: 0,
         };
         Arc::new(Self { state: Mutex::new(state) })
+    }
+
+    /// Its clock says `now`.
+    pub fn is_at(&self, now: Timestamp) {
+        self.lock().now = now;
     }
 
     /// A label of the person's, `name` nested by `/`.
@@ -567,8 +578,7 @@ pub(crate) fn note(from: &str) -> Built {
         text: "Noon at the usual place?".to_owned(),
         ..OutgoingMessage::default()
     };
-    let date = Timestamp::from_second(1_796_428_800).unwrap();
-    builder::build(&message, Purpose::Transmission, Stamp { date, unique: 1 })
+    builder::build(&message, Purpose::Transmission, Stamp { date: DAY, unique: 1 })
 }
 
 /// A message from `from` to the account, with `subject` and the Message-ID `message_id`, as RFC 5322

@@ -184,7 +184,7 @@ impl Transport for GraphTransport {
         sending::found_in_sent(&self.api, &sought.message_id)
     }
 
-    fn prepare(&mut self, message: &Built, left: &Left) -> Result<Prepared, Unfinished> {
+    fn prepare(&mut self, message: &Built, left: &Left, _: &Sought) -> Result<Prepared, Unfinished> {
         sending::prepare(&self.api, message, left)
     }
 
