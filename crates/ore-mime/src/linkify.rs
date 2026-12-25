@@ -41,10 +41,10 @@ fn linked(text: &str, write: impl Fn(Range<usize>, &mut String)) -> String {
 }
 
 /// Appends the run `run` of `line`, one line of text, escaped, with the line's spaces as they were
-/// typed. HTML shows spaces in a row as one and those a line starts with not at all, so they go as
-/// Gmail writes them: every other one, back from the last, as one that stays (`&nbsp;`), the first
-/// of the line always. The last stays plain, for a line to break there. A tab goes as [`TAB`]
-/// spaces.
+/// typed. HTML shows spaces in a row as one and those a line starts or ends with not at all, so they go as
+/// Gmail writes them: every other one, back from the last, as one that stays (`&nbsp;`), the first and
+/// the last of the line always. The last of any other gap stays plain, for a line to break there. A tab
+/// goes as [`TAB`] spaces.
 pub fn line_into(line: &str, run: Range<usize>, html: &mut String) {
     const GAP: [char; 2] = [' ', '\t'];
     let mut at = run.start;
@@ -56,9 +56,10 @@ pub fn line_into(line: &str, run: Range<usize>, html: &mut String) {
         let end = line.len() - line[at..].trim_start_matches(GAP).len();
         let until = end.min(run.end);
         let (before, here, after) = (width(&line[start..at]), width(&line[at..until]), width(&line[until..end]));
+        let stays = if end == line.len() { 0 } else { 1 };
         for left in (after..after + here).rev() {
             let first_of_line = start == 0 && before == 0 && left + 1 == after + here;
-            html.push_str(if left % 2 == 1 || first_of_line { "&nbsp;" } else { " " });
+            html.push_str(if left % 2 == stays || first_of_line { "&nbsp;" } else { " " });
         }
         at = until;
     }

@@ -113,6 +113,14 @@ fn a_draft_filed_by_ore_reads_back_as_it_was() {
 }
 
 #[test]
+fn a_draft_filed_by_ore_keeps_the_spaces_its_lines_start_and_end_with() {
+    for text in ["Hello,\n\n-- \nAnan\nBangkok", "so   \n  - this "] {
+        let filed = body(&formatted::html(text, &Formatting::default()));
+        assert_eq!(taken_up(&filed, &HashSet::new()).text, text);
+    }
+}
+
+#[test]
 fn a_reply_begun_in_apple_mail_or_thunderbird_keeps_its_quote() {
     for html in [
         r#"<html><head></head><body style="overflow-wrap: break-word;">Friday works.<br id="lineBreakAtBeginningOfMessage"><div><br><blockquote type="cite"><div>On 7 Dec 2026, at 10:00, Ploy &lt;ploy@ore.example&gt; wrote:</div><br class="Apple-interchange-newline"><div><div>Hi Nok:</div><div>Lunch?</div></div></blockquote></div><br></body></html>"#,
