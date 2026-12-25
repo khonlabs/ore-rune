@@ -2,7 +2,7 @@
 //! searches and joins its conversation as any message does, and the draft itself is kept beside
 //! that message for the composer to take up again. Saving it again files it again as it now
 //! stands, under the same message, and what the person did to that ([`Kept`]) stays: its flag, its
-//! labels, its snooze and its muting.
+//! labels, its snooze and its muting. So does it for one that was sent, and taken back.
 //!
 //! A draft written elsewhere (on another device, in another app) is a message in Drafts with no
 //! draft kept beside it. The composer takes one up as a draft of its own, and that draft's first
@@ -42,7 +42,10 @@ impl MailStore {
             .ok_or(StoreError::NoMailboxWithRole { account: account.id, role })?;
         let own = self.draft_message(&draft.id);
         let earlier = own.or(taken_from.filter(|&message| self.is_written_elsewhere(message)));
-        let kept = earlier.map_or_else(Kept::default, |earlier| self.kept_of(earlier, account));
+        let kept = match earlier {
+            Some(earlier) => self.kept_of(earlier, account),
+            None => self.sent_kept.get(&draft.id).cloned().unwrap_or_default(),
+        };
         let new = NewMessage {
             account: account.id,
             mailboxes: [vec![drafts.id], kept.labels].concat(),
@@ -75,6 +78,7 @@ impl MailStore {
         self.insert(id, new)?;
         self.set_snooze(id, kept.snooze);
         self.set_muted(id, kept.muted);
+        self.sent_kept.remove(&draft.id);
         if let Some(copy) = copy {
             self.keep_copy(account_id, id, copy);
         }
@@ -99,7 +103,7 @@ impl MailStore {
     }
 
     /// What stays of the message `earlier` as the draft it is filed for is filed again, in `account`.
-    fn kept_of(&self, earlier: MessageId, account: &Account) -> Kept {
+    pub(super) fn kept_of(&self, earlier: MessageId, account: &Account) -> Kept {
         let Some(message) = self.messages.get(&earlier) else { return Kept::default() };
         let flagged = message.is_flagged();
         if message.account != account.id {
@@ -190,8 +194,8 @@ impl MailStore {
 }
 
 /// What the person did to a draft since they wrote it, beyond what it says: filing it again keeps it.
-#[derive(Debug, Default)]
-struct Kept {
+#[derive(Clone, Debug, Default)]
+pub(super) struct Kept {
     flagged: bool,
     /// Where else than in Drafts it is filed, where mail wears labels.
     labels: Vec<MailboxId>,

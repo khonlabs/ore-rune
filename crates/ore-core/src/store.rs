@@ -6,8 +6,8 @@ use foldhash::{HashMap, HashSet};
 use jiff::Timestamp;
 
 use crate::{
-    Account, AccountId, Discarded, Draft, Leftover, Mailbox, MailboxId, MailboxRole, Message, MessageId, NewMessage,
-    OutboxId, Placement, Queued, RemoteMailboxId, RemoteRef, Scope, SentCopy, ThreadId, Unsendable,
+    Account, AccountId, Discarded, Draft, DraftId, Leftover, Mailbox, MailboxId, MailboxRole, Message, MessageId,
+    NewMessage, OutboxId, Placement, Queued, RemoteMailboxId, RemoteRef, Scope, SentCopy, ThreadId, Unsendable,
 };
 
 mod accounts;
@@ -64,6 +64,7 @@ pub use threading::normalize_message_id;
 
 use alike::Alike;
 use deeds::Deeds;
+use drafts::Kept;
 use index::{Index, Listing, Shelf};
 use journal::Journal;
 use servers::Servers;
@@ -182,6 +183,9 @@ pub struct MailStore {
     drafts: HashMap<MessageId, Draft>,
     /// The messages sent and not yet gone, oldest first.
     outbox: BTreeMap<OutboxId, Queued>,
+    /// What the person had done to the drafts sent since Ore opened, beyond what they say: each is so again
+    /// once it is put back in Drafts.
+    sent_kept: HashMap<DraftId, Kept>,
     /// Those of them that were there as Ore opened.
     reopened: HashSet<OutboxId>,
     /// The messages gone whose copy for Sent Ore is yet to file on their server, oldest first.

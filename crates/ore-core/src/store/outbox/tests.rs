@@ -5,8 +5,8 @@ use crate::fixture::{self, PERSONAL, PERSONAL_DRAFTS, PERSONAL_INBOX, PERSONAL_S
 use crate::store::sync::tests::{HOME, WORK, header, named, upserts};
 use crate::store::tests::open_from;
 use crate::{
-    AccountId, Address, ChangeSet, DraftId, Flags, Header, OutgoingAttachment, Phase, Prefill, RemoteMailbox, Saved,
-    Scope, SyncScope, Unsendable, outbox::Failure,
+    AccountId, Action, Address, ChangeSet, DraftId, Flags, Header, MailIntent, OutgoingAttachment, Phase, Prefill,
+    RemoteMailbox, Saved, Scope, SyncScope, Unsendable, outbox::Failure,
 };
 
 pub(in crate::store) mod by_draft;
@@ -383,6 +383,31 @@ fn a_message_is_taken_back_only_while_it_is_held() {
     let (mut store, id, _) = sending();
     assert_eq!(store.take_back(id), None, "on its way");
     assert!(store.queued(id).is_some());
+}
+
+#[test]
+fn a_message_taken_back_is_put_back_in_drafts_as_the_person_had_it_there() {
+    let mut store = store();
+    let (draft, _) = reply(&mut store);
+    let filed = store.draft_message(&draft.id).unwrap();
+    store.apply(&MailIntent::one(Action::Flag(true), filed), at(0)).unwrap();
+    store.set_snooze(filed, Some(at(9_000)));
+    store.set_muted(filed, true);
+    let marks = |store: &MailStore, id| {
+        (store.message(id).unwrap().is_flagged(), store.snoozed_until(id), store.mutes.contains(&id))
+    };
+    for by in [MailStore::take_back, MailStore::withdraw] {
+        let id = store.schedule(draft.clone(), stamp(), at(3600)).unwrap();
+        let back = by(&mut store, id).unwrap();
+        let filed = store.save_draft(back, None, stamp()).unwrap();
+        assert_eq!(marks(&store, filed), (true, Some(at(9_000)), true));
+    }
+
+    let id = store.queue(draft.clone(), stamp(), at(0)).unwrap();
+    assert_eq!(store.ask_due(at(1)), [id]);
+    store.delivered(id, &unnamed("<sent@ore.example>"), at(2)).unwrap();
+    let anew = store.save_draft(draft, None, stamp()).unwrap();
+    assert_eq!(marks(&store, anew), (false, None, false), "gone, it leaves nothing behind");
 }
 
 #[test]

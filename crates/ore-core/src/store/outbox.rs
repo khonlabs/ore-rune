@@ -47,6 +47,8 @@ impl MailStore {
         let draft = self.named_anew(draft);
         let account = self.account(draft.account).ok_or(StoreError::UnknownAccount(draft.account))?;
         draft.outgoing(account).map_err(StoreError::Unsendable)?;
+        let kept = self.draft_message(&draft.id).map(|filed| self.kept_of(filed, account));
+        self.sent_kept.extend(kept.map(|kept| (draft.id.clone(), kept)));
         self.discard_draft(&draft.id, None, stamp.date);
         self.next_queued += 1;
         let id = OutboxId(self.next_queued);
@@ -343,7 +345,8 @@ impl MailStore {
     }
 
     /// Takes message `id` back while it is held or scheduled: Undo. Gives its draft, for the
-    /// person to go on with; `None` once it has started on its way.
+    /// person to go on with; `None` once it has started on its way. Put back in Drafts
+    /// ([`MailStore::save_draft`]), it has the flag, the labels, the snooze and the muting it had there.
     pub fn take_back(&mut self, id: OutboxId) -> Option<Draft> {
         self.step_outbox(id, Event::TakeBack).1.map(|queued| queued.draft)
     }
@@ -462,6 +465,9 @@ impl MailStore {
         };
         self.journal.outbox.insert(id);
         self.revision += 1;
+        if let (Effect::Delivered, Some(queued)) = (effect, &left) {
+            self.sent_kept.remove(&queued.draft.id);
+        }
         if let Some(queued) = left.as_ref().filter(|_| !is_answered_for) {
             self.leave(queued);
         }
