@@ -346,13 +346,18 @@ fn unfinished_it_is_filed_in_drafts_to_what_its_fields_name_so_far() {
     assert_eq!(draft.filed(&home()).to, [], "to no one yet");
 }
 
+/// What a draft written elsewhere that says `text` alone says.
+fn said(text: &str) -> TakenUp {
+    TakenUp { text: text.to_owned(), ..TakenUp::default() }
+}
+
 #[test]
 fn a_draft_taken_up_from_elsewhere_goes_on_as_it_was_filed() {
     let store = crate::fixture::demo();
     let filed = store.messages_in(crate::Scope::Mailbox(crate::fixture::PERSONAL_DRAFTS))[0];
     let message = store.message(filed).unwrap();
     let account = store.account(message.account).unwrap();
-    let mut draft = Draft::take_up(id(), message, account, "Friday works!\r\n12:00?", Vec::new());
+    let mut draft = Draft::take_up(id(), message, account, said("Friday works!\n12:00?"), Vec::new());
     assert_eq!(draft.account, message.account);
     assert_eq!(draft.from, message.from.email, "it goes from where it was written to go from");
     assert_eq!(draft.to, "Anan Thongdee <anan@example.org>");
@@ -373,14 +378,14 @@ fn a_draft_taken_up_from_elsewhere_keeps_the_address_it_was_written_from() {
     let mut message = store.message(filed).unwrap().clone();
     let mut account = store.account(message.account).unwrap().clone();
     message.from = std::sync::Arc::new(Address::new("Nok", "sales@example.com"));
-    let taken = Draft::take_up(id(), &message, &account, "Friday works!", Vec::new());
+    let taken = Draft::take_up(id(), &message, &account, said("Friday works!"), Vec::new());
     assert_eq!(taken.from, "sales@example.com", "though the account doesn't send from it, now or yet");
     assert_eq!(taken.outgoing(&account), Err(Unsendable::NotFrom("sales@example.com".to_owned())));
     account.aliases = vec![SenderAlias::new("sales@example.com")];
     assert_eq!(taken.outgoing(&account).map(|going| going.from.email), Ok("sales@example.com".to_owned()));
 
     message.from = std::sync::Arc::new(Address::email(""));
-    let taken = Draft::take_up(id(), &message, &account, "Friday works!", Vec::new());
+    let taken = Draft::take_up(id(), &message, &account, said("Friday works!"), Vec::new());
     assert_eq!(taken.from, account.default_sender().email, "one that names none goes from where new mail does");
 }
 

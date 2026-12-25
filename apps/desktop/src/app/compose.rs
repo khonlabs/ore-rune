@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use ore_core::selection::Cause;
 use ore_core::{AccountId, Answer, Draft, DraftId, Message, MessageId, Platform, Prefill, Scope};
 use ore_feature_assistant::Drafted;
-use ore_feature_composer::{self as composer, ComposerId, FileBatch, Original, Request};
+use ore_feature_composer::{self as composer, ComposerId, FileBatch, Original, Reads, Request};
 use ore_feature_workspace::Shows;
 use ore_mime::{content_id, mailto};
 use ore_ui::format;
@@ -131,10 +131,10 @@ impl App {
         DraftId::random(random_bytes())
     }
 
-    /// Reads `message`'s text, and its files when `files`, for composer `composer` to start from:
-    /// from the disk, or from its server when its body isn't on this computer.
-    pub(crate) fn read_original(&mut self, composer: ComposerId, message: MessageId, files: bool) {
-        self.step_originals(originals::Event::Open { composer, message, files });
+    /// Reads what `reads` says of `message` for composer `composer` to start from: from the disk, or
+    /// from its server when its body isn't on this computer.
+    pub(crate) fn read_original(&mut self, composer: ComposerId, message: MessageId, reads: Reads) {
+        self.step_originals(originals::Event::Open { composer, message, reads });
     }
 
     /// The disk read composer `composer`'s original as `original`.
@@ -163,8 +163,8 @@ impl App {
         while let Some(event) = events.pop_front() {
             for effect in self.originals.step(event) {
                 match effect {
-                    Effect::Read { composer, message, files } => {
-                        if !self.read_from_disk(composer, message, files) {
+                    Effect::Read { composer, message, reads } => {
+                        if !self.read_from_disk(composer, message, reads) {
                             events.push_back(originals::Event::Unreadable(composer));
                         }
                     }
@@ -183,14 +183,14 @@ impl App {
         started
     }
 
-    /// Has the disk read `message` for composer `composer`, with its files when `files`, once what
-    /// changed is written: what came from its server among it. False when the disk is gone, which
-    /// the window hears.
-    fn read_from_disk(&mut self, composer: ComposerId, message: MessageId, files: bool) -> bool {
-        let mut wanted = OriginalWanted { message, listed: HashSet::new(), files: Vec::new() };
+    /// Has the disk read what `reads` says of `message` for composer `composer`, once what changed is
+    /// written: what came from its server among it. False when the disk is gone, which the window
+    /// hears.
+    fn read_from_disk(&mut self, composer: ComposerId, message: MessageId, reads: Reads) -> bool {
+        let mut wanted = OriginalWanted { message, reads, listed: HashSet::new(), files: Vec::new() };
         for file in self.store.message(message).into_iter().flat_map(Message::files) {
             wanted.listed.extend(file.content_id.as_deref().map(content_id::normalized));
-            if files {
+            if reads != Reads::Quoted {
                 wanted.files.push(FileWanted {
                     part: file.part.clone(),
                     name: file.file_name(Platform::current()),

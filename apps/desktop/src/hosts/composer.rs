@@ -7,7 +7,7 @@ use ore_ai::AskId;
 use ore_core::copied::CopiedPicture;
 use ore_core::document::SourceId;
 use ore_core::{Address, Document, Draft, DraftId, MailStore, MessageId, OutgoingAttachment, Timestamp};
-use ore_feature_composer::{ComposerHost, ComposerId, Dock, FileBatch};
+use ore_feature_composer::{ComposerHost, ComposerId, Dock, FileBatch, Reads};
 use ore_feature_reader::{Picture, Reading};
 use ore_mime::document::copied_pictures;
 use ore_ui::keys::Keyboard;
@@ -37,8 +37,8 @@ impl ComposerHost for App {
         App::new_draft_id(self)
     }
 
-    fn read_message(&mut self, composer: ComposerId, message: MessageId, files: bool) {
-        self.read_original(composer, message, files);
+    fn read_message(&mut self, composer: ComposerId, message: MessageId, reads: Reads) {
+        self.read_original(composer, message, reads);
     }
 
     fn read_files(&mut self, batch: FileBatch, paths: Vec<PathBuf>) {

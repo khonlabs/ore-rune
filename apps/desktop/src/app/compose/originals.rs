@@ -6,19 +6,19 @@
 use std::collections::BTreeMap;
 
 use ore_core::MessageId;
-use ore_feature_composer::{ComposerId, Original};
+use ore_feature_composer::{ComposerId, Original, Reads};
 
 /// What one composer waits for.
 #[derive(Debug)]
 enum Reading {
-    /// The disk to read the message it starts from: `message`, with its files when `files`.
-    Disk { message: MessageId, files: bool },
+    /// The disk to read what `reads` says of `message`, the one it starts from.
+    Disk { message: MessageId, reads: Reads },
     /// The same, its server having given the message since the disk was asked: a read that missed
     /// it is made again, rather than the server asked twice.
-    Overtaken { message: MessageId, files: bool },
+    Overtaken { message: MessageId, reads: Reads },
     /// Its server to give the message, which the disk didn't have whole. `read` is what the disk did
     /// have, which the composer starts from should the server not give it.
-    Server { message: MessageId, files: bool, read: Original },
+    Server { message: MessageId, reads: Reads, read: Original },
     /// The disk to read the message again, once its server gave it: the composer starts from what
     /// this read gives.
     Downloaded,
@@ -27,8 +27,8 @@ enum Reading {
 /// What moves the composers' reading on.
 #[derive(Debug)]
 pub(crate) enum Event<C = ComposerId> {
-    /// Composer `composer` starts from `message`, with its files when `files`.
-    Open { composer: C, message: MessageId, files: bool },
+    /// Composer `composer` starts from what `reads` says of `message`.
+    Open { composer: C, message: MessageId, reads: Reads },
     /// The disk read what composer `composer` starts from.
     Read(C, Original),
     /// The disk can't be asked for what composer `composer` starts from.
@@ -40,9 +40,9 @@ pub(crate) enum Event<C = ComposerId> {
 /// What a step asks of the app.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Effect<C = ComposerId> {
-    /// Have the disk read `message` for `composer`, with its files when `files`, once what changed
-    /// is written.
-    Read { composer: C, message: MessageId, files: bool },
+    /// Have the disk read what `reads` says of `message` for `composer`, once what changed is
+    /// written.
+    Read { composer: C, message: MessageId, reads: Reads },
     /// Ask `message`'s server for it whole.
     Download(MessageId),
     /// Start `composer` from `original`.
@@ -79,11 +79,11 @@ impl Reading {
             // The disk wasn't asked: nothing it says is awaited.
             server @ Self::Server { .. } => (Some(server), None),
             _ if original.is_whole() => (None, Some(Effect::Start(composer, original))),
-            Self::Disk { message, files } => {
-                (Some(Self::Server { message, files, read: original }), Some(Effect::Download(message)))
+            Self::Disk { message, reads } => {
+                (Some(Self::Server { message, reads, read: original }), Some(Effect::Download(message)))
             }
-            Self::Overtaken { message, files } => {
-                (Some(Self::Downloaded), Some(Effect::Read { composer, message, files }))
+            Self::Overtaken { message, reads } => {
+                (Some(Self::Downloaded), Some(Effect::Read { composer, message, reads }))
             }
             Self::Downloaded => (None, Some(Effect::Start(composer, original))),
         }
@@ -93,9 +93,9 @@ impl Reading {
     /// `came`), if it still waits, and what the app is to do for it.
     fn downloaded<C>(self, composer: C, came: bool) -> (Option<Self>, Option<Effect<C>>) {
         match (self, came) {
-            (Self::Disk { message, files }, true) => (Some(Self::Overtaken { message, files }), None),
-            (Self::Server { message, files, .. }, true) => {
-                (Some(Self::Downloaded), Some(Effect::Read { composer, message, files }))
+            (Self::Disk { message, reads }, true) => (Some(Self::Overtaken { message, reads }), None),
+            (Self::Server { message, reads, .. }, true) => {
+                (Some(Self::Downloaded), Some(Effect::Read { composer, message, reads }))
             }
             (Self::Server { read, .. }, false) => (None, Some(Effect::Start(composer, read))),
             (unmoved, _) => (Some(unmoved), None),
@@ -107,9 +107,9 @@ impl<C: Copy + Ord> Originals<C> {
     /// Moves the composers on by `event`. What the app is to do for it, in order.
     pub(crate) fn step(&mut self, event: Event<C>) -> Vec<Effect<C>> {
         match event {
-            Event::Open { composer, message, files } => {
-                self.waiting.insert(composer, Reading::Disk { message, files });
-                vec![Effect::Read { composer, message, files }]
+            Event::Open { composer, message, reads } => {
+                self.waiting.insert(composer, Reading::Disk { message, reads });
+                vec![Effect::Read { composer, message, reads }]
             }
             Event::Read(composer, original) => self.moved(composer, |reading| reading.read(composer, original)),
             Event::Unreadable(composer) => {

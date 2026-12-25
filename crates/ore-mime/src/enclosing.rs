@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use ore_core::{Enclosed, Enclosure};
+use ore_core::{Enclosed, Enclosure, InlineImage};
 
 use crate::linkify::{escape_into, line_to_html};
 use crate::{content_id, document};
@@ -80,8 +80,16 @@ pub fn lines(text: &str) -> String {
 /// normalized Content-IDs of the message's files, which go as files or not at all. `None` when only
 /// the plain text goes: for a page too deep to be read whole, and one that holds nothing.
 pub fn enclosable(document: &str, files: &HashSet<String>) -> Option<String> {
-    let picture = |id: &str| Some(format!("cid:{}", content_id::plain(id)));
-    let enclosed = document::enclosed(document, &scope(document), files, picture)?;
+    joined(document::enclosed(document, &scope(document), files, picture_address)?)
+}
+
+/// Where the HTML Ore sends shows the picture of Content-ID `id`, normalized.
+pub(crate) fn picture_address(id: &str) -> Option<String> {
+    Some(format!("cid:{}", content_id::plain(id)))
+}
+
+/// `enclosed` as one: its style sheets, then its page. `None` for one that holds nothing.
+pub(crate) fn joined(enclosed: document::Enclosed) -> Option<String> {
     if enclosed.page.trim().is_empty() {
         return None;
     }
@@ -90,12 +98,25 @@ pub fn enclosable(document: &str, files: &HashSet<String>) -> Option<String> {
     Some(html)
 }
 
+/// Those of `images`, a message's, that `html`, made of its own ([`enclosable`]), shows, each named as
+/// Ore sends it.
+pub fn shown(html: &str, images: &[InlineImage]) -> Vec<InlineImage> {
+    let shown = content_id::referenced(html);
+    let named = images.iter().map(sent);
+    named.filter(|image| shown.contains(&image.content_id)).collect()
+}
+
+/// `image`, a message's, named as Ore sends it ([`content_id::plain`]).
+pub(crate) fn sent(image: &InlineImage) -> InlineImage {
+    InlineImage { content_id: content_id::plain(&image.content_id).into_owned(), ..image.clone() }
+}
+
 /// The class of the element a page is set in, but for its number.
 const SCOPE: &str = "ore-enclosed-";
 
 /// The class of the element `document` is set in: one no message enclosed in it has, however many
 /// are inside one another, so that the styles of each stay its own.
-fn scope(document: &str) -> String {
+pub(crate) fn scope(document: &str) -> String {
     let numbers = document.match_indices(SCOPE).filter_map(|(at, _)| {
         let after = &document[at + SCOPE.len()..];
         let end = after.find(|c: char| !c.is_ascii_digit()).unwrap_or(after.len());

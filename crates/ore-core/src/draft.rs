@@ -83,6 +83,21 @@ pub struct Signature {
     pub after: usize,
 }
 
+/// What a draft written elsewhere says, as Ore goes on with it: read from how it was written there.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TakenUp {
+    /// What the person wrote, lines broken by LF, how they formatted it and the pictures they set in it,
+    /// as [`Draft`] keeps them.
+    pub text: String,
+    pub formatting: Formatting,
+    pub pictures: Vec<InlineImage>,
+    /// The conversation it goes on from, where the program it was written in set it apart.
+    pub enclosure: Option<Enclosure>,
+    /// Whether it was written with what a message Ore writes has none of, such as a table or text of
+    /// another size: once it goes on here, that is gone.
+    pub is_reduced: bool,
+}
+
 impl Draft {
     /// A draft starting with `prefill`, from `account`: from the address the prefill asks for when
     /// the account sends from it, else from the one its new mail goes from. The account's signature
@@ -113,16 +128,17 @@ impl Draft {
 
     /// Draft `id`, going on with `message`, a draft written elsewhere, from `account`: addressed as
     /// it was filed, from the address it was written from even where the account doesn't send from
-    /// that, saying `text` and carrying `files`, as read from its body. Ore placed no signature in it,
-    /// so none follows a change of account.
+    /// that, saying `said`, as read from its body, and carrying `files`. Ore placed no signature in it, so
+    /// none follows a change of account.
     pub fn take_up(
         id: DraftId,
         message: &Message,
         account: &Account,
-        text: &str,
+        said: TakenUp,
         files: Vec<OutgoingAttachment>,
     ) -> Self {
         let from = message.from.email.trim();
+        let TakenUp { text, formatting, pictures, enclosure, is_reduced: _ } = said;
         Self {
             id,
             account: account.id,
@@ -131,14 +147,14 @@ impl Draft {
             cc: written(&message.cc),
             bcc: written(&message.bcc),
             subject: single_line(&message.subject).trim().to_owned(),
-            text: normalized(text),
-            formatting: Formatting::default(),
-            pictures: Vec::new(),
+            text,
+            formatting,
+            pictures,
             files,
             in_reply_to: message.in_reply_to.as_deref().map(str::to_owned),
             references: message.references.iter().map(ToString::to_string).collect(),
             signature: None,
-            enclosure: None,
+            enclosure,
         }
     }
 

@@ -70,7 +70,7 @@ pub use files::{FileBatch, Unattached};
 pub use formatting::Format;
 pub use keys::{ASSIST, Command, offers, run};
 pub use quitting::Quit;
-pub use start::{Original, Request};
+pub use start::{Enclosing, Original, Reads, Request, Says};
 pub use writing::Field;
 
 /// What the composer needs from the app that embeds it.
@@ -82,9 +82,9 @@ pub trait ComposerHost: 'static {
     fn keyboard(&self) -> Keyboard<'_>;
     /// A draft id no draft has had, here or on any other device.
     fn new_draft_id(&mut self) -> DraftId;
-    /// Reads `message`'s text, and its files when `files`, off the UI thread, for composer
-    /// `composer` to start from; hands them back with [`read`].
-    fn read_message(&mut self, composer: ComposerId, message: MessageId, files: bool);
+    /// Reads what `reads` says of `message` off the UI thread, for composer `composer` to start from;
+    /// hands it back with [`read`].
+    fn read_message(&mut self, composer: ComposerId, message: MessageId, reads: Reads);
     /// Reads the files at `paths` off the UI thread, one after the other, for a composer to
     /// attach; hands each back with [`attach`] as it is read. Each is read no further than
     /// [`Dock::takes`] says as its turn comes, and one no longer waited for gives its turn to the next:

@@ -58,7 +58,7 @@ use ore_calendar::store::CalendarChanges;
 use ore_core::avatar::Kept;
 use ore_core::search::BodyHits;
 use ore_core::{Body, Changes, MessageId, OutboxId};
-use ore_feature_composer::{ComposerId, Original};
+use ore_feature_composer::{ComposerId, Original, Reads};
 use ore_feature_message_list::{BodySearch, ExcerptRequest};
 use ore_mime::printout::Printout;
 
@@ -212,6 +212,7 @@ enum Job {
 /// A message to read for a composer to start from.
 pub(crate) struct OriginalWanted {
     pub(crate) message: MessageId,
+    pub(crate) reads: Reads,
     /// The Content-IDs, normalized, of the files it lists: those Ore shows in its page go with the
     /// files or not at all.
     pub(crate) listed: HashSet<String>,

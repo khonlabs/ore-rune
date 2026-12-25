@@ -7,7 +7,7 @@ sources:
 
 # ตอบและส่งต่อ (`ore_core::{compose, subject}`, `ore_mime::enclosing`)
 
-เกี่ยวข้อง: [เขียนเมล: เนื้อหาและ draft](drafts.md), [Composer](composer.md) (ที่ของคำตอบ, เปลี่ยนชนิด), [ส่งเมล](sending.md)
+เกี่ยวข้อง: [Draft ที่เขียนที่อื่น](drafts-elsewhere.md), [เขียนเมล: เนื้อหาและ draft](drafts.md), [Composer](composer.md) (ที่ของคำตอบ, เปลี่ยนชนิด), [ส่งเมล](sending.md)
 
 คำตอบเริ่มจาก `compose::answer(store, original, text, Answer, zone)` → `Prefill` (ค่าล้วน) ตามกติกาที่ mail client ใช้ร่วมกัน โดยถือ Gmail เป็นหลัก:
 คำตอบที่ถึงผิดคน หรือไปจาก address ที่ผู้รับไม่รู้จัก แก้คืนไม่ได้

@@ -18,7 +18,7 @@ mod writing;
 use std::collections::HashSet;
 
 use super::css;
-use super::tree::{Tag, Tree};
+use super::tree::{DOCUMENT, Tag, Tree};
 use crate::content_id;
 use crate::layout::PLACED;
 use styles::declarations;
@@ -41,14 +41,23 @@ pub(crate) fn enclosed(
     html: &str,
     scope: &str,
     files: &HashSet<String>,
-    mut picture: impl FnMut(&str) -> Option<String>,
+    picture: impl FnMut(&str) -> Option<String>,
 ) -> Option<Enclosed> {
     let tree = Tree::parse(html);
-    if !tree.is_whole {
-        return None;
-    }
+    tree.is_whole.then(|| enclosed_part(&tree, DOCUMENT, scope, files, picture))
+}
+
+/// What node `at` of a page, `tree`, holds, as [`enclosed`] has a whole one go: under the page's
+/// styles, set as its `<html>` and `<body>` set it.
+pub(super) fn enclosed_part(
+    tree: &Tree,
+    at: usize,
+    scope: &str,
+    files: &HashSet<String>,
+    mut picture: impl FnMut(&str) -> Option<String>,
+) -> Enclosed {
     let mut message = Message { scope, files, picture: &mut picture };
-    let (sheets, page) = written(&tree, &mut message);
+    let (sheets, page) = written(tree, at, &mut message);
     let styled = !sheets.is_empty();
     let mut standing_for = |name: &str| {
         let tag = tree.elements(name).next().map(|(tag, _)| tag);
@@ -62,7 +71,7 @@ pub(crate) fn enclosed(
     }
     let page = if styled || !body.is_empty() { inside(&body, &page) } else { page };
     let page = if root.is_empty() { page } else { inside(&root, &page) };
-    Some(Enclosed { sheets, page })
+    Enclosed { sheets, page }
 }
 
 /// `page` in a `<div>` with `attributes`.
@@ -118,15 +127,6 @@ struct Message<'m> {
 }
 
 impl Message<'_> {
-    /// Whether `tag` is a picture Ore placed in the page for a file of the message.
-    fn is_file(&self, tag: &Tag) -> bool {
-        let shown = || tag.attribute("src").and_then(content_id::named_by);
-        tag.name == "img"
-            && tag.attributes.len() == 2
-            && tag.attribute("style") == Some(PLACED)
-            && shown().is_some_and(|id| self.files.contains(&id))
-    }
-
     /// The address the picture at `written`, as the page wrote it, is written with: `None` for one
     /// left out.
     fn address(&mut self, written: &str) -> Option<String> {
@@ -136,6 +136,16 @@ impl Message<'_> {
         }
         (!written.is_empty() && !runs(written)).then(|| written.to_owned())
     }
+}
+
+/// Whether `tag` is a picture Ore placed in a page for one of `files`, the Content-IDs of its message's
+/// files, normalized.
+pub(super) fn is_placed(tag: &Tag, files: &HashSet<String>) -> bool {
+    let shown = || tag.attribute("src").and_then(content_id::named_by);
+    tag.name == "img"
+        && tag.attributes.len() == 2
+        && tag.attribute("style") == Some(PLACED)
+        && shown().is_some_and(|id| files.contains(&id))
 }
 
 /// What a link to `written`, as the page wrote it, is written as: `None` for one left out.

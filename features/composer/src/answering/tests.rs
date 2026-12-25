@@ -5,7 +5,9 @@ use rune::{Key, Runtime};
 
 use crate::dock::{ComposerId, Opened};
 use crate::start::Original;
-use crate::tests::{Host, can_send, click, command, focused, message, only, read_original, settle, type_text, window};
+use crate::tests::{
+    Host, can_send, click, command, focused, message, only, quoting, read_original, settle, type_text, window,
+};
 use crate::writing::Field;
 use crate::{Request, follow_reader, open, read};
 
@@ -25,7 +27,7 @@ fn answering(answer: Answer, original: Original) -> (Runtime<Host>, MessageId, C
 
 /// What the host reads of a message that says `text`, and carries `files`.
 fn read_as(text: &str, files: Vec<OutgoingAttachment>) -> Original {
-    Original { text: Some(text.to_owned()), files, ..Original::default() }
+    Original { files, ..quoting(text) }
 }
 
 fn file(name: &str) -> OutgoingAttachment {
@@ -67,7 +69,11 @@ fn a_reply_made_a_forward_goes_to_whom_the_person_picks_and_carries_the_files_of
     assert_eq!(writing.draft.enclosure.as_ref().map(|enclosure| enclosure.kind), Some(Enclosed::Forward));
     assert!(writing.draft.text.starts_with("Friday works."));
     assert_eq!(focused(writing), Some(Field::To), "the keyboard goes to whom it goes to");
-    assert_eq!(rt.state.reads.last(), Some(&(composer, lunch, true)), "it asks for the message's files");
+    assert_eq!(
+        rt.state.reads.last(),
+        Some(&(composer, lunch, crate::Reads::Forwarded)),
+        "it asks for the message's files"
+    );
     assert!(!rt.state.dock.is_settled(), "and waits for them");
 
     let menu = file("menu.txt");

@@ -69,6 +69,7 @@
 
 - [ตอบและส่งต่อ](writing/answers.md) — คำตอบไปหาใคร จาก address ไหน หัวเรื่อง quote และ forward
 - [เขียนเมล: เนื้อหาและ draft](writing/drafts.md) — รูปแบบข้อความ คำถามก่อนส่ง `mailto:` Drafts ใน store และการ upload
+- [Draft ที่เขียนที่อื่น](writing/drafts-elsewhere.md) — เริ่มจาก Gmail หรือโทรศัพท์แล้วเขียนต่อที่นี่: อะไรไปต่อ อะไรไม่ได้ และเมื่อไรแทนต้นทาง
 - [ไฟล์ในข้อความ](writing/files.md) — แนบอย่างไร ข้อความหนักเท่าไร และแต่ละบริการรับได้เท่าไร
 - [รูปในเนื้อความ](writing/pictures.md) — วางรูปจากที่ไหนได้ คลิกเพื่อเปลี่ยนขนาด และรูปแบบไหนเอามาไม่ได้
 - [Composer](writing/composer.md) — dock และที่ของ composer, autosave, การปิดและออกจาก Ore

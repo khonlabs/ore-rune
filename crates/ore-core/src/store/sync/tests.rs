@@ -6,7 +6,7 @@ use crate::{
     Account, AccountId, Address, Applied, Attachment, Attachments, Body, Call, Change, ChangeSet, Directory, Draft,
     DraftId, DraftVersion, Flags, Header, MailStore, MailboxId, MailboxRole, MessageId, NewMessage, Organization,
     Progress, Provider, Reading, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope, ServerCopy, StoreError, SyncCursor,
-    SyncScope, SyncState, Work,
+    SyncScope, SyncState, TakenUp, Work,
 };
 
 use crate::fixture;
@@ -715,7 +715,8 @@ fn a_draft_on_a_server_discarded_here_goes_from_it_and_one_taken_up_is_replaced_
     store.discard_draft(&DraftId::new("D-1"), Some(discarded), at(20));
     let message = store.message(taken).unwrap();
     let account = store.account(HOME).unwrap();
-    let draft = Draft::take_up(DraftId::new("D-2"), message, account, "Going on with it", Vec::new());
+    let said = TakenUp { text: "Going on with it".to_owned(), ..TakenUp::default() };
+    let draft = Draft::take_up(DraftId::new("D-2"), message, account, said, Vec::new());
     let saved = store.save_draft(draft, Some(taken), fixture::stamp(at(20)));
     assert_eq!(saved, Ok(taken), "the one message, written here now");
 

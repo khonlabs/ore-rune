@@ -4,7 +4,7 @@ use ore_core::{Draft, DraftId, MessageId, Prefill, fixture};
 
 use super::*;
 use crate::asking::Asking;
-use crate::tests::{Host, message};
+use crate::tests::{Host, drafted, message, quoting};
 
 fn only(host: &Host) -> (ComposerId, Option<&Writing>, Option<&Asking>) {
     let [composer] = host.dock.composers() else { panic!("one composer, not {}", host.dock.composers().len()) };
@@ -54,16 +54,16 @@ fn a_reply_quotes_what_was_read_of_its_original() {
     assert!(open(&mut host, Request::Answer(lunch, Answer::ReplyAll)));
     let (id, writing, _) = only(&host);
     assert!(writing.is_none(), "waiting for the original");
-    assert_eq!(host.reads, [(id, lunch, false)]);
+    assert_eq!(host.reads, [(id, lunch, Reads::Quoted)]);
 
-    read(&mut host, id, Original { text: Some("Are you free?".to_owned()), ..Original::default() });
+    read(&mut host, id, quoting("Are you free?"));
     let (_, writing, asking) = only(&host);
     let draft = &writing.unwrap().draft;
     assert_eq!(draft.in_reply_to.as_deref(), Some("lunch@example.org"));
     assert!(draft.quoted().contains("> Are you free?"));
     assert!(asking.is_none());
 
-    read(&mut host, id, Original { text: Some("Something else".to_owned()), ..Original::default() });
+    read(&mut host, id, quoting("Something else"));
     assert!(!only(&host).1.unwrap().draft.quoted().contains("Something else"), "it started once");
 }
 
@@ -102,14 +102,9 @@ fn a_forward_carries_the_files_read_and_says_which_it_left_behind() {
     let lunch = message(&host.store, "lunch@example.org");
     open(&mut host, Request::Answer(lunch, Answer::Forward));
     let id = only(&host).0;
-    assert_eq!(host.reads, [(id, lunch, true)], "with its files");
+    assert_eq!(host.reads, [(id, lunch, Reads::Forwarded)], "with its files");
 
-    let original = Original {
-        text: Some("Hey!".to_owned()),
-        files: vec![file("menu.txt")],
-        missing: vec!["map.pdf".to_owned()],
-        ..Original::default()
-    };
+    let original = Original { files: vec![file("menu.txt")], missing: vec!["map.pdf".to_owned()], ..quoting("Hey!") };
     read(&mut host, id, original);
     let (_, writing, asking) = only(&host);
     assert_eq!(writing.unwrap().draft.files, [file("menu.txt")]);
@@ -152,9 +147,9 @@ fn a_draft_written_elsewhere_is_taken_up_once_read() {
     let elsewhere = message(&host.store, "lunch-re@example.com");
     assert!(open(&mut host, Request::Edit(elsewhere)));
     let id = only(&host).0;
-    assert_eq!(host.reads, [(id, elsewhere, true)]);
+    assert_eq!(host.reads, [(id, elsewhere, Reads::Draft)]);
 
-    read(&mut host, id, Original { text: Some("Friday works! 12:00?".to_owned()), ..Original::default() });
+    read(&mut host, id, drafted("Friday works! 12:00?"));
     let (_, writing, asking) = only(&host);
     let writing = writing.unwrap();
     assert_eq!(writing.filed, Some(elsewhere));
@@ -171,7 +166,7 @@ fn a_draft_written_elsewhere_goes_as_it_is_sent_from_an_account_that_keeps_none(
     let elsewhere = message(&host.store, "lunch-re@example.com");
     open(&mut host, Request::Edit(elsewhere));
     let id = only(&host).0;
-    read(&mut host, id, Original { text: Some("Friday works!".to_owned()), ..Original::default() });
+    read(&mut host, id, drafted("Friday works!"));
     let unlisted = crate::tests::added(&mut host, 9, false);
     let account = host.store.account(unlisted).expect("added").clone();
     let writing = host.dock.writing_mut(id).expect("writing");
@@ -183,7 +178,7 @@ fn a_draft_written_elsewhere_goes_as_it_is_sent_from_an_account_that_keeps_none(
 }
 
 #[test]
-fn a_draft_written_elsewhere_keeps_the_pictures_its_page_shows_as_files() {
+fn a_draft_written_elsewhere_goes_on_as_it_was_written() {
     let mut host = Host::new();
     let elsewhere = message(&host.store, "lunch-re@example.com");
     open(&mut host, Request::Edit(elsewhere));
@@ -193,17 +188,26 @@ fn a_draft_written_elsewhere_keeps_the_pictures_its_page_shows_as_files() {
         mime_type: "image/png".to_owned(),
         data: b"map".as_slice().into(),
     };
+    let marks = vec![ore_core::formatting::Marked { range: 0..4, mark: ore_core::formatting::Mark::Bold }];
+    let said = TakenUp {
+        text: "Here".to_owned(),
+        formatting: ore_core::Formatting { marks, lines: Vec::new() },
+        pictures: vec![picture],
+        enclosure: Some(fixture::quote("On Mon, Ploy wrote:", "Lunch?")),
+        is_reduced: false,
+    };
     let original = Original {
-        text: Some("Here".to_owned()),
-        html: Some("<p>Here</p><img src=\"cid:map@x\">".to_owned()),
-        images: vec![picture],
+        says: Some(Says::Draft(Box::new(said.clone()))),
         files: vec![file("menu.pdf")],
         ..Original::default()
     };
     read(&mut host, id, original);
-    let writing = only(&host).1.expect("writing");
-    let names: Vec<&str> = writing.draft.files.iter().map(|file| file.name.as_str()).collect();
-    assert_eq!(names, ["menu.pdf", "image.png"], "saving it over the one written elsewhere loses none");
+    let (_, writing, asking) = only(&host);
+    let draft = &writing.expect("writing").draft;
+    assert_eq!(draft.files, [file("menu.pdf")]);
+    assert_eq!((&draft.text, &draft.formatting), (&said.text, &said.formatting));
+    assert_eq!((&draft.pictures, &draft.enclosure), (&said.pictures, &said.enclosure));
+    assert!(asking.is_none(), "all of it is here");
 }
 
 #[test]
@@ -212,21 +216,14 @@ fn what_a_draft_written_elsewhere_loses_is_said() {
     let elsewhere = message(&host.store, "lunch-re@example.com");
     open(&mut host, Request::Edit(elsewhere));
     let id = only(&host).0;
-    read(
-        &mut host,
-        id,
-        Original { text: Some("Hi".to_owned()), html: Some("<p>Hi</p>".to_owned()), ..Original::default() },
-    );
-    assert_eq!(alert_title(only(&host).2), Some("Formatting Not Kept"));
+    let said = TakenUp { text: "Hi".to_owned(), is_reduced: true, ..TakenUp::default() };
+    read(&mut host, id, Original { says: Some(Says::Draft(Box::new(said))), ..Original::default() });
+    assert_eq!(alert_title(only(&host).2), Some("Some Formatting Not Kept"));
 
     let mut host = Host::new();
     open(&mut host, Request::Edit(elsewhere));
     let id = only(&host).0;
-    read(
-        &mut host,
-        id,
-        Original { text: Some("Hi".to_owned()), missing: vec!["a.txt".to_owned()], ..Original::default() },
-    );
+    read(&mut host, id, Original { missing: vec!["a.txt".to_owned()], ..drafted("Hi") });
     assert_eq!(alert_title(only(&host).2), Some("Draft Incomplete"));
 }
 
@@ -250,7 +247,7 @@ fn a_reading_for_a_composer_that_has_closed_is_dropped() {
     open(&mut host, Request::Answer(lunch, Answer::Reply));
     let id = only(&host).0;
     host.dock.remove(id);
-    read(&mut host, id, Original { text: Some("Hey!".to_owned()), ..Original::default() });
+    read(&mut host, id, quoting("Hey!"));
     assert!(host.dock.is_empty());
 }
 
@@ -265,12 +262,12 @@ fn a_forward_encloses_the_original_as_it_was_written_with_its_pictures() {
         mime_type: "image/png".to_owned(),
         data: Arc::from(&b"png"[..]),
     };
-    let original = Original {
-        text: Some("Hey!".to_owned()),
+    let enclosing = Enclosing {
+        text: "Hey!".to_owned(),
         html: Some("<p>Hey! <img src=\"cid:logo@x\"></p>".to_owned()),
         images: vec![logo.clone()],
-        ..Original::default()
     };
+    let original = Original { says: Some(Says::Enclosed(enclosing)), ..Original::default() };
     read(&mut host, id, original);
     let writing = only(&host).1.unwrap();
     let enclosure = writing.draft.enclosure.as_ref().unwrap();
@@ -289,12 +286,8 @@ fn a_draft_written_elsewhere_whose_file_cant_be_read_keeps_that_file() {
     let elsewhere = message(&host.store, "lunch-re@example.com");
     open(&mut host, Request::Edit(elsewhere));
     let id = only(&host).0;
-    let original = Original {
-        text: Some("Hi".to_owned()),
-        files: vec![file("menu.pdf")],
-        missing: vec!["contract.pdf".to_owned()],
-        ..Original::default()
-    };
+    let original =
+        Original { files: vec![file("menu.pdf")], missing: vec!["contract.pdf".to_owned()], ..drafted("Hi") };
     read(&mut host, id, original.clone());
     let (_, writing, asking) = only(&host);
     let writing = writing.expect("a copy of it");
@@ -342,6 +335,6 @@ fn what_the_assistant_wrote_is_kept_at_once() {
     let lunch = message(&host.store, "lunch@example.org");
     assert!(open_saying(&mut host, Request::Answer(lunch, Answer::Reply), "Friday works.".to_owned(), 0.0));
     let id = only(&host).0;
-    read(&mut host, id, Original { text: Some("Lunch?".to_owned()), ..Original::default() });
+    read(&mut host, id, quoting("Lunch?"));
     assert_eq!(host.saves, 1);
 }

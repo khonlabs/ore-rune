@@ -1,5 +1,5 @@
 use ore_core::{MessageId, OutgoingAttachment};
-use ore_feature_composer::Original;
+use ore_feature_composer::{Enclosing, Original, Reads, Says};
 
 /// The composers' ids are numbers here, in the order they opened.
 type Originals = super::Originals<u64>;
@@ -9,12 +9,15 @@ type Event = super::Event<u64>;
 const PLANS: MessageId = MessageId(7);
 const OTHER: MessageId = MessageId(8);
 
+/// What a message that says `text` says, read for an answer to it.
+fn said(text: &str) -> Option<Says> {
+    Some(Says::Enclosed(Enclosing { text: text.to_owned(), ..Enclosing::default() }))
+}
+
 /// What the disk reads of a message whose body is on this computer.
 fn whole() -> Original {
     Original {
-        text: Some("The full plan is three pages long.".to_owned()),
-        html: None,
-        images: Vec::new(),
+        says: said("The full plan is three pages long."),
         files: vec![OutgoingAttachment {
             name: "plan.pdf".to_owned(),
             mime_type: "application/pdf".to_owned(),
@@ -31,8 +34,8 @@ fn bodiless() -> Original {
 
 /// `originals` with `composer` opened on `message`, its files wanted.
 fn opened(originals: &mut Originals, composer: u64, message: MessageId) {
-    let effects = originals.step(Event::Open { composer, message, files: true });
-    assert_eq!(effects, [Effect::Read { composer, message, files: true }], "the disk is asked first");
+    let effects = originals.step(Event::Open { composer, message, reads: Reads::Forwarded });
+    assert_eq!(effects, [Effect::Read { composer, message, reads: Reads::Forwarded }], "the disk is asked first");
 }
 
 #[test]
@@ -77,7 +80,11 @@ fn a_message_whose_body_isnt_here_is_asked_of_its_server_then_read_again() {
     assert!(originals.step(Event::Downloaded { message: OTHER, came: true }).is_empty(), "another message");
 
     let effects = originals.step(Event::Downloaded { message: PLANS, came: true });
-    assert_eq!(effects, [Effect::Read { composer, message: PLANS, files: true }], "the files it lists now with it");
+    assert_eq!(
+        effects,
+        [Effect::Read { composer, message: PLANS, reads: Reads::Forwarded }],
+        "the files it lists now with it"
+    );
     assert_eq!(originals.step(Event::Read(composer, whole())), [Effect::Start(composer, whole())]);
 }
 
@@ -100,7 +107,7 @@ fn a_message_its_server_doesnt_give_starts_its_composer_from_what_the_disk_had()
     let composer = 1;
     let mut originals = Originals::default();
     opened(&mut originals, composer, PLANS);
-    let preview = Original { html: Some("<p>Hi</p>".to_owned()), ..bodiless() };
+    let preview = Original { says: said("Hi"), ..bodiless() };
     originals.step(Event::Read(composer, preview.clone()));
     assert_eq!(originals.step(Event::Downloaded { message: PLANS, came: false }), [Effect::Start(composer, preview)]);
     assert!(originals.step(Event::Read(composer, whole())).is_empty(), "it waits no longer");
@@ -113,7 +120,7 @@ fn a_download_that_overtakes_the_first_read_is_read_again_rather_than_asked_for_
     opened(&mut originals, composer, PLANS);
     assert!(originals.step(Event::Downloaded { message: PLANS, came: true }).is_empty(), "the disk is still reading");
     let effects = originals.step(Event::Read(composer, bodiless()));
-    assert_eq!(effects, [Effect::Read { composer, message: PLANS, files: true }]);
+    assert_eq!(effects, [Effect::Read { composer, message: PLANS, reads: Reads::Forwarded }]);
     assert_eq!(originals.step(Event::Read(composer, whole())), [Effect::Start(composer, whole())]);
 
     // A read that had it already starts at once.
@@ -164,7 +171,7 @@ fn a_composer_closed_while_it_waited_is_forgotten() {
     }
     originals.retain(|composer| composer == kept);
     let effects = originals.step(Event::Downloaded { message: PLANS, came: true });
-    assert_eq!(effects, [Effect::Read { composer: kept, message: PLANS, files: true }]);
+    assert_eq!(effects, [Effect::Read { composer: kept, message: PLANS, reads: Reads::Forwarded }]);
     assert!(originals.step(Event::Read(closed, whole())).is_empty(), "nothing awaited of the disk for it");
 }
 
@@ -175,7 +182,7 @@ fn a_message_said_anew_while_it_downloads_starts_its_composer_once_the_new_one_c
     opened(&mut originals, composer, PLANS);
     originals.step(Event::Read(composer, Original::default()));
     originals.rename(|message| if message == PLANS { anew } else { message });
-    let read = Effect::Read { composer, message: anew, files: true };
+    let read = Effect::Read { composer, message: anew, reads: Reads::Forwarded };
     assert_eq!(originals.step(Event::Downloaded { message: anew, came: true }), [read]);
     assert_eq!(originals.step(Event::Read(composer, whole())), [Effect::Start(composer, whole())]);
 }

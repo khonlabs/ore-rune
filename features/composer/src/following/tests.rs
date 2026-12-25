@@ -6,8 +6,8 @@ use ore_core::{
 use super::*;
 use crate::asking::ask;
 use crate::leaving::{Asked, Going, close, go, let_go, send};
-use crate::start::{Original, Request};
-use crate::tests::{Host, added, message};
+use crate::start::Request;
+use crate::tests::{Host, added, message, quoting};
 use crate::{leave_all, open, poll};
 
 /// Opens a new message to someone from `from` of `account`, its own address when `None`.
@@ -226,7 +226,7 @@ fn a_forward_whose_original_goes_with_its_account_waits_for_its_files_no_longer(
     let going = host.store.message(lunch).unwrap().account;
     assert!(open(&mut host, Request::Answer(lunch, Answer::Reply)));
     let id = host.dock.composers()[0].id;
-    crate::read(&mut host, id, Original { text: Some("Lunch?".to_owned()), ..Original::default() });
+    crate::read(&mut host, id, quoting("Lunch?"));
     crate::answering::switch(&mut host, id, Answer::Forward, 1.0);
     assert!(host.dock.composers()[0].awaits_files());
 

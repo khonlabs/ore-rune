@@ -5,8 +5,8 @@
 use std::path::PathBuf;
 
 use ore_core::{
-    Account, AccountId, Answer, Attachment, Draft, DraftId, InlineImage, MailStore, Message, MessageId,
-    OutgoingAttachment, Prefill, compose,
+    Account, AccountId, Answer, Draft, DraftId, InlineImage, MailStore, MessageId, OutgoingAttachment, Prefill,
+    TakenUp, compose,
 };
 use ore_ui::format;
 
@@ -31,28 +31,61 @@ pub enum Request {
     Edit(MessageId),
 }
 
-/// What the host read for a composer to start from: the text and files of the message it answers,
-/// or of the draft written elsewhere it goes on with.
+/// What a composer needs of a message to start from it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reads {
+    /// What it says, for a reply to quote.
+    Quoted,
+    /// What it says and its files, for a forward to carry.
+    Forwarded,
+    /// What a draft written elsewhere says, for the composer to go on with it, and its files.
+    Draft,
+}
+
+/// What the host read for a composer to start from.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Original {
-    /// What the message says, plain, quoted lines marked; `None` when its body isn't on this
-    /// device or can't be read.
-    pub text: Option<String>,
-    /// Its HTML as it goes inside another message, when it has some: it was written with
-    /// formatting the text leaves out.
-    pub html: Option<String>,
-    /// The pictures its HTML shows from the message itself.
-    pub images: Vec<InlineImage>,
+    /// What the message says, read as the composer needs it ([`Reads`]); `None` when its body isn't on
+    /// this device or can't be read.
+    pub says: Option<Says>,
     /// Its files, when they were asked for.
     pub files: Vec<OutgoingAttachment>,
     /// The names of its files that couldn't be read.
     pub missing: Vec<String>,
 }
 
+/// What a message says, as a composer starts from it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Says {
+    /// To enclose in an answer.
+    Enclosed(Enclosing),
+    /// To go on with: a draft's. Boxed, as it is far larger than the other.
+    Draft(Box<TakenUp>),
+}
+
+/// What a message says, to go inside an answer to it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Enclosing {
+    /// It as plain text, quoted lines marked.
+    pub text: String,
+    /// Its HTML as it goes inside another message, when it has some.
+    pub html: Option<String>,
+    /// The pictures its HTML shows from the message itself.
+    pub images: Vec<InlineImage>,
+}
+
 impl Original {
     /// Whether all that was asked for was read: what is missing may yet come from its server.
     pub fn is_whole(&self) -> bool {
-        self.text.is_some() && self.missing.is_empty()
+        self.says.is_some() && self.missing.is_empty()
+    }
+
+    /// What it says, to enclose in an answer.
+    pub(crate) fn enclosing(&self) -> Option<&Enclosing> {
+        match &self.says {
+            Some(Says::Enclosed(enclosing)) => Some(enclosing),
+            Some(Says::Draft(_)) | None => None,
+        }
     }
 }
 
@@ -99,7 +132,7 @@ pub(crate) fn open_saying<H: ComposerHost>(host: &mut H, request: Request, sayin
             }
             None if host.store().message(message).is_some() => {
                 let id = host.dock_mut().add(Opened::Edit(message), Seat::Corner, Stage::Preparing(Box::default()));
-                host.read_message(id, message, true);
+                host.read_message(id, message, Reads::Draft);
             }
             None => return false,
         },
@@ -114,7 +147,7 @@ pub(crate) fn open_saying<H: ComposerHost>(host: &mut H, request: Request, sayin
                 seat,
                 Stage::Preparing(Box::new(Preparing::saying(saying))),
             );
-            host.read_message(id, message, answer == Answer::Forward);
+            host.read_message(id, message, if answer == Answer::Forward { Reads::Forwarded } else { Reads::Quoted });
         }
     }
     true
@@ -284,23 +317,26 @@ fn answered(
     saying: String,
 ) -> Option<Started> {
     let found = store.message(message);
-    let text = original.text.as_deref().or(found.map(|found| found.preview.as_str())).unwrap_or_default();
-    let html = original.html.as_deref();
-    let answering = found.and_then(|found| compose::answer(store, found, text, html, answer, &format::zone()));
+    let enclosing = original.enclosing();
+    let text = enclosing.map(|enclosing| enclosing.text.as_str()).or(found.map(|found| found.preview.as_str()));
+    let html = enclosing.and_then(|enclosing| enclosing.html.as_deref());
+    let answering =
+        found.and_then(|found| compose::answer(store, found, text.unwrap_or_default(), html, answer, &format::zone()));
     let Some(mut prefill) = answering else {
         return blank(store, None, id, saying, original_unavailable());
     };
-    if let Some(enclosure) = &mut prefill.enclosure {
-        enclosure.images = original.images;
+    if let (Some(enclosure), Some(enclosing)) = (&mut prefill.enclosure, enclosing) {
+        enclosure.images.clone_from(&enclosing.images);
     }
     prefill.body = saying;
     let account = store.account(prefill.account?)?;
     let mut draft = Draft::start(id, &prefill, account);
     let alert = match answer {
-        Answer::Reply | Answer::ReplyAll => original.text.is_none().then(reply_incomplete),
+        Answer::Reply | Answer::ReplyAll => enclosing.is_none().then(reply_incomplete),
         Answer::Forward => {
+            let alert = forward_incomplete(enclosing.is_none(), &original.missing);
             draft.files = original.files;
-            forward_incomplete(original.text.is_none(), &original.missing)
+            alert
         }
     };
     Some((Writing::new(draft, None), alert))
@@ -310,32 +346,20 @@ fn answered(
 /// it. Its first save takes that one's place, here and on the server, so it does so only when it
 /// holds all of it. A file of it that couldn't be read stays where it is: a copy starts without
 /// it, apart from the draft, and says so. When its body can't be read, so does a blank message.
+/// What of how it was written goes no further is said before anything is saved: the draft stays as
+/// it is until the person changes it.
 fn taken_up(store: &MailStore, message: MessageId, id: DraftId, original: Original) -> Option<Started> {
     let found = store.message(message);
     let account = found.and_then(|found| store.account(found.account));
-    let (Some(found), Some(account), Some(text)) = (found, account, original.text.as_deref()) else {
+    let (Some(found), Some(account), Some(Says::Draft(said))) = (found, account, original.says) else {
         return blank(store, found.map(|found| found.account), id, String::new(), draft_unavailable());
     };
-    let mut files = original.files;
-    files.extend(original.images.into_iter().map(|image| as_file(image, found)));
-    let draft = Draft::take_up(id, found, account, text, files);
+    let is_reduced = said.is_reduced;
+    let draft = Draft::take_up(id, found, account, *said, original.files);
     if !original.missing.is_empty() {
         return Some((Writing::new(draft, None), Some(draft_incomplete(&original.missing))));
     }
-    Some((Writing::new(draft, Some(message)), original.html.is_some().then(formatting_not_kept)))
-}
-
-/// `image`, which the page of `message` shows, as a file of its own, under the name the message
-/// gives it.
-fn as_file(image: InlineImage, message: &Message) -> OutgoingAttachment {
-    let InlineImage { content_id, mime_type, data } = image;
-    let is_it = |part: &&Attachment| part.content_id.as_deref().is_some_and(|id| id.eq_ignore_ascii_case(&content_id));
-    let named = message.attachments.listed().iter().find(is_it).map(|part| part.name.trim());
-    let name = named.filter(|name| !name.is_empty()).map_or_else(
-        || mime_type.split_once('/').map_or_else(|| "image".to_owned(), |(_, kind)| format!("image.{kind}")),
-        str::to_owned,
-    );
-    OutgoingAttachment { name, mime_type, data }
+    Some((Writing::new(draft, Some(message)), is_reduced.then(formatting_not_kept)))
 }
 
 /// A message from `account`, else the first account, that says `saying` alone, and `alert` over it;
@@ -397,9 +421,9 @@ fn draft_incomplete(missing: &[String]) -> Alert {
 
 fn formatting_not_kept() -> Alert {
     Alert::new(
-        "Formatting Not Kept",
-        "This draft was written with formatting, which Ore doesn’t edit. It opens as plain text, its pictures as \
-         files, and saving a change replaces the formatted copy.",
+        "Some Formatting Not Kept",
+        "This draft was written with formatting Ore can’t edit, such as a table or text of another size. Its words, \
+         pictures and files are all here, and the draft in Drafts stays as it was until you change or send this one.",
     )
 }
 

@@ -8,7 +8,7 @@ sources:
 
 # เขียนเมล (`ore_core::draft`, `features/composer`, `app/compose`)
 
-เกี่ยวข้อง: [ตอบและส่งต่อ](answers.md), [Composer](composer.md), [ไฟล์ในข้อความ](files.md), [รูปในเนื้อความ](pictures.md), [ส่งเมล](sending.md)
+เกี่ยวข้อง: [ตอบและส่งต่อ](answers.md), [Draft ที่เขียนที่อื่น](drafts-elsewhere.md), [Composer](composer.md), [ไฟล์ในข้อความ](files.md), [รูปในเนื้อความ](pictures.md), [ส่งเมล](sending.md)
 
 composer เขียน `Draft` และไม่เปลี่ยนเมลเอง: เก็บ ทิ้ง และส่ง ผ่าน `ComposerHost` ซึ่ง app ทำกับ store
 
@@ -54,11 +54,7 @@ composer เขียน `Draft` และไม่เปลี่ยนเม�
     `outbox_image`; `enclosures.rs` กับ `drafts.rs` ของ `ore-store`) และเมลที่ draft file ไว้คือ `Draft::plain()`
   - signature ของ account วางใต้ข้อความของผู้ใช้ เหนือ quote (`Signature { block, after }` จำว่าวางที่ไหน): เปลี่ยน From
     ข้าม account แล้ว signature ตามไป จนกว่าผู้ใช้จะแก้มัน; signature อย่างเดียวไม่นับเป็นเนื้อหา (`has_content`)
-  - `Draft::take_up` — draft ที่เขียนที่อื่น (เมลใน Drafts ที่ไม่มี draft ของ Ore อยู่ข้าง ๆ) เป็น draft ของ Ore ที่ไม่มี signature
-    ให้ย้าย. รูปในเนื้อความของมันมาเป็นไฟล์แนบ (`start::taken_up`) และ composer บอก: Ore เขียนต่อเป็นคำ รูปจึงไม่มีที่ยืน แต่ไม่หาย
-  - save แรกของ draft ที่ take up แทนที่ต้นทางทั้งที่นี่และบน server จึงทำได้**เฉพาะเมื่ออ่านต้นทางได้ครบ** (`Original::is_whole`): body
-    หรือไฟล์ที่ไม่อยู่ที่นี่ถูกขอจาก server ก่อนหนึ่งครั้ง ยังขาดอยู่ → composer เริ่มเป็นสำเนาที่ไม่ผูกกับต้นทาง (`filed: None`) แล้วบอกว่าขาดอะไร
-    ต้นทางกับไฟล์ของมันอยู่ใน Drafts ตามเดิม และเปิดมันอีกครั้งคือเปิดตัวมัน ไม่ใช่สำเนา
+  - draft ที่เขียนที่อื่น (เมลใน Drafts ที่ไม่มี draft ของ Ore อยู่ข้าง ๆ) ถูก take up เป็น draft ของ Ore: [Draft ที่เขียนที่อื่น](drafts-elsewhere.md)
 - **Drafts ใน store (`store/drafts.rs`)** — `save_draft` file draft เป็นเมลใน Drafts ของ account (list, เปิด, ค้น และอยู่ใน
   conversation แบบเมลทั่วไป) แล้วเก็บ `Draft` ไว้ข้างเมลนั้น; save ครั้งถัดไป file ใหม่ใต้ `MessageId` เดิม และสิ่งที่ผู้ใช้ทำกับมันแล้ว
   ยังอยู่ (`Kept`: ดาว, label, snooze, การปิดเสียง — label ของฉบับที่อยู่ใน Trash ไม่ตามมา, ย้าย account แล้วเหลือแค่ดาว; label ไปถึงสำเนาใหม่บน

@@ -12,6 +12,8 @@
 //! open than any mail does is read only as far as [`MAX_OPEN`] of them: the work stays in step with
 //! the page's length however it is crafted, as a browser bounds how deep a page nests.
 
+mod walk;
+
 use std::borrow::Cow;
 use std::cell::{Cell, Ref, RefCell};
 use std::collections::HashMap;
@@ -22,6 +24,7 @@ use html5ever::tendril::{StrTendril, TendrilSink};
 use html5ever::tree_builder::TreeBuilderOpts;
 use html5ever::{Attribute, ParseOpts, QualName, local_name, ns};
 use ore_core::document::Direction;
+use walk::{attach, detach};
 
 /// The most elements the parser may hold open, with the emphasis it carries across them, before it
 /// stops reading, and so the bound of the work one tag costs it: Blink's bound on how deep a page
@@ -158,12 +161,18 @@ impl Tree {
         Self { is_whole: rest.is_empty(), ..parser.finish() }
     }
 
-    /// Tells `reader` of every element and text in the document in order, each element's start
+    /// Tells `reader` of every element and text in the document in order, as
+    /// [`read_in`](Self::read_in) does.
+    pub fn read<'t>(&'t self, reader: &mut impl Reader<'t>) {
+        self.read_in(DOCUMENT, reader);
+    }
+
+    /// Tells `reader` of every element and text inside node `at` in order, each element's start
     /// before what it holds and its end after, but for what is inside an element it goes past.
     /// Iterative, so a page nested however deep can't exhaust the stack.
-    pub fn read<'t>(&'t self, reader: &mut impl Reader<'t>) {
+    pub fn read_in<'t>(&'t self, at: usize, reader: &mut impl Reader<'t>) {
         let mut inside: Vec<usize> = Vec::new();
-        let mut next = self.nodes[DOCUMENT].first;
+        let mut next = self.nodes[at].first;
         loop {
             let Some(at) = next else {
                 let Some(element) = inside.pop() else { break };
@@ -191,11 +200,9 @@ impl Tree {
 
     /// Every element named `name` in document order, wherever it is, each with the text it holds.
     pub fn elements<'t>(&'t self, name: &'t str) -> impl Iterator<Item = (&'t Tag, String)> + 't {
-        std::iter::successors(Some(DOCUMENT), |at| self.following(*at)).filter_map(move |at| {
-            match &self.nodes[at].data {
-                Data::Element(tag) if tag.name == name => Some((tag, self.text_in(at))),
-                _ => None,
-            }
+        self.inside(DOCUMENT).filter_map(move |at| {
+            let tag = self.tag(at).filter(|tag| tag.name == name)?;
+            Some((tag, self.text_in(at)))
         })
     }
 
@@ -208,25 +215,10 @@ impl Tree {
         })
     }
 
-    /// The node after `at` in document order: its first child, else the next sibling of it or of
-    /// the nearest element around it that has one.
-    fn following(&self, at: usize) -> Option<usize> {
-        if let Some(first) = self.nodes[at].first {
-            return Some(first);
-        }
-        let mut at = at;
-        loop {
-            if let Some(next) = self.nodes[at].next {
-                return Some(next);
-            }
-            at = self.nodes[at].parent?;
-        }
-    }
-
     /// Settles what each element holds and where it stands among its siblings, in linear time.
     /// Read backwards, document order comes to an element only after everything inside it.
     fn sort_content(&mut self) {
-        let order: Vec<usize> = std::iter::successors(Some(DOCUMENT), |at| self.following(*at)).collect();
+        let order: Vec<usize> = std::iter::once(DOCUMENT).chain(self.inside(DOCUMENT)).collect();
         let mut by_type: HashMap<String, u32> = HashMap::new();
         let mut element_children: Vec<(usize, u32, u32)> = Vec::new();
         for &at in &order {
@@ -278,11 +270,6 @@ impl Tree {
         }
     }
 
-    /// The nodes right inside node `at`, in order.
-    fn children(&self, at: usize) -> impl Iterator<Item = usize> + '_ {
-        std::iter::successors(self.nodes[at].first, |child| self.nodes[*child].next)
-    }
-
     /// The text right inside node `at`: a style sheet's, say.
     fn text_in(&self, at: usize) -> String {
         self.children(at)
@@ -323,7 +310,7 @@ fn held_open(parser: &Parser<Builder>) -> usize {
 }
 
 /// Where the document node is: the first made.
-const DOCUMENT: usize = 0;
+pub(crate) const DOCUMENT: usize = 0;
 
 #[derive(Debug)]
 struct Node {
@@ -406,38 +393,9 @@ impl Builder {
                 self.add(Data::Text(text.to_string()), unnamed())
             }
         };
-        self.detach(child);
         let mut nodes = self.nodes.borrow_mut();
-        let previous = match before {
-            Some(sibling) => nodes[sibling].previous,
-            None => nodes[parent].last,
-        };
-        nodes[child].parent = Some(parent);
-        nodes[child].previous = previous;
-        nodes[child].next = before;
-        match previous {
-            Some(previous) => nodes[previous].next = Some(child),
-            None => nodes[parent].first = Some(child),
-        }
-        match before {
-            Some(sibling) => nodes[sibling].previous = Some(child),
-            None => nodes[parent].last = Some(child),
-        }
-    }
-
-    /// Takes `node` out of its parent's children, if it has a parent.
-    fn detach(&self, node: usize) {
-        let mut nodes = self.nodes.borrow_mut();
-        let Some(parent) = nodes[node].parent.take() else { return };
-        let (previous, next) = (nodes[node].previous.take(), nodes[node].next.take());
-        match previous {
-            Some(previous) => nodes[previous].next = next,
-            None => nodes[parent].first = next,
-        }
-        match next {
-            Some(next) => nodes[next].previous = previous,
-            None => nodes[parent].last = previous,
-        }
+        detach(&mut nodes, child);
+        attach(&mut nodes, child, parent, before);
     }
 }
 
@@ -519,7 +477,7 @@ impl TreeSink for Builder {
     }
 
     fn remove_from_parent(&self, target: &usize) {
-        self.detach(*target);
+        detach(&mut self.nodes.borrow_mut(), *target);
     }
 
     fn reparent_children(&self, node: &usize, new_parent: &usize) {

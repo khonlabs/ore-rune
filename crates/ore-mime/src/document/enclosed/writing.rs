@@ -6,16 +6,16 @@
 //! leaves out.
 
 use super::super::tree::{Content, Enter, Reader, Tag, Tree};
-use super::Message;
 use super::styles::{declarations, sheet};
+use super::{Message, is_placed};
 
-/// The page `tree` written out to go inside `message`: each of its style sheets that says something
-/// there, and its elements.
-pub(super) fn written(tree: &Tree, message: &mut Message) -> (Vec<String>, String) {
+/// What node `at` of the page `tree` holds, written out to go inside `message`: each of the page's style
+/// sheets that says something there, and the elements inside the node.
+pub(super) fn written(tree: &Tree, at: usize, message: &mut Message) -> (Vec<String>, String) {
     let sheets = tree.sheets().map(|(media, text)| sheet(media, &text, message)).filter(|sheet| !sheet.is_empty());
     let sheets = sheets.collect();
     let mut writer = Writer { message, page: String::new(), closes: Vec::new(), after_pre: false };
-    tree.read(&mut writer);
+    tree.read_in(at, &mut writer);
     (sheets, writer.page)
 }
 
@@ -225,7 +225,7 @@ struct Writer<'w, 'm> {
 
 impl Reader<'_> for Writer<'_, '_> {
     fn start(&mut self, tag: &Tag, _content: Content) -> Enter {
-        let element = if self.message.is_file(tag) { Element::LeftOut } else { Element::of(&tag.name) };
+        let element = if is_placed(tag, self.message.files) { Element::LeftOut } else { Element::of(&tag.name) };
         let kept = match element {
             Element::Kept(name) => name,
             Element::Opened => {

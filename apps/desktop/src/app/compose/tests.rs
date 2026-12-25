@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
@@ -11,6 +12,8 @@ use ore_core::{
 use ore_feature_assistant::Drafted;
 use ore_feature_composer::{self as composer, Request, Unattached};
 use ore_mime::builder::{Purpose, build};
+use ore_mime::document::taken_up;
+use ore_mime::message::ParsedMessage;
 use ore_mime::text::plain_text;
 use ore_sync::demo::DemoServer;
 use rune::{Key, QuitReason, QuitResponse, Runtime};
@@ -302,6 +305,46 @@ fn a_draft_written_elsewhere_opens_from_the_reader_and_the_list() {
     rt.click(&format!("message-{}", draft.0));
     settle(&mut rt, &woken);
     assert!(rt.find("composer-2-panel").is_none());
+}
+
+#[test]
+fn a_draft_begun_in_gmail_goes_on_with_its_formatting_its_pictures_and_what_it_quotes() {
+    let (app, draft) = reading(Scope::Mailbox(fixture::WORK_DRAFTS));
+    let (mut rt, woken) = window(app);
+    let picture = |content_id: &str| InlineImage {
+        content_id: content_id.to_owned(),
+        mime_type: "image/svg+xml".to_owned(),
+        data: Arc::from(&br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="2"/>"#[..]),
+    };
+    let html = concat!(
+        r#"<div dir="ltr">As <b>drawn</b>: <img src="cid:Sketch@ore" alt="Sketch"></div><br>"#,
+        r#"<div class="gmail_quote"><div dir="ltr" class="gmail_attr">On Mon, Ploy wrote:<br></div>"#,
+        r#"<blockquote class="gmail_quote"><p>Shall we <i>meet</i>? <img src="cid:logo@ore"></p></blockquote></div>"#,
+    );
+    let images = vec![picture("sketch@ore"), picture("logo@ore")];
+    let body = Body { html: Some(html.to_owned()), plain: plain_text(html), images, ..Body::default() };
+    rt.update(|app, _| app.store.set_body(draft, body).unwrap());
+    settle(&mut rt, &woken);
+
+    click(&mut rt, &woken, "reader-edit-draft");
+    assert!(!shows(&rt, "Some Formatting Not Kept"), "{:?}", texts(&rt));
+    click(&mut rt, &woken, "composer-1-quoted");
+    assert!(shows(&rt, "Shall we meet?"), "quoted as it was written: {:?}", texts(&rt));
+    click(&mut rt, &woken, "composer-1-body");
+    type_text(&mut rt, " Now.");
+    click(&mut rt, &woken, "composer-1-close");
+    let kept = rt.state.store.draft(draft).expect("kept in its place").clone();
+    let sent = kept.filed(rt.state.store.account(kept.account).unwrap());
+    let built = build(&sent, Purpose::Draft, fixture::stamp(fixture::DAY0));
+    let filed = ParsedMessage::parse(&built.bytes()).content().body;
+    let html = filed.html.as_deref().expect("written with formatting");
+    for part in ["<b>drawn</b>", "cid:sketch@ore", "On Mon, Ploy wrote:", "<i>meet</i>", "cid:logo@ore"] {
+        assert!(html.contains(part), "{part} in {html}");
+    }
+    let again = taken_up(&filed, &HashSet::new());
+    assert_eq!((&again.text, &again.formatting), (&kept.text, &kept.formatting), "read on another device");
+    assert_eq!(again.pictures, kept.pictures);
+    assert_eq!(again.enclosure.map(|quote| quote.images), kept.enclosure.map(|quote| quote.images));
 }
 
 #[test]

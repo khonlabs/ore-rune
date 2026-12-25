@@ -15,7 +15,7 @@ use crate::asking::{stop_asking, tell};
 use crate::autosave::Effect;
 use crate::dock::{ComposerId, Opened};
 use crate::leaving::go_on_closing;
-use crate::start::{Original, forward_incomplete};
+use crate::start::{Enclosing, Original, Reads, forward_incomplete};
 
 /// The files of the message a composer forwards, as far as it carries them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -85,7 +85,7 @@ pub(crate) fn switch<H: ComposerHost>(host: &mut H, id: ComposerId, answer: Answ
         writing.comes_up = true;
     }
     if forwards {
-        host.read_message(id, message, true);
+        host.read_message(id, message, Reads::Forwarded);
     }
 }
 
@@ -98,15 +98,12 @@ pub(crate) fn carry<H: ComposerHost>(host: &mut H, id: ComposerId, original: Ori
     };
     let Opened::Answer(message, Answer::Forward) = composer.opened_for else { return };
     let store = host.store();
-    let enclosure = match (store.message(message), original.text.as_deref()) {
-        (Some(found), Some(text)) => {
-            compose::answer(store, found, text, original.html.as_deref(), Answer::Forward, &format::zone())
-                .and_then(|forward| forward.enclosure)
-                .map(|enclosure| ore_core::Enclosure { images: original.images, ..enclosure })
-        }
-        _ => None,
-    };
-    let alert = forward_incomplete(original.text.is_none(), &original.missing);
+    let enclosing = original.enclosing();
+    let enclosure = store.message(message).zip(enclosing).and_then(|(found, Enclosing { text, html, images })| {
+        let forward = compose::answer(store, found, text, html.as_deref(), Answer::Forward, &format::zone())?;
+        Some(ore_core::Enclosure { images: images.clone(), ..forward.enclosure? })
+    });
+    let alert = forward_incomplete(enclosing.is_none(), &original.missing);
     let Some(composer) = host.dock_mut().composer_mut(id) else { return };
     composer.carrying = Carrying::Carried(original.files.clone());
     let carried = composer.writing_mut().map(|writing| writing.carry(enclosure, original.files));

@@ -12,11 +12,11 @@ use ore_ai::ChatChange;
 use ore_calendar::store::CalendarChanges;
 use ore_core::avatar::Kept;
 use ore_core::search::{BodyHits, excerpt};
-use ore_core::{Body, Changes, InlineImage, MessageId, OutgoingAttachment};
-use ore_feature_composer::Original;
+use ore_core::{Body, Changes, MessageId, OutgoingAttachment};
+use ore_feature_composer::{Enclosing, Original, Reads, Says};
 use ore_feature_message_list::{BodySearch, ExcerptRequest};
-use ore_mime::content_id;
-use ore_mime::enclosing::enclosable;
+use ore_mime::document::taken_up;
+use ore_mime::enclosing;
 use ore_mime::text::quotable_text;
 use ore_store::Database;
 
@@ -251,23 +251,20 @@ impl Keeper {
         database.without_bodies(&unsaved).map_err(|err| err.to_string())
     }
 
-    /// What a composer starts from, as `wanted` asks: a message's text, plain with its quotes
-    /// marked, its HTML with the pictures that shows, and its files. A body or a file that isn't
-    /// here, or can't be read, is left out.
+    /// What a composer starts from, as `wanted` asks: what a message says, to enclose or to go on
+    /// with, and its files. A body or a file that isn't here, or can't be read, is left out.
     fn original(&self, wanted: OriginalWanted) -> Original {
-        let OriginalWanted { message, listed, files } = wanted;
-        let body = self.body(message).ok().flatten();
-        let mut original = Original::default();
-        if let Some(body) = body {
-            original.text = Some(quotable_text(body.text.as_deref(), body.html.as_deref()).into_owned());
-            original.html = body.html.as_deref().and_then(|html| enclosable(html, &listed));
-            let shown = original.html.as_deref().map(content_id::referenced).unwrap_or_default();
-            let named = body
-                .images
-                .into_iter()
-                .map(|image| InlineImage { content_id: content_id::plain(&image.content_id).into_owned(), ..image });
-            original.images = named.filter(|image| shown.contains(&image.content_id)).collect();
-        }
+        let OriginalWanted { message, reads, listed, files } = wanted;
+        let says = self.body(message).ok().flatten().map(|body| match reads {
+            Reads::Draft => Says::Draft(Box::new(taken_up(&body, &listed))),
+            Reads::Quoted | Reads::Forwarded => {
+                let html = body.html.as_deref().and_then(|html| enclosing::enclosable(html, &listed));
+                let images = html.as_deref().map(|html| enclosing::shown(html, &body.images)).unwrap_or_default();
+                let text = quotable_text(body.text.as_deref(), body.html.as_deref()).into_owned();
+                Says::Enclosed(Enclosing { text, html, images })
+            }
+        });
+        let mut original = Original { says, ..Original::default() };
         for file in files {
             match self.file(message, &file.part) {
                 Ok(Some(data)) => {
