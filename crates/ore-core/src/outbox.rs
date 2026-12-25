@@ -286,11 +286,6 @@ impl Phase {
         matches!(self, Self::Preparing { .. } | Self::Sending { .. })
     }
 
-    /// Whether its server's answer is awaited: it is on its way, or being looked for.
-    pub fn is_asked(&self) -> bool {
-        self.is_under_way() || matches!(self, Self::Settling { stage: Stage::Asked { .. }, .. })
-    }
-
     /// What its server calls what it has of it, where it names messages first and Ore knows it.
     pub fn name(&self) -> Option<&RemoteRef> {
         match self {
@@ -300,14 +295,18 @@ impl Phase {
         }
     }
 
-    /// What it leaves on its server as it leaves the outbox from this phase other than by being sent:
-    /// withdrawn, or found to have gone another way.
-    pub fn leaves(self) -> Left {
+    /// What it leaves on its server as it leaves the outbox from this phase other than by its server
+    /// answering that it sent it: withdrawn, or found to have gone, its copy being `gone_as`.
+    pub fn leaves(self, gone_as: Option<&RemoteRef>) -> Left {
+        let beside_it = |left: Left| if gone_as.is_some() && left.name() == gone_as { Left::Nothing } else { left };
         match self {
-            Self::Held { .. } | Self::Scheduled { .. } | Self::Sending { .. } | Self::Settling { .. } => Left::Nothing,
+            Self::Held { .. } | Self::Scheduled { .. } => Left::Nothing,
             // One may be made of it yet.
-            Self::Preparing { left, .. } => left.unheard(),
-            Self::Retrying { left, .. } | Self::Unsent { left, .. } => left,
+            Self::Preparing { left, .. } => beside_it(left).unheard(),
+            Self::Sending { name, .. } | Self::Settling { name, .. } => {
+                beside_it(name.map_or(Left::Nothing, Left::Spoiled))
+            }
+            Self::Retrying { left, .. } | Self::Unsent { left, .. } => beside_it(left),
         }
     }
 
@@ -406,9 +405,9 @@ pub enum Event {
     Prepared(RemoteRef),
     /// The server took it, as it says itself, or as is found there.
     Sent,
-    /// Its server lists the copy it keeps of it in Sent: it went, whatever was said to its tries, or
+    /// Its server lists the copy it keeps of it, by this name: it went, whatever was said to its tries, or
     /// never was.
-    Found,
+    Found(RemoteRef),
     /// The person says it arrived after all, in a try whose answer never came.
     Arrived,
     /// The try failed at this time.
@@ -491,7 +490,7 @@ pub fn step(phase: &mut Phase, event: Event, delivery: Delivery) -> Effect {
             | Phase::Settling { .. }
             | Phase::Retrying { .. }
             | Phase::Unsent { .. },
-            Event::Found,
+            Event::Found(_),
         )
         | (Phase::Retrying { maybe_sent: true, .. } | Phase::Unsent { maybe_sent: true, .. }, Event::Arrived) => {
             return Effect::Delivered;

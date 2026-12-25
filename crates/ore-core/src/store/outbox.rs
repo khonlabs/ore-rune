@@ -7,8 +7,9 @@
 //! though it never did, went: that copy is the one kept, and nothing more is filed. One that leaves
 //! otherwise may leave a draft on its server, which is taken away ([`leftovers`](super::leftovers)).
 //!
-//! An account's server is asked for one thing at a time ([`MailStore::ask_due`]): a message in line
-//! behind another hasn't started, so it can still be taken back, and Ore closing leaves no doubt of it.
+//! An account's server is asked for one thing at a time ([`MailStore::ask_due`]), and for nothing more until
+//! it answered, whatever became of the message meanwhile: a message in line behind another hasn't started,
+//! so it can still be taken back, and Ore closing leaves no doubt of it.
 //!
 //! Where the account's server sends the drafts it keeps, that draft is known here for what it is, by
 //! its name or its Message-ID, for as long as it is one: no sync lists it among the person's.
@@ -70,8 +71,7 @@ impl MailStore {
     /// When a server is next to be asked for something of the outbox's ([`ask_due`](Self::ask_due)): past
     /// already where it waited for an answer that has come since.
     pub fn outbox_due(&self) -> Option<Timestamp> {
-        let accounts = self.accounts.iter().map(|account| account.id);
-        accounts.filter(|&account| !self.awaits_answer(account)).filter_map(|account| self.next_due(account)).min()
+        self.free_accounts().filter_map(|account| self.next_due(account)).min()
     }
 
     /// When the first of what `account`'s server is to be asked is due: a hold ends, a try is due, it is
@@ -89,12 +89,20 @@ impl MailStore {
         self.outbox.values().filter(move |queued| queued.account() == account)
     }
 
-    /// Whether `account`'s server was asked for something of the outbox's and has yet to answer.
-    fn awaits_answer(&self, account: AccountId) -> bool {
-        let is_asked = |stage: Stage| matches!(stage, Stage::Asked { .. });
-        self.queued_from(account).any(|queued| queued.phase.is_asked())
-            || self.sent_copies.values().any(|copy| copy.account() == account && is_asked(copy.stage))
-            || self.leftovers.values().any(|leftover| leftover.account == account && is_asked(leftover.stage))
+    /// The accounts whose servers have answered for all they were asked of the outbox.
+    fn free_accounts(&self) -> impl Iterator<Item = AccountId> {
+        self.accounts.iter().map(|account| account.id).filter(|account| !self.awaited.contains_key(account))
+    }
+
+    /// The account whose server was asked about message `id`, and has yet to answer.
+    pub fn awaited_from(&self, id: OutboxId) -> Option<AccountId> {
+        self.awaited.iter().find(|(_, asked)| **asked == id).map(|(account, _)| *account)
+    }
+
+    /// The server asked about message `id` answered, or was not asked after all: it can be asked for the
+    /// next. Each call that keeps an answer says so itself.
+    pub fn answered(&mut self, id: OutboxId) {
+        self.awaited.retain(|_, asked| *asked != id);
     }
 
     /// Whether message `id` goes at `now`, or would but for what its account's server is being asked: its
@@ -112,9 +120,11 @@ impl MailStore {
     /// for the last waits for that.
     pub fn ask_due(&mut self, now: Timestamp) -> Vec<OutboxId> {
         self.bound_waits(now);
-        let free: Vec<AccountId> =
-            (self.accounts.iter()).map(|account| account.id).filter(|&account| !self.awaits_answer(account)).collect();
-        free.into_iter().filter_map(|account| self.ask_next(account, now)).collect()
+        let free: Vec<AccountId> = self.free_accounts().collect();
+        let due = free.into_iter().filter_map(|account| Some((account, self.ask_next(account, now)?)));
+        let asked: Vec<(AccountId, OutboxId)> = due.collect();
+        self.awaited.extend(asked.iter().copied());
+        asked.into_iter().map(|(_, id)| id).collect()
     }
 
     /// Has nothing in the outbox wait longer from `now` than it was to: by a clock set back since, it would.
@@ -186,6 +196,7 @@ impl MailStore {
         }
         let is_on_its_way = self.step_outbox(id, Event::Prepared(name.clone())).0 == Effect::HandOver;
         if !is_on_its_way {
+            self.answered(id);
             self.left_since(id, Left::Spoiled(name), now);
         }
         is_on_its_way
@@ -199,6 +210,7 @@ impl MailStore {
     /// message wasn't on its way: taken for gone already, its copy listed first
     /// ([`found_in_sent`](Self::found_in_sent)).
     pub fn delivered(&mut self, id: OutboxId, receipt: &Receipt, at: Timestamp) -> Option<MessageId> {
+        self.answered(id);
         let account = self.outbox.get(&id)?.account();
         let filed = self.went(id, Event::Sent, receipt, at);
         self.hurry_messages(account, at);
@@ -249,7 +261,7 @@ impl MailStore {
             is_by_name || is_in_sent && header.is_called(&queued.message_id(from))
         });
         let Some(id) = went.map(|queued| queued.id) else { return };
-        if let (Effect::Delivered, Some(queued)) = self.step_outbox(id, Event::Found) {
+        if let (Effect::Delivered, Some(queued)) = self.step_outbox(id, Event::Found(header.reference.clone())) {
             self.mark_answered(&queued.draft, header.received);
         }
     }
@@ -303,6 +315,7 @@ impl MailStore {
     /// The server of message `id`'s account keeps its copy in Sent now: nothing more is to be done
     /// for it.
     pub fn copy_filed(&mut self, id: OutboxId) {
+        self.answered(id);
         if self.sent_copies.remove(&id).is_some() {
             self.journal.outbox.insert(id);
         }
@@ -313,6 +326,7 @@ impl MailStore {
     /// since what stops it may pass, whatever it says. Given up after those, the copy filed here
     /// stays here alone. Gives the copy when it was given up.
     pub fn copy_not_filed(&mut self, id: OutboxId, error: &ServerError, now: Timestamp) -> Option<SentCopy> {
+        self.answered(id);
         let copy = self.sent_copies.get_mut(&id)?;
         if error.stops_all() || copy.stage.tries() < FILING_TRIES {
             if request::step(&mut copy.stage, request::Event::Later(now)) != request::Effect::None {
@@ -335,6 +349,7 @@ impl MailStore {
 
     /// A try of message `id` failed at `now`, as `failed` says. False when it wasn't on its way.
     pub fn not_delivered(&mut self, id: OutboxId, failed: impl Into<Failed>, now: Timestamp) -> bool {
+        self.answered(id);
         let failed = failed.into();
         let left = failed.left.clone();
         if self.step_outbox(id, Event::Failed(failed, now)).0 == Effect::Changed {
@@ -347,6 +362,7 @@ impl MailStore {
     /// The server of message `id`, whose answer to a try never came, was asked at `now` what became of
     /// it, and doesn't have it as gone but as `look` says. False when it wasn't being asked.
     pub fn not_settled(&mut self, id: OutboxId, look: Look, now: Timestamp) -> bool {
+        self.answered(id);
         self.step_outbox(id, Event::Looked(look, now)).0 == Effect::Changed
     }
 
@@ -460,6 +476,7 @@ impl MailStore {
         let Some(delivery) = account.map(|account| account.provider.delivery()) else { return (Effect::None, None) };
         let Some(queued) = self.outbox.get_mut(&id) else { return (Effect::None, None) };
         let is_answered_for = event == Event::Sent;
+        let gone_as = if let Event::Found(copy) = &event { Some(copy.clone()) } else { None };
         let effect = outbox::step(&mut queued.phase, event, delivery);
         let left = match effect {
             Effect::None => return (effect, None),
@@ -481,7 +498,7 @@ impl MailStore {
             }));
         }
         if let Some(queued) = left.as_ref().filter(|_| !is_answered_for) {
-            self.leave(queued);
+            self.leave(queued, gone_as.as_ref());
         }
         (effect, left)
     }

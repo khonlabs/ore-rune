@@ -6,8 +6,8 @@
 
 use ore_core::outbox::Look;
 use ore_core::{
-    AccountId, Left, MailStore, MailboxRole, OutboxId, OutgoingMessage, Phase, Queued, Receipt, RemoteMailboxId,
-    RemoteRef, SentCopy, ServerError, Stamp, StoreError, Timestamp, display_subject,
+    AccountId, Left, Leftover, MailStore, MailboxRole, OutboxId, OutgoingMessage, Phase, Queued, Receipt,
+    RemoteMailboxId, RemoteRef, SentCopy, ServerError, Stage, Stamp, StoreError, Timestamp, display_subject,
 };
 use ore_mime::builder::{self, Built, Purpose};
 
@@ -81,6 +81,8 @@ enum Came {
     Filed(Result<(), ServerError>),
     /// The server has nothing left of it, or why it may.
     Cleared(Result<(), ServerError>),
+    /// There was nothing to ask by the time the server was to be.
+    Unasked,
 }
 
 /// What is left to do once the store has kept a [`Report`].
@@ -104,18 +106,19 @@ pub enum Upshot {
 }
 
 impl Errand {
-    /// What message `id`'s server is to be asked, by where it stands in `store`: none when that is
-    /// nothing. When it can't be asked, as the message can't go as it now reads, what comes of that.
+    /// What message `id`'s server is to be asked, by where it stands in `store`, whose answer that awaits:
+    /// none when it awaits none. When it can't be asked, as the message can't go as it now reads, or was
+    /// found to have gone since, what comes of that.
     pub fn of(store: &MailStore, id: OutboxId) -> Option<Result<Self, Report>> {
-        if let Some(queued) = store.queued(id) {
-            return Self::of_queued(store, queued);
-        }
-        if let Some(copy) = store.sent_copy(id) {
-            return Self::of_copy(store, copy);
-        }
-        let leftover = store.leftover(id)?;
-        let ask = Ask::Clear { left: leftover.left.clone(), message_id: leftover.message_id.clone() };
-        Some(Ok(Self { id, account: leftover.account, ask }))
+        let account = store.awaited_from(id)?;
+        let errand = if let Some(queued) = store.queued(id) {
+            Self::of_queued(store, queued)
+        } else if let Some(copy) = store.sent_copy(id) {
+            Self::of_copy(store, copy)
+        } else {
+            store.leftover(id).and_then(Self::of_leftover).map(Ok)
+        };
+        Some(errand.unwrap_or(Err(Report { id, account, came: Came::Unasked })))
     }
 
     fn of_queued(store: &MailStore, queued: &Queued) -> Option<Result<Self, Report>> {
@@ -174,6 +177,12 @@ impl Errand {
                 Err(Report { id, account, came: Came::Filed(Err(why)) })
             }
         })
+    }
+
+    fn of_leftover(leftover: &Leftover) -> Option<Self> {
+        let Leftover { id, account, message_id, left, stage } = leftover.clone();
+        // One to be asked for next, the message having left the outbox as its server was asked of that.
+        matches!(stage, Stage::Asked { .. }).then_some(Self { id, account, ask: Ask::Clear { left, message_id } })
     }
 
     /// Asks the server through `transport`, its account's.
@@ -267,7 +276,7 @@ impl Report {
             Came::Went(_) | Came::Filed(Ok(())) => true,
             Came::Failed(unfinished) => unfinished.why.wants_sign_in(),
             Came::Sought(Err(error)) | Came::Filed(Err(error)) | Came::Cleared(Err(error)) => error.wants_sign_in(),
-            Came::Ready(_) | Came::Sought(Ok(_)) | Came::Cleared(Ok(())) => false,
+            Came::Ready(_) | Came::Sought(Ok(_)) | Came::Cleared(Ok(())) | Came::Unasked => false,
         }
     }
 
@@ -314,6 +323,10 @@ impl Report {
             }
             Came::Cleared(Err(error)) => {
                 store.not_cleared(id, &error, at);
+                Upshot::Settled
+            }
+            Came::Unasked => {
+                store.answered(id);
                 Upshot::Settled
             }
         }

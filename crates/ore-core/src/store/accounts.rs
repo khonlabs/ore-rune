@@ -123,6 +123,7 @@ impl MailStore {
             self.outbox.extract_if(.., |_, q| q.draft.account == id).map(|(id, _)| id).collect();
         queued.extend(self.sent_copies.extract_if(.., |_, copy| copy.account() == id).map(|(id, _)| id));
         queued.extend(self.leftovers.extract_if(.., |_, left| left.account == id).map(|(id, _)| id));
+        self.awaited.remove(&id);
         self.drafts.retain(|_, draft| draft.account != id);
         self.snoozes.retain(|message, _| self.messages.contains_key(message));
         self.mutes.retain(|message| self.messages.contains_key(message));

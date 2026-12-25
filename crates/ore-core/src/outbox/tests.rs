@@ -131,10 +131,10 @@ fn the_server_taking_a_message_on_its_way_delivers_it() {
 fn a_message_tried_whose_copy_its_server_has_went_whatever_was_said_to_its_tries() {
     let again = whole(2, true);
     for phase in [again, retrying(), unsent(true), unsent(false)] {
-        assert_eq!(stepped(phase.clone(), Event::Found).1, Effect::Delivered, "{phase:?}");
+        assert_eq!(stepped(phase.clone(), Event::Found(name())).1, Effect::Delivered, "{phase:?}");
     }
     for phase in [held(), scheduled()] {
-        assert_eq!(stepped(phase.clone(), Event::Found), (phase, Effect::None), "it was never handed over");
+        assert_eq!(stepped(phase.clone(), Event::Found(name())), (phase, Effect::None), "it was never handed over");
     }
 }
 
@@ -314,10 +314,10 @@ fn a_draft_turned_back_for_now_is_sent_again_by_its_name_and_one_refused_is_made
     let due = stepped(refused.clone(), Event::SendNow(at(1))).0;
     let again = stepped(due, Event::Tick(at(1)));
     assert_eq!(again, (preparing(2, false, Left::Spoiled(name())), Effect::HandOver));
-    assert_eq!(refused.leaves(), Left::Spoiled(name()), "withdrawn, it leaves its draft");
+    assert_eq!(refused.leaves(None), Left::Spoiled(name()), "withdrawn, it leaves its draft");
 
     let cleared = Failed { left: Some(Left::Nothing), ..refused_for("Mailbox full.") };
-    assert_eq!(stepped(sending(1, false), Event::Failed(cleared, at(0))).0.leaves(), Left::Nothing);
+    assert_eq!(stepped(sending(1, false), Event::Failed(cleared, at(0))).0.leaves(None), Left::Nothing);
 }
 
 /// A message whose sending went unanswered at 0, looked for `looks` times since, and being so again.
@@ -337,7 +337,7 @@ fn a_draft_whose_sending_went_unanswered_is_looked_for_until_a_look_tells() {
     assert_eq!((effect, asked.due()), (Effect::HandOver, None), "its server is asked");
 
     assert_eq!(stepped(asked.clone(), Event::Sent).1, Effect::Delivered, "it says that it went");
-    assert_eq!(stepped(asked, Event::Found).1, Effect::Delivered, "or a sync brings it");
+    assert_eq!(stepped(asked, Event::Found(name())).1, Effect::Delivered, "or a sync brings it");
 }
 
 /// When `look`, found each time, settles a message lost at 0, and what it then is.
@@ -462,10 +462,16 @@ fn what_was_being_made_ready_as_ore_closed_goes_on_and_what_was_being_sent_is_lo
 }
 
 #[test]
-fn a_message_leaves_what_its_server_may_have_of_it_unless_that_went() {
-    assert_eq!(held().leaves(), Left::Nothing);
-    assert_eq!(retrying().leaves(), Left::Nothing);
-    assert_eq!(preparing(1, false, Left::Nothing).leaves(), Left::Unnamed, "one may be made of it yet");
-    assert_eq!(sending(1, false).leaves(), Left::Nothing);
-    assert_eq!(settling(0).leaves(), Left::Nothing);
+fn a_message_leaves_what_its_server_may_have_of_it_beside_the_copy_that_went() {
+    let another = RemoteRef::new("AAk2");
+    for nothing_there in [held(), retrying(), whole(1, true)] {
+        assert_eq!(nothing_there.leaves(Some(&another)), Left::Nothing);
+    }
+    for by_name in [sending(1, false), settling(0)] {
+        assert_eq!(by_name.clone().leaves(Some(&name())), Left::Nothing, "it went by that name");
+        assert_eq!(by_name.leaves(Some(&another)), Left::Spoiled(name()), "an earlier try went, and this is a draft");
+    }
+    assert_eq!(preparing(1, false, Left::Nothing).leaves(None), Left::Unnamed, "one may be made of it yet");
+    assert_eq!(preparing(2, true, Left::Spoiled(name())).leaves(Some(&name())), Left::Unnamed, "another may");
+    assert_eq!(preparing(2, true, Left::Spoiled(name())).leaves(Some(&another)), Left::Spoiled(name()));
 }

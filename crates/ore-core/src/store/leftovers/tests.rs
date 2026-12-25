@@ -93,7 +93,8 @@ fn a_leftover_is_saved_and_one_being_taken_away_is_asked_for_again_when_ore_open
 fn a_leftover_goes_with_its_account() {
     let (mut store, id) = withdrawn();
     store.take_changes();
+    assert_eq!(store.ask_due(at(7)), [id]);
     store.remove_account(HOME).unwrap();
-    assert_eq!(store.leftovers().count(), 0);
+    assert_eq!((store.leftovers().count(), store.awaited_from(id)), (0, None));
     assert!(store.take_changes().unqueued().any(|gone| gone == id));
 }
