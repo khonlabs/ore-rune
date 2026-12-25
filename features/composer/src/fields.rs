@@ -41,7 +41,7 @@ pub(crate) fn names(writing: &Writing) -> Option<String> {
     let names: Vec<String> = [&draft.to, &draft.cc, &draft.bcc]
         .into_iter()
         .flat_map(|field| Draft::addresses(field))
-        .map(|address| address.display_name().to_owned())
+        .map(|address| recipients::label(&address))
         .collect();
     (!names.is_empty()).then(|| names.join(", "))
 }

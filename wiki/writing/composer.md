@@ -106,7 +106,7 @@ sources:
     field address ต่อท้าย entry ที่มีอยู่ (`pasted_entries` แบบเดียวกับที่วาง) เพราะวางกลาง entry อื่นจะทำให้ทั้งคู่เสีย; field นั้นได้ keyboard,
     undo ได้ทีละครั้ง; ลากไฟล์ (พร้อมข้อความ) ยังไปที่การแนบไฟล์ของ composer
   - ผู้รับเป็นชิปแบบ Gmail (`recipients.rs`): แต่ละคนใน To/Cc/Bcc เป็น `Mark::Pill` ของ Rune ที่ id คือ entry ตามที่ส่ง
-    (`Ploy Srisuk <ploy@example.com>`) และแสดงชื่อ (ไม่มีชื่อก็ address) — caret ข้ามทั้งชิป, Backspace ลบทั้งคน, copy ได้
+    (`Ploy Srisuk <ploy@example.com>`) และแสดงชื่อ (ไม่มีชื่อก็ address; ชื่อที่อ่านเป็น address อื่นก็ทั้งคู่ ไม่ให้ส่งผิดคน) — caret ข้ามทั้งชิป, Backspace ลบทั้งคน, copy ได้
     address (`pill_copy_text`). draft ยังเก็บ field เป็นข้อความ (`recipients::field`: id ของชิปกับคำที่พิมพ์ คั่นด้วย comma).
     entry กลายเป็นชิปเมื่อจบแล้ว (`ore_core::finished_entries`: หลัง `,` `;` `>` หรือ address ครบแล้วตามด้วยช่องว่าง — ที่ยัง
     พิมพ์อยู่อย่าง `ploy@x.co` ไม่นับ), เมื่อเลือกจากคำแนะนำ, เมื่อวาง/ลากมา, และทุก entry ที่เป็น address เมื่อออกจาก field;
