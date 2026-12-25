@@ -373,7 +373,7 @@ pub(crate) fn save<H: ComposerHost>(host: &mut H, id: ComposerId) -> bool {
     elsewhere::part_if_moved_on(host, id);
     let Some(composer) = host.dock().composer(id) else { return false };
     let draft = match &composer.stage {
-        Stage::Writing(writing) => Some(writing.draft.clone()),
+        Stage::Writing(writing) => Some(writing.to_keep()),
         Stage::Preparing(preparing) => start::ahead(host.store(), composer.opened_for, preparing),
     };
     let filed = composer.filed();

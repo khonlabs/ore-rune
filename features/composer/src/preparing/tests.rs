@@ -183,6 +183,23 @@ fn what_is_typed_ahead_in_a_reply_is_in_drafts_once_typing_pauses() {
 }
 
 #[test]
+fn a_reply_closed_before_its_original_came_says_as_it_is_sent_that_it_quotes_nothing() {
+    let (mut rt, _) = waiting(Answer::Reply);
+    type_text(&mut rt, "Friday works");
+    rt.update(|host, _| crate::leaving::close(host, host.dock.composers()[0].id));
+    settle(&mut rt);
+    let filed = rt.state.store.draft_message(&DraftId::new("D-1")).expect("in Drafts");
+    rt.update(|host, _| assert!(open(host, Request::Edit(filed))));
+    settle(&mut rt);
+    command(&mut rt, Key::Enter, false, false);
+    assert!(rt.state.sent.is_empty() && says(&rt, "Send without the original message?"));
+    let why = "You closed this reply before the message it answers was here, so it doesn’t quote it.";
+    assert!(says(&rt, why));
+    click(&mut rt, "composer-2-send-anyway-confirm");
+    assert!(matches!(&rt.state.sent[..], [sent] if sent.enclosure.is_none()));
+}
+
+#[test]
 fn what_was_typed_ahead_and_taken_back_leaves_no_draft() {
     let (mut rt, _) = waiting(Answer::Reply);
     type_text(&mut rt, "F");

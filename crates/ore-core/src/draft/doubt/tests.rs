@@ -1,6 +1,6 @@
 use super::*;
 use crate::formatting::{Mark, Marked};
-use crate::{AccountId, DraftId, InlineImage, OutgoingAttachment, Prefill, Provider, fixture};
+use crate::{AccountId, DraftId, Enclosed, InlineImage, OutgoingAttachment, Prefill, Provider, fixture};
 
 fn account() -> Account {
     let mut account = Account::new(AccountId(1), Provider::Imap(fixture::servers()), "me@home.example", "Me");
@@ -150,4 +150,15 @@ fn a_message_that_lacks_what_it_was_to_have_is_asked_about_until_the_person_atta
 
     draft.left_out = LeftOut { text: true, files: Missing::Unnamed };
     assert!(matches!(draft.doubts(&account()).next(), Some(Doubt::Incomplete(_))), "of no name, none can tell");
+}
+
+#[test]
+fn a_reply_without_its_quote_is_asked_about_and_one_that_quotes_a_preview_is_not() {
+    let mut reply = draft("Re: Lunch", "Friday works.");
+    reply.left_out.text = true;
+    assert_eq!(reply.doubts(&account()).next(), Some(Doubt::Incomplete(reply.left_out.clone())));
+    reply.enclosure = Some(fixture::quote("On Fri, Ploy wrote:", "Fri"));
+    assert_eq!(reply.doubts(&account()).next(), None, "whoever it answers has all they wrote");
+    reply.enclosure.as_mut().unwrap().kind = Enclosed::Forward;
+    assert_eq!(reply.doubts(&account()).next(), Some(Doubt::Incomplete(reply.left_out.clone())), "forwarded, no");
 }

@@ -1,6 +1,7 @@
 //! What a message goes without that it was to have ([`LeftOut`]): what of the message it forwards couldn't
-//! be read, here or from its server, and files that weren't there yet as it was closed. It says so as it
-//! starts, and asks again before it goes, as whoever gets it can't tell that anything is missing.
+//! be read, here or from its server, the quote of a reply closed before the message it answers was here, and
+//! files that weren't there yet as it was closed. It says so as it starts, and asks again before it goes, as
+//! whoever gets it can't tell that anything is missing.
 
 use ore_core::{Draft, Enclosed, LeftOut, Missing};
 use ore_ui::format;
@@ -8,6 +9,7 @@ use ore_ui::format;
 use crate::asking::Alert;
 
 const PREVIEW: &str = "The original message couldn’t be read in full, so only its preview is included";
+const UNQUOTED: &str = "You closed this reply before the message it answers was here, so it doesn’t quote it";
 
 /// What a forward that starts without `left_out` says; `None` when that is nothing.
 pub(crate) fn forward_alert(left_out: &LeftOut) -> Option<Alert> {
@@ -37,11 +39,15 @@ pub(crate) fn draft_alert(missing: &Missing) -> Option<Alert> {
 /// The question whether to send `draft` all the same without `left_out`: its title, and what it lacks.
 pub(crate) fn question(draft: &Draft, left_out: &LeftOut) -> (&'static str, String) {
     let forwards = draft.enclosure.as_ref().is_some_and(|enclosure| enclosure.kind == Enclosed::Forward);
-    let title = if forwards { "Send an incomplete forward?" } else { "Send without all its files?" };
+    let (title, text) = match (forwards, left_out.text) {
+        (true, _) => ("Send an incomplete forward?", PREVIEW),
+        (false, true) => ("Send without the original message?", UNQUOTED),
+        (false, false) => ("Send without all its files?", ""),
+    };
     let arent = if is_one(&left_out.files) { "isn’t" } else { "aren’t" };
     let said = match (left_out.text, &left_out.files) {
-        (_, Missing::Nothing) => format!("{PREVIEW}."),
-        (true, files) => format!("{PREVIEW}, and {} {arent} attached.", named(files)),
+        (_, Missing::Nothing) => format!("{text}."),
+        (true, files) => format!("{text}, and {} {arent} attached.", named(files)),
         (false, Missing::Unnamed) if forwards => "The original message’s files aren’t attached.".to_owned(),
         (false, Missing::Unnamed) => "Its files aren’t attached.".to_owned(),
         (false, files) => format!("{} {arent} attached.", named(files)),

@@ -358,9 +358,8 @@ impl Writing {
     /// it lacks those files. That, and an address settled as it is left, is worth keeping, but not putting
     /// back in Drafts what left.
     pub(crate) fn leave(&mut self) -> Effect {
-        let coming: Vec<String> = self.coming.files().map(|(_, _, name)| name.to_owned()).collect();
-        let lacks = !coming.is_empty();
-        self.draft.left_out.files = std::mem::take(&mut self.draft.left_out.files).and(coming);
+        let lacks = self.coming.files().next().is_some();
+        self.draft = self.to_keep();
         self.coming.clear();
         self.assist = Assist::default();
         // What they did last is their own, and here alone even where the draft has left Drafts.
@@ -368,6 +367,15 @@ impl Writing {
         let differs = (self.settle() || lacks) && !self.has_left();
         let effect = self.saving.step(Event::Leave);
         if differs || did == Effect::Save { Effect::Save } else { effect }
+    }
+
+    /// The draft as it is kept, should it be opened again from there: it says that it lacks the files still on
+    /// their way into it.
+    pub(crate) fn to_keep(&self) -> Draft {
+        let mut draft = self.draft.clone();
+        let coming = self.coming.files().map(|(_, _, name)| name.to_owned()).collect();
+        draft.left_out.files = draft.left_out.files.and(coming);
+        draft
     }
 
     /// Whether what was kept of it left Drafts by other hands, and the person is yet to say whether to
@@ -563,6 +571,7 @@ impl Writing {
     /// Takes what the draft encloses off it at `now`: a reply that quotes nothing.
     pub(crate) fn unenclose(&mut self, now: f64) {
         self.quotes = false;
+        self.draft.left_out.text = false;
         if self.draft.enclosure.take().is_some() {
             self.edited(now);
         }
@@ -644,15 +653,17 @@ impl Writing {
     }
 
     /// The person stopped file `index` of those `attempt` brings at `now`: it is waited for no longer, and
-    /// let go should it come. Gives what comes of it, as [`take_in`](Self::take_in) does.
+    /// let go should it come. What was kept of the draft may say that it lacks it, so it is kept anew. Gives
+    /// what comes of it, as [`take_in`](Self::take_in) does.
     pub(crate) fn stop(&mut self, attempt: Attempt, index: usize, now: f64) -> Vec<Unattached> {
         self.coming.stop(attempt, index);
+        self.edited(now);
         self.take_in(now)
     }
 
     /// Puts what has come in the message at `now`: attached, or among its words, once those hold still
     /// ([`holds_still`](Self::holds_still)). Gives the files that couldn't be attached, once none picked
-    /// with them is left to come.
+    /// with them is left to come: the person is told of them, and the draft kept without.
     pub(crate) fn take_in(&mut self, now: f64) -> Vec<Unattached> {
         let still = self.holds_still();
         while let Some(Come { attempt, file, into }) = self.coming.next(still) {
@@ -662,7 +673,11 @@ impl Writing {
                 Spot::Attached => self.attach(vec![file], now),
             }
         }
-        self.coming.left_out()
+        let unattached = self.coming.left_out();
+        if !unattached.is_empty() {
+            self.edited(now);
+        }
+        unattached
     }
 
     /// Whether its words hold still, for pictures to go among them. One put there while the assistant

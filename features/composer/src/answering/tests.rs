@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
 use ore_core::{
-    AccountEdit, Answer, DraftId, Enclosed, LeftOut, MessageId, Missing, OutgoingAttachment, SenderAlias, fixture,
+    AccountEdit, Answer, Doubt, DraftId, Enclosed, LeftOut, MessageId, Missing, OutgoingAttachment, SenderAlias,
+    fixture,
 };
 use rune::{Key, Runtime};
 
@@ -373,4 +374,33 @@ fn switching_keeps_a_subject_the_person_wrote() {
         assert_eq!(only(&rt).draft.subject, "Khao soi on Friday", "{way}");
         assert_eq!(only(&rt).edit(Field::Subject).text, "Khao soi on Friday", "{way}");
     }
+}
+
+/// What the draft written is asked about before it goes.
+fn lacks_text(rt: &Runtime<Host>) -> bool {
+    let draft = &only(rt).draft;
+    let account = rt.state.store.account(draft.account).unwrap();
+    draft.doubts(account).any(|doubt| matches!(doubt, Doubt::Incomplete(LeftOut { text: true, .. })))
+}
+
+#[test]
+fn a_reply_that_quotes_a_preview_made_a_forward_lacks_the_rest_until_that_is_read() {
+    let forwarded = |then: Original| {
+        let (mut rt, _, composer) = answering(Answer::Reply, Original::default());
+        click(&mut rt, "composer-1-alert-ok");
+        assert!(!lacks_text(&rt), "whoever a reply goes to has the message");
+        switch_to(&mut rt, "forward");
+        assert!(lacks_text(&rt), "whoever a forward goes to has not");
+        rt.update(|host, _| read(host, composer, then));
+        settle(&mut rt);
+        rt
+    };
+    assert!(!lacks_text(&forwarded(read_as("Lunch? Khao soi!", Vec::new()))));
+    let mut rt = forwarded(Original::default());
+    assert!(lacks_text(&rt));
+    click(&mut rt, "composer-1-alert-ok");
+    switch_to(&mut rt, "reply");
+    assert!(!lacks_text(&rt), "a reply again");
+    switch_to(&mut rt, "forward");
+    assert!(lacks_text(&rt), "it still has but the preview");
 }

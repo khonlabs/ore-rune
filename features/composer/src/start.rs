@@ -365,10 +365,11 @@ fn answered(
     prefill.body = saying;
     let account = store.account(prefill.account?)?;
     let mut draft = Draft::start(id, &prefill, account);
+    draft.left_out.text = enclosing.is_none();
     let (carrying, alert) = match answer {
         Answer::Reply | Answer::ReplyAll => (Carrying::Nothing, enclosing.is_none().then(reply_incomplete)),
         Answer::Forward => {
-            draft.left_out = LeftOut { text: enclosing.is_none(), files: original.missing };
+            draft.left_out.files = original.missing;
             let alert = left_out::forward_alert(&draft.left_out);
             draft.files.clone_from(&original.files);
             (Carrying::Carried(original.files), alert)
@@ -379,15 +380,15 @@ fn answered(
 
 /// What `preparing`, opened for `opened_for`, holds of a reply yet to start, for that to be in Drafts
 /// meanwhile: who it goes to, its subject and what the person typed, without what it quotes, which is yet
-/// to come, nor the files they attached, which it says it lacks. None of what a forward or a draft written
-/// elsewhere starts from can be left out so.
+/// to come, nor the files they attached: it says that it lacks both. None of what a forward or a draft
+/// written elsewhere starts from can be left out so.
 pub(crate) fn ahead(store: &MailStore, opened_for: Opened, preparing: &Preparing) -> Option<Draft> {
     let Opened::Answer(message, answer @ (Answer::Reply | Answer::ReplyAll)) = opened_for else { return None };
     let (id, saying) = (preparing.draft.clone(), preparing.saying.clone());
     let (mut writing, ..) = answered(store, message, answer, id, Original::default(), saying)?;
     writing.take_up(Field::Body, preparing.ahead.clone());
     let given = preparing.given.iter().filter(|given| given.attaches()).map(Given::name).collect();
-    let left_out = LeftOut { files: Missing::named(given), ..LeftOut::default() };
+    let left_out = LeftOut { text: true, files: Missing::named(given) };
     Some(Draft { enclosure: None, left_out, ..writing.draft })
 }
 

@@ -3,6 +3,7 @@
 //! however long after, and from wherever they send it.
 
 use super::Draft;
+use crate::Enclosed;
 
 /// Which files couldn't be had.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -36,7 +37,7 @@ impl Missing {
 /// What a draft lacks.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LeftOut {
-    /// What the message it forwards says, but for its preview.
+    /// What the message it answers says, but for its preview where it quotes or forwards that.
     pub text: bool,
     /// Files: of the message it forwards, or of the draft it is a copy of, that couldn't be read, or the
     /// person's own, still on their way into it as its composer closed.
@@ -50,10 +51,12 @@ impl LeftOut {
 }
 
 impl Draft {
-    /// What it goes without as it stands: a file the person attached since, by the name of one it lacked, is
-    /// lacked no more.
+    /// What it goes without as it stands, that whoever gets it is to know of: a file the person attached
+    /// since, by the name of one it lacked, is lacked no more, and a reply that quotes a preview says enough
+    /// of a message they have.
     pub(super) fn lacks(&self) -> LeftOut {
         let LeftOut { text, files } = self.left_out.clone();
+        let text = text && self.enclosure.as_ref().is_none_or(|enclosure| enclosure.kind == Enclosed::Forward);
         let files = match files {
             Missing::Named(mut names) => {
                 names.retain(|name| !self.files.iter().any(|file| file.name == *name));

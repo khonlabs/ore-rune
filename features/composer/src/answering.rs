@@ -77,9 +77,9 @@ pub(crate) fn switch<H: ComposerHost>(host: &mut H, id: ComposerId, answer: Answ
         switched.enclosure = None;
     }
     let forwards = answer == Answer::Forward;
-    let left_out = match forwards {
-        true => LeftOut { text: enclosure.is_none(), files: files_of(original) },
-        false => LeftOut::default(),
+    let left_out = LeftOut {
+        text: switched.enclosure.is_some() && (enclosure.is_none() || writing.draft.left_out.text),
+        files: if forwards { files_of(original) } else { Missing::Nothing },
     };
     let Some(composer) = host.dock_mut().composer_mut(id) else { return };
     composer.opened_for = Opened::Answer(message, answer);

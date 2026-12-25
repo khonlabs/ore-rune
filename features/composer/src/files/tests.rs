@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use ore_ai::AskId;
-use ore_core::{OutgoingAttachment, OutgoingMessage};
+use ore_core::{DraftId, Missing, OutgoingAttachment, OutgoingMessage};
 use rune::{Key, Runtime};
 
 use super::said;
@@ -224,4 +224,33 @@ fn stopping_the_last_file_to_come_says_those_that_couldnt_be_attached() {
     click(&mut rt, "composer-1-file-0-remove");
     assert!(texts(&rt).iter().any(|text| text == "Couldn’t read “locked.pdf”, so it isn’t attached."));
     assert!(!only(&rt).awaits_files());
+}
+
+#[test]
+fn what_is_kept_meanwhile_names_the_files_on_their_way_until_each_came_or_wont() {
+    let mut rt = saying("Here are the plans");
+    let (x, y) = rt.find("composer-1-panel").unwrap();
+    let dropped = ["/tmp/plans.pdf", "/tmp/locked.pdf", "/Volumes/Far/film.mov"];
+    rt.drop_files(dropped.map(PathBuf::from).to_vec(), Some((x, y)));
+    settle(&mut rt);
+    let lacks = |rt: &mut Runtime<Host>| {
+        let due = rt.state.dock.next_due().expect("to be kept anew");
+        assert!(crate::poll(&mut rt.state, due));
+        let store = &rt.state.store;
+        let kept = store.draft(store.draft_message(&DraftId::new("D-1")).expect("in Drafts")).unwrap();
+        kept.left_out.files.clone()
+    };
+    let named = |names: &[&str]| Missing::named(names.iter().map(|&name| name.to_owned()).collect());
+    assert_eq!(lacks(&mut rt), named(&["plans.pdf", "locked.pdf", "film.mov"]));
+
+    let batch = rt.state.file_reads[0].0;
+    rt.update(|host, tx| attach(host, batch, 0, Ok(file("plans.pdf", "application/pdf")), tx.clock()));
+    settle(&mut rt);
+    assert_eq!(lacks(&mut rt), named(&["locked.pdf", "film.mov"]));
+    click(&mut rt, "composer-1-file-2-remove");
+    assert_eq!(lacks(&mut rt), named(&["locked.pdf"]), "the person stopped it");
+    let locked = Unattached::Unreadable("locked.pdf".to_owned());
+    rt.update(|host, tx| attach(host, batch, 1, Err(locked), tx.clock()));
+    settle(&mut rt);
+    assert_eq!(lacks(&mut rt), Missing::Nothing, "the person was told");
 }
