@@ -765,7 +765,8 @@ fn whatever_is_pressed_in_a_composer_what_is_typed_next_goes_in_it() {
 
 #[test]
 fn a_composer_that_goes_leaves_the_keyboard_to_the_window_not_to_what_stands_nearest() {
-    let ways: [(&str, fn(&mut Runtime<App>, &mpsc::Receiver<()>)); 4] = [
+    type Way = fn(&mut Runtime<App>, &mpsc::Receiver<()>);
+    let ways: [(&str, Way); 4] = [
         ("sent by its key", |rt, _| press(rt, Key::Enter, command())),
         ("sent by its button", |rt, woken| click(rt, woken, "composer-1-send")),
         ("closed", |rt, woken| click(rt, woken, "composer-1-close")),
