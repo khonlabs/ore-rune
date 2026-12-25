@@ -246,6 +246,34 @@ fn mail_a_mailbox_was_read_past_is_listed_whole_where_some_is_sought_among_it() 
     assert_eq!(listed(&held.state), (BATCH + 10, true));
 }
 
+/// Mail sought in a mailbox isn't said not to be there while the server has some there it won't say what
+/// it is: that may be it.
+#[test]
+fn a_mailbox_is_read_through_only_once_the_server_says_what_each_message_is() {
+    let (server, mut held) = read_through(3);
+    held.messages.clear();
+    held.state.sought = 1;
+    let is_through = |state: &SyncState| server.session().sync(&scope("INBOX"), state).unwrap().is_through;
+    let refuse = |uids: &[u32], trouble: Option<Trouble>| {
+        uids.iter().for_each(|&uid| server.trouble("INBOX", uid, trouble));
+    };
+    for (missing, refused) in [(1..=2, &[1, 2][..]), (1..=2, &[2]), (3..=3, &[3])] {
+        let known_uids = (1..=3).filter(|uid| !missing.contains(uid));
+        held.state.known = known(known_uids.map(|uid| named("INBOX", 101, uid)));
+        refuse(refused, Some(Trouble::Refused));
+        assert!(!is_through(&held.state), "{refused:?} refused");
+        refuse(refused, None);
+        assert!(is_through(&held.state), "{refused:?} said");
+    }
+    // Numbered afresh too.
+    server.renumber("INBOX");
+    refuse(&[2], Some(Trouble::Refused));
+    let read = held.sync(&mut server.session(), &scope("INBOX"));
+    assert!(read.reset && !read.is_through);
+    refuse(&[2], None);
+    assert!(is_through(&held.state));
+}
+
 #[test]
 fn a_mailbox_numbered_afresh_is_read_back_past_all_ore_had_of_it() {
     let server = TestServer::new();

@@ -35,7 +35,8 @@ pub(super) struct Pass {
 pub(super) struct Rechecked {
     /// What the server said of the messages Ore holds that may have changed.
     pub fetched: Vec<Fetch>,
-    /// All the mailbox has that Ore should have is here, or among what is listed.
+    /// All the mailbox has that Ore should have is here, or among what is listed: none the server
+    /// wouldn't say what it is.
     pub is_through: bool,
     /// Nothing is left to read of the mailbox until something changes in it.
     pub is_settled: bool,
@@ -123,7 +124,15 @@ impl Pass {
         link.select(&self.mailbox, Choose::AsItWas)?;
         add_missing(changes, list(link, &missing), &state.progress)?;
         let fetched = reread.fetch(link, &UidSet::of(there), items)?;
-        Ok(Rechecked { fetched, is_through: waiting == 0, is_settled: false })
+        let is_through = waiting == 0 && self.is_said(changes, &missing);
+        Ok(Rechecked { fetched, is_through, is_settled: false })
+    }
+
+    /// Whether `changes` lists each message of the mailbox that `uids` names. One the server won't say
+    /// what it is may be any that is sought there.
+    pub fn is_said(&self, changes: &ChangeSet, uids: &[u32]) -> bool {
+        let listed: HashSet<&RemoteRef> = changes.upserts.iter().map(|header| &header.reference).collect();
+        uids.iter().all(|&uid| listed.contains(&self.named(uid)))
     }
 }
 
