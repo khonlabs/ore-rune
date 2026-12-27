@@ -5,12 +5,14 @@
 use ore_core::document::SourceId;
 use ore_core::picture::picture_type;
 
-/// The page's pictures, as the app has them or fetches them. Asked for one on the UI thread; it
+use crate::PageId;
+
+/// The pages' pictures, as the app has them or fetches them. Asked for one on the UI thread; it
 /// answers then or later, from any thread, so it never waits there.
 pub trait Pictures: Send + Sync + 'static {
-    /// Answers `answer` with picture `id` of the page, or drops it when the page shows none there:
+    /// Answers `answer` with picture `id` of `page`, or drops it when the page shows none there:
     /// one not allowed to load, or that couldn't be.
-    fn picture(&self, id: SourceId, answer: Answer);
+    fn picture(&self, page: PageId, id: SourceId, answer: Answer);
 }
 
 /// What a request for a picture is answered with.

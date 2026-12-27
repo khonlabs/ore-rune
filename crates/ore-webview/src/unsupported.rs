@@ -1,5 +1,5 @@
-//! A system without a web view Ore shows pages in ([`crate::SUPPORTED`]): no page opens, so Ore draws
-//! every message.
+//! A system without a web view Ore shows pages in ([`crate::SUPPORTED`]): none opens, so Ore draws every
+//! message.
 
 use std::convert::Infallible;
 use std::path::PathBuf;
@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use raw_window_handle::HasWindowHandle;
 
-use crate::{Error, Page, PageEvent, Pictures};
+use crate::{Error, Page, Pictures, ViewEvent};
 
 /// The system's browser engine, which this system has none of.
 #[derive(Debug)]
@@ -22,25 +22,24 @@ impl Engine {
     pub fn open(
         &mut self,
         _parent: &impl HasWindowHandle,
-        _page: &Page,
         _pictures: Arc<dyn Pictures>,
-        _told: impl Fn(PageEvent) + 'static,
-    ) -> Result<WebPage, Error> {
+        _told: impl Fn(ViewEvent) + 'static,
+    ) -> Result<WebView, Error> {
         Err(Error::Unsupported)
     }
 }
 
-/// A page shown in a web view, which this system never has.
-pub struct WebPage {
+/// A web view, which this system never has.
+pub struct WebView {
     never: Infallible,
 }
 
-impl WebPage {
-    pub fn set_scale(&self, _scale: f32) -> Result<(), Error> {
+impl WebView {
+    pub fn show(&self, _page: &Page) -> Result<(), Error> {
         match self.never {}
     }
 
-    pub fn reload(&self) -> Result<(), Error> {
+    pub fn set_scale(&self, _scale: f32) -> Result<(), Error> {
         match self.never {}
     }
 }

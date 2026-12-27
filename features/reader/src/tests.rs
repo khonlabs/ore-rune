@@ -15,6 +15,13 @@ use rune::{Cx, Env, ImageCache, Key, KeyEvent, Mods, Runtime};
 use super::*;
 use crate::summary::Summed;
 
+/// How far a page has come in its web view, `height` points tall once that is known.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum InWebView {
+    Loading(Option<f32>),
+    Shown(f32),
+}
+
 pub(crate) struct Host {
     pub(crate) theme: Theme,
     /// Drawn in the dark appearance.
@@ -99,8 +106,8 @@ pub(crate) struct Host {
     pub(crate) printed: Vec<Vec<MessageId>>,
     /// What shows the mail its senders designed.
     pub(crate) renderer: Renderer,
-    /// The web views pages are in, each as tall as it is once laid out.
-    pub(crate) web_views: HashMap<MessageId, (rune::NativeView, Option<f32>)>,
+    /// The web views pages are in, each as far as it has come.
+    pub(crate) web_views: HashMap<MessageId, (rune::NativeView, InWebView)>,
     /// Each place a page was given for a web view to show it, in turn.
     pub(crate) placed: Vec<(MessageId, WebPagePlace)>,
     /// The messages the person asked to download.
@@ -215,8 +222,10 @@ impl ReaderHost for Host {
     fn web_page(&self, message: MessageId) -> WebPage<'_> {
         match self.web_views.get(&message) {
             None => WebPage::Drawn,
-            Some((view, None)) => WebPage::Loading(view),
-            Some((view, Some(height))) => WebPage::Shown { view, height: *height, covered: self.reader.is_asking() },
+            Some((view, InWebView::Loading(height))) => WebPage::Loading { view, height: *height },
+            Some((view, InWebView::Shown(height))) => {
+                WebPage::Shown { view, height: *height, covered: self.reader.is_asking() }
+            }
         }
     }
 

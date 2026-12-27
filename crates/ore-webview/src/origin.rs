@@ -1,16 +1,22 @@
-//! Where a page and its pictures are served from: an origin of Ore's own, which only Ore answers,
-//! and what may happen there. The page is at one address and each picture at its own; anything
+//! Where pages and their pictures are served from: an origin of Ore's own, which only Ore answers,
+//! and what may happen there. Each page is at an address of its own, by its [`PageId`], and its pictures
+//! under it, so what is still said or asked of a page once a view shows another is known to be; anything
 //! else asked for there is not found, and a page goes nowhere else.
 
 use ore_core::document::{Href, SourceId};
 
+use crate::PageId;
+
 /// The scheme Ore serves pages under.
 pub(crate) const SCHEME: &str = "ore-mail";
 
-/// The page's path.
-const PAGE: &str = "/page";
+/// The path of the empty page.
+const BLANK: &str = "/blank";
 
-/// Where each picture's path starts, its id after.
+/// Where each page's path starts, its id after.
+const PAGE: &str = "/page/";
+
+/// Where each picture's path goes on from its page's, its id after.
 const PICTURE: &str = "/picture/";
 
 /// Ore's origin as one system's web view names it.
@@ -34,14 +40,17 @@ pub(crate) const HERE: Origin = if cfg!(target_os = "windows") { WEBVIEW2 } else
 /// What a request to the origin asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Route {
-    Page,
-    Picture(SourceId),
+    /// The empty page a view shows before it is given one.
+    Blank,
+    Page(PageId),
+    /// A page's picture.
+    Picture(PageId, SourceId),
 }
 
 /// What becomes of a page's navigation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Navigation {
-    /// The page itself, loading.
+    /// What the view was given, loading.
     Load,
     /// A link the person followed, which Ore opens itself.
     Follow(Href),
@@ -50,22 +59,24 @@ pub(crate) enum Navigation {
 }
 
 impl Origin {
-    /// The page's address.
-    pub fn page(self) -> String {
-        format!("{}{PAGE}", self.base)
+    /// The empty page's address.
+    pub fn blank(self) -> String {
+        format!("{}{BLANK}", self.base)
     }
 
-    /// Picture `id`'s address.
-    pub fn picture(self, id: SourceId) -> String {
-        format!("{}{PICTURE}{}", self.base, id.0)
+    /// The address of the page `id`.
+    pub fn page(self, id: PageId) -> String {
+        format!("{}{PAGE}{}", self.base, id.0)
     }
 
-    /// The picture whose address `address` is; `None` for any other.
-    pub fn pictured(self, address: &str) -> Option<SourceId> {
-        match route("GET", address.strip_prefix(self.base)?)? {
-            Route::Picture(id) => Some(id),
-            Route::Page => None,
-        }
+    /// The address of the picture `id` of `page`.
+    pub fn picture(self, page: PageId, id: SourceId) -> String {
+        format!("{}{PICTURE}{}", self.page(page), id.0)
+    }
+
+    /// What is at `address`; `None` for one Ore didn't give.
+    pub fn at(self, address: &str) -> Option<Route> {
+        route("GET", address.strip_prefix(self.base)?)
     }
 
     /// The policy the page is served under: its styles are its own and its pictures come from
@@ -78,31 +89,40 @@ impl Origin {
         )
     }
 
-    /// What becomes of the page going to `url`: only the page itself loads, and a link to a
-    /// place a message may link to ([`Href::parse`]) is followed by Ore.
-    pub fn navigation(self, url: &str) -> Navigation {
-        if url == self.page() {
-            return Navigation::Load;
+    /// What becomes of a view given `page`, if any yet, going to `url`: only that page and the empty one
+    /// load, and a link to a place a message may link to ([`Href::parse`]) is followed by Ore.
+    pub fn navigation(self, page: Option<PageId>, url: &str) -> Navigation {
+        match self.at(url) {
+            Some(Route::Blank) => Navigation::Load,
+            Some(Route::Page(id)) if page == Some(id) => Navigation::Load,
+            Some(_) => Navigation::Refuse,
+            None => Href::parse(url).map_or(Navigation::Refuse, Navigation::Follow),
         }
-        Href::parse(url).map_or(Navigation::Refuse, Navigation::Follow)
     }
 }
 
-/// What a `method` request for `path` asks for: the page, or a picture by its id written plainly.
-/// `None` for anything else, which is not found.
+/// What a `method` request for `path` asks for: the empty page, a page or a picture of one, by their ids
+/// written plainly. `None` for anything else, which is not found.
 pub(crate) fn route(method: &str, path: &str) -> Option<Route> {
     if method != "GET" {
         return None;
     }
-    if path == PAGE {
-        return Some(Route::Page);
+    if path == BLANK {
+        return Some(Route::Blank);
     }
-    let id = path.strip_prefix(PICTURE)?;
-    let plain = !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) && (id == "0" || !id.starts_with('0'));
-    if !plain {
-        return None;
+    let path = path.strip_prefix(PAGE)?;
+    match path.split_once(PICTURE) {
+        None => numbered(path).map(|page| Route::Page(PageId(page))),
+        Some((page, picture)) => {
+            Some(Route::Picture(PageId(numbered(page)?), SourceId(numbered(picture)?.try_into().ok()?)))
+        }
     }
-    id.parse().ok().map(|id| Route::Picture(SourceId(id)))
+}
+
+/// The number `id` is, written as Ore writes one: in digits alone, none of them a zero before it.
+fn numbered(id: &str) -> Option<u64> {
+    let plain = id.bytes().all(|b| b.is_ascii_digit()) && (id == "0" || !id.starts_with('0'));
+    if plain { id.parse().ok() } else { None }
 }
 
 #[cfg(test)]

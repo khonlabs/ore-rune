@@ -6,7 +6,8 @@ use super::*;
 const LIGHT: Look = Look { scheme: ColorScheme::Light, paper: Color::WHITE, ink: Color::rgb(0x22, 0x22, 0x22) };
 
 fn page(html: &str, look: &Look) -> Page {
-    Page::new(&original(html, look.scheme, &[], crate::picture_address), look)
+    let id = PageId(1);
+    Page::new(id, &original(html, look.scheme, &[], |picture| crate::picture_address(id, picture)), look)
 }
 
 #[test]
@@ -52,6 +53,18 @@ fn ores_styles_fill_what_the_page_leaves_and_hold_what_the_reader_shows() {
         "overflow-y: hidden !important",
     ] {
         assert!(html.contains(held), "{held} in {html}");
+    }
+}
+
+#[test]
+fn only_a_page_that_gives_way_has_its_lines_wrap_and_its_long_words_break() {
+    let html = page("<p>Hi</p>", &LIGHT).html().to_owned();
+    for given in [
+        "[data-ore-gives] * { text-wrap-mode: wrap !important }",
+        "[data-ore-gives] [data-ore-breaks] { min-width: var(--ore-kept) !important }",
+        "[data-ore-gives] :is([data-ore-breaks], [data-ore-breaks] *) { overflow-wrap: anywhere !important }",
+    ] {
+        assert!(html.contains(given), "{given} in {html}");
     }
 }
 

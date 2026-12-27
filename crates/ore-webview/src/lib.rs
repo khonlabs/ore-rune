@@ -2,15 +2,16 @@
 //! ([`SUPPORTED`]). Linux has none a window of Ore's can hold, so Ore draws every message itself there.
 //!
 //! The page is the one [`ore_mime::document::original`] made safe, with the pictures it names at
-//! [`picture_address`]. An [`Engine`] opens it as a [`WebPage`] hosted in a window of Ore's (a Rune
-//! `NativeView`), locked down: the page's own scripts never run, it loads nothing but what Ore serves it
+//! [`picture_address`]. An [`Engine`] opens a [`WebView`] hosted in a window of Ore's (a Rune
+//! `NativeView`), which shows one page after another, as opening one takes some frames and loading a page
+//! in it none. It is locked down: a page's own scripts never run, it loads nothing but what Ore serves it
 //! (the page itself, and each picture from the app's [`Pictures`]), it goes nowhere, opens no window
 //! and takes no drop.
 //!
-//! Its view is as wide as the reader has room for and as tall as the page, so the reader scrolls it
+//! A view is as wide as the reader has room for and as tall as its page, so the reader scrolls it
 //! with the rest of the message. Ore's own script, the one that runs in it, fits the page to that width
-//! and tells Ore how tall it is, and what the person does over it that is Ore's to answer
-//! ([`PageEvent`]): the keyboard and the wheel, which the system gives to the view they are over, a
+//! and tells Ore how tall it is and once it is drawn so, and what the person does over it that is Ore's to
+//! answer ([`PageEvent`]): the keyboard and the wheel, which the system gives to the view they are over, a
 //! link followed, and the menu asked for.
 
 #![forbid(unsafe_code)]
@@ -21,36 +22,47 @@ mod origin;
 mod page;
 mod pictures;
 mod said;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
-mod shown;
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 #[path = "unsupported.rs"]
-mod shown;
+mod view;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod view;
 
 use std::fmt;
 
 use ore_core::document::{Href, SourceId};
 
-pub use page::{Look, Page};
+pub use page::{Look, Page, PageId};
 pub use pictures::{Answer, Pictures, Served};
-pub use shown::{Engine, WebPage};
+pub use view::{Engine, WebView};
 
 /// Whether this system has a web view Ore shows pages in.
 pub const SUPPORTED: bool = cfg!(any(target_os = "macos", target_os = "windows"));
 
-/// Where a [`WebPage`] loads picture `id` of its page from: the address to give
+/// Where a [`WebView`] loads picture `id` of `page` from: the address to give
 /// [`ore_mime::document::original`] for it.
-pub fn picture_address(id: SourceId) -> String {
-    origin::HERE.picture(id)
+pub fn picture_address(page: PageId, id: SourceId) -> String {
+    origin::HERE.picture(page, id)
 }
 
-/// What a page tells Ore, on the UI thread. Its lengths are in CSS pixels, as many points each as the
-/// page's scale ([`WebPage::set_scale`]).
+/// What a web view tells Ore, on the UI thread.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ViewEvent {
+    /// What this page tells: the one it was given last, or still one before it.
+    Page(PageId, PageEvent),
+    /// The process it shows pages in ended: it shows none any more.
+    Gone,
+}
+
+/// What a page tells Ore. Its lengths are in CSS pixels, as many points each as its view's scale
+/// ([`WebView::set_scale`]).
 #[derive(Clone, Debug, PartialEq)]
 pub enum PageEvent {
     /// The page was laid out to fit its view: it is `height` tall there. It `spills` where it is wider
     /// than the view as small as it still reads, and scrolls across in it.
     Laid { height: f32, spills: bool },
+    /// The page is drawn, once: as it was laid out, in a view made as tall as it.
+    Drawn,
     /// The person followed a link. The page stays where it is: Ore opens the link as it opens
     /// one it draws.
     Link(Href),
@@ -63,8 +75,6 @@ pub enum PageEvent {
     Key(KeyPress),
     /// The person clicked in the page, which has no words chosen: it has no more use for the keyboard.
     Released,
-    /// The process that showed the page ended: it shows nothing until opened again.
-    Gone,
 }
 
 /// A key pressed over a page, as a browser names it.

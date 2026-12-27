@@ -65,6 +65,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         .min_h(0.0)
         .border_sides([LINE, 0.0, 0.0, 0.0], scheme.shell.c.border_muted)
         .child(panes)
+        .children(s.web_pages.next_host().map(reader::taking_in))
         .children(dock.corner)
         .children(notices::layer(s, scheme))
         .children(dock.full_size);
