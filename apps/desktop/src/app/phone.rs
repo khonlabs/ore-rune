@@ -1,9 +1,10 @@
 //! Phone links (`tel:`), handed to the app that makes calls: FaceTime on a Mac, the one the
-//! desktop's settings name elsewhere. Rune opens web and mail links alone, so Ore asks the system
-//! itself ([`SystemDialer`]): Launch Services on a Mac, the shell on Windows, `xdg-open` and its
-//! kin on Linux. That may take the system a moment, so it is asked on a worker, and a call no app
-//! took is told of. A run on the demo (the scenes, tests, `--demo`) keeps the calls it is asked to
-//! place ([`MemoryDialer`]): its numbers are made up, and could ring someone.
+//! desktop's settings name elsewhere. Rune opens no phone link that keys in `*` or `#`, as the one
+//! that joins a meeting does once the call connects, so Ore asks the system itself
+//! ([`SystemDialer`]): Launch Services on a Mac, the shell on Windows, `xdg-open` and its kin on
+//! Linux. That may take the system a moment, so it is asked on a worker, and a call no app took is
+//! told of. A run on the demo (the scenes, tests, `--demo`) keeps the calls it is asked to place
+//! ([`MemoryDialer`]): its numbers are made up, and could ring someone.
 
 use std::sync::{Arc, Mutex, PoisonError};
 

@@ -26,7 +26,18 @@ fn a_phone_link_goes_to_the_app_that_makes_calls() {
     rt.update(|app, tx| app.open_link(&number(), tx));
     settle(&mut rt, &woken);
     assert_eq!(dialer.dialled(), [number()]);
-    assert!(rt.take_url_requests().is_empty(), "Rune opens no phone link");
+    assert!(rt.take_url_requests().is_empty(), "the dialer has it, not Rune");
+    assert!(told(&rt).is_empty());
+}
+
+#[test]
+fn a_meetings_number_is_dialled_with_what_it_keys_in() {
+    let dialer = MemoryDialer::default();
+    let (mut rt, woken) = calling_through(&dialer);
+    let joining = Href::parse("tel:+16699006833,,84512345678#").unwrap();
+    rt.update(|app, tx| app.open_link(&joining, tx));
+    settle(&mut rt, &woken);
+    assert_eq!(dialer.dialled(), [joining]);
     assert!(told(&rt).is_empty());
 }
 
