@@ -60,7 +60,7 @@ HTML ──ore-mime──▶ Document ──ore-layout──▶ Fragment ──o
   มัน); เมลไม่หาเบอร์ในข้อความ เหมือนเดิม (มีแค่ลิงก์ `tel:` ที่ผู้ส่งเขียน)
 - **เปิด** — `App::open_link`: `Destination::Mail` → composer ของ Ore, `Destination::Phone` → `App::call` → `Phone`
   (`app/phone.rs`, `Workers` ชื่อ "ore-phone"): `Dialer::dial` — `SystemDialer` = crate `open` (`open` ของ macOS, `xdg-open`/`gio` ของ Linux,
-  `ShellExecuteW` ของ Windows) เพราะ `Tx::open_url` ของ Rune เปิดแค่ `http:`, `https:` และ `mailto:`; `MemoryDialer` ใน
+  `ShellExecuteW` ของ Windows) เพราะ `Tx::open_url` ของ Rune เปิด `tel:` แต่ไม่รับ `*` กับ `#` (กันรหัส USSD) ซึ่งเบอร์เข้าประชุมแบบแตะครั้งเดียว (`tel:+1…,,รหัส#`) ต้องใช้; `MemoryDialer` ใน
   `Outside::memory` (demo, scene, test: เบอร์ของ demo เป็นของสมมติ ไม่เคยถึงแอปโทรจริง); ไม่มีแอปไหนโทรได้ → notice
   "Couldn’t call … : no app on this computer makes calls."; web ไปทาง Rune (`open_url_then`) เหมือนเดิม
 

@@ -329,7 +329,6 @@ fn holds(seed: u64) -> bool {
 
 /// `ORE_RUNS` in the environment makes it so many times as many runs, to try another Rune by.
 #[test]
-#[ignore = "a debug build of Rune stops at checks of its own; run it in release-quick (wiki/tooling/rune.md)"]
 fn the_window_holds_whatever_the_person_does_in_it() {
     let times: u64 = rune::env::var("ORE_RUNS").and_then(|times| times.parse().ok()).unwrap_or(1);
     let wrong: Vec<u64> = (0..RUNS * times).filter(|&seed| !holds(seed)).collect();
