@@ -1,7 +1,7 @@
 //! What the person chooses in Settings for the whole app: how it looks and how its panes meet,
 //! whether the window works in
 //! tabs, how much of each message the message list's rows show, whether pictures on the web load
-//! unasked, whether conversations read as threads or as
+//! unasked, what shows the mail its senders designed, whether conversations read as threads or as
 //! chats and which end of a chat is newest, how the list brings them mail newer than its top while
 //! they read further down, which tabs the Inbox has, how long a message sent can be taken back,
 //! whether Ore's icon counts the mail unread, which new mail Ore tells of and whether it alerts
@@ -17,6 +17,7 @@ use ore_core::density::Density;
 use ore_core::document::RemoteContent;
 use ore_core::new_mail::Notify;
 use ore_core::newer::Reveal;
+use ore_core::renderer::Renderer;
 use ore_ui::PaneStyle;
 use rune::ColorScheme;
 
@@ -32,6 +33,8 @@ pub struct Choices {
     /// How much of each message the message list's rows show: three lines, or one.
     pub list_density: Density,
     pub remote_content: RemoteContent,
+    /// What shows the mail its senders designed, where the system has a web view to.
+    pub renderer: Renderer,
     /// Whether a person writing from a company's domain shows its logo in place of their initials.
     pub sender_logos: bool,
     /// How conversations read: as a thread or as a chat. The reader's switch changes it too.
@@ -64,7 +67,7 @@ pub struct Choices {
 
 impl Choices {
     /// The defaults: the system's appearance, panes set apart, tabs, rows of the list in full,
-    /// pictures on the web on request, senders' logos,
+    /// pictures on the web on request, designed mail drawn by Ore, senders' logos,
     /// conversations as threads and the list by conversation, Gmail's tabs over the Inbox
     /// (Promotions, Social, Updates), the newest message at the top of a chat, a button for mail
     /// newer than the top of the list, five seconds to take a message back, the unread count on the icon, notifications of new mail in Primary, alerts
@@ -75,6 +78,7 @@ impl Choices {
         window_tabs: true,
         list_density: Density::Full,
         remote_content: RemoteContent::Ask,
+        renderer: Renderer::Ore,
         sender_logos: true,
         conversation_view: ConversationView::Thread,
         group_conversations: true,
@@ -97,6 +101,7 @@ pub enum Choice {
     WindowTabs(bool),
     ListDensity(Density),
     RemoteContent(RemoteContent),
+    Renderer(Renderer),
     SenderLogos(bool),
     ConversationView(ConversationView),
     GroupConversations(bool),
@@ -118,6 +123,7 @@ impl Choices {
             Choice::WindowTabs(on) => self.window_tabs = on,
             Choice::ListDensity(density) => self.list_density = density,
             Choice::RemoteContent(remote_content) => self.remote_content = remote_content,
+            Choice::Renderer(renderer) => self.renderer = renderer,
             Choice::SenderLogos(on) => self.sender_logos = on,
             Choice::ConversationView(view) => self.conversation_view = view,
             Choice::GroupConversations(on) => self.group_conversations = on,

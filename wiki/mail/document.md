@@ -7,7 +7,7 @@ sources:
 
 # เนื้อหาเมล (Document)
 
-เกี่ยวข้อง: [Draft ที่เขียนที่อื่น](../writing/drafts-elsewhere.md) (อ่านหน้ากลับเป็นสิ่งที่ composer เขียน), [Mail format](format.md), [จัดหน้าเมล](layout.md), [หน้าเมลที่วาด](page.md)
+เกี่ยวข้อง: [Draft ที่เขียนที่อื่น](../writing/drafts-elsewhere.md) (อ่านหน้ากลับเป็นสิ่งที่ composer เขียน), [Mail format](format.md), [จัดหน้าเมล](layout.md), [หน้าเมลที่วาด](page.md), [หน้าเมลใน web view](web-view.md)
 
 HTML ในเมลมาจากใครก็ได้ จึง **อ่าน ไม่ run**: `Document` บอกได้แค่สิ่งที่แสดงได้อย่างปลอดภัย. ทางของหน้าเมลมีสามช่วง แต่ละช่วงไม่รู้จักช่วงถัดไป:
 
@@ -92,20 +92,27 @@ HTML ──ore-mime──▶ Document ──ore-layout──▶ Fragment ──o
   `STYLING_BUDGET` 128 MiB (หมดแล้ว sheet เลิกมีผล), custom property `MAX_VARIABLES` 2,048 ตัวต่อ element และค่าที่มี `var()` ตามไปอ่านไม่เกิน `MAX_READ_BYTES`
   16 KB (property ที่เรียกกันต่อเป็นทอดโตแบบยกกำลัง), attribute `MAX_ATTRIBUTES` 256 ตัวต่อ element. ใน release build ใช้ราว 0.1 ms ต่อ KB (เมลทั่วไป 1–4 ms,
   หน้า 1.4 MB ราว 0.3 s) ที่ยาวกว่า 16 KB จึงอ่านบน worker ([app/bodies](page.md))
+- **รู้ตัวว่าขาด (`Document::is_partial`)** — เกินขีดจำกัดข้างบน หรือหน้าขอ effect ที่ Ore ไม่วาด (`css/declared/undrawn.rs`): เป็นสิ่งเดียวที่ Automatic ใช้ตัดสินว่าให้
+  [web view](web-view.md) แสดง. property ใหม่ที่ Ore วาดได้แล้วต้องออกจากรายการนั้น
 - web address ที่เขียนเป็นข้อความกลายเป็นลิงก์
 
-## หน้าที่เขียนกลับเป็น HTML (`document/enclosed.rs`)
+## หน้าที่เขียนกลับเป็น HTML (`document/safe.rs`)
 
-ทางเดียวที่เมลของคนอื่นออกจาก tree เป็น HTML อีกครั้ง คือเมื่อมันถูกห่อไปในเมลอื่น (ตอบ, ส่งต่อ, หรือบทสนทนาใน draft ที่เขียนที่อื่น:
-`enclosed_part` เขียนเฉพาะ node นั้นใต้ style ของทั้งหน้า) หรือในหน้าที่พิมพ์
+เมลของคนอื่นออกจาก tree เป็น HTML อีกครั้งผ่านตัวเขียนเดียว ที่ปลายทาง (`safe::Target`) บอกว่าลิงก์กับรูปชี้ไปไหนและ style ไหนอยู่ไม่ได้ที่นั่น. ปลายทางมีสอง:
+[web view ของ Ore](web-view.md) (`original.rs`) และหน้าอื่นที่ห่อมันไป (`enclosed.rs`): เมลที่ตอบหรือส่งต่อ, หน้าที่พิมพ์ และบทสนทนาใน draft ที่เขียนที่อื่น
+(`enclosed_part` เขียนเฉพาะ node นั้นใต้ style ของทั้งหน้า)
+
 - **เขียนใหม่จากที่รู้ว่าแสดงได้อย่างเดียว** ไม่ใช่ลบที่รู้ว่าอันตราย: element, attribute และ style ที่ไม่อยู่ในรายการไม่ถูกเขียน และ style ที่ browser อาจอ่านได้
-  อีกแบบ (escape, วงเล็บหรือ quote ที่ไม่ปิด) ถูกทิ้งทั้ง declaration (`styles::is_plain`)
+  อีกแบบ (escape, วงเล็บหรือ quote ที่ไม่ปิด) ถูกทิ้งทั้ง declaration (`safe/styles.rs`)
+
+ที่ต่างไปเมื่อถูกห่อ:
+
 - ลิงก์และรูปจากเว็บยังชี้ไปที่ที่ผู้ส่งเขียน เว้นแต่ address ที่ run ได้: Ore แค่ส่งเมลต่อ คนที่แสดงมันเป็นคนเลือกว่าจะโหลดอะไร
 - เมลที่ห่อไปอยู่ในหน้าของคนอื่น `html` กับ `body` ของมันจึงเป็น `<div>` สองชั้นที่ถือ attribute เดิม (พื้น, `dir`, `lang`, style)
   และทุก selector ใน sheet ของมันถูกจำกัดไว้ใต้ class ของชั้นนอก (`enclosed/scoping.rs`: `html`/`:root` → `.scope`,
   `body` → `.scope > div`, และที่ถามหาสิ่งที่อยู่ข้างหน้า (`~ p`, `html + div`) ถูกทิ้ง เพราะข้าง ๆ ชั้นนอกคือคำของคนอื่น) —
   style ของเมลต้นทางไม่แตะคำที่ผู้ใช้เขียน และของเมลสองฉบับไม่ปนกัน
-- กล่องอยู่ที่ที่มันยืน: `position`, `transform` และ margin ติดลบถูกตัดแบบ Gmail (`styles::moves`) เมลต้นทางจึงเลื่อนมาทับคำที่
+- กล่องอยู่ที่ที่มันยืน: `position`, `transform` และ margin ติดลบถูกตัดแบบ Gmail (`enclosed::moves`) เมลต้นทางจึงเลื่อนมาทับคำที่
   ผู้ใช้เขียนข้างบนไม่ได้. `<style media=…>` ใช้เฉพาะที่ media ของมันจริง (`Tree::sheets` บอก media คู่กับ text ทั้งที่ reader อ่าน
   และที่เขียนกลับ)
 - tree ที่อ่านไม่ครบ (`Tree::is_whole` เป็น false: ซ้อนเกิน `MAX_OPEN`) ไม่ถูกห่อ: ไปเป็น text แทนหน้าที่ขาดครึ่ง

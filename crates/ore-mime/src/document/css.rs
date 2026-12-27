@@ -2,7 +2,8 @@
 //! the order CSS applies them. What is kept is what lays a message's page out and shows it: what
 //! hides, how boxes take room and where they stand, what is painted on them, how text is set, and
 //! the colour schemes and widths the page tells apart. What would run, load fonts, animate or reach
-//! outside the message's own area (scripts, transforms, transitions) is not read.
+//! outside the message's own area (scripts, transforms, transitions) is not read; what of it a browser
+//! would show standing still is noted (`declared::undrawn`).
 //!
 //! A value is read as a browser in standards mode reads it: one that isn't a value of its property
 //! leaves the one before it.
@@ -24,7 +25,7 @@ pub(crate) use declared::{
     Areas, Around, BorderSide, CaseValue, Declared, Display, FamilyValue, FontSize, LayerPaint, LayerSizeValue,
     LineValue, Placement, Stroke, VerticalValue, WeightValue, WhiteSpace,
 };
-pub(crate) use media::Media;
+pub(crate) use media::{Media, just_under};
 pub(crate) use schemes::ColorSchemes;
 pub(crate) use selectors::Ancestor;
 pub(crate) use sheet::{

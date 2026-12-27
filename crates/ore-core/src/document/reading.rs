@@ -23,6 +23,8 @@ pub struct Document {
     families: Vec<String>,
     /// See [`Document::color_scheme`].
     scheme: Option<ColorScheme>,
+    /// See [`Document::is_partial`].
+    is_partial: bool,
     /// How other windows read the page, where that is not as this reading is.
     readings: Vec<(Windows, Document)>,
 }
@@ -127,6 +129,17 @@ impl Document {
         let shared = |reading: Document| Document { sources: sources.clone(), readings: Vec::new(), ..reading };
         self.readings = readings.into_iter().map(|(windows, reading)| (windows, shared(reading))).collect();
         Self { sources, ..self }
+    }
+
+    /// The page, `is_partial` or not.
+    pub fn read_in_part(self, is_partial: bool) -> Self {
+        Self { is_partial, ..self }
+    }
+
+    /// Whether the page has something a browser shows that this leaves out, in any of its readings: more
+    /// styles, pictures or boxes inside one another than Ore reads, or an effect it doesn't draw.
+    pub fn is_partial(&self) -> bool {
+        self.is_partial
     }
 
     /// The page as `window` reads it.

@@ -64,6 +64,7 @@ impl Builder<'_> {
         Document::new(blocks, self.names.sources.clone())
             .on(self.canvas)
             .with_families(self.names.families.lists().to_vec())
+            .read_in_part(self.is_partial)
     }
 }
 

@@ -4,7 +4,6 @@
 //!
 //! What Ore files of a draft reads back as it was, so a draft goes from one device to another whole.
 
-mod history;
 mod typed;
 
 use std::collections::HashSet;
@@ -12,11 +11,11 @@ use std::collections::HashSet;
 use ore_core::{Body, Enclosure, InlineImage, TakenUp};
 
 use super::enclosed::{enclosed_part, is_placed};
+use super::history::{self, History};
 use super::html;
 use super::tree::{DOCUMENT, Tree};
 use crate::enclosing::{self, picture_address, sent, shown};
 use crate::{content_id, text};
-use history::History;
 use typed::typed;
 
 /// What `body`, a draft's, says, as the composer goes on with it, without the pictures Ore placed in it

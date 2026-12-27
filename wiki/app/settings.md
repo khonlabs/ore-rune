@@ -9,7 +9,8 @@ sources:
 เกี่ยวข้อง: [คีย์ลัด](shortcuts.md), [Sidebar และ preferences](sidebar.md)
 
 - **`Choices`** — สิ่งที่ผู้ใช้เลือกสำหรับทั้ง app: `appearance` (System/Light/Dark), `panes` (`PaneStyle`: Separate/Joined,
-  แถว Panes ใต้ Theme), `remote_content` (Ask/Load), `sender_logos`
+  แถว Panes ใต้ Theme), `remote_content` (Ask/Load), `renderer` (Ore/Web View/Automatic: [หน้าเมลใน web view](../mail/web-view.md);
+  ไม่มีแถวนี้ที่ที่ระบบไม่มี web view ให้ใช้), `sender_logos`
   (ดู [Avatars](../mail/avatars.md)),
   `undo_send` (`Duration` จาก `UNDO_SEND_CHOICES`: 0, 5, 10, 20, 30 s), `single_keys`, `unread_badge`, `notify_new_mail`
   (ดู [เมลใหม่](../sync/new-mail.md)), `inbox_tabs` (ดู [แท็บของ Inbox](../mail/inbox-tabs.md)); เปลี่ยนทีละ `Choice`

@@ -5,6 +5,7 @@ use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::density::Density;
 use ore_core::document::RemoteContent;
 use ore_core::newer::Reveal;
+use ore_core::renderer::Renderer;
 use ore_core::{AccountEdit, AccountId, Category, MailStore, Platform, Tabs, fixture};
 use ore_ui::keys::{Keymap, Reads, ShortcutGroup};
 use ore_ui::{Contrast, PaneStyle, Theme};
@@ -24,6 +25,7 @@ pub(crate) struct Host {
     pub(crate) made: Vec<Choice>,
     pub(crate) store: MailStore,
     /// Which app opens email links, where the system would say; none to start with.
+    pub(crate) has_web_view: bool,
     pub(crate) mail_app: Option<MailApp>,
     /// How many times the system has been asked to make Ore that app.
     pub(crate) claims: usize,
@@ -133,6 +135,10 @@ impl SettingsHost for Host {
 
     fn reconnect(&mut self, id: AccountId) {
         self.reconnected.push(id);
+    }
+
+    fn has_web_view(&self) -> bool {
+        self.has_web_view
     }
 
     fn mail_app(&self) -> Option<&MailApp> {
@@ -252,6 +258,7 @@ fn window_of(size: (f32, f32)) -> Runtime<Host> {
         keymap: Keymap::default(),
         made: Vec::new(),
         store: fixture::demo(),
+        has_web_view: false,
         mail_app: None,
         claims: 0,
         adding: 0,
@@ -402,6 +409,19 @@ fn the_message_list_shows_rows_in_full_or_compact_as_chosen() {
     assert_eq!(rt.state.choices.list_density, Density::Compact);
     pick(&mut rt, "Full");
     assert_eq!(rt.state.choices.list_density, Density::Full);
+}
+
+#[test]
+fn what_shows_designed_mail_is_chosen_where_the_system_has_a_web_view() {
+    let mut rt = opened();
+    assert!(rt.find("settings-renderer").is_none(), "nothing to choose between");
+    rt.update(|host, _| host.has_web_view = true);
+    settle(&mut rt);
+    assert_eq!(rt.state.choices.renderer, Renderer::Ore);
+    pick(&mut rt, "Web View");
+    pick(&mut rt, "Automatic");
+    assert_eq!(rt.state.made, [Choice::Renderer(Renderer::WebView), Choice::Renderer(Renderer::Automatic)]);
+    assert_eq!(rt.state.choices.renderer, Renderer::Automatic);
 }
 
 #[test]

@@ -8,7 +8,7 @@ sources:
 
 # หน้าเมลที่วาด (`ore-page`, `app/bodies`)
 
-เกี่ยวข้อง: [Document](document.md), [จัดหน้าเมล](layout.md), [รูปในเนื้อความ](../writing/pictures.md)
+เกี่ยวข้อง: [Document](document.md), [จัดหน้าเมล](layout.md), [หน้าเมลใน web view](web-view.md) (ทางเลือกแทนการวาด), [รูปในเนื้อความ](../writing/pictures.md)
 
 ## วาด (`crates/ore-page`)
 

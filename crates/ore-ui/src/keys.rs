@@ -3,8 +3,10 @@
 //! ([`Shortcut`], [`ShortcutGroup`]), and how a menu offers them ([`Offer`]). Each feature keeps one
 //! table of its actions and the keys they come with ([`Binding`]); the window runs presses through
 //! it, tooltips name its keys, Settings lists it and the menu bar offers it, each by the person's
-//! own keys where they changed them ([`Keymap`]), so the four never disagree.
+//! own keys where they changed them ([`Keymap`]), so the four never disagree. One pressed over a web
+//! page, which hears it in the window's place, is read as the window's ([`from_browser`]).
 
+mod browser;
 mod keymap;
 mod latin;
 mod paging;
@@ -14,6 +16,7 @@ use std::ops::Deref;
 
 use rune::{Chord, ChordKey, ChordMod, KeyEvent, KeyPlatform, Tx};
 
+pub use browser::from_browser;
 pub use keymap::{Binding, Change, Keyboard, Keymap};
 pub use paging::Paging;
 pub use typed::{is_bare, typed_chord, typed_single};

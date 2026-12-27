@@ -137,6 +137,7 @@ impl Builder<'_> {
             return Some(id);
         }
         if names.sources.len() >= MAX_IMAGES {
+            self.is_partial = true;
             return None;
         }
         let id = SourceId(names.sources.len() as u32);

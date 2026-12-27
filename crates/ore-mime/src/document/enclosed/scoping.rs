@@ -38,7 +38,8 @@ fn one(selector: &str, scope: &str) -> Option<String> {
 fn root<'s>(selector: &'s str, names: &[&str]) -> Option<&'s str> {
     names.iter().find_map(|name| {
         let (start, after) = selector.split_at_checked(name.len())?;
-        let goes_on = after.starts_with(|c: char| c.is_alphanumeric() || matches!(c, '-' | '_') || !c.is_ascii());
+        let goes_on =
+            after.starts_with(|c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '\\') || !c.is_ascii());
         (start.eq_ignore_ascii_case(name) && !goes_on).then_some(after)
     })
 }

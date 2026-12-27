@@ -25,6 +25,8 @@ struct Setup {
     woken: mpsc::Receiver<()>,
     /// The messages read for their words alone, as the assistant's chat asks.
     read: Vec<MessageId>,
+    /// What shows the messages' pages.
+    renderer: Renderer,
 }
 
 fn setup(web: FakeWeb) -> Setup {
@@ -36,7 +38,7 @@ fn setup(web: FakeWeb) -> Setup {
     let mut disk = Disk::start(Source::Memory, wake.clone());
     let mut store = fixture::demo();
     disk.save(store.take_changes(), CalendarChanges::default());
-    Setup { bodies: Bodies::new(web.clone(), wake), disk, store, web, woken, read: Vec::new() }
+    Setup { bodies: Bodies::new(web.clone(), wake), disk, store, web, woken, read: Vec::new(), renderer: Renderer::Ore }
 }
 
 impl Setup {
@@ -57,7 +59,7 @@ impl Setup {
                 changed |= self.bodies.arrived(message, body.unwrap());
             }
         }
-        self.bodies.refresh(&mut self.disk, shown, &self.read, |_| None, |_| allows_web) | changed
+        self.bodies.refresh(&mut self.disk, shown, &self.read, |_| None, |_| allows_web, self.renderer) | changed
     }
 
     /// Refreshes until everything asked for has come, as the window does each time it's woken.
@@ -207,4 +209,29 @@ fn the_last_few_messages_shown_are_kept_and_older_ones_let_go() {
 
     t.settle(&[messages[0]], false);
     assert!(t.document(messages[0]).is_some(), "shown again, it's read again");
+}
+
+#[test]
+fn a_pictures_bytes_are_kept_only_while_a_web_view_shows_its_message() {
+    const HERO: &str = "https://cdn.example/hero.svg";
+    let mut t = setup(FakeWeb::with(HERO, PICTURE));
+    let open = t.open(page(&format!(r##"<table bgcolor="#eeeeee"><tr><td><img src="{HERO}"></td></tr></table>"##)));
+    t.settle(&[open], true);
+    let source = t.document(open).expect("read").sources()[0].clone();
+    let bytes = |t: &Setup| match t.bodies.picture_bytes(open, SourceId(0), &source) {
+        PictureBytes::Here(bytes) => bytes.to_vec(),
+        PictureBytes::Coming | PictureBytes::Missing => Vec::new(),
+    };
+    assert!(is_drawn(t.bodies.picture(open, SourceId(0))) && bytes(&t).is_empty(), "Ore's decoded it");
+
+    t.renderer = Renderer::WebView;
+    t.settle(&[open], true);
+    assert_eq!(bytes(&t), PICTURE);
+    assert!(is_drawn(t.bodies.picture(open, SourceId(0))), "Ore draws it until the web view does");
+    assert_eq!(t.asked(), [HERO, HERO], "once for each");
+
+    t.renderer = Renderer::Ore;
+    t.settle(&[open], true);
+    assert!(bytes(&t).is_empty());
+    assert_eq!(t.asked().len(), 2);
 }

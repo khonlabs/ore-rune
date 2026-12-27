@@ -1,44 +1,100 @@
-//! A page's elements written out again from what is known to do nothing but show ([`written`]). One
-//! that would run, embed another page, take input or load on its own is left out with everything in
-//! it (a script, a frame, a form's fields, a drawing, the page's head); one known to lay out text,
-//! tables and pictures is kept with the attributes that style it; any other is left out but for what
-//! it holds. What is left out is what Gmail leaves out of mail, and what Ore's own drawing of it
-//! leaves out.
+//! A page's elements written out again from what is known to do nothing but show ([`written`]). The
+//! page comes from whoever sent the message, so it is rewritten rather than trusted: built into the
+//! tree a browser builds of it ([`Tree`]), its styles as safe as its elements ([`styles`]).
+//!
+//! An element that would run, embed another page, take input or load on its own is left out with
+//! everything in it (a script, a frame, a form's fields, a drawing, the page's head); one known to lay
+//! out text, tables and pictures is kept with the attributes that style it; any other is left out but
+//! for what it holds. What is left out is what Gmail leaves out of mail, and what Ore's own drawing of
+//! it leaves out.
+//!
+//! What the page is written for ([`Target`]) decides the rest: where its links and pictures lead, and
+//! what of its styles does there what it is written to. That is another message ([`enclosed`](super::enclosed)), or
+//! a web view of Ore's own ([`original`](super::original)).
 
-use super::super::tree::{Content, Enter, Reader, Tag, Tree};
-use super::styles::{declarations, sheet};
-use super::{Message, is_placed};
+mod styles;
 
-/// What node `at` of the page `tree` holds, written out to go inside `message`: each of the page's style
-/// sheets that says something there, and the elements inside the node.
-pub(super) fn written(tree: &Tree, at: usize, message: &mut Message) -> (Vec<String>, String) {
-    let sheets = tree.sheets().map(|(media, text)| sheet(media, &text, message)).filter(|sheet| !sheet.is_empty());
+use super::tree::{Content, Enter, Reader, Tag, Tree};
+
+pub(super) use styles::declarations;
+use styles::sheet;
+
+/// What a page is written out for.
+pub(super) trait Target {
+    /// How the element `tag` starts is written.
+    fn element(&self, tag: &Tag) -> Element {
+        Element::of(&tag.name)
+    }
+
+    /// What a link to `written`, as the page wrote it, is written as: `None` for one left out.
+    fn link(&self, written: &str) -> Option<String>;
+
+    /// The address the picture at `written`, as the page wrote it, is written with: `None` for one
+    /// left out.
+    fn address(&mut self, written: &str) -> Option<String>;
+
+    /// What `selectors`, a rule's list of them, are written as: empty for a rule left out.
+    fn selectors(&self, selectors: &str) -> String;
+
+    /// Where the rules of an `@media` of `query` apply.
+    fn media(&self, query: &str) -> Applies;
+
+    /// Whether `property`, given `lower`, a value in lowercase, is left out there though it only styles.
+    fn leaves_out(&self, property: &str, lower: &str) -> bool;
+}
+
+/// Where the rules of an `@media` apply.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Applies {
+    Everywhere,
+    Nowhere,
+    /// Where this query holds.
+    Where(String),
+}
+
+/// What node `at` of the page `tree` holds, written out for `target`: each of the page's style sheets
+/// that says something there, and the elements inside the node.
+pub(super) fn written<T: Target>(tree: &Tree, at: usize, target: &mut T) -> (Vec<String>, String) {
+    let sheets = tree.sheets().map(|(media, text)| sheet(media, &text, target)).filter(|sheet| !sheet.is_empty());
     let sheets = sheets.collect();
-    let mut writer = Writer { message, page: String::new(), closes: Vec::new(), after_pre: false };
+    let mut writer = Writer { target, page: String::new(), closes: Vec::new(), after_pre: false };
     tree.read_in(at, &mut writer);
     (sheets, writer.page)
 }
 
 /// How an element is written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Element {
+pub(super) enum Element {
     /// By this name, with the attributes that style it.
     Kept(&'static str),
     /// Left out but for what it holds.
     Opened,
+    /// What a page trims ([`TRIMMED`]), in a box whoever reads it opens.
+    Trimmed,
     /// Left out with everything in it.
     LeftOut,
 }
 
 impl Element {
-    /// How element `name`, in lowercase, is written.
-    fn of(name: &str) -> Self {
+    /// How any page's element `name`, in lowercase, is written, whatever for.
+    pub(super) fn of(name: &str) -> Self {
         if LEFT_OUT.contains(&name) {
             return Self::LeftOut;
+        }
+        if name == TRIMMED {
+            return Self::Trimmed;
         }
         KEPT.iter().find(|kept| **kept == name).map_or(Self::Opened, |kept| Self::Kept(kept))
     }
 }
+
+/// The name of the element Ore sets what a page trims in: one no page writes, as the parser has every
+/// name in lowercase.
+pub(super) const TRIMMED: &str = "ORE-TRIMMED";
+
+/// What starts the box of what a page trims, closed until its three dots are pressed: whatever shows
+/// the page styles it by its class.
+const TRIMMED_START: &str = r#"<details class="ore-trimmed"><summary aria-label="Trimmed content">•••</summary>"#;
 
 /// Elements left out with everything in them: what would run, embed or load another page, take
 /// input, draw by script or speak for the page's head. What an `<object>`, a `<video>` or an
@@ -209,11 +265,11 @@ const ATTRIBUTES: &[&str] = &[
 ];
 
 /// The elements a picture's address may be given behind (`background`).
-const BACKDROPS: &[&str] = &["table", "td", "th"];
+const BACKDROPS: &[&str] = &["body", "table", "td", "th"];
 
 /// Writes out a page, element by element, as safe as it reads it.
-struct Writer<'w, 'm> {
-    message: &'w mut Message<'m>,
+struct Writer<'w, T> {
+    target: &'w mut T,
     page: String,
     /// The end tag each element read into is written with, from the outermost: none for one left
     /// out but for what it holds, or with no end.
@@ -223,19 +279,23 @@ struct Writer<'w, 'm> {
     after_pre: bool,
 }
 
-impl Reader<'_> for Writer<'_, '_> {
+impl<T: Target> Reader<'_> for Writer<'_, T> {
     fn start(&mut self, tag: &Tag, _content: Content) -> Enter {
-        let element = if is_placed(tag, self.message.files) { Element::LeftOut } else { Element::of(&tag.name) };
-        let kept = match element {
+        let kept = match self.target.element(tag) {
             Element::Kept(name) => name,
             Element::Opened => {
                 self.closes.push(None);
                 return Enter::Into;
             }
+            Element::Trimmed => {
+                self.page.push_str(TRIMMED_START);
+                self.closes.push(Some("details"));
+                return Enter::Into;
+            }
             Element::LeftOut => return Enter::Past,
         };
         let source = match kept {
-            "img" => match tag.attribute("src").and_then(|src| self.message.address(src)) {
+            "img" => match tag.attribute("src").and_then(|src| self.target.address(src)) {
                 Some(address) => Some(address),
                 // A picture that isn't there shows nothing.
                 None => return Enter::Past,
@@ -247,11 +307,7 @@ impl Reader<'_> for Writer<'_, '_> {
         if let Some(source) = source {
             push_attribute(&mut self.page, "src", &source);
         }
-        for (key, value) in &tag.attributes {
-            if let Some(value) = attribute(kept, key, value, self.message) {
-                push_attribute(&mut self.page, key, &value);
-            }
-        }
+        push_attributes(&mut self.page, kept, tag, self.target);
         self.page.push('>');
         self.after_pre = kept == "pre";
         self.closes.push((!VOID.contains(&kept)).then_some(kept));
@@ -275,13 +331,23 @@ impl Reader<'_> for Writer<'_, '_> {
     }
 }
 
-/// What attribute `key` of kept element `name` is written as in `message`, from `value`, but for a
+/// Writes the attributes of `tag` that kept element `name` keeps for `target`, but for a picture's
+/// `src`.
+pub(super) fn push_attributes<T: Target>(out: &mut String, name: &str, tag: &Tag, target: &mut T) {
+    for (key, value) in &tag.attributes {
+        if let Some(value) = attribute(name, key, value, target) {
+            push_attribute(out, key, &value);
+        }
+    }
+}
+
+/// What attribute `key` of kept element `name` is written as for `target`, from `value`, but for a
 /// picture's `src`: `None` for one left out.
-fn attribute(name: &str, key: &str, value: &str, message: &mut Message) -> Option<String> {
+fn attribute<T: Target>(name: &str, key: &str, value: &str, target: &mut T) -> Option<String> {
     match key {
-        "style" => Some(declarations(value, message)).filter(|style| !style.is_empty()),
-        "href" if matches!(name, "a" | "area") => super::link(value),
-        "background" if BACKDROPS.contains(&name) => message.address(value),
+        "style" => Some(declarations(value, target)).filter(|style| !style.is_empty()),
+        "href" if matches!(name, "a" | "area") => target.link(value),
+        "background" if BACKDROPS.contains(&name) => target.address(value),
         "src" => None,
         key if ATTRIBUTES.contains(&key) || is_aria(key) || names_or_maps(name, key) => Some(value.to_owned()),
         _ => None,
@@ -324,4 +390,11 @@ fn push_escaped(out: &mut String, text: &str, attribute: bool) {
             c => out.push(c),
         }
     }
+}
+
+/// Whether address `written` is of `scheme`, as a browser reads it: past any space and control
+/// characters in it.
+pub(super) fn is_scheme(written: &str, scheme: &str) -> bool {
+    let mut said = written.chars().filter(|c| !c.is_whitespace() && !c.is_control());
+    scheme.chars().all(|c| said.next().is_some_and(|s| s.eq_ignore_ascii_case(&c))) && said.next() == Some(':')
 }

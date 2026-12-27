@@ -38,6 +38,7 @@ pub mod people;
 pub mod picture;
 mod platform;
 mod remote;
+pub mod renderer;
 pub mod request;
 pub mod retry;
 mod scope;

@@ -66,6 +66,7 @@ apps/desktop ──▶ features/* ──▶ crates/ore-ui ──▶ rune, rune-k
       ├─▶ crates/ore-keychain ──▶ ore-core, keyring-core + store ของแต่ละ platform
       ├─▶ crates/ore-net ──▶ ureq, rustls (platform verifier); ore-imap และ ore-smtp อยู่บนมัน
       ├─▶ crates/ore-update ──▶ rune-update (+ rune-core บน Windows; rev เดียวกับ rune)
+      ├─▶ crates/ore-webview ──▶ ore-core, ore-mime, wry (macOS และ Windows เท่านั้น)
       └─▶ rune-notify (notifications ของระบบ; rev เดียวกับ rune)
 
 apps/setup ──▶ crates/ore-update
@@ -74,7 +75,7 @@ apps/patch ──▶ rune-update
 
 `ore-ui` ไม่รู้จัก `ore-core` (ไม่รู้เรื่องเมล): feature แปลงค่า domain เป็น string/flag ให้ widget เอง
 
-feature depend ได้เฉพาะ domain ล้วน (`ore-core`, `ore-calendar`, `ore-ai`) และส่วน UI (`ore-ui`, `ore-page`): crate ที่คุยกับ disk, network, keychain หรือ server
+feature depend ได้เฉพาะ domain ล้วน (`ore-core`, `ore-calendar`, `ore-ai`) และส่วน UI (`ore-ui`, `ore-page`): crate ที่คุยกับ disk, network, keychain, server หรือ web view ของระบบ
 เป็นของ app (arch-check บังคับ). สิ่งที่ feature ต้องใช้ (`OutgoingMessage`, `Prefill`, `Body`, `Attachment`, `Document`) จึงเป็น type ของ `ore-core` ส่วน `ore-mime` แปลง bytes ↔ type
 เหล่านั้นให้ชั้นที่คุยกับ disk และ network, และ app เป็นคนอ่าน `Body` เป็น `Document` ให้ reader. ผู้ช่วยก็แบ่งแบบเดียวกัน: feature สร้าง `Task` และแสดง `Text` / `Failure` ส่วน
 การส่ง request, key ใน keychain และ worker เป็นของ app

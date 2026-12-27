@@ -189,6 +189,8 @@ struct Builder<'s> {
     has_floats: bool,
     names: Names,
     canvas: Canvas,
+    /// Whether the document leaves out something of the page that a browser shows.
+    is_partial: bool,
     /// What the page itself passes down.
     reader: Computed,
 }
@@ -208,6 +210,7 @@ impl<'s> Builder<'s> {
             has_floats: false,
             names,
             canvas: Canvas::default(),
+            is_partial: false,
             reader: Computed::default(),
         }
     }
@@ -231,6 +234,7 @@ impl<'s> Builder<'s> {
         let matched = sheet.matching(element, siblings, &ancestors, self.budget);
         matched.unwrap_or_else(|| {
             self.sheet = None;
+            self.is_partial = true;
             Matched::default()
         })
     }
@@ -270,6 +274,7 @@ impl<'s> Builder<'s> {
             self.record_closed_sibling(element);
             return Enter::Past;
         }
+        self.is_partial |= !styled.declared.undrawn.is_empty();
         match name {
             "br" => self.line_break(&styled),
             "wbr" => {
@@ -318,6 +323,7 @@ impl<'s> Builder<'s> {
         let around = (&*open.declared, open.computed.scale(self.window));
         let styled = cascade::generated(declarations, &open.variables, around);
         let Some(words) = styled.declared.content.clone().filter(|_| !styled.declared.hidden()) else { return };
+        self.is_partial |= !styled.declared.undrawn.is_empty();
         let tag = Tag { name: "::before".to_owned(), ..Tag::default() };
         let (element, variables) = (Element { name: "::before", ..Element::default() }, open.variables.clone());
         let placing = place::Placing { tag: &tag, content: Content::Words, element, styled, variables, link: None };
@@ -489,3 +495,6 @@ fn element_of(tag: &Tag) -> Element<'_> {
         ..Element::named(&tag.name, tag.attribute("id"), classes)
     }
 }
+
+#[cfg(test)]
+mod tests;

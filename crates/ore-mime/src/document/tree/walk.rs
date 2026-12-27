@@ -1,6 +1,6 @@
 //! Going from node to node of a [`Tree`], and taking a part of a page out of it.
 
-use super::{Data, Node, Tag, Tree, unnamed};
+use super::{DOCUMENT, Data, Node, Tag, Tree, unnamed};
 
 /// Elements whose text a page never shows.
 const UNSHOWN: &[&str] = &["style", "script", "title", "noscript", "template", "textarea"];
@@ -83,16 +83,25 @@ impl Tree {
 
     /// Sets every node beside `at` after it in an element of their own there, and gives that.
     pub fn gather_after(&mut self, at: usize) -> usize {
+        self.gather(self.parent(at).unwrap_or(DOCUMENT), Some(at), "div")
+    }
+
+    /// Sets node `at` and every node beside it after it in an element `name` of their own there.
+    pub fn gather_from(&mut self, at: usize, name: &str) {
+        self.gather(self.parent(at).unwrap_or(DOCUMENT), self.previous(at), name);
+    }
+
+    /// Sets the children of `parent` after `last`, or all of them, in an element `name` of their own at
+    /// its end, and gives that.
+    fn gather(&mut self, parent: usize, last: Option<usize>, name: &str) -> usize {
         let holder = self.nodes.len();
-        let tag = Tag { name: "div".to_owned(), ..Tag::default() };
+        let tag = Tag { name: name.to_owned(), ..Tag::default() };
         self.nodes.push(Node::new(Data::Element(tag), unnamed()));
-        while let Some(next) = self.nodes[at].next {
+        while let Some(next) = last.map_or(self.nodes[parent].first, |last| self.nodes[last].next) {
             detach(&mut self.nodes, next);
             attach(&mut self.nodes, next, holder, None);
         }
-        if let Some(parent) = self.parent(at) {
-            attach(&mut self.nodes, holder, parent, None);
-        }
+        attach(&mut self.nodes, holder, parent, None);
         holder
     }
 }

@@ -17,6 +17,7 @@ use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::density::Density;
 use ore_core::document::{Href, RemoteContent, SourceId};
 use ore_core::newer::Reveal;
+use ore_core::renderer::Renderer;
 use ore_core::selection::Event;
 use ore_core::server_search;
 use ore_core::sync::Status;
@@ -31,7 +32,9 @@ use ore_feature_message_list::{
     self as message_list, BodySearch, ExcerptRequest, MessageList, MessageListHost, OlderMail, RowAct,
 };
 use ore_feature_outbox::{Outbox, OutboxHost};
-use ore_feature_reader::{self as reader, FileState, Invited, Picture, Reader, ReaderHost, Reading, WrittenIn};
+use ore_feature_reader::{
+    self as reader, FileState, Invited, Picture, Reader, ReaderHost, Reading, WebPage, WebPagePlace, WrittenIn,
+};
 use ore_feature_settings::{Choice, Choices, MailApp, NotificationAccess, Removal, Settings, SettingsHost, Updates};
 use ore_ui::keys::{Change, Keyboard, ShortcutGroup};
 use ore_ui::prose::TextScale;
@@ -177,6 +180,10 @@ impl SettingsHost for App {
 
     fn choices(&self) -> &Choices {
         &self.choices
+    }
+
+    fn has_web_view(&self) -> bool {
+        self.web_pages.can_show()
     }
 
     fn make_choice(&mut self, choice: Choice) {
@@ -479,6 +486,18 @@ impl ReaderHost for App {
 
     fn picture(&self, message: MessageId, source: SourceId) -> Picture<'_> {
         self.bodies.picture(message, source)
+    }
+
+    fn renderer(&self) -> Renderer {
+        App::renderer(self)
+    }
+
+    fn web_page(&self, message: MessageId) -> WebPage<'_> {
+        App::web_page(self, message)
+    }
+
+    fn place_web_page(&mut self, message: MessageId, place: WebPagePlace) -> bool {
+        App::place_web_page(self, message, place)
     }
 
     fn open_link(&mut self, href: &Href, tx: &mut Tx) {

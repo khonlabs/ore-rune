@@ -12,6 +12,7 @@ fn the_defaults_follow_the_system_ask_before_loading_and_hold_five_seconds() {
     assert_eq!(choices.appearance, Appearance::System);
     assert!(choices.window_tabs, "the window works in tabs until the person turns them off");
     assert_eq!(choices.list_density, Density::Full, "as Ore always listed");
+    assert_eq!(choices.renderer, Renderer::Ore, "as Ore always drew it");
     assert_eq!(choices.remote_content, RemoteContent::Ask);
     assert!(choices.sender_logos);
     assert_eq!(choices.conversation_view, ConversationView::Thread, "as Ore always read");
@@ -64,8 +65,10 @@ fn a_choice_changes_only_what_it_names() {
     choices.apply(Choice::WindowTabs(false));
     choices.apply(Choice::Panes(PaneStyle::Joined));
     choices.apply(Choice::ListDensity(Density::Compact));
+    choices.apply(Choice::Renderer(Renderer::Automatic));
     assert!(!choices.window_tabs);
     assert_eq!(choices.list_density, Density::Compact);
+    assert_eq!(choices.renderer, Renderer::Automatic);
     assert_eq!(choices.panes, PaneStyle::Joined);
     assert_eq!(choices.remote_content, RemoteContent::Load);
     assert!(!choices.single_keys);

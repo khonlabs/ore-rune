@@ -21,7 +21,7 @@ use ore_ui::keys::{Binding, Keymap, Keys, Reads, Shortcut, on_mac};
 use ore_ui::{Scheme, display, face, icons, space, widgets};
 use rune::{Chord, ChordKey, ChordMod, El, ScrollSpec, col, el, icon, row, text};
 
-use crate::{Act, Fold, ReaderHost, WrittenIn, card, chat, summary};
+use crate::{Act, Fold, ReaderHost, WrittenIn, card, chat, summary, web_page};
 
 /// The keys that open up every message of the conversation, and close them: Gmail's single keys,
 /// and on a Mac Apple Mail's ⌥⌘→ and ⌥⌘← ([`on_mac`]).
@@ -108,7 +108,8 @@ pub(crate) fn view<H: ReaderHost>(host: &H, open: &Message, answering: Option<El
         .children(summary::card(host, scheme))
         .child(list)
         .children(answering);
-    page(page_key(open.id), header, cards)
+    let page = page(page_key(open.id), header, cards);
+    if web_page::shown(host).is_empty() { page } else { web_page::follow_scroll::<H>(page) }
 }
 
 /// A conversation's page, keyed `key` and scrolling as one: its `header`, then `said`, what its

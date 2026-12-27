@@ -126,6 +126,7 @@ impl<'s> Builder<'s> {
         if display.is_table_part() {
             if !matches!(self.container(), Container::Table(_)) {
                 if !self.has_room() {
+                    self.is_partial = true;
                     return (Place::Boxed(Role::Block), Display::Block);
                 }
                 self.hold_loose_box();
@@ -403,6 +404,7 @@ impl<'s> Builder<'s> {
         let inner = Inner::of(tag, declared, display);
         let is_level = role != Role::Item;
         if !self.has_room() && (is_level || inner.is_container()) {
+            self.is_partial |= role != Role::Block || inner.is_container() || look.shows();
             if role == Role::Item {
                 self.open_own(Container::Frame(role, Frame { look, ..Frame::default() }));
                 return (Ends::Nothing, Space::default());

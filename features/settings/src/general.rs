@@ -9,6 +9,7 @@ use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::density::Density;
 use ore_core::document::RemoteContent;
 use ore_core::newer::Reveal;
+use ore_core::renderer::Renderer;
 use ore_core::{Category, Platform, Tabs};
 use ore_ui::{PaneStyle, space};
 use rune::{El, col};
@@ -27,7 +28,7 @@ pub(crate) fn view<H: SettingsHost>(host: &H, k: &Kit) -> El {
     page = page
         .child(section(k, "Appearance", appearance::<H>(choices, k)))
         .child(section(k, "Window", vec![window_tabs(host, choices.window_tabs, k)]))
-        .child(section(k, "Reading", reading::<H>(choices, k)))
+        .child(section(k, "Reading", reading(host, choices, k)))
         .child(section(k, "Inbox Tabs", inbox_tabs::<H>(choices.inbox_tabs, k)))
         .child(section(k, "Notifications", notifications::rows(host, k)));
     if let Some(icon) = AppIcon::on(Platform::current()) {
@@ -109,7 +110,7 @@ fn window_tabs<H: SettingsHost>(host: &H, on: bool, k: &Kit) -> El {
 }
 
 /// How mail shows: what a message brings from the web, and how messages make conversations.
-fn reading<H: SettingsHost>(choices: &Choices, k: &Kit) -> Vec<El> {
+fn reading<H: SettingsHost>(host: &H, choices: &Choices, k: &Kit) -> Vec<El> {
     let remote_content = Setting {
         key: "settings-remote-content",
         name: "Load remote content",
@@ -145,10 +146,11 @@ fn reading<H: SettingsHost>(choices: &Choices, k: &Kit) -> Vec<El> {
         name: "Chat: newest first",
         detail: "The latest message at the top of a chat, as the message list has it. Off, at the bottom.",
     };
-    vec![
-        remote_content.switch(k, choices.remote_content == RemoteContent::Load, |host: &mut H, on| {
-            host.make_choice(Choice::RemoteContent(if on { RemoteContent::Load } else { RemoteContent::Ask }));
-        }),
+    let mut rows = vec![remote_content.switch(k, choices.remote_content == RemoteContent::Load, |host: &mut H, on| {
+        host.make_choice(Choice::RemoteContent(if on { RemoteContent::Load } else { RemoteContent::Ask }));
+    })];
+    rows.extend(renderer(host, choices.renderer, k));
+    rows.extend([
         sender_logos.switch(k, choices.sender_logos, |host: &mut H, on| host.make_choice(Choice::SenderLogos(on))),
         group_conversations.switch(k, choices.group_conversations, |host: &mut H, on| {
             host.make_choice(Choice::GroupConversations(on));
@@ -166,7 +168,24 @@ fn reading<H: SettingsHost>(choices: &Choices, k: &Kit) -> Vec<El> {
         newest_first.switch(k, choices.chat_order.is_newest_first(), |host: &mut H, on| {
             host.make_choice(Choice::ChatOrder(ChatOrder::newest_first(on)));
         }),
-    ]
+    ]);
+    rows
+}
+
+/// What shows the mail its senders designed; none where the system has no web view to.
+fn renderer<H: SettingsHost>(host: &H, chosen: Renderer, k: &Kit) -> Option<El> {
+    let renderer = Setting {
+        key: "settings-renderer",
+        name: "Show designed mail with",
+        detail: "Ore draws newsletters, receipts and the like itself. Web View shows them in your system’s \
+                 browser engine. Automatic uses it only for mail Ore can’t draw in full.",
+    };
+    let picker = || {
+        renderer.picker(k, &Renderer::ALL, Renderer::title, chosen, |host: &mut H, renderer| {
+            host.make_choice(Choice::Renderer(renderer));
+        })
+    };
+    host.has_web_view().then(picker)
 }
 
 /// A switch for each category's tab beside Primary's, which shows while any is on and takes the

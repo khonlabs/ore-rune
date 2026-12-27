@@ -186,6 +186,16 @@ pub fn color_scheme(k: &Kit) -> ColorScheme {
     if k.dark { ColorScheme::Dark } else { ColorScheme::Light }
 }
 
+/// The kit `document` is drawn with in the window drawn with `scheme`: of the page of the colour scheme it
+/// was designed for, else the window's.
+pub fn kit<'a>(document: &Document, scheme: &'a Scheme) -> &'a Kit {
+    match document.color_scheme() {
+        Some(ColorScheme::Light) => &scheme.pages.light,
+        Some(ColorScheme::Dark) => &scheme.pages.dark,
+        None => &scheme.kit,
+    }
+}
+
 /// The body of `source`'s page, before anything says how wide it is.
 fn unmeasured<H, S: Source<H>>(source: S) -> El {
     col().key(source.key("body")).w_full()

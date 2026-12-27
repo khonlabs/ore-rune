@@ -560,5 +560,12 @@ pub fn srgb(rgb: u32) -> Color {
     Color { r: channel(16), g: channel(8), b: channel(0), a: 1.0 }
 }
 
+/// `color`'s red, green, blue and alpha, as a picture's pixels and a page's styles have them: in sRGB.
+pub fn rgba(color: Color) -> [u8; 4] {
+    let byte = |value: f32| (value * 255.0).round() as u8;
+    let channel = |light: f32| byte(rune::color::srgb_encode(light));
+    [channel(color.r), channel(color.g), channel(color.b), byte(color.a)]
+}
+
 #[cfg(test)]
 mod tests;
