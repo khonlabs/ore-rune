@@ -10,15 +10,18 @@
 //!
 //! A page the person copied words out of is read for its pictures alone ([`copied_pictures`]).
 //!
-//! The page itself, as its sender laid it out, is made safe for another message to enclose
-//! ([`enclosed`]). A draft's is read back into what the composer writes one from ([`taken_up`]).
+//! The page itself, as its sender laid it out, is made safe ([`safe`]) for another message to enclose
+//! ([`enclosed`]), or for a web view to show ([`original`]). A draft's is read back into what the composer writes one from ([`taken_up`]).
 
 mod copied;
 mod css;
 mod enclosed;
 mod flow;
+mod history;
 mod html;
+mod original;
 mod plain;
+mod safe;
 mod taken_up;
 mod tree;
 
@@ -26,6 +29,7 @@ use ore_core::{Body, Content, Document};
 
 pub use copied::{copied_pictures, picture_source};
 pub(crate) use enclosed::{Enclosed, enclosed};
+pub use original::{Original, original};
 pub use taken_up::taken_up;
 
 /// The deepest boxes, rows, quotes, lists and tables nest; deeper ones are read as lines of their

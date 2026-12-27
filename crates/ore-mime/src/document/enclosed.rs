@@ -1,28 +1,26 @@
 //! A message's page as it goes inside another message ([`enclosed`]): one that answers it, passes it
 //! on or prints it.
 //!
-//! The page comes from whoever sent the message, so it is rewritten rather than trusted: built into
-//! the tree a browser builds of it ([`Tree`]) and written out again from what is known to do nothing
-//! but show ([`writing`]), its styles as safe as its elements ([`styles`]). And it is kept to itself:
-//! elements of its own stand for its `<html>` and `<body>` where its styles or theirs ask for them,
-//! its style sheets reach only into those, and nothing it leaves open or closes twice changes what is
-//! around it.
+//! The page is written out again from what is known to do nothing but show ([`safe`]), and it is kept to
+//! itself: elements of its own stand for its `<html>` and `<body>` where its styles or theirs ask for
+//! them, its style sheets reach only into those ([`scoped`]), and nothing it leaves open or closes twice
+//! changes what is around it. A box stays where it stands: what would set it over the words written
+//! above the page ([`moves`]) is left out, as Gmail leaves it out. Its styles are otherwise kept as they
+//! are, for whatever shows the message to answer.
 //!
 //! What it shows from the web, and where its links lead, is left as its sender wrote it: Ore passes
 //! the message on, and whoever shows it next decides what it loads.
 
 mod scoping;
-mod styles;
-mod writing;
 
 use std::collections::HashSet;
 
 use super::css;
+use super::safe::{Applies, Element, Target, declarations, is_scheme, push_attribute, written};
 use super::tree::{DOCUMENT, Tag, Tree};
 use crate::content_id;
 use crate::layout::PLACED;
-use styles::declarations;
-use writing::{push_attribute, written};
+use scoping::scoped;
 
 /// A page as it goes inside another message.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -115,6 +113,9 @@ fn attributes(tag: &Tag, message: &mut Message) -> Vec<(String, String)> {
     kept
 }
 
+/// Properties that take a box out of where it stands.
+const MOVING: &[&str] = &["position", "transform", "translate", "scale", "rotate", "offset", "offset-path", "zoom"];
+
 /// The message a page goes inside.
 struct Message<'m> {
     /// The class of the element that stands for the page's `<html>`; the `<div>` in it stands for its
@@ -126,9 +127,15 @@ struct Message<'m> {
     picture: &'m mut dyn FnMut(&str) -> Option<String>,
 }
 
-impl Message<'_> {
-    /// The address the picture at `written`, as the page wrote it, is written with: `None` for one
-    /// left out.
+impl Target for Message<'_> {
+    fn element(&self, tag: &Tag) -> Element {
+        if is_placed(tag, self.files) { Element::LeftOut } else { Element::of(&tag.name) }
+    }
+
+    fn link(&self, written: &str) -> Option<String> {
+        (!runs(written) && !is_scheme(written, "data")).then(|| written.trim().to_owned())
+    }
+
     fn address(&mut self, written: &str) -> Option<String> {
         let written = written.trim();
         if is_scheme(written, "cid") {
@@ -136,6 +143,26 @@ impl Message<'_> {
         }
         (!written.is_empty() && !runs(written)).then(|| written.to_owned())
     }
+
+    fn selectors(&self, selectors: &str) -> String {
+        scoped(selectors, self.scope)
+    }
+
+    fn media(&self, query: &str) -> Applies {
+        Applies::Where(query.to_owned())
+    }
+
+    fn leaves_out(&self, property: &str, lower: &str) -> bool {
+        moves(property, lower)
+    }
+}
+
+/// Whether `property`, given `lower`, a value in lowercase, takes a box out of where it stands, to
+/// lie over what is round it: it is placed, moved or grown, or its margin is, or may be, less than
+/// none.
+fn moves(property: &str, lower: &str) -> bool {
+    let bare = property.strip_prefix('-').and_then(|vendor| vendor.split_once('-')).map_or(property, |(_, bare)| bare);
+    MOVING.contains(&bare) || bare.starts_with("margin") && lower.contains(['-', '('])
 }
 
 /// Whether `tag` is a picture Ore placed in a page for one of `files`, the Content-IDs of its message's
@@ -148,21 +175,9 @@ pub(super) fn is_placed(tag: &Tag, files: &HashSet<String>) -> bool {
         && shown().is_some_and(|id| files.contains(&id))
 }
 
-/// What a link to `written`, as the page wrote it, is written as: `None` for one left out.
-fn link(written: &str) -> Option<String> {
-    (!runs(written) && !is_scheme(written, "data")).then(|| written.trim().to_owned())
-}
-
 /// Whether address `written` runs what it holds.
 fn runs(written: &str) -> bool {
     ["javascript", "vbscript", "livescript", "mocha"].iter().any(|scheme| is_scheme(written, scheme))
-}
-
-/// Whether address `written` is of `scheme`, as a browser reads it: past any space and control
-/// characters in it.
-fn is_scheme(written: &str, scheme: &str) -> bool {
-    let mut said = written.chars().filter(|c| !c.is_whitespace() && !c.is_control());
-    scheme.chars().all(|c| said.next().is_some_and(|s| s.eq_ignore_ascii_case(&c))) && said.next() == Some(':')
 }
 
 #[cfg(test)]

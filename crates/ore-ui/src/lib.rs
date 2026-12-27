@@ -19,4 +19,4 @@ mod theme;
 pub mod widgets;
 
 pub use surface::PaneStyle;
-pub use theme::{Accent, Contrast, Pages, Scheme, Theme, Tint, srgb};
+pub use theme::{Accent, Contrast, Pages, Scheme, Theme, Tint, rgba, srgb};

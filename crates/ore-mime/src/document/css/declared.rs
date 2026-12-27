@@ -5,6 +5,7 @@ mod arranging;
 mod backgrounds;
 mod boxes;
 mod text;
+mod undrawn;
 mod wide;
 
 use ore_core::document::{
@@ -15,6 +16,7 @@ pub(crate) use arranging::{Areas, Between};
 pub(crate) use backgrounds::{LayerPaint, LayerSizeValue, ShadowValue};
 pub(crate) use boxes::{BorderSide, Placement, Stroke};
 pub(crate) use text::{CaseValue, FamilyValue, FontSize, LineValue, VerticalValue, WeightValue, WhiteSpace};
+use undrawn::Undrawn;
 
 use super::{ColorSchemes, Declaration, Dimension, Ink, Scale, Variables};
 
@@ -183,6 +185,8 @@ pub(crate) struct Declared {
     /// The colour schemes it reads in (`color-scheme`, or WebKit's first name for it,
     /// `supported-color-schemes`): the page's, on its root element.
     pub color_scheme: Option<ColorSchemes>,
+    /// What it asks for that Ore doesn't draw.
+    pub undrawn: Undrawn,
 }
 
 /// What a declaration's `inherit` and `revert` stand for.
@@ -249,6 +253,7 @@ impl Declared {
         let lower = value.to_ascii_lowercase();
         // WebKit's first names for what CSS has since taken up.
         let property = property.strip_prefix("-webkit-").unwrap_or(property);
+        self.undrawn.note(property, &lower);
         let _read = self.apply_kind(property, &lower)
             || self.apply_text(property, value, &lower)
             || self.apply_background(property, value, &lower)

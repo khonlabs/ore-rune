@@ -2,7 +2,7 @@
 
 use std::hash::Hash;
 
-use ore_core::document::{Block, ColorScheme, Document, Px, Sides, Weight};
+use ore_core::document::{Block, Document, Px, Sides, Weight};
 use ore_layout::{Fit, Layout, Manner, Reading, Type};
 use ore_ui::prose::{self, TextScale};
 use ore_ui::{Scheme, space};
@@ -55,11 +55,7 @@ impl<'a, H: 'static, S: Source<H>> Page<'a, H, S> {
     /// `source`'s page `document`, as the window drawn with `scheme` reads it, as large as `scale`
     /// has it: on the page of the colour scheme it was designed for, else in the window's.
     pub fn of(host: &'a H, source: S, document: &'a Document, scheme: &'a Scheme, scale: TextScale) -> Self {
-        let k = match document.color_scheme() {
-            Some(ColorScheme::Light) => &*scheme.pages.light,
-            Some(ColorScheme::Dark) => &*scheme.pages.dark,
-            None => &scheme.kit,
-        };
+        let k = crate::kit(document, scheme);
         // A design grows whole, so that it stays one; words alone grow in their room.
         let (manner, zoom) = match document.color_scheme() {
             Some(_) => (Manner::Designed, scale.length(1.0)),

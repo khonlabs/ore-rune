@@ -16,7 +16,7 @@ use rune_kit::{Button, Callout, ControlSize, IconButton, IconButtonVariant, Kit,
 
 use crate::{
     Fold, ReaderHost, Reading, answer, blocking, body, conversation, files, invitation, menu, scheduled, summary,
-    translation, unsubscribing,
+    translation, unsubscribing, web_page,
 };
 
 /// Seconds a body takes to come before a loader says it is coming: one from the disk never does,
@@ -241,7 +241,9 @@ fn address_row(label: &str, people: &[Address], k: &Kit) -> El {
 fn content<H: ReaderHost>(host: &H, message: &Message, scheme: &Scheme) -> El {
     let over = col().w_full().padding(space::SM).gap(space::MD).children(scheduled::banner(host, message, scheme));
     said(host, message, over, files::Room::CARD, scheme, |document| {
-        vec![body::view(host, message.id, document, Amount::Fresh, Room::Across, scheme)]
+        let drawn = || body::view(host, message.id, document, Amount::Fresh, Room::Across, scheme);
+        let in_web_view = host.renderer().in_web_view(document);
+        vec![if in_web_view { web_page::view(host, message.id, document, drawn, scheme) } else { drawn() }]
     })
 }
 

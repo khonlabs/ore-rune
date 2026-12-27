@@ -2,10 +2,11 @@
 //! are kept, the accounts' servers and passwords, what signs in to an account being added, with a
 //! password or on its service's page, the web, where senders' logos come from, the folders files
 //! are saved in, the system's notifications, the app that makes calls, the accent the person
-//! chose, and the AI providers and their keys. A run that must leave the person's own alone (the
-//! demo, the scenes, tests) keeps its preferences, passwords, keys, notifications and calls in
-//! memory, for the run alone, reaches no server but the demo's and no AI provider, draws its logos
-//! itself and keeps Ore's own accent.
+//! chose, the AI providers and their keys, and the system's web views. A run that must leave the
+//! person's own alone (the demo, the scenes, tests) keeps its preferences, passwords, keys,
+//! notifications and calls in memory, for the run alone, reaches no server but the demo's and no AI
+//! provider, draws its logos itself, keeps Ore's own accent and, but for the demo and the scenes, opens
+//! no web view.
 //!
 //! The clients Ore is at Google and Microsoft are configuration, not code: `ORE_GOOGLE_CLIENT_ID`
 //! and, for a client Google gave a secret, `ORE_GOOGLE_CLIENT_SECRET`; `ORE_MICROSOFT_CLIENT_ID`;
@@ -28,6 +29,8 @@ use super::notify::{MemoryNotifier, Notifier, SystemNotifier};
 use super::phone::{Dialer, MemoryDialer, SystemDialer};
 use super::signing_in::{Browser, Network, Nowhere, OnWeb, SignIn};
 use super::sync::{Providers, Servers, WorkerTimer};
+use super::updates::data_dir;
+use super::web_pages::{self, Views};
 use super::{APP_ID, Folders};
 
 pub(crate) struct Outside {
@@ -49,6 +52,8 @@ pub(crate) struct Outside {
     pub(crate) ai_keys: Arc<dyn Vault>,
     /// The language the system reads in, of those the assistant knows.
     pub(crate) system_language: Option<Language>,
+    /// What opens the pages the person has a web view show; none where the system has nothing to.
+    pub(crate) web_views: Option<Box<dyn Views>>,
 }
 
 impl Outside {
@@ -56,8 +61,9 @@ impl Outside {
     /// them, through `web`, their system's credential store, where Ore keeps what signs its
     /// accounts in under its app id, the servers of accounts being added, over the network, and the
     /// services' pages in the person's browser, logos from `web`, the system's notifications, its
-    /// app for calls and its accent, and the AI providers through `web`, their keys in the
-    /// credential store under an id of their own. None is reached before it is needed.
+    /// app for calls and its accent, the AI providers through `web`, their keys in the credential
+    /// store under an id of their own, and the system's web views, which keep what they run on beside
+    /// the person's mail. None is reached before it is needed.
     pub(crate) fn own(web: Arc<Web>, folders: Option<Folders>) -> Self {
         let keychain: Arc<dyn Keychain> = Arc::new(SystemKeychain::new(format!("{APP_ID}.accounts")));
         let clients = Clients::configured();
@@ -76,13 +82,14 @@ impl Outside {
             http: web,
             ai_keys: Arc::new(SystemKeychain::new(format!("{APP_ID}.ai"))),
             system_language: rune::system_languages().iter().find_map(|locale| Language::of_locale(locale)),
+            web_views: web_pages::system(data_dir().map(|dir| dir.join("web-views"))),
         }
     }
 
     /// Preferences, passwords, keys, notifications and calls that last as long as the run, the
     /// demo's servers alone, no server or service to sign in to and no AI provider, the demo
-    /// companies' logos, Ore's own accent, and no language of the system's: the same on every
-    /// machine.
+    /// companies' logos, Ore's own accent, no language of the system's and no web views: the same
+    /// on every machine.
     pub(crate) fn memory(web: Arc<dyn Fetch>, folders: Option<Folders>) -> Self {
         Self {
             prefs: Prefs::memory(),
@@ -99,6 +106,7 @@ impl Outside {
             http: Arc::new(Offline),
             ai_keys: Arc::new(MemoryKeychain::new()),
             system_language: None,
+            web_views: None,
         }
     }
 }

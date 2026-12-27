@@ -125,7 +125,6 @@ fn a_sheet_keeps_its_style_and_media_rules_and_what_only_styles_in_them() {
             "font-face",
             "brand;",
             "keyframes",
-            "supports",
             "behavior",
             "binding",
             "expression",
@@ -142,6 +141,7 @@ fn a_sheet_keeps_its_style_and_media_rules_and_what_only_styles_in_them() {
         ],
     );
     for kept in [
+        "@supports (display: grid) {\n.page .g { display: grid }\n}\n",
         ".page .btn, .page a.btn:hover { color: #fff; background: #f80; border-radius: 4px }\n",
         "@media screen and (max-width: 600px) {\n.page .col { width: 100% !important; display: block }\n}\n",
         ".page .x { color: red }\n",

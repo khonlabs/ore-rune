@@ -21,6 +21,9 @@
 //! The pictures the person sets among the words of what a composer writes decode the same way
 //! ([`drafted`]), and are let go once no composer holds them.
 //!
+//! The pictures of a message whose page a web view shows are kept as they came too, for it to
+//! decode itself ([`served`]).
+//!
 //! A message's body never changes once it is in the store (mail is sent once), so each one is
 //! read only once while it is kept. One kept by an earlier Ore is shown so, while its server is
 //! asked for the message again ([`App::body_here`](super::App::body_here)): what this Ore reads in
@@ -34,6 +37,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use ore_core::document::{Document, Href, ImageSource, SourceId};
+use ore_core::renderer::Renderer;
 use ore_core::{Body, DraftVersion, InlineImage, MessageId, ServerError, Timestamp, Unsubscribe};
 use ore_feature_composer::ComposerId;
 use ore_feature_reader::{self as reader, Picture, Reading};
@@ -47,9 +51,13 @@ use super::disk::Disk;
 use super::wake::Wake;
 use super::workers::Workers;
 use enclosed::Enclosed;
+use served::Served;
 
 mod drafted;
 mod enclosed;
+mod served;
+
+pub(crate) use served::PictureBytes;
 
 /// The longest body read on the frame its message opens, in bytes: about two milliseconds' work, of
 /// the eight a frame has.
@@ -106,11 +114,13 @@ struct Kept {
     stage: Stage,
     /// The version of the draft it was asked for as, when it is one its server changes in place.
     version: Option<DraftVersion>,
-    /// The body, once it came: it has the pictures the message carries for its page to show, and
-    /// how to leave the list it came from.
+    /// The body, once it came: it has the pictures the message carries for its page to show, how to
+    /// leave the list it came from, and the HTML a web view's page is made from.
     body: Option<Arc<Body>>,
     /// Each picture asked for so far.
     pictures: HashMap<SourceId, Slot>,
+    /// What the web view that shows it is served, while one does.
+    served: Option<Served>,
 }
 
 /// How far a body has come.
@@ -150,7 +160,7 @@ struct WebPicture {
 struct Fetched {
     of: Of,
     source: SourceId,
-    bytes: Result<Vec<u8>, FetchError>,
+    bytes: Result<Arc<[u8]>, FetchError>,
 }
 
 /// How far one picture has come.
@@ -217,7 +227,7 @@ impl Bodies {
         self.kept.values().all(|kept| {
             let stands =
                 matches!(kept.stage, Stage::Read(_) | Stage::Stale(..) | Stage::Unavailable | Stage::Failed(..));
-            stands && settled(&kept.pictures)
+            stands && settled(&kept.pictures) && kept.served.as_ref().is_none_or(Served::is_settled)
         }) && self.enclosed.values().all(|enclosed| enclosed.is_settled(settled))
             && self.drafted.iter().all(|(_, slot)| matches!(slot, Slot::Decoded(_) | Slot::Missing))
     }
@@ -225,8 +235,8 @@ impl Bodies {
     /// Brings the bodies of the `shown` messages up to date, and those of the messages `read`
     /// for their words alone: takes in what workers finished, asks the disk for each body not
     /// kept as the `version` its message is in now, loads the pictures of those shown and read
-    /// (from the web only where `allows_web` says so), and lets go of what is no longer kept. True
-    /// when anything the reader draws changed.
+    /// (from the web only where `allows_web` says so), as `renderer` shows them, and lets go of what is no
+    /// longer kept. True when anything the reader draws changed.
     pub(crate) fn refresh(
         &mut self,
         disk: &mut Disk,
@@ -234,12 +244,13 @@ impl Bodies {
         read: &[MessageId],
         version: impl Fn(MessageId) -> Option<DraftVersion>,
         allows_web: impl Fn(MessageId) -> bool,
+        renderer: Renderer,
     ) -> bool {
         let mut changed = self.take_finished();
         for &message in shown {
             self.remember(message);
             self.ask(disk, message, version(message));
-            changed |= self.load_pictures(message, allows_web(message));
+            changed |= self.load_pictures(message, allows_web(message), renderer);
         }
         for &message in read {
             self.ask(disk, message, version(message));
@@ -380,7 +391,12 @@ impl Bodies {
         }
         for fetched in self.loader.fetcher.finished() {
             let pictures = match fetched.of {
-                Of::Message(message) => self.kept.get_mut(&message).map(|kept| &mut kept.pictures),
+                Of::Message(message) => self.kept.get_mut(&message).map(|kept| {
+                    if let Some(served) = &mut kept.served {
+                        served.came(fetched.source, fetched.bytes.as_ref().ok());
+                    }
+                    &mut kept.pictures
+                }),
                 Of::Enclosure(composer) => self.enclosed.get_mut(&composer).map(Enclosed::pictures_mut),
             };
             let slot = pictures.and_then(|pictures| pictures.get_mut(&fetched.source));
@@ -424,11 +440,18 @@ impl Bodies {
         rune::task::spawn("ore-read-body", work).is_ok()
     }
 
-    /// Asks for each picture of `message`'s document not asked for yet, those on the web only when
-    /// `allows_web`, and notes those that finished decoding. True when one changed how it is drawn.
-    fn load_pictures(&mut self, message: MessageId, allows_web: bool) -> bool {
-        let Some(Kept { stage, body, pictures, .. }) = self.kept.get_mut(&message) else { return false };
+    /// Asks for each picture of `message`'s document, and of its page where `renderer` has a web view show
+    /// it, not asked for yet, those on the web only when `allows_web`, and notes those that finished
+    /// decoding. True when one changed how it is drawn.
+    fn load_pictures(&mut self, message: MessageId, allows_web: bool, renderer: Renderer) -> bool {
+        let Some(kept) = self.kept.get_mut(&message) else { return false };
+        kept.serve(kept.stage.document().is_some_and(|document| renderer.in_web_view(document)));
+        let Kept { stage, body, pictures, served, .. } = kept;
         let Some(document) = stage.document() else { return false };
+        let mut served = served.as_mut();
+        if let Some(served) = served.as_mut().filter(|_| allows_web) {
+            served.load(&self.loader, message, document.sources().len());
+        }
         let images = body.as_ref().map_or(&[][..], |body| &body.images);
         let mut changed = false;
         for (id, source) in document.sources_with_ids() {
@@ -438,7 +461,12 @@ impl Bodies {
                     let Some(slot) = self.loader.ask(images, Of::Message(message), id, source, allows_web) else {
                         continue;
                     };
-                    changed |= matches!(slot, Slot::Missing);
+                    if matches!(slot, Slot::Missing) {
+                        changed = true;
+                        if let Some(served) = &mut served {
+                            served.came(id, None);
+                        }
+                    }
                     unasked.insert(slot)
                 }
             };
@@ -477,7 +505,7 @@ impl Kept {
     /// `body`, of the draft in `version` where it is one, come so far as `stage` says, none of its
     /// pictures asked for yet.
     fn new(stage: Stage, version: Option<DraftVersion>, body: Option<Arc<Body>>) -> Self {
-        Self { stage, version, body, pictures: HashMap::new() }
+        Self { stage, version, body, pictures: HashMap::new(), served: None }
     }
 
     /// Its message is in `version` now, asked of the disk again: what was read of it stays shown.
@@ -511,12 +539,13 @@ impl App {
         let shown = reader::shown(self);
         let from_web: HashSet<MessageId> =
             shown.iter().copied().filter(|&message| reader::loads_remote_images(self, message)).collect();
+        let renderer = self.renderer();
         let mut changed = false;
         loop {
             let read = self.read_for_assistant();
             let version = |message| self.store.server_copy(message)?.version.clone();
             let allows_web = |message| from_web.contains(&message);
-            changed |= self.bodies.refresh(&mut self.disk, &shown, &read, version, allows_web);
+            changed |= self.bodies.refresh(&mut self.disk, &shown, &read, version, allows_web, renderer);
             if !self.take_read_for_assistant() {
                 break;
             }
@@ -531,7 +560,7 @@ impl App {
 /// Workers fetching pictures from `web`, waking the window through `wake` with each.
 fn fetcher(web: Arc<dyn Fetch>, wake: Wake) -> Workers<WebPicture, Fetched> {
     Workers::new("ore-fetch-picture", FETCHED_AT_ONCE, wake, move |job: WebPicture| Fetched {
-        bytes: web.picture(job.href.as_str()),
+        bytes: web.picture(job.href.as_str()).map(Arc::from),
         of: job.of,
         source: job.source,
     })

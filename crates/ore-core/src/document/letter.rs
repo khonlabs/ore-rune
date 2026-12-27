@@ -44,7 +44,8 @@ impl Document {
             return self;
         }
         let families = self.families().to_vec();
-        letter.on(Canvas { fill: None, ..self.canvas }).with_families(families)
+        let is_partial = self.is_partial();
+        letter.on(Canvas { fill: None, ..self.canvas }).with_families(families).read_in_part(is_partial)
     }
 }
 

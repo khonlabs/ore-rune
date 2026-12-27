@@ -56,6 +56,9 @@ pub trait SettingsHost: 'static {
     fn settings_mut(&mut self) -> &mut Settings;
     /// What the person chose for the whole app.
     fn choices(&self) -> &Choices;
+    /// Whether the system has a web view to show mail in; where it has none, General leaves out the choice
+    /// of what shows it.
+    fn has_web_view(&self) -> bool;
     /// Takes in `choice`, carries it out and keeps it for the next launch.
     fn make_choice(&mut self, choice: Choice);
     /// Every key that works, grouped as the Shortcuts page lists them, from the tables the keys

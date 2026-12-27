@@ -126,3 +126,16 @@ fn brackets_deeper_than_any_query_needs_are_unknown() {
     let crafted = "(".repeat(100_000);
     assert_eq!(holds(&crafted), NEVER);
 }
+
+#[test]
+fn the_widths_it_holds_at_are_ranges() {
+    let px = Px::new;
+    let ranges = |query: &str| Media::of(query).ranges(ColorScheme::Light);
+    assert_eq!(ranges("screen"), [(Px::ZERO, None)]);
+    assert_eq!(ranges("print"), []);
+    assert_eq!(ranges("(prefers-color-scheme: dark) and (min-width: 10px)"), []);
+    assert_eq!(ranges("(min-width: 600px)"), [(px(600.0), None)]);
+    assert_eq!(ranges("(min-width: 300px) and (max-width: 600px)"), [(px(300.0), Some(just_over(px(600.0))))]);
+    assert_eq!(ranges("(max-width: 299px), (min-width: 600px)").len(), 2);
+    assert_eq!(ranges("(width < 500px), (width >= 500px)"), [(Px::ZERO, None)], "side by side they are one");
+}

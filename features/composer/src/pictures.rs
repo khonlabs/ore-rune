@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use ore_core::OutgoingAttachment;
 use ore_page::Picture;
-use ore_ui::{Scheme, space};
-use rune::{ClipboardContent, Color, ImageLimits, InlineImage, Pixels, probe_raster};
+use ore_ui::{Scheme, rgba, space};
+use rune::{ClipboardContent, ImageLimits, InlineImage, Pixels, probe_raster};
 
 use crate::dock::{ComposerId, Stage};
 use crate::files::{FileBatch, Place};
@@ -111,11 +111,6 @@ fn drawn<H: ComposerHost>(
         Picture::Pending => Some((waiting(), own?)),
         Picture::Unavailable => None,
     }
-}
-
-/// `colour` as a pixel of it is.
-fn rgba(colour: Color) -> [u8; 4] {
-    u32::from_str_radix(colour.hex().trim_start_matches('#'), 16).unwrap_or_default().to_be_bytes()
 }
 
 /// Takes what the person pasted in composer `id` at `now`, where it is more than words, as Gmail does:

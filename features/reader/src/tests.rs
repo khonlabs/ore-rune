@@ -97,6 +97,12 @@ pub(crate) struct Host {
     pub(crate) translating: Vec<(String, ore_ai::Language)>,
     /// The conversations printed, in turn.
     pub(crate) printed: Vec<Vec<MessageId>>,
+    /// What shows the mail its senders designed.
+    pub(crate) renderer: Renderer,
+    /// The web views pages are in, each as tall as it is once laid out.
+    pub(crate) web_views: HashMap<MessageId, (rune::NativeView, Option<f32>)>,
+    /// Each place a page was given for a web view to show it, in turn.
+    pub(crate) placed: Vec<(MessageId, WebPagePlace)>,
     /// The messages the person asked to download.
     pub(crate) downloaded: Vec<MessageId>,
     /// The messages forwarded as files, each time.
@@ -200,6 +206,23 @@ impl ReaderHost for Host {
             None if self.settled => Picture::Unavailable,
             None => Picture::Pending,
         }
+    }
+
+    fn renderer(&self) -> Renderer {
+        self.renderer
+    }
+
+    fn web_page(&self, message: MessageId) -> WebPage<'_> {
+        match self.web_views.get(&message) {
+            None => WebPage::Drawn,
+            Some((view, None)) => WebPage::Loading(view),
+            Some((view, Some(height))) => WebPage::Shown { view, height: *height, covered: self.reader.is_asking() },
+        }
+    }
+
+    fn place_web_page(&mut self, message: MessageId, place: WebPagePlace) -> bool {
+        self.placed.push((message, place));
+        false
     }
 
     fn open_link(&mut self, href: &Href, _: &mut Tx) {
@@ -471,6 +494,9 @@ pub(crate) fn reading_sized(
         files_added_to_assistant: Vec::new(),
         translating: Vec::new(),
         printed: Vec::new(),
+        renderer: Renderer::default(),
+        web_views: HashMap::new(),
+        placed: Vec::new(),
         downloaded: Vec::new(),
         forwarded_attached: Vec::new(),
         filters_like: Vec::new(),

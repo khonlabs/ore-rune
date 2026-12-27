@@ -29,12 +29,13 @@
 //! actions stay put. Under Reduce Motion it only fades in.
 //!
 //! A body shows as its [`Document`], which the app reads from it off the UI thread, its text as
-//! large as the person reads it ([`ReaderHost::text_scale`]). In either view, what a reply quotes
-//! of the conversation and its sender's signature are trimmed, as Gmail trims them: three dots
-//! stand in their place, and show them there. Pictures on the web wait for the
-//! person to load them, a message at a time, unless they chose in Settings to load them (never in
-//! Junk: [`RemoteContent`]), and a link that could mislead about where it goes is shown to them
-//! before it opens.
+//! large as the person reads it ([`ReaderHost::text_scale`]). In a thread, one its sender designed
+//! shows in the system's web view instead where the person chose so ([`ReaderHost::renderer`],
+//! [`WebPage`]). In either view, what a reply quotes of the conversation and its sender's signature
+//! are trimmed, as Gmail trims them: three dots stand in their place, and show them there. Pictures
+//! on the web wait for the person to load them, a message at a time, unless they chose in Settings
+//! to load them (never in Junk: [`RemoteContent`]), and a link that could mislead about where it
+//! goes is shown to them before it opens.
 
 #![forbid(unsafe_code)]
 
@@ -62,6 +63,7 @@ mod transcript;
 mod translation;
 mod triage;
 mod unsubscribing;
+mod web_page;
 mod words;
 
 use std::cmp::Reverse;
@@ -75,6 +77,7 @@ use ore_calendar::invitation::Standing;
 use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::document::{Href, LinkCheck, RemoteContent, SourceId};
 use ore_core::open_conversation::{self, Effect, Event};
+use ore_core::renderer::Renderer;
 use ore_core::selection::Rows;
 use ore_core::{
     AccountId, Address, Answer, Document, MailIntent, MailStore, Message, MessageId, OpenConversation, Scope,
@@ -84,7 +87,7 @@ use ore_ui::face::Face;
 use ore_ui::keys::{Keyboard, Keymap, Paging, Press, ShortcutGroup};
 use ore_ui::prose::TextScale;
 use ore_ui::{Scheme, motion, widgets};
-use rune::{Edge, El, Image, Tx, col};
+use rune::{Edge, El, Image, ScrollPos, Tx, col};
 
 pub use ore_page::Picture;
 
@@ -98,6 +101,7 @@ pub use answer::answer;
 pub use asking::follow_store;
 pub use conversation::expand_all;
 pub use files::{FileState, ask_before_opening};
+pub use links::press as follow_link;
 pub use menu::{open_menu, open_on_message};
 pub use offers::{Act, act, offers};
 pub use snoozing::open_at as open_snooze_menu;
@@ -106,6 +110,7 @@ pub use toolbar::actions;
 pub use transcript::{copy_as_markdown, poll as poll_transcript, print_all};
 pub use translation::{poll as poll_translations, translate_conversation, translated};
 pub use triage::{Command, ask, run, run_on};
+pub use web_page::{WebPage, WebPagePlace, shown as web_pages, turn_wheel};
 
 /// What the reader needs from the app that embeds it.
 pub trait ReaderHost: 'static {
@@ -153,6 +158,15 @@ pub trait ReaderHost: 'static {
     fn reading(&self, message: MessageId) -> Reading<'_>;
     /// How far picture `source` of `message`'s document has come.
     fn picture(&self, message: MessageId, source: SourceId) -> Picture<'_>;
+    /// What shows the mail its senders designed: what the person chose, where the system has a web view,
+    /// else Ore.
+    fn renderer(&self) -> Renderer;
+    /// How `message`'s page shows in a web view, once the reader has placed it
+    /// ([`ReaderHost::place_web_page`]).
+    fn web_page(&self, message: MessageId) -> WebPage<'_>;
+    /// The reader placed `message`'s page, for a web view to show, as `place` says: the app opens it there,
+    /// and keeps it while the message shows. Whether it reads it otherwise than before.
+    fn place_web_page(&mut self, message: MessageId, place: WebPagePlace) -> bool;
     /// Opens `href`, a link the person chose to follow.
     fn open_link(&mut self, href: &Href, tx: &mut Tx);
     /// How to leave the list `message` came from, once its body came and names one.
@@ -315,6 +329,9 @@ pub struct Reader {
     summary: Summary,
     /// The messages read in the person's language: kept from one conversation to the next.
     translations: Translations,
+    /// How far the conversation is scrolled while a web view shows one of its pages, for the wheel
+    /// turned over that to go on from ([`turn_wheel`]).
+    scrolled: ScrollPos,
 }
 
 /// Where a message the reader opens comes in from: the side of the one it showed before that the

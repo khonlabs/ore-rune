@@ -9,7 +9,7 @@
 
 use ore_core::document::{ColorScheme, Document, Px, Window, Windows};
 
-use super::super::css::{Budget, View};
+use super::super::css::{Budget, View, just_under};
 use super::super::tree::Tree;
 use super::{Builder, Head, Names};
 
@@ -54,10 +54,12 @@ pub(super) fn read(tree: &Tree, head: &Head<'_>) -> Document {
     let widest = read(&first, Names::default(), &mut Budget::default());
     // The others share what matching one page spends, whatever the first did.
     let mut budget = Budget::default();
+    let mut is_partial = widest.is_partial();
     let mut others: Vec<(Vec<Windows>, Document)> = Vec::new();
     for reading in readings {
         let last = others.last().map_or(&widest, |(_, document)| document);
         let document = read(&reading, Names::on_from(last), &mut budget);
+        is_partial |= document.is_partial();
         if is_alike(&document, &widest) {
             continue;
         }
@@ -71,7 +73,7 @@ pub(super) fn read(tree: &Tree, head: &Head<'_>) -> Document {
         let documents = std::iter::repeat_n(document, windows.len());
         windows.into_iter().zip(documents)
     });
-    widest.with_readings(each.collect())
+    widest.with_readings(each.collect()).read_in_part(is_partial)
 }
 
 /// Whether two readings show the same, whichever pictures and typefaces others name.
@@ -89,10 +91,10 @@ fn told_apart<'s>(head: &'s Head<'_>, most: usize) -> Vec<Reading<'s>> {
             let from = place.checked_sub(1).map_or(Px::ZERO, |before| widths[before]);
             let to = widths.get(place).copied();
             let width = match to {
-                Some(to) => to.get() - 1.0 / 64.0,
-                None => from.get().max(USUAL),
+                Some(to) => just_under(to),
+                None => from.max(Px::new(USUAL)),
             };
-            let window = Window { scheme, width: Px::new(width) };
+            let window = Window { scheme, width };
             let reads = head.read_in(window);
             // A page that says nothing of it is written for a light window.
             let window = Window { scheme: reads.unwrap_or_default(), ..window };

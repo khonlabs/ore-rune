@@ -44,6 +44,7 @@ mod sync;
 mod unsubscribing;
 mod updates;
 mod wake;
+mod web_pages;
 mod welcome;
 mod workers;
 mod workspace;
@@ -113,6 +114,7 @@ pub(crate) use updates::Demo as DemoUpdates;
 use updates::Updating;
 pub(crate) use updates::{data_dir, quit_for_update, this_copy, warm_if_asked};
 use wake::Wake;
+use web_pages::WebPages;
 use welcome::Mark;
 
 use crate::shell::MenuBar;
@@ -180,6 +182,8 @@ pub struct App {
     pub(crate) reader: Reader,
     /// The bodies the reader shows, read and with their pictures.
     pub(crate) bodies: Bodies,
+    /// The pages the reader shows in web views.
+    pub(crate) web_pages: WebPages,
     /// The invitations the messages the reader shows carry, read and matched to the calendars.
     pub(crate) invitations: Invitations,
     /// The message the rows beside it were last fetched around.
@@ -305,7 +309,8 @@ impl App {
     /// on the web fetched through `web`, and the files the person opens and saves written into
     /// `folders`.
     pub(crate) fn demo(web: Arc<dyn Fetch>, folders: Option<Folders>) -> Self {
-        Self::start(Source::Memory, fixture::demo(), Mail::Open, Outside::memory(web, folders))
+        let outside = Outside { web_views: web_pages::system(None), ..Outside::memory(web, folders) };
+        Self::start(Source::Memory, fixture::demo(), Mail::Open, outside)
     }
 
     /// Adds the demo account beside the fixture's, its mailboxes and mail on its server in memory.
@@ -342,6 +347,7 @@ impl App {
             http,
             ai_keys,
             system_language,
+            web_views,
         } = outside;
         let wake = Wake::default();
         let (preferences, kept) = Preferences::start(prefs, wake.clone());
@@ -359,6 +365,7 @@ impl App {
             calendar: Calendar::new(kept.calendar_view, kept.calendar_choices),
             disk,
             bodies: Bodies::new(web.clone(), wake.clone()),
+            web_pages: WebPages::new(web_views, wake.clone()),
             invitations: Invitations::new(format::zone(), wake.clone()),
             nearby: Nearby::default(),
             avatars: Avatars::new(logos, wake.clone()),

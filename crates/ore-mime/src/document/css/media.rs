@@ -75,6 +75,27 @@ impl Media {
         !windows.any(|window| self.holds(window))
     }
 
+    /// The widths a window of `scheme` it holds in may have: from each up to the narrowest that is too
+    /// wide, where any is.
+    pub fn ranges(&self, scheme: ColorScheme) -> Vec<(Px, Option<Px>)> {
+        let mut starts = self.widths();
+        starts.push(Px::ZERO);
+        starts.sort_unstable();
+        starts.dedup();
+        let mut ranges: Vec<(Px, Option<Px>)> = Vec::new();
+        for (place, &from) in starts.iter().enumerate() {
+            if !self.holds(Window { scheme, width: from }) {
+                continue;
+            }
+            let to = starts.get(place + 1).copied();
+            match ranges.last_mut() {
+                Some(last) if last.1 == Some(from) => last.1 = to,
+                _ => ranges.push((from, to)),
+            }
+        }
+        ranges
+    }
+
     /// The widths it tells windows apart at: the narrowest of each that is on the wide side.
     pub fn widths(&self) -> Vec<Px> {
         let mut widths = Vec::new();
@@ -246,9 +267,17 @@ fn exactly(width: Px) -> Condition<Feature> {
     Condition::All(vec![at_least(width), at_most(width)])
 }
 
+/// How much wider the next width is: what a browser lays out by.
+const STEP: f32 = 1.0 / 64.0;
+
 /// The narrowest width wider than `width`.
 fn just_over(width: Px) -> Px {
-    Px::new(width.get() + 1.0 / 64.0)
+    Px::new(width.get() + STEP)
+}
+
+/// The widest width narrower than `width`.
+pub(crate) fn just_under(width: Px) -> Px {
+    Px::new(width.get() - STEP)
 }
 
 fn bound(value: Option<&str>, feature: fn(Px) -> Condition<Feature>) -> Condition<Feature> {

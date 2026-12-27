@@ -1,18 +1,21 @@
-//! The conversation a draft goes on from, found where the program that wrote the draft set it
-//! ([`find`]): in Gmail's `gmail_quote`, as Ore and many others write it too; in the `blockquote
+//! The conversation a page goes on from, found where the program that wrote the page set it: in Gmail's `gmail_quote`, as Ore and many others write it too; in the `blockquote
 //! type="cite"` Apple Mail and Thunderbird quote in, under the line that introduces it; or under the
 //! header Outlook writes over it.
 //!
 //! It is found by how each marks it, never by its words, which are in any language. And only one that
-//! ends the draft is: what the person wrote between or under what they quote, a signature aside, stays
+//! ends the page is: what its writer wrote between or under what they quote, a signature aside, stays
 //! in its place among it, as their own text.
+//!
+//! A draft's is taken out of it, to go on with ([`find`]); a message's is trimmed where it is, for
+//! whoever reads the message to open ([`trim`]).
 
 use std::collections::HashSet;
 
 use ore_core::Enclosed;
 
-use super::super::enclosed::enclosed_part;
-use super::super::tree::{DOCUMENT, Tag, Tree};
+use super::enclosed::enclosed_part;
+use super::safe::TRIMMED;
+use super::tree::{DOCUMENT, Tag, Tree};
 use crate::text::plain_text;
 
 /// The conversation a draft goes on from.
@@ -32,10 +35,20 @@ pub(super) fn find(tree: &mut Tree) -> Option<History> {
     gmail(tree).or_else(|| cited(tree)).or_else(|| outlook(tree))
 }
 
+/// Sets the conversation the page `tree` ends with in a [`TRIMMED`] element, with the signature under it:
+/// none where the page says nothing over it, as a message passed on without a word does.
+pub(super) fn trim(tree: &mut Tree) {
+    let quote = ending(tree, |tag| is_gmail(tag) || is_cite(tag));
+    let start = quote.or_else(|| outlook_header(tree)).filter(|&start| shown_before(tree, start).is_some());
+    if let Some(start) = start {
+        tree.gather_from(start, TRIMMED);
+    }
+}
+
 /// In Gmail's `<div class="gmail_quote">`: what introduces it in its `gmail_attr`, then a reply's
 /// quote in a `<blockquote>`, or what a forward carries as it was.
 fn gmail(tree: &mut Tree) -> Option<History> {
-    let quote = ending(tree, |tag| tag.name == "div" && has_class(tag, "gmail_quote"))?;
+    let quote = ending(tree, is_gmail)?;
     let introduces = tree.children(quote).find(|&node| tree.shows(node))?;
     let head = tree.tag(introduces).filter(|tag| has_class(tag, "gmail_attr")).map(|_| words(tree, introduces))?;
     let shown: Vec<usize> = tree.children(quote).filter(|&node| node != introduces && tree.shows(node)).collect();
@@ -59,10 +72,6 @@ fn gmail(tree: &mut Tree) -> Option<History> {
 /// In a `<blockquote type="cite">`, introduced by the line before it, as Thunderbird and Mail on a phone
 /// write it, or by its own first line, as Mail on a Mac does.
 fn cited(tree: &mut Tree) -> Option<History> {
-    let is_cite = |tag: &Tag| {
-        let cites = || tag.attribute("type").is_some_and(|kind| kind.eq_ignore_ascii_case("cite"));
-        tag.name == "blockquote" && cites()
-    };
     let quote = ending(tree, is_cite)?;
     let introduction = shown_before(tree, quote)
         .filter(|&node| {
@@ -84,12 +93,7 @@ fn cited(tree: &mut Tree) -> Option<History> {
 /// Under Outlook's header (`divRplyFwdMsg`): everything after it, as Outlook sets off neither what it
 /// answers nor what it forwards but by the line over the header.
 fn outlook(tree: &mut Tree) -> Option<History> {
-    let named = |tree: &Tree, node: usize, name: &str| tree.tag(node).and_then(|tag| tag.attribute("id")) == Some(name);
-    let header = tree.inside(DOCUMENT).find(|&node| named(tree, node, "divRplyFwdMsg"))?;
-    let around = tree.parent(header)?;
-    if shows_after(tree, around) {
-        return None;
-    }
+    let header = outlook_header(tree)?;
     let head = words(tree, header);
     let original = tree.gather_after(header);
     while let Some(before) = tree.previous(header).filter(|&node| !tree.shows(node)) {
@@ -97,6 +101,24 @@ fn outlook(tree: &mut Tree) -> Option<History> {
     }
     tree.remove(header);
     Some(History { kind: Enclosed::Forward, head, original, whole: original })
+}
+
+/// The header Outlook writes over the conversation, where what is under it ends the page.
+fn outlook_header(tree: &Tree) -> Option<usize> {
+    let is_header = |tag: &Tag| tag.attribute("id") == Some("divRplyFwdMsg");
+    let header = tree.inside(DOCUMENT).find(|&node| tree.tag(node).is_some_and(is_header))?;
+    (!shows_after(tree, tree.parent(header)?)).then_some(header)
+}
+
+/// Whether `tag` is what Gmail sets a conversation in.
+fn is_gmail(tag: &Tag) -> bool {
+    tag.name == "div" && has_class(tag, "gmail_quote")
+}
+
+/// Whether `tag` is what Apple Mail and Thunderbird quote in.
+fn is_cite(tag: &Tag) -> bool {
+    let cites = || tag.attribute("type").is_some_and(|kind| kind.eq_ignore_ascii_case("cite"));
+    tag.name == "blockquote" && cites()
 }
 
 /// The first element `is` takes that ends the page: the outermost of those inside one another.

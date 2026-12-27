@@ -14,6 +14,7 @@ use ore_core::density::Density;
 use ore_core::document::RemoteContent;
 use ore_core::new_mail::Notify;
 use ore_core::newer::Reveal;
+use ore_core::renderer::Renderer;
 use ore_core::{AccountId, Tabs};
 use ore_feature_calendar::{CalendarChoice, CalendarChoices, HourHeight, Kind, WeekStart, WorkingHours};
 use ore_feature_settings::{Appearance, Choice, Choices, UNDO_SEND_CHOICES};
@@ -39,6 +40,8 @@ const APPEARANCE: &str = "appearance";
 /// "separate" or "joined".
 const PANES: &str = "window.panes";
 const LOAD_REMOTE_CONTENT: &str = "reading.load-remote-content";
+/// "ore", "web-view" or "automatic".
+const RENDERER: &str = "reading.renderer";
 const TEXT_SCALE: &str = "reading.text-scale-percent";
 const SENDER_LOGOS: &str = "reading.sender-logos";
 const GROUP_CONVERSATIONS: &str = "reading.group-conversations";
@@ -155,6 +158,7 @@ impl Kept {
         let remote_content = prefs
             .get::<bool>(LOAD_REMOTE_CONTENT)
             .map(|load| if load { RemoteContent::Load } else { RemoteContent::Ask });
+        let renderer = prefs.get::<String>(RENDERER).and_then(|name| Renderer::named(&name));
         let conversation_view = prefs.get::<String>(CONVERSATION_VIEW).and_then(|name| ConversationView::named(&name));
         let chat_order = prefs.get::<bool>(CHAT_NEWEST_FIRST).map(ChatOrder::newest_first);
         let newer_mail = prefs.get::<String>(NEWER_MAIL).and_then(|name| Reveal::named(&name));
@@ -171,6 +175,7 @@ impl Kept {
                 window_tabs: prefs.get(USE_TABS).unwrap_or(defaults.window_tabs),
                 list_density: list_density.unwrap_or(defaults.list_density),
                 remote_content: remote_content.unwrap_or(defaults.remote_content),
+                renderer: renderer.unwrap_or(defaults.renderer),
                 sender_logos: prefs.get(SENDER_LOGOS).unwrap_or(defaults.sender_logos),
                 group_conversations: prefs.get(GROUP_CONVERSATIONS).unwrap_or(defaults.group_conversations),
                 inbox_tabs: prefs
@@ -346,6 +351,7 @@ impl Writer {
             Preference::Choice(Choice::Appearance(appearance)) => prefs.set(APPEARANCE, appearance.name()),
             Preference::Choice(Choice::Panes(panes)) => prefs.set(PANES, panes.name()),
             Preference::Choice(Choice::WindowTabs(on)) => prefs.set(USE_TABS, &on),
+            Preference::Choice(Choice::Renderer(renderer)) => prefs.set(RENDERER, renderer.name()),
             Preference::Choice(Choice::ListDensity(density)) => prefs.set(LIST_DENSITY, density.name()),
             Preference::Choice(Choice::RemoteContent(remote_content)) => {
                 prefs.set(LOAD_REMOTE_CONTENT, &(remote_content == RemoteContent::Load))
