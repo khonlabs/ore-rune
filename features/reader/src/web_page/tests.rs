@@ -3,7 +3,7 @@ use ore_core::{MailStore, Scope, fixture};
 use rune::{ElementInfo, NativeView, Runtime};
 
 use super::*;
-use crate::tests::{Host, open_anew, reading, settle};
+use crate::tests::{Host, InWebView, open_anew, reading, settle};
 use ore_core::renderer::Renderer;
 
 /// Seconds from one frame to the next.
@@ -25,11 +25,11 @@ fn open(document: Document) -> (Runtime<Host>, MessageId) {
     (rt, message)
 }
 
-/// The page in a web view, laid out `height` tall, or loading.
-fn in_web_view(rt: &mut Runtime<Host>, message: MessageId, height: Option<f32>) {
+/// The page in a web view, as far as `to`.
+fn in_web_view(rt: &mut Runtime<Host>, message: MessageId, to: InWebView) {
     rt.update(|host, _| {
         let view = host.web_views.remove(&message).map_or_else(NativeView::new, |(view, _)| view);
-        host.web_views.insert(message, (view, height));
+        host.web_views.insert(message, (view, to));
     });
     settle(rt);
 }
@@ -45,23 +45,26 @@ fn scrolled(rt: &Runtime<Host>) -> f32 {
 }
 
 #[test]
-fn ore_draws_a_page_until_its_web_view_has_it_laid_out() {
+fn ore_draws_a_page_until_its_web_view_has_it_drawn() {
     let (mut rt, message) = open(designed(3));
     assert_eq!(shown(&rt.state), [message]);
     let drawn = element(&rt, "body", message).expect("Ore draws it").rect;
 
-    in_web_view(&mut rt, message, None);
-    assert_eq!(element(&rt, "body", message).expect("still drawn").rect, drawn, "nothing moved");
-    let views = rt.native_views();
-    let [_, top, width, height] = views[0].rect;
-    assert_eq!((views.len(), top, width, height), (1, drawn[1], drawn[2], LOADING_HEIGHT), "loading as wide as it");
-    assert_eq!(views[0].clip.expect("cut").map(f32::round)[3], LOADING_SHOWS, "and unseen");
+    for (to, tall) in [(None, LOADING_HEIGHT), (Some(420.0), 420.0)] {
+        in_web_view(&mut rt, message, InWebView::Loading(to));
+        assert_eq!(element(&rt, "body", message).expect("still drawn").rect, drawn, "nothing moved");
+        let views = rt.native_views();
+        let [_, top, width, height] = views[0].rect;
+        assert_eq!((views.len(), top, width, height), (1, drawn[1], drawn[2], tall), "as wide as it");
+        assert_eq!(views[0].clip.expect("cut").map(f32::round)[3], UNSEEN_SHOWS, "and unseen");
+        assert!(views[0].opacity <= UNSEEN_OPACITY && views[0].inert, "nor pressed");
+    }
 
-    in_web_view(&mut rt, message, Some(420.0));
+    in_web_view(&mut rt, message, InWebView::Shown(420.0));
     assert!(element(&rt, "body", message).is_none());
     let views = rt.native_views();
     assert_eq!((views.len(), views[0].rect[2], views[0].rect[3]), (1, drawn[2], 420.0));
-    assert!(!views[0].inert);
+    assert!(!views[0].inert && views[0].opacity == 1.0);
 }
 
 #[test]
@@ -93,7 +96,7 @@ fn the_app_hears_where_the_page_is_and_again_when_it_reads_otherwise() {
 #[test]
 fn a_page_shows_under_what_is_asked_over_the_window_where_its_web_view_cant() {
     let (mut rt, message) = open(designed(3));
-    in_web_view(&mut rt, message, Some(420.0));
+    in_web_view(&mut rt, message, InWebView::Shown(420.0));
     rt.update(|host, _| crate::open_on_message(host, message, None, rune::PointerPress { x: 400.0, y: 300.0 }));
     settle(&mut rt);
     assert!(element(&rt, "body", message).is_some(), "drawn behind the menu");
@@ -120,7 +123,7 @@ fn only_what_a_thread_shows_in_its_senders_design_is_for_a_web_view() {
 #[test]
 fn the_wheel_over_a_web_view_moves_the_conversation() {
     let (mut rt, message) = open(designed(3));
-    in_web_view(&mut rt, message, Some(3000.0));
+    in_web_view(&mut rt, message, InWebView::Shown(3000.0));
     let turn = |rt: &mut Runtime<Host>, by, notched| rt.update(|host, tx| turn_wheel(host, by, notched, tx));
 
     turn(&mut rt, 40.0, false);

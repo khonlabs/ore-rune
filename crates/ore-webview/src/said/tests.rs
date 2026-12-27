@@ -1,5 +1,15 @@
 use super::*;
 
+const PAGE: PageId = PageId(12);
+
+/// What the page [`PAGE`] saying `message` tells Ore.
+fn heard(message: &str) -> Option<PageEvent> {
+    super::heard(&HERE.page(PAGE), message).map(|(page, event)| {
+        assert_eq!(page, PAGE);
+        event
+    })
+}
+
 #[test]
 fn the_page_says_how_tall_it_is_and_whether_it_scrolls_across() {
     assert_eq!(
@@ -18,6 +28,20 @@ fn the_page_says_how_tall_it_is_and_whether_it_scrolls_across() {
         r#"{"kind":"laid","height":10}"#,
     ] {
         assert_eq!(heard(unread), None, "{unread}");
+    }
+}
+
+#[test]
+fn a_page_says_once_it_is_drawn() {
+    assert_eq!(heard(r#"{"kind":"drawn"}"#), Some(PageEvent::Drawn));
+}
+
+#[test]
+fn only_a_page_tells_ore_anything() {
+    let drawn = r#"{"kind":"drawn"}"#;
+    assert_eq!(super::heard(&HERE.page(PageId(3)), drawn), Some((PageId(3), PageEvent::Drawn)));
+    for elsewhere in [HERE.blank(), HERE.picture(PAGE, SourceId(1)), "https://shop.example/page/12".to_owned()] {
+        assert_eq!(super::heard(&elsewhere, drawn), None, "{elsewhere}");
     }
 }
 
@@ -47,8 +71,9 @@ fn the_person_asks_for_a_menu_over_the_page_or_a_picture_ore_serves() {
         other => panic!("{other:?}"),
     };
     assert_eq!(over("null"), None);
-    assert_eq!(over(&format!(r#""{}""#, crate::picture_address(SourceId(3)))), Some(SourceId(3)));
-    for elsewhere in ["", "https://shop.example/hero.png", "data:image/png;base64,AAAA"] {
+    assert_eq!(over(&format!(r#""{}""#, crate::picture_address(PAGE, SourceId(3)))), Some(SourceId(3)));
+    let another = crate::picture_address(PageId(11), SourceId(3));
+    for elsewhere in ["", "https://shop.example/hero.png", "data:image/png;base64,AAAA", &another] {
         assert_eq!(over(&format!(r#""{elsewhere}""#)), None, "{elsewhere}");
     }
 }

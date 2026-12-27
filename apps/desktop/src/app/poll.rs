@@ -26,7 +26,7 @@ impl App {
         let changed = self.take_news(now, tx)
             | self.move_mail_on(now, tx)
             | self.follow_mail(now, tx)
-            | self.refresh_pages(tx)
+            | self.refresh_pages(now, tx)
             | self.follow_quit(now, tx)
             | self.poll_assistant(now);
         self.look_nearby();
@@ -83,11 +83,12 @@ impl App {
         listed | set | told | faces | ticked
     }
 
-    /// Brings the bodies, pages and pictures the window shows up to date, and has what is asked of a
-    /// conversation go once every body it needs has come. True when what the window shows changed.
-    fn refresh_pages(&mut self, tx: &mut Tx) -> bool {
+    /// Brings the bodies, pages and pictures the window shows up to date, `now` by its clock, and has what
+    /// is asked of a conversation go once every body it needs has come. True when what the window shows
+    /// changed.
+    fn refresh_pages(&mut self, now: f64, tx: &mut Tx) -> bool {
         let read = self.refresh_bodies()
-            | self.refresh_web_pages(tx)
+            | self.refresh_web_pages(now, tx)
             | reader::poll_transcript(self, tx)
             | reader::poll_summary(self)
             | reader::poll_translations(self);
@@ -129,6 +130,7 @@ impl App {
             self.dock.next_due(),
             message_list::next_due(self),
             self.notices.next_due(),
+            self.web_pages.next_due(now),
             self.syncs.next_lookup(now),
             self.progress_due(now),
             self.quitting.says_at(),

@@ -3,9 +3,11 @@
 //! Ore would draw the page ([`ReaderHost::place_web_page`]); a chat, which shows only what each message says
 //! itself, has none.
 //!
-//! Ore draws the page until the web view has it laid out, as tall as it is, so nothing jumps or blinks as
-//! a message opens; and again under whatever is asked over the window, where no web view shows. What the
-//! page's web view hears is the window's all the same: the wheel moves the conversation ([`turn_wheel`]).
+//! Ore draws the page until the web view has it drawn, as tall as it is, so nothing jumps or blinks as
+//! a message opens: the web view is made that tall behind it, unseen ([`unseen`]), so that showing the page
+//! only uncovers it. Ore draws it again under whatever is asked over the window, where no web view shows.
+//! What the page's web view hears is the window's all the same: the wheel moves the conversation
+//! ([`turn_wheel`]).
 
 use ore_core::chat::ConversationView;
 use ore_core::document::{ColorScheme, Window};
@@ -19,18 +21,21 @@ use crate::{Fold, ReaderHost, conversation, translation};
 /// tall its window is.
 const LOADING_HEIGHT: f32 = 600.0;
 
-/// How much of a web view shows while its page loads, in points. Rune puts no host in the window that
-/// nothing shows of, and a page loads only once its host is there.
-const LOADING_SHOWS: f32 = 1.0;
+/// How much of a web view that isn't to be seen shows, in points, and how faintly. Rune puts no host in the
+/// window that nothing shows of, and a page is laid out and drawn only once its host is there; on Windows
+/// what a host holds is never faint.
+const UNSEEN_SHOWS: f32 = 1.0;
+const UNSEEN_OPACITY: f32 = 0.02;
 
 /// How a message's page shows in a web view the app keeps for it.
 #[derive(Clone, Copy, Debug)]
 pub enum WebPage<'a> {
     /// Not yet, or not at all: the reader draws the page.
     Drawn,
-    /// Loading in this host, for the reader to place while it draws the page.
-    Loading(&'a NativeView),
-    /// Laid out in `view`, `height` points tall; `covered` while something is asked over the window.
+    /// Not yet, but on its way in `view`, `height` points tall once that is known: the reader draws the page
+    /// over it.
+    Loading { view: &'a NativeView, height: Option<f32> },
+    /// Drawn in `view`, `height` points tall; `covered` while something is asked over the window.
     Shown { view: &'a NativeView, height: f32, covered: bool },
 }
 
@@ -79,9 +84,8 @@ pub(crate) fn view<H: ReaderHost>(
         col().key(format!("reader-web-page-{}", message.0)).w_full().child(placed::<H>(message, document, scheme));
     match host.web_page(message) {
         WebPage::Drawn => page.child(drawn()),
-        WebPage::Loading(view) => {
-            let shows = el().w_full().h(LOADING_SHOWS).clip_rounded(0.0).absolute(0.0, 0.0);
-            page.child(drawn()).child(shows.child(hosting(view, LOADING_HEIGHT)))
+        WebPage::Loading { view, height } => {
+            page.child(drawn()).child(unseen(hosting(view, height.unwrap_or(LOADING_HEIGHT))))
         }
         WebPage::Shown { view, height, covered: false } => page.child(hosting(view, height)),
         // Rune shows no host behind what is asked over the window, and one beside a menu lets the
@@ -90,6 +94,16 @@ pub(crate) fn view<H: ReaderHost>(
             page.h(height).clip_rounded(radius).child(drawn()).child(hosting(view, height).absolute(0.0, 0.0).inert())
         }
     }
+}
+
+/// `hosting`, a web view's host, in the window with its web view at work in it, and unseen.
+fn unseen(hosting: El) -> El {
+    el().w_full().h(UNSEEN_SHOWS).clip_rounded(0.0).absolute(0.0, 0.0).opacity(UNSEEN_OPACITY).inert().child(hosting)
+}
+
+/// The host of a web view that isn't there yet, `view`, for the window to take in, where one opens.
+pub fn taking_in(view: &NativeView) -> El {
+    unseen(el().w_full().h(LOADING_HEIGHT).native_view(view)).key("reader-web-view-next")
 }
 
 /// What tells the app where `message`'s page, `document`, is in the window drawn with `scheme`, over all of

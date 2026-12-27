@@ -110,7 +110,7 @@ pub use toolbar::actions;
 pub use transcript::{copy_as_markdown, poll as poll_transcript, print_all};
 pub use translation::{poll as poll_translations, translate_conversation, translated};
 pub use triage::{Command, ask, run, run_on};
-pub use web_page::{WebPage, WebPagePlace, shown as web_pages, turn_wheel};
+pub use web_page::{WebPage, WebPagePlace, shown as web_pages, taking_in, turn_wheel};
 
 /// What the reader needs from the app that embeds it.
 pub trait ReaderHost: 'static {
