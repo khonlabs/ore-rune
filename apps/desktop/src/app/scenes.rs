@@ -446,6 +446,7 @@ const ALL: &[Scene] = &[
         browsing.list_day(browsing.today());
     }),
     ("calendar-schedule", |s: &mut App| scene_calendar(s, CalendarView::Schedule)),
+    ("calendar-schedule-details", |s: &mut App| scene_details_in(s, CalendarView::Schedule, "planning")),
     // Go to Date…'s month, hanging under the week's title.
     ("calendar-go-to-date", |s: &mut App| {
         scene_calendar(s, CalendarView::Week);

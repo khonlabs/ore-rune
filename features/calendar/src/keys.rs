@@ -25,6 +25,7 @@ use rune::{Chord, ChordKey, ChordMod, Tx};
 
 use crate::actions::{self, Actions};
 use crate::header::{go_to_today, move_page, show};
+use crate::shown::Place;
 use crate::{CalendarHost, HourHeight, Kind, Page, clipboard, editor, go_to, quick_event, time_grid};
 
 /// What the calendar does from a key or from the menu bar.
@@ -465,8 +466,8 @@ fn with_picked<H: CalendarHost>(host: &mut H, does: impl FnOnce(&mut H, &EventId
 /// view: its details show if the other's did.
 fn pick_in_turn<H: CalendarHost>(host: &mut H, steps: isize, tx: &mut Tx) -> bool {
     match next_pick(host, steps) {
-        Some((id, key)) => {
-            tx.scroll_into_view(key);
+        Some((id, place)) => {
+            place.scroll_into_view(tx);
             host.calendar_half_mut().browsing_mut().pick_in_turn(id);
             true
         }
@@ -475,14 +476,14 @@ fn pick_in_turn<H: CalendarHost>(host: &mut H, steps: isize, tx: &mut Tx) -> boo
 }
 
 /// The event `steps` on (back, when negative) from the one picked among those the page drew when
-/// it was last drawn, and the key of where it drew it first: with none of them picked, the first,
+/// it was last drawn, and where it drew it first: with none of them picked, the first,
 /// or the last going back. None past either end, and while the page draws none: a search's finds
 /// show in its place, or the year shows no day's events beside it.
-fn next_pick<H: CalendarHost>(host: &H, steps: isize) -> Option<(EventId, String)> {
+fn next_pick<H: CalendarHost>(host: &H, steps: isize) -> Option<(EventId, Place)> {
     let half = host.calendar_half();
     let drawn = half.drawn(host.calendars(), host.calendar_choices().declined);
     let id = drawn.step_from(half.browsing().picked(), steps, |id| half.place(&drawn, id).is_some())?;
-    Some((id.clone(), half.place(&drawn, id)?.key))
+    Some((id.clone(), half.place(&drawn, id)?))
 }
 
 /// Shows the details of the event picked, while they don't show, scrolling the event into view
@@ -493,7 +494,7 @@ fn open_event<H: CalendarHost>(host: &mut H, tx: &mut Tx) -> bool {
     let Some(id) = half.picked().filter(|_| browsing.details().is_none()).cloned() else { return false };
     let drawn = half.drawn(host.calendars(), host.calendar_choices().declined);
     if let Some(place) = half.place(&drawn, &id) {
-        tx.scroll_into_view(place.key);
+        place.scroll_into_view(tx);
     }
     host.calendar_half_mut().browsing_mut().open(id);
     true

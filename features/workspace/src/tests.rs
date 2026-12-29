@@ -44,8 +44,9 @@ impl WorkspaceHost for Host {
         (shows == Shows::Chat).then(|| el().key("chat-tools").size(TOOLS, 24.0))
     }
 
-    fn body(&self, shows: Shows, _: &Scheme, _: &mut Vec<El>) -> El {
-        el().w_full().h_full().child(text(format!("What {shows:?} says")))
+    fn body(&self, shows: Shows, scheme: &Scheme, _: &mut Vec<El>) -> El {
+        let page = el().key(format!("{shows:?}-page")).w_full().h_full().fill(scheme.page());
+        page.child(text(format!("What {shows:?} says")))
     }
 
     fn new_tab(&mut self) {
@@ -148,6 +149,23 @@ fn panes_lie_side_by_side_and_one_alone_has_no_frame() {
     assert_eq!(lies(&rt, Shows::Page), (0.0, WIDE), "a page in a browser fills the window");
     assert!(rt.find(&pane(&rt, Shows::Page).key("close")).is_none());
     assert!(rt.find(&pane(&rt, Shows::Page).key("grip")).is_none(), "there is nothing to carry it past");
+}
+
+#[test]
+fn what_a_pane_shows_is_told_what_it_lies_on() {
+    let page = |panes, shows: &[Shows]| {
+        let rt = window_of(panes, shows, WIDE);
+        rt.elements().iter().find(|element| element.key.as_deref() == Some("Page-page")).expect("it shows").fill
+    };
+    let theme = Theme::ore();
+    let scheme = theme.scheme(true, Contrast::Standard, PaneStyle::Separate);
+    let (pane, window) = (scheme.kit.c.bg_base, scheme.ground());
+    assert_ne!(pane, window);
+    assert_eq!(page(PaneStyle::Separate, &[Shows::List, Shows::Page]), pane, "in a frame of its own");
+    assert_eq!(page(PaneStyle::Separate, &[Shows::Page]), window, "alone it has none, and the window shows");
+    for shows in [&[Shows::Page][..], &[Shows::List, Shows::Page]] {
+        assert_eq!(page(PaneStyle::Joined, shows), pane, "joined, the window is of one surface with the panes");
+    }
 }
 
 #[test]

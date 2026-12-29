@@ -19,7 +19,7 @@ use ore_calendar::search::{Found, Index, service_searches};
 use ore_calendar::store::CalendarStore;
 use ore_core::search::SearchQuery;
 use ore_ui::widgets::{empty_state, empty_state_with_actions};
-use ore_ui::{Scheme, icons, space, surface};
+use ore_ui::{Scheme, icons, space};
 use rune::{El, FocusGroupAxis, Key, KeyEvent, Selector, TextEdit, Tx, col, row, text};
 use rune_kit::{Kit, TextInput};
 
@@ -263,7 +263,7 @@ impl listing::Line for Line {
 
     fn height(&self, k: &Kit) -> Option<f32> {
         match self {
-            Self::Heading(_) => Some(k.ty.ui_medium.line_height + 2.0 * space::SM),
+            Self::Heading(_) => Some(listing::HEADING),
             Self::Day(..) => Some(k.ty.small.line_height + space::SM + space::XS),
             Self::Event(occurrence, _) => Some(listing::event_height(occurrence, k)),
             Self::Foot => None,
@@ -271,10 +271,8 @@ impl listing::Line for Line {
     }
 
     fn draw<H: CalendarHost>(&self, host: &H, scheme: &Scheme) -> El {
-        let k = &scheme.kit;
         match self {
-            Self::Heading(part) => surface::tile(k, row().w_full().px(space::MD).py(space::SM))
-                .child(text(part.title()).font(k.ty.ui_medium).color(k.c.text_base)),
+            Self::Heading(part) => listing::heading(scheme, part.title()),
             &Self::Day(_, day) => day_line(day, host.calendar_half().browsing().today(), scheme),
             Self::Event(occurrence, day) => {
                 let (id, day) = (occurrence.id(), *day);

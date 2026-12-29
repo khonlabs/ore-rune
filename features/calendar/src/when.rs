@@ -4,7 +4,7 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use ore_calendar::event::EventId;
-use ore_calendar::layout::days_of;
+use ore_calendar::layout::{days_of, is_spanning};
 use ore_calendar::time::{EventTime, Window};
 use ore_calendar::words::range;
 
@@ -36,6 +36,15 @@ pub(crate) fn on_day(time: &EventTime, day: Date, zone: &TimeZone) -> String {
         (true, _) => format!("From {}", self::time(*start, zone)),
         (false, true) => format!("Until {}", self::time(*end, zone)),
     }
+}
+
+/// Which of its days `day` is to an event over whole days, or a day long and longer, in `zone`:
+/// `Day 2 of 4`. None for one on a single day, or that only goes on past a midnight, whose times
+/// say as much.
+pub(crate) fn which_day(time: &EventTime, day: Date, zone: &TimeZone) -> Option<String> {
+    let (first, last) = days_of(time, zone);
+    let count = |to: Date| (to - first).get_days() + 1;
+    (first != last && is_spanning(time, zone)).then(|| format!("Day {} of {}", count(day), count(last)))
 }
 
 /// When an event starts and ends on the clock, for where the page says on which day it is by where

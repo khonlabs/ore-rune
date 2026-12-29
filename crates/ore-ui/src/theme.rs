@@ -123,6 +123,17 @@ pub struct Scheme {
     /// to the page's ink and edges are stronger ([`Kit::increased_contrast`]); a view that fades
     /// or outlines things by its own rules keeps them at full strength and outlined.
     pub contrast: Contrast,
+    /// What a page drawn with it lies on ([`Scheme::page`]).
+    lies_on: Under,
+}
+
+/// What a page lies on.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Under {
+    /// A pane's own surface.
+    Pane,
+    /// The window itself.
+    Window,
 }
 
 impl Scheme {
@@ -140,6 +151,7 @@ impl Scheme {
             tints: Tint::all(),
             logo_ground: srgb(0xFFFFFF),
             contrast: Contrast::Standard,
+            lies_on: Under::Pane,
         }
     }
 
@@ -174,6 +186,20 @@ impl Scheme {
         ground(&self.kit, self.panes)
     }
 
+    /// The scheme for a page that lies on the window itself, in no pane of its own.
+    pub fn on_window(&self) -> Self {
+        Self { lies_on: Under::Window, ..self.clone() }
+    }
+
+    /// What is behind the page that is drawn with it: what stays on that page while the rest
+    /// scrolls under it is filled with this, to be of one surface with it.
+    pub fn page(&self) -> Color {
+        match self.lies_on {
+            Under::Pane => self.kit.c.bg_base,
+            Under::Window => self.ground(),
+        }
+    }
+
     /// The scheme with more contrast, for a system that asks for it.
     fn increased(&self) -> Self {
         let kit = self.kit.increased_contrast();
@@ -198,7 +224,7 @@ impl Scheme {
 impl Hash for Scheme {
     fn hash<Into: Hasher>(&self, into: &mut Into) {
         let k = &self.kit;
-        (k.dark, k.c, k.ty, k.radius, self.signal, self.contrast, self.panes).hash(into);
+        (k.dark, k.c, k.ty, k.radius, self.signal, self.contrast, self.panes, self.lies_on).hash(into);
     }
 }
 

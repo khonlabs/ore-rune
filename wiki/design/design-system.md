@@ -57,6 +57,8 @@ sources:
   `tile` (การ์ดไม่มีขอบ หนึ่งในหลายอันที่เหมือนกัน), `glass(k, content, height, radius)`
   (กระจก: blur ฉากหลังใต้สีของมัน 92 % จึงอ่านออกแม้ลอยทับรูปสีขาว + ขอบ `border_base` + `lift` — แถบที่ลอย; `radius` ร่วมศูนย์กลางกับปุ่มบนมัน),
   `cluster` (กลุ่มปุ่มบนผิวทึบอันเดียว สูง `CLUSTER` 32 มุม `cluster_radius`), `lift(dark)` (เงาเดียวของสิ่งที่ลอย), `LINE` (เส้น 1 pt); test ใน `surface/tests.rs`
+- **พื้นของหน้า** — `Scheme::page` คือสีที่อยู่ใต้หน้าใน pane ซึ่งไม่ใช่ `bg_base` เสมอ: pane เดียวแบบ Separate ไม่มีกรอบ หน้าของมันจึงอยู่บนสีของ
+  หน้าต่าง (`workspace::frame` บอกผ่าน `Scheme::on_window`). สิ่งที่ค้างบนหน้าให้ที่เหลือเลื่อนลอดใต้ทาสีนี้ ไม่อย่างนั้นเห็นเป็นแถบคนละสี
 - **face** — `ore_ui::face`: `Face::new(initials).tint(..).logo(..).size(..).ringed(..).build(scheme)` — วงกลมขนาด `SMALL` 24 /
   `SIZE` 40 / `LARGE` 56: logo บน `logo_ground` หรือ initials บนสีเรียบของ `Tint`; `ringed` วาดวงแหวนสี `signal` รอบนอกโดยไม่กินที่
   (face ที่มีวงแหวนอยู่ตำแหน่งเดียวกับที่ไม่มี); `stack(faces, size, ground)` ซ้อน face เป็นกลุ่ม คั่นด้วยขอบสีพื้น; ซ่อนจาก assistive
