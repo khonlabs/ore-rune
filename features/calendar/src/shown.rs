@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 
 use ore_calendar::event::EventId;
+use rune::Tx;
 
 use crate::details::Hang;
 use crate::drawn::Drawn;
@@ -18,6 +19,24 @@ use crate::{CalendarHalf, Kind, Page, schedule};
 pub(crate) struct Place {
     pub(crate) key: String,
     pub(crate) hang: Hang,
+    /// The line of a list the event is in, by its key: the list builds only those near what shows, so
+    /// far from there the event is reached by way of its line. None on a page drawn whole.
+    pub(crate) line: Option<String>,
+}
+
+impl Place {
+    /// The element keyed `key`, on a page drawn whole.
+    fn new(key: &str, hang: Hang) -> Self {
+        Self { key: key.to_owned(), hang, line: None }
+    }
+
+    /// Scrolls the page until the event shows, building it first where it isn't yet.
+    pub(crate) fn scroll_into_view(&self, tx: &mut Tx) {
+        tx.scroll_into_view(match &self.line {
+            Some(line) => format!("{line}/{}", self.key),
+            None => self.key.clone(),
+        });
+    }
 }
 
 /// What the page drew when it was last drawn.
@@ -44,13 +63,13 @@ impl Shown {
     /// Notes that the page drew `id` as the element keyed `key`; only the first place counts.
     fn note(&mut self, id: &EventId, key: &str, hang: Hang) {
         if !self.places.contains_key(id) {
-            self.places.insert(id.clone(), Place { key: key.to_owned(), hang });
+            self.places.insert(id.clone(), Place::new(key, hang));
         }
     }
 
     /// Notes that the page drew the ghost as the element keyed `key`; only the first place counts.
     fn note_ghost(&mut self, key: &str, hang: Hang) {
-        self.ghost.get_or_insert_with(|| Place { key: key.to_owned(), hang });
+        self.ghost.get_or_insert_with(|| Place::new(key, hang));
     }
 
     /// Where `page` drew the ghost first, when it was last drawn.

@@ -28,7 +28,7 @@ use sections::Details;
 /// The details' key; their parts are keyed under it (`calendar-details-join`).
 pub(crate) const KEY: &str = "calendar-details";
 /// How wide they are: room for a meeting's title on two lines and its guests' names.
-const WIDTH: f32 = 40.0 * space::GRID;
+pub(crate) const WIDTH: f32 = 40.0 * space::GRID;
 /// The key of the room of the window that what hangs from an event keeps to.
 const ROOM: &str = "calendar-hanging-room";
 /// How much of the window's foot is a notice's: a line of it, and the room under it.
@@ -56,12 +56,12 @@ pub(crate) fn popover<H: CalendarHost>(host: &H, drawn: &Drawn, scheme: &Scheme,
     let look = Pen::new(host, scheme).look(occurrence);
     let actions = Actions::new(occurrence, store);
     let details = Details { host, occurrence, calendar, look, actions, zone: half.zone(), scheme };
-    let anchor = place.key.clone();
+    let drawn_at = place.clone();
     let body = col()
         // Keyed by their event, they start at their top for each event they show, and bring it into
         // view as they open on it: a notification or a search shows it wherever the page is scrolled.
         .key(format!("{KEY}-body-{}", when::event_key(id)))
-        .on_mount(move |_: &mut H, tx: &mut Tx| tx.scroll_into_view(anchor.clone()))
+        .on_mount(move |_: &mut H, tx: &mut Tx| drawn_at.scroll_into_view(tx))
         .w_full()
         .shrink()
         .min_h(0.0)

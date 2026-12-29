@@ -20,7 +20,7 @@ fn an_event_is_where_the_page_drew_it_first() {
     shown.redraw(Some(&page));
     shown.note(&event("trip"), "event-trip-on-2026-12-07", Hang::Under);
     shown.note(&event("trip"), "event-trip-on-2026-12-14", Hang::Beside);
-    let first = Place { key: "event-trip-on-2026-12-07".to_owned(), hang: Hang::Under };
+    let first = Place::new("event-trip-on-2026-12-07", Hang::Under);
     assert_eq!(shown.place(&page, &event("trip")), Some(&first));
     assert_eq!(shown.place(&page, &event("call")), None, "not drawn");
 }

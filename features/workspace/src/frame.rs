@@ -31,6 +31,10 @@ pub fn panes<H: WorkspaceHost>(host: &H, fit: &Fit, scheme: &Scheme, layer: &mut
     });
     let row = Panes::new(ROW, tab.id.name(), specs.collect(), scheme.panes.seam(&scheme.kit));
     let several = shown.len() > 1;
+    // Set apart, each has a surface of its own; else what it shows lies on the window's.
+    let framed = scheme.panes == PaneStyle::Separate && !fit.alone;
+    let on_window = (!framed).then(|| scheme.on_window());
+    let page = on_window.as_ref().unwrap_or(scheme);
     let contents = shown.iter().enumerate().map(|(index, pane)| {
         let grip = several.then(|| {
             let ids = fit.shown.clone();
@@ -46,14 +50,10 @@ pub fn panes<H: WorkspaceHost>(host: &H, fit: &Fit, scheme: &Scheme, layer: &mut
         });
         // What it showed before goes at once, never lying over what comes in its place.
         let body = el().key(pane.id.key("body")).w_full().grow(1.0).min_h(0.0).child_exit(Transition::none());
-        let body = body.child(host.body(pane.shows, scheme, layer));
+        let body = body.child(host.body(pane.shows, page, layer));
         let filled = col().children(bar(host, pane, grip, fit.alone, scheme, layer)).child(body);
         let filled = filled.key(pane.id.key("pane")).role("region").label(host.face(pane.shows, scheme).title);
-        let framed = match scheme.panes {
-            PaneStyle::Separate if !fit.alone => surface::pane(&scheme.kit, filled),
-            PaneStyle::Separate | PaneStyle::Joined => filled,
-        };
-        in_use(host, pane.id, framed)
+        in_use(host, pane.id, if framed { surface::pane(&scheme.kit, filled) } else { filled })
     });
     let contents = contents.collect();
     let ids = fit.shown.clone();

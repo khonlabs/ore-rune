@@ -58,6 +58,21 @@ fn a_list_says_how_an_event_across_days_stands_on_each_of_them() {
 }
 
 #[test]
+fn an_event_over_whole_days_says_which_of_them_a_day_is() {
+    let utc = &TimeZone::UTC;
+    let exams = EventTime::AllDay { start: date(2026, 12, 30), end: date(2027, 1, 3) };
+    assert_eq!(which_day(&exams, date(2026, 12, 30), utc).as_deref(), Some("Day 1 of 4"));
+    assert_eq!(which_day(&exams, date(2027, 1, 2), utc).as_deref(), Some("Day 4 of 4"));
+    let trip = EventTime::timed(at("2026-12-11T22:00:00Z"), at("2026-12-13T01:00:00Z"), None);
+    assert_eq!(which_day(&trip, date(2026, 12, 12), utc).as_deref(), Some("Day 2 of 3"));
+
+    let holiday = EventTime::AllDay { start: date(2026, 12, 10), end: date(2026, 12, 11) };
+    assert_eq!(which_day(&holiday, date(2026, 12, 10), utc), None);
+    let late = EventTime::timed(at("2026-12-11T23:00:00Z"), at("2026-12-12T01:00:00Z"), None);
+    assert_eq!(which_day(&late, date(2026, 12, 12), utc), None, "\"Until 01:00\" says as much");
+}
+
+#[test]
 fn a_screen_reader_hears_the_day_of_an_event_wherever_it_is_drawn() {
     let utc = &TimeZone::UTC;
     let standup = EventTime::timed(at("2026-12-08T09:00:00Z"), at("2026-12-08T09:15:00Z"), None);
