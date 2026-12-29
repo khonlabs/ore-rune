@@ -21,10 +21,27 @@ pub enum Job {
     Perform(Vec<Call>),
     /// Read a page of `calendar`'s events by `read`: the one `page` names, or the first.
     Read { calendar: Box<Calendar>, read: EventRead, page: Option<String> },
+    /// Read the first page of each of these, a calendar's each.
+    ReadTogether(Vec<Reading>),
     /// Put the calendar the service knows by `remote` on the account's list.
     Subscribe { remote: String },
     /// Ask when the people of `query` are busy.
     Busy { query: BusyQuery },
+}
+
+/// A calendar's events to read, from the first page on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reading {
+    pub calendar: Calendar,
+    pub read: EventRead,
+}
+
+/// What reading the first page of `calendar`'s events by `read` came to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Read {
+    pub calendar: CalendarId,
+    pub read: EventRead,
+    pub result: Result<EventsRead, ServerError>,
 }
 
 /// What came of a job.
@@ -43,6 +60,9 @@ pub enum Done {
         read: EventRead,
         result: Result<EventsRead, ServerError>,
     },
+    /// The first pages of these calendars' events, in the order they were asked for: one that failed
+    /// says why in its place. Failed when they couldn't be asked for together, all then unread.
+    ReadTogether(Result<Vec<Read>, ServerError>),
     /// The calendar asked for by `remote`, as the account's list has it now.
     Subscribed {
         remote: String,
@@ -83,6 +103,12 @@ pub fn run(session: &mut dyn CalendarSession, job: Job) -> Done {
         Job::Read { calendar, read, page } => {
             let result = session.events(&calendar, &read, page.as_deref());
             Done::Read { calendar: calendar.id, read, result }
+        }
+        Job::ReadTogether(reads) => {
+            let results = session.events_of(&reads);
+            let read =
+                |(Reading { calendar, read }, result): (Reading, _)| Read { calendar: calendar.id, read, result };
+            Done::ReadTogether(results.map(|results| reads.into_iter().zip(results).map(read).collect()))
         }
         Job::Subscribe { remote } => {
             let result = session.subscribe(&remote).map(Box::new);

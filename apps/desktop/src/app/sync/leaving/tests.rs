@@ -157,7 +157,7 @@ fn coming_back_to_ore_tries_a_server_that_was_out_of_reach() {
 
     server.fail_with(None);
     let later = format::now() + SignedDuration::from_secs(10);
-    rt.update(|app, _| app.syncs.attend(&mut app.store, true, later));
+    rt.update(|app, _| app.syncs.attend(&mut app.store, &mut app.calendars, true, later));
     settle(&mut rt, &woken);
     assert!(matches!(state(&rt.state), State::Resting { .. }), "{:?}", state(&rt.state));
 

@@ -30,12 +30,13 @@ use ore_core::{ChangeSet, Header, Reading, RemoteRef, ServerError, SyncScope, Sy
 use serde::Deserialize;
 
 use super::api::{Api, cost, query, read};
+use super::categories;
 use super::cursor::{Cursor, Failing, Left};
 use super::history::{BATCH, Batch, Fold, Record, history_now, history_since};
 use super::labels::{self, Labels};
 use super::messages::{self, LISTING, Listed};
 use super::surveying::{self, Standings};
-use super::{batch, categories};
+use crate::google::batch;
 use crate::session::LONGEST_SOURCE;
 
 /// How many of the account's newest messages a first read lists: a list's worth several times

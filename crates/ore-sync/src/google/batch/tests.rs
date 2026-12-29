@@ -1,5 +1,9 @@
 use super::*;
 
+fn answered(status: u16, body: &[u8]) -> Response {
+    Response { status, content_type: None, retry_after: None, body: body.to_vec() }
+}
+
 #[test]
 fn a_batch_writes_each_request_as_http_named_by_its_place() {
     let items = [
@@ -48,31 +52,22 @@ fn answers_are_matched_to_their_requests_whatever_order_they_come_in() {
                 {\"id\":\"a\"}\r\n\
                 --batch_x--\r\n";
     let answers = read("multipart/mixed; boundary=batch_x", body.as_bytes(), 2).unwrap();
-    assert_eq!(
-        answers,
-        [
-            Answer { status: 200, body: br#"{"id":"a"}"#.to_vec() },
-            Answer { status: 404, body: br#"{"error":{"code":404}}"#.to_vec() },
-        ]
-    );
+    assert_eq!(answers, [answered(200, br#"{"id":"a"}"#), answered(404, br#"{"error":{"code":404}}"#),]);
 }
 
 #[test]
 fn an_answer_with_no_body_is_read_as_empty() {
     let body = "--b\r\nContent-ID: <response-0>\r\n\r\nHTTP/1.1 204 No Content\r\n\r\n\r\n--b--\r\n";
-    assert_eq!(
-        read("multipart/mixed; boundary=b", body.as_bytes(), 1).unwrap(),
-        [Answer { status: 204, body: vec![] }]
-    );
+    assert_eq!(read("multipart/mixed; boundary=b", body.as_bytes(), 1).unwrap(), [answered(204, b"")]);
 }
 
 #[test]
-fn a_batch_missing_an_answer_or_not_multipart_is_garbled() {
+fn a_batch_missing_an_answer_or_not_multipart_cant_be_read() {
     let one = "--b\r\nContent-ID: <response-0>\r\n\r\nHTTP/1.1 200 OK\r\n\r\n{}\r\n--b--\r\n";
-    assert!(matches!(read("multipart/mixed; boundary=b", one.as_bytes(), 2), Err(ServerError::Garbled(_))));
-    assert!(matches!(read("application/json", b"{}", 1), Err(ServerError::Garbled(_))));
+    assert!(read("multipart/mixed; boundary=b", one.as_bytes(), 2).is_none());
+    assert!(read("application/json", b"{}", 1).is_none());
     let unnamed = "--b\r\n\r\nHTTP/1.1 200 OK\r\n\r\n{}\r\n--b--\r\n";
-    assert!(matches!(read("multipart/mixed; boundary=b", unnamed.as_bytes(), 1), Err(ServerError::Garbled(_))));
+    assert!(read("multipart/mixed; boundary=b", unnamed.as_bytes(), 1).is_none());
 }
 
 #[test]

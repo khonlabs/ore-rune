@@ -288,6 +288,7 @@ impl App {
     pub(super) fn poll_calendars(&mut self, now: Timestamp, tx: &Tx) -> bool {
         let kept = self.calendars.revision();
         self.syncs.follow_calendars(&self.store, &mut self.calendars, now);
+        self.follow_calendar_services(now);
         let polled = self.syncs.calendars.poll(&self.store, &mut self.calendars, now);
         self.tell_all(polled.problems);
         self.forget_saved(&polled.let_go, tx.clock());
@@ -334,10 +335,15 @@ impl App {
         any
     }
 
-    /// The person looks at their calendars: each account's are read again when they were last
-    /// read over a minute ago ([`Ask::Look`]).
-    pub(crate) fn look_at_calendars(&mut self) {
-        self.syncs.calendars.lines.tell_all(&mut self.calendars, &Event::Asked(Ask::Look), format::now());
+    /// Has each account's calendars followed as closely as the person sees them: while the window
+    /// shows them, at the pace its mail is watched at. What changed elsewhere is asked for at once as
+    /// they come to them ([`Syncing::follow`]).
+    pub(crate) fn follow_calendar_services(&mut self, now: Timestamp) {
+        let pace = self.shows_calendar().then_some(self.syncs.pace);
+        self.syncs
+            .calendars
+            .lines
+            .step_each(&mut self.calendars, now, |syncing, store| syncing.follow(store, pace, now));
     }
 
     /// When an account's calendars were last read whole.

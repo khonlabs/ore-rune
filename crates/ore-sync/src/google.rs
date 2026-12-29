@@ -25,6 +25,7 @@
 //! ([`Google::upload`]). An answer that isn't the API's says nothing of the request
 //! ([`web`]).
 
+pub(crate) mod batch;
 mod refusals;
 
 use std::sync::Arc;
@@ -97,6 +98,10 @@ pub(crate) struct Service {
     pub allows: &'static str,
     /// What Ore spends of the quota it gives each account.
     pub budget: Budget,
+    /// Where it answers.
+    pub host: &'static str,
+    /// Where on its host a batch of requests goes ([`batch`]).
+    pub batch: &'static str,
 }
 
 /// How a request goes to an API.

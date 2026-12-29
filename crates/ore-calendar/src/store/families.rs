@@ -22,6 +22,12 @@ impl Families {
         self.0.values()
     }
 
+    /// The rows of `calendar`, family by family.
+    pub fn rows_of(&self, calendar: CalendarId) -> impl Iterator<Item = &Arc<Event>> {
+        let first = EventId { calendar, event: String::new(), instance: None };
+        self.0.range(first..).take_while(move |(id, _)| id.calendar == calendar).map(|(_, row)| row)
+    }
+
     /// Keeps `row` under its id, in place of the row there; gives back the row it replaced.
     pub fn insert(&mut self, row: Arc<Event>) -> Option<Arc<Event>> {
         self.0.insert(row.id(), row)
@@ -58,9 +64,7 @@ impl Families {
 
     /// The families of `calendar`, by their ids.
     pub fn families_of(&self, calendar: CalendarId) -> Vec<EventId> {
-        let first = EventId { calendar, event: String::new(), instance: None };
-        let ids = self.0.range(first..).map(|(id, _)| id).take_while(|id| id.calendar == calendar);
-        let mut families: Vec<EventId> = ids.map(EventId::whole).collect();
+        let mut families: Vec<EventId> = self.rows_of(calendar).map(|row| row.id().whole()).collect();
         families.dedup();
         families
     }

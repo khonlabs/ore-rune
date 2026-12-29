@@ -3,7 +3,7 @@ sources:
   - crates/ore-sync/src/google.rs
   - crates/ore-sync/src/quota.rs
   - crates/ore-sync/src/gmail/api.rs
-  - crates/ore-sync/src/gmail/batch.rs
+  - crates/ore-sync/src/google/batch.rs
   - crates/ore-sync/src/standing.rs
   - crates/ore-sync/src/web.rs
 ---
@@ -55,8 +55,9 @@ account เดียวกันถือ clone เดียวกัน จึ�
 - **Google บอกว่าเมื่อไร → รอถึงตอนนั้น** ([คู่มือ error](https://developers.google.com/workspace/gmail/api/guides/handle-errors)): `Retry-After` หรือในข้อความ (`User-rate limit exceeded.  Retry after 2026-12-24T09:30:00.123Z`). นานกว่า 65 s (`LONGEST_WAIT`)
   ไม่มีใครรอ → `RateLimited` ทันที และไม่มี request ไหนออกจนกว่าจะครบ. เวลานั้นเทียบกับนาฬิกาของเครื่องซึ่งอาจผิด จึงเชื่อครั้งละไม่เกิน 10 นาที (`LONGEST_ASKED`) แล้วลองหนึ่ง request
 
-## batch (`gmail::batch`)
+## batch (`google::batch`)
 
+- ใช้ร่วมกับ [Google Calendar](../calendar/google-calendar.md); ที่อยู่ของ batch เป็นของแต่ละ API (`Service`)
 - การอ่านหลายฉบับเป็น `multipart/mixed` ทีละ 20 จับคู่คำตอบด้วย Content-ID (Google ไม่รับประกันลำดับ)
 - ฉบับที่ได้ 401 ขอเดี่ยวอีกครั้ง (แลก token), ที่ถูกจำกัดอัตราขออีกครั้งเป็น batch ของมันเองหลัง account รอ (รวมไม่เกิน `TRIES` รอบ), 5xx ของฉบับเดียวขออีกครั้งเดียวโดยไม่ให้ account รอ: Gmail บรรยายฉบับนั้นไม่ได้
   ไม่ใช่ถูกขอเร็วเกิน

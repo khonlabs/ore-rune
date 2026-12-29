@@ -244,8 +244,8 @@ impl CalendarStore {
         let Some(relisted) = self.relisted.remove(&id) else { return };
         let unlisted: Vec<EventId> = self
             .server
-            .rows()
-            .filter(|row| row.calendar == id && !relisted.contains(&row.id()))
+            .rows_of(id)
+            .filter(|row| !relisted.contains(&row.id()))
             .filter(|row| !self.over_before(row, since))
             .map(|row| row.id())
             .collect();
@@ -273,8 +273,8 @@ impl CalendarStore {
     /// instances it gave no name: changed, deleted or moved in here, each would have been among them
     /// were it still one its series makes.
     fn sweep_unnamed(&mut self, id: CalendarId, changed: &mut BTreeSet<EventId>) {
-        let is_unnamed = |row: &&Arc<Event>| row.calendar == id && row.remote.is_empty();
-        let unnamed: Vec<EventId> = self.server.rows().filter(is_unnamed).map(|row| row.id()).collect();
+        let unnamed = self.server.rows_of(id).filter(|row| row.remote.is_empty());
+        let unnamed: Vec<EventId> = unnamed.map(|row| row.id()).collect();
         for row in unnamed {
             self.remove_server_row(&row, changed);
         }
@@ -283,12 +283,12 @@ impl CalendarStore {
     /// Takes out the instances of calendar `id` deleted on their own whose series isn't here: they
     /// only kept a series from making them.
     fn prune_orphan_cancellations(&mut self, id: CalendarId, changed: &mut BTreeSet<EventId>) {
-        for whole in self.server.families_of(id) {
-            let orphaned = self
-                .server
-                .family(&whole)
-                .all(|row| row.series.instance_start().is_some() && row.status == Status::Cancelled);
-            if orphaned {
+        let is_deleted = |row: &&Arc<Event>| row.series.instance_start().is_some() && row.status == Status::Cancelled;
+        let deleted = self.server.rows_of(id).filter(is_deleted);
+        let mut families: Vec<EventId> = deleted.map(|row| row.id().whole()).collect();
+        families.dedup();
+        for whole in families {
+            if self.server.family(&whole).all(|row| is_deleted(&row)) {
                 self.remove_server_family(&whole, changed);
             }
         }

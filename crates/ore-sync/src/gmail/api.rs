@@ -8,10 +8,8 @@
 //! and the account's requests, from whichever of its workers, spend from one allowance of it
 //! ([`Quota`](crate::quota::Quota)).
 //!
-//! Reads of many messages go in batches ([`batch`]), which cost what the requests in them do.
-//! Gmail runs a batch's requests together: those it couldn't do while running the others (too many
-//! at once, a server busy for a moment) are asked again in a batch of their own once the account
-//! may, and one whose access token ran out meanwhile on its own, with a new one. Changes never go
+//! Reads of many messages go in batches ([`batch`](crate::google::batch)), which cost what the
+//! requests in them do. Changes never go
 //! in one: each is one request of its own ([`changing`](super::changing)).
 //!
 //! A request whose answer never came may have been done: asked again, most requests do nothing
@@ -21,18 +19,18 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use ore_core::{ServerError, Timestamp};
+use ore_core::ServerError;
 use ore_mime::builder::Built;
 use ore_net::{Http, Method, Progress, Request, Response};
 use ore_oauth::AccessTokens;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use super::batch::{self, Answer, Item};
 use crate::SendError;
-use crate::google::{self, Google, Limit, Service, limit};
+use crate::google::batch::Item;
+use crate::google::{self, Google, Service};
 pub(super) use crate::google::{asked_again, query};
-use crate::quota::{Budget, Sent, TRIES, Timer, Units};
+use crate::quota::{Budget, Timer, Units};
 
 /// Gmail, as what goes wrong asking it is told, and what Ore spends of the quota Gmail gives each
 /// account: 6,000 units a minute.
@@ -41,6 +39,8 @@ static GMAIL: Service = Service {
     reaches: "mail",
     allows: "read and organize this account’s mail",
     budget: Budget::under(6_000),
+    host: HOST,
+    batch: "/batch/gmail/v1",
 };
 
 /// What each of Gmail's methods Ore asks costs of an account's quota, in Google's units
@@ -87,8 +87,6 @@ pub(super) const MAILBOX: &str = "/gmail/v1/users/me";
 const UPLOAD: &str = "/upload/gmail/v1/users/me";
 /// What a whole message is, as a request that carries one says.
 const MESSAGE: &str = "message/rfc822";
-/// Where a batch of requests goes.
-const BATCH: &str = "/batch/gmail/v1";
 
 /// Why a message isn't taken that Gmail has nothing of the place or the conversation for.
 pub(super) const NOWHERE: &str = "Gmail has nowhere to take the message.";
@@ -200,72 +198,13 @@ impl Api {
     /// has nothing of, and why for each it failed on alone. What turns the account away, or tells
     /// Ore to slow down, fails them all.
     pub fn batch(&self, items: &[Item]) -> Result<Vec<Answered>, ServerError> {
-        let mut answered = Vec::with_capacity(items.len());
-        for batch in items.chunks(batch::MOST) {
-            answered.extend(self.batch_of(batch)?);
-        }
-        Ok(answered)
-    }
-
-    /// What Gmail answers each of `items`, one batch of them. Those it turned down for asking too much
-    /// while the batch ran are asked again, in a batch of their own, once the account may, up to
-    /// [`TRIES`] times in all; those it failed on, once more. Failing on one message says nothing of
-    /// how much the account asks, and holds back nothing else it does. One whose access token ran
-    /// out meanwhile is asked again on its own, which trades it.
-    fn batch_of(&self, items: &[Item]) -> Result<Vec<Answered>, ServerError> {
-        let mut answered = vec![Ok(None); items.len()];
-        let mut asking: Vec<usize> = (0..items.len()).collect();
-        for round in 1..=TRIES {
-            let (answers, sent) = self.ask_batch(&asking.iter().map(|&index| &items[index]).collect::<Vec<_>>())?;
-            let mut again = Vec::new();
-            // Turned down for asking too much, until when the last of them says.
-            let mut throttled: Option<Option<Timestamp>> = None;
-            for (index, Answer { status, body }) in asking.into_iter().zip(answers) {
-                let limit = limit(status, &body);
-                if let Some(Limit::Requests { until }) = limit {
-                    throttled = throttled.max(Some(until));
-                }
-                answered[index] = match status {
-                    401 => Ok(self.single(&items[index])?),
-                    _ if (limit.is_some() && round < TRIES) || (status >= 500 && round == 1) => {
-                        again.push(index);
-                        continue;
-                    }
-                    _ => match self.google.found(Response { status, content_type: None, retry_after: None, body }) {
-                        Err(error @ (ServerError::Unavailable(_) | ServerError::Refused(_))) => Err(error),
-                        found => Ok(found?),
-                    },
-                };
-            }
-            match throttled {
-                Some(until) => self.google.throttled(sent, until),
-                None => self.google.taken(sent),
-            }
-            if again.is_empty() {
-                break;
-            }
-            asking = again;
-        }
-        Ok(answered)
-    }
-
-    /// The answer to each of `items`, asked in one batch, and when it went.
-    fn ask_batch(&self, items: &[&Item]) -> Result<(Vec<Answer>, Sent), ServerError> {
-        let boundary = batch::boundary(items);
-        let request = Request::post(format!("{HOST}{BATCH}"))
-            .body(&format!("multipart/mixed; boundary={boundary}"), batch::write(items, &boundary));
-        let units = items.iter().map(|item| item.units).sum();
-        let (response, sent) = self.google.send_when(request, units)?;
-        if !response.is_success() {
-            return Err(self.google.refusal(response.status, &response.body));
-        }
-        let answers = batch::read(response.content_type.as_deref().unwrap_or_default(), &response.body, items.len())?;
-        Ok((answers, sent))
-    }
-
-    /// `item` asked on its own.
-    fn single(&self, item: &Item) -> Result<Option<Vec<u8>>, ServerError> {
-        self.google.found(self.google.send(Request::get(format!("{HOST}{}", item.path)), item.units)?)
+        let answers = self.google.batch(items)?.into_iter();
+        answers
+            .map(|answer| match self.google.found(answer) {
+                Err(error @ (ServerError::Unavailable(_) | ServerError::Refused(_))) => Ok(Err(error)),
+                found => found.map(Ok),
+            })
+            .collect()
     }
 }
 

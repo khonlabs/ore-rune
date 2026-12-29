@@ -4,6 +4,9 @@
 //! last search of the account's calendar service that the person asked for, too, each calendar
 //! they asked to add to the account's list, and the last time they asked when people are busy, until
 //! the app takes how that went.
+//!
+//! While the person sees the calendars it looks at what changed on its own, every so often
+//! ([`Syncing::follow`]), and it has those short to read read together ([`ahead`]).
 
 use jiff::{SignedDuration, Timestamp};
 use ore_calendar::busy::{BusyQuery, BusyTimes};
@@ -17,8 +20,14 @@ use ore_calendar::{Calendar, CalendarId, CalendarStore, Window};
 use ore_core::sync::{Effect, step};
 use ore_core::{AccountId, ServerError};
 
-use super::{AccountRead, CalendarSession, Done, EventsRead, Job, Next, Performed, run};
+use super::{AccountRead, CalendarSession, Done, EventsRead, Job, Next, Performed, Read, run};
+use crate::Pace;
 use crate::kept::{Kept, Turn};
+use ahead::Ahead;
+use attention::Attention;
+
+mod ahead;
+mod attention;
 
 /// How long after all the service has of the account beside its events was read it is read again, a
 /// read of what changed in the calendar list doing until then. That seldom misses anything: the
@@ -44,6 +53,8 @@ pub struct Syncing {
     adding: Vec<Adding>,
     /// The last time the person asked when people are busy, until the app takes how that went.
     finding: Option<Finding>,
+    attention: Attention,
+    ahead: Ahead,
 }
 
 impl Kept for Syncing {
@@ -64,6 +75,8 @@ impl Kept for Syncing {
             search: None,
             adding: Vec::new(),
             finding: None,
+            attention: Attention::Away,
+            ahead: Ahead::new(),
         }
     }
 
@@ -98,8 +111,19 @@ impl Kept for Syncing {
                 }
                 Event::Listed(store.to_read(self.account))
             }
-            Done::Listed { result: Err(error), .. } | Done::Read { result: Err(error), .. } => Event::Failed(error),
-            Done::Read { calendar, read, result: Ok(events) } => self.take_events(store, calendar, read, events, now),
+            Done::Listed { result: Err(error), .. } => Event::Failed(error),
+            Done::Read { calendar, read, result } => self.take_read(store, Read { calendar, read, result }, now),
+            Done::ReadTogether(Ok(reads)) => {
+                let mut reads = reads.into_iter();
+                // The first is of the calendar the pass is at.
+                let first = reads.next();
+                self.ahead.hold(reads);
+                first.map_or(Event::Did(Answer::Read(Progress::Done)), |read| self.take_read(store, read, now))
+            }
+            Done::ReadTogether(Err(error)) => {
+                self.ahead = Ahead::Apart;
+                Event::Failed(error)
+            }
             Done::Performed(performed) => take_answers(store, performed, &mut setbacks, now),
             Done::Subscribed { remote, result } => self.take_subscribed(store, &remote, result),
             Done::Busy { query, result } => self.take_found(&query, result),
@@ -110,6 +134,16 @@ impl Kept for Syncing {
             step(&mut self.state, Event::Due, now);
         }
         Turn { job: self.handle(store, event, now), news: setbacks }
+    }
+
+    /// While it rests: in a pass, it waits for its end.
+    fn next_look(&self) -> Option<Timestamp> {
+        self.attention.next().filter(|_| matches!(self.state, State::Resting { .. }))
+    }
+
+    fn look(&mut self, store: &mut CalendarStore, now: Timestamp) -> Option<Job> {
+        self.attention.looked(now);
+        self.handle(store, Event::Asked(Ask::Look), now)
     }
 
     fn lost_worker(&mut self, store: &mut CalendarStore, why: ServerError, now: Timestamp) {
@@ -131,6 +165,8 @@ impl Syncing {
             match step(&mut self.state, event, now) {
                 Effect::None | Effect::Changed => return None,
                 Effect::List { hurry } => {
+                    self.ahead.let_go();
+                    self.attention.looked(now);
                     if hurry {
                         store.hurry(self.account, now);
                     }
@@ -138,6 +174,7 @@ impl Syncing {
                     return Some(Job::List { since: token.filter(|_| self.has_read_whole(now)) });
                 }
                 Effect::Perform => {
+                    self.ahead.let_go();
                     let calls = store.claim(self.account, now);
                     if !calls.is_empty() {
                         return Some(Job::Perform(calls));
@@ -145,19 +182,32 @@ impl Syncing {
                     // Nothing came due after all: done at once.
                     event = Event::Performed;
                 }
-                Effect::Do(CalendarTask::Read { calendar, page }) => match read(store, calendar, page, now) {
-                    Some(job) => return Some(job),
-                    // Gone from the list since: nothing left to read of it.
-                    None => event = Event::Did(Answer::Read(Progress::Done)),
-                },
+                Effect::Do(CalendarTask::Read { calendar, page }) => {
+                    let held = if page.is_none() { self.ahead.take(calendar, store.listing(calendar)) } else { None };
+                    if let Some(held) = held {
+                        event = self.take_read(store, held, now);
+                        continue;
+                    }
+                    match read(store, calendar, page, now) {
+                        Some(job) => return Some(self.ahead.with_others(job, store, &self.state, now)),
+                        // Gone from the list since: nothing left to read of it.
+                        None => event = Event::Did(Answer::Read(Progress::Done)),
+                    }
+                }
                 Effect::Do(CalendarTask::Subscribe { remote }) => return Some(Job::Subscribe { remote }),
                 Effect::Do(CalendarTask::FindBusy { query }) => return Some(Job::Busy { query }),
             }
         }
     }
 
-    /// Ends what the person waits for that the state machine no longer asks: its account stopped.
+    /// Ends what the person waits for that the state machine no longer asks: its account stopped. A
+    /// pass over, nothing read ahead is of use, and one that came through has the next read together.
     fn settle(&mut self) {
+        match self.state {
+            State::Resting { .. } if self.state.synced_at().is_some() => self.ahead = Ahead::new(),
+            State::Working { .. } => {}
+            _ => self.ahead.let_go(),
+        }
         if let Some(search) = &mut self.search {
             search.settle(&self.state);
         }
@@ -173,6 +223,13 @@ impl Syncing {
     /// the clock was since set back before may be long ago.
     fn has_read_whole(&self, now: Timestamp) -> bool {
         self.read_whole.is_some_and(|read| read <= now && now < read + WHOLE_EVERY)
+    }
+
+    /// The person sees the calendars from `now` on, and what changes there is followed at `pace`; or
+    /// they don't, for none. The job for the worker, when one starts.
+    pub fn follow(&mut self, store: &mut CalendarStore, pace: Option<Pace>, now: Timestamp) -> Option<Job> {
+        self.attention.turn(pace, now);
+        if self.next_look().is_some_and(|next| next <= now) { self.look(store, now) } else { None }
     }
 
     /// The person sees `window` of the calendars shown at `now`: a calendar of the account not read
@@ -293,6 +350,15 @@ impl Syncing {
             finding.answered(result);
         }
         event
+    }
+
+    /// Takes what reading a calendar's page came to into `store` at `now`: how the job went.
+    fn take_read(&mut self, store: &mut CalendarStore, read: Read, now: Timestamp) -> Event {
+        let Read { calendar, read, result } = read;
+        match result {
+            Ok(events) => self.take_events(store, calendar, read, events, now),
+            Err(error) => Event::Failed(error),
+        }
     }
 
     /// Takes a page of `calendar`'s events, read by `read`, into `store` at `now`: where reading

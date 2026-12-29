@@ -188,27 +188,51 @@ fn a_full_pass_come_due_during_requests_starts_once_they_are_handed_over() {
 }
 
 #[test]
-fn looking_at_the_calendars_brings_a_full_pass_when_the_last_is_old() {
+fn looking_at_the_calendars_reads_what_changed_in_a_pass_nobody_is_shown() {
     let mut state = reading_work();
     finish(&mut state, at(10));
-    assert_eq!(
-        step(&mut state, Event::Asked(Ask::Look), at(10) + LOOKED_AFTER - SignedDuration::from_secs(1)),
-        Effect::None
-    );
-    assert_eq!(step(&mut state, Event::Asked(Ask::Look), at(10) + LOOKED_AFTER), Effect::List { hurry: true });
+    let resting = state.clone();
+    assert_eq!(step(&mut state, Event::Asked(Ask::Look), at(12)), Effect::List { hurry: false });
+    assert_eq!(state.status(), Status::Updated(Some(at(10))), "shown as the last full pass left it");
+    assert_eq!(step(&mut state, Event::Asked(Ask::Look), at(13)), Effect::None, "one look at a time");
+    assert_eq!(step(&mut state, Event::Listed(vec![WORK, HOME]), at(14)), read(WORK, None));
+    finish(&mut state, at(15));
+    assert_eq!(state, resting, "the next full pass comes when it was to");
 
-    // Handing over requests, a look notes a full pass for after them.
-    let mut state = reading_work();
-    finish(&mut state, at(10));
+    // Handing over changes, a look comes after them.
     step(&mut state, Event::Due, at(100));
     assert_eq!(step(&mut state, Event::Asked(Ask::Look), at(101)), Effect::None);
-    assert_eq!(step(&mut state, Event::Performed, at(102)), Effect::List { hurry: true });
+    assert_eq!(step(&mut state, Event::Performed, at(102)), Effect::List { hurry: false });
 
-    // A full pass under way needs no other.
+    // A full pass under way needs none.
     let mut state = reading_work();
     assert_eq!(step(&mut state, Event::Asked(Ask::Look), at(500)), Effect::None);
     finish(&mut state, at(501));
     assert_eq!(state, synced(at(501)));
+}
+
+#[test]
+fn a_calendar_a_look_cant_read_is_said_and_one_it_can_again_no_longer() {
+    let mut state = synced(at(10));
+    step(&mut state, Event::Asked(Ask::Look), at(20));
+    step(&mut state, Event::Listed(vec![WORK, HOME]), at(21));
+    step(&mut state, Event::Failed(refused()), at(22));
+    step(&mut state, DONE, at(23));
+    assert_eq!(state.unread(), [(WORK, refused())]);
+    step(&mut state, Event::Asked(Ask::Look), at(35));
+    step(&mut state, Event::Listed(vec![WORK, HOME]), at(36));
+    finish(&mut state, at(37));
+    assert_eq!(state.status(), Status::Updated(Some(at(10))));
+}
+
+#[test]
+fn looking_after_a_full_pass_that_failed_brings_another_once_it_is_old() {
+    let mut state = State::new(at(0));
+    step(&mut state, Event::Tick, at(0));
+    step(&mut state, Event::Failed(refused()), at(10));
+    let (soon, later) = (at(10) + LOOKED_AFTER - SignedDuration::from_secs(1), at(10) + LOOKED_AFTER);
+    assert_eq!(step(&mut state, Event::Asked(Ask::Look), soon), Effect::None);
+    assert_eq!(step(&mut state, Event::Asked(Ask::Look), later), Effect::List { hurry: true });
 }
 
 #[test]

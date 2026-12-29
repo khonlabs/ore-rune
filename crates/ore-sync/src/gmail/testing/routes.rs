@@ -4,7 +4,6 @@
 use std::cmp::Reverse;
 
 use jiff::SignedDuration;
-use ore_mime::part;
 use ore_net::{Method, Response};
 use serde_json::{Value, json};
 
@@ -12,7 +11,7 @@ use super::finding::finds;
 use super::spec::Asked;
 use super::{JSON, Kept, Kind, Record, State};
 use crate::gmail::labels::{DRAFT, SENT, SPAM, TRASH};
-use crate::google::testing::nothing;
+use crate::google::testing::{batched, nothing};
 use crate::web::testing::Query;
 
 pub(super) const HOST: &str = "https://gmail.googleapis.com";
@@ -295,38 +294,13 @@ pub(super) fn take_in(state: &mut State, path: &str, metadata: &Value, source: V
 /// it doesn't change as they were before the batch, the worst of what running them side by side
 /// may do.
 fn batch(state: &mut State, content_type: &str, body: &[u8]) -> Response {
-    let entity = [b"Content-Type: ", content_type.as_bytes(), b"\r\n\r\n", body].concat();
-    let root = part::parse(&entity);
-    assert!(root.children.len() <= MOST_AT_ONCE, "a batch of {}", root.children.len());
-    let mut answers = Vec::new();
     state.before_batch = Some(state.messages.iter().map(|(id, kept)| (id.clone(), kept.labels.clone())).collect());
-    for asked in &root.children {
-        let text = String::from_utf8_lossy(&asked.body).into_owned();
-        let (head, inner_body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
-        let mut lines = head.lines();
-        let mut request_line = lines.next().unwrap_or_default().split_whitespace();
-        let method = match request_line.next() {
-            Some("POST") => Method::Post,
-            Some("DELETE") => Method::Delete,
-            _ => Method::Get,
-        };
-        let path = request_line.next().unwrap_or_default();
-        let inner_type = lines.find_map(|line| line.strip_prefix("Content-Type: "));
-        let answer = answer(state, method, &format!("{HOST}{path}"), inner_type, inner_body.as_bytes());
-        let id = asked.content_id().unwrap_or_default();
-        answers.push(format!(
-            "--batch_fake\r\nContent-Type: application/http\r\nContent-ID: <response-{id}>\r\n\r\n\
-             HTTP/1.1 {} Answer\r\nContent-Type: {JSON}\r\n\r\n{}\r\n",
-            answer.status,
-            String::from_utf8_lossy(&answer.body)
-        ));
-    }
+    let mut asked = 0;
+    let answered = batched(content_type, body, |method, path, inner_type, inner_body| {
+        asked += 1;
+        answer(state, method, &format!("{HOST}{path}"), inner_type, inner_body)
+    });
+    assert!(asked <= MOST_AT_ONCE, "a batch of {asked}");
     state.before_batch = None;
-    answers.push("--batch_fake--\r\n".to_owned());
-    Response {
-        status: 200,
-        content_type: Some("multipart/mixed; boundary=batch_fake".to_owned()),
-        retry_after: None,
-        body: answers.concat().into_bytes(),
-    }
+    answered
 }

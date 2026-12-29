@@ -14,7 +14,6 @@
 //! asks Gmail how far its history has come instead, every so often ([`watching`]).
 
 mod api;
-mod batch;
 mod categories;
 mod changing;
 mod cursor;
