@@ -93,12 +93,13 @@ message you read, the assistant, the calendar. A new tab (**+** or ⌘T) opens o
 message; Open in New Tab in a message's menu gives a conversation a tab of its own. **Add Pane** in the top bar puts
 another pane beside what is there. Drag the gap between two panes to share their width and a pane's grip to carry it past
 another, and use its bar to minimize or close it: one minimized waits as a pill in the top bar. In a narrow window the
-sidebar folds away first, then the panes you used longest ago wait there too. ⌘W closes the tab, or the window when it is
-the last, and ⌃Tab goes to the next. Ore opens next time with the tabs you left.
+sidebar folds away first, then the panes you used longest ago wait there too. ⌘W closes the tab and ⌃Tab goes to the
+next. The last tab stays: ⌘W takes it back to your inboxes with no message open, and leaves Ore running. Ore opens next
+time with the tabs you left.
 
 Rather work without tabs? Right-click the tabs and choose **Turn Off Tabs…**: Settings › General opens at the **Tabs**
-switch, where you turn them off and, any time later, back on. Without tabs the window keeps the tab you were in, and the
-calendar opens beside the mail rather than in a tab of its own.
+switch, where you turn them off and, any time later, back on. Without tabs the window keeps the tab you were in, the
+calendar opens beside the mail rather than in a tab of its own, and ⌘W closes the window.
 
 ## Sidebar
 
@@ -318,7 +319,7 @@ These are the keys Ore comes with; change any of them in Settings › Shortcuts.
 | /, ⌘F | Search |
 | Return, in the search field | Go to the results, opening the first |
 | Escape, in the search field | Empty the field, then leave it |
-| ⌘T, ⌘W | New tab; close the tab, or the window when it is the last |
+| ⌘T, ⌘W | New tab; close the tab (the last goes back to your inboxes) |
 | ⌃Tab, ⌃⇧Tab | Next / previous tab |
 | ⇧⌘B | Show / hide the sidebar |
 | ⌘J | Show / hide the assistant beside the mail; in a composer, Write with AI… |

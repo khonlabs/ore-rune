@@ -2,8 +2,8 @@
 //! means one thing in each (⌘N, ⌘+, ⌘R) has one item to run. Ore's own menu: Check for Updates…,
 //! or Restart to Update once a newer Ore is downloaded, where the copy keeps itself current, then
 //! Settings…; File: New Message, or New Event, New Message and Save Event while the calendar shows,
-//! and New Tab, then Attach Files… and Discard Draft, Close Tab, or Close Window where it is the
-//! last, and Print All… while the mail shows; Edit: Search and Go to Field after the system's own
+//! and New Tab, then Attach Files… and Discard Draft, Close Tab, or Close Window where there are no
+//! tabs, and Print All… while the mail shows; Edit: Search and Go to Field after the system's own
 //! items; View: the halves, the calendar's views while it shows, the sidebar, the assistant beside
 //! the mail, then the size of what messages say or how tall the calendar's hours are, and the ways
 //! from tab to tab. Where the window works without tabs, nothing offers to open one or go to one. While the mail shows, Mailbox: Get All New Mail; Message: Send and Write with
