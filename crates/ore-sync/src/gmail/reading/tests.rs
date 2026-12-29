@@ -3,7 +3,7 @@ mod disorder;
 
 use std::sync::Arc;
 
-use ore_core::{Category, Change, Flags, Refile, RemoteMailboxId, SyncCursor, Timestamp};
+use ore_core::{Attachments, Category, Change, Flags, Progress, Refile, RemoteMailboxId, SyncCursor, Timestamp};
 use ore_net::FetchError;
 
 use super::*;
@@ -158,6 +158,73 @@ fn a_first_read_stops_at_its_size_and_older_mail_is_read_back_after() {
     assert!(ids.iter().all(|id| held.holds(id)));
     // Reading back leaves where the history was read up to as it was.
     assert_eq!(held.cursor().history, 360);
+}
+
+/// The Inbox of an account most of whose mail was archived.
+#[test]
+fn a_label_is_read_back_without_the_rest_of_the_account() {
+    let (gmail, _) = filled(0);
+    let put =
+        |label: &str, n: i64| gmail.put(&message("a@example.com", "x", &format!("{label}-{n}@x")), &[label], at(n));
+    let inbox: Vec<String> = (0..120).map(|n| put("INBOX", n)).collect();
+    (120..120 + 600).for_each(|n| drop(put("SENT", n)));
+    let (api, mut held) = (api(&gmail), Held::default());
+    held.sync(&api);
+    assert!(inbox.iter().all(|id| !held.holds(id)), "none is among the newest");
+
+    let label = RemoteMailboxId::new("INBOX");
+    let mut progress = Progress::default();
+    let mut read = Vec::new();
+    while !progress.reached_end {
+        let state = SyncState { progress: progress.clone(), ..held.state.clone() };
+        let changes = older_under(&api, &mut labels(&api), &label, &state).unwrap();
+        assert_eq!(changes.scope, SyncScope::Mailbox(label.clone()));
+        read.push(changes.upserts.len());
+        learn(&mut held.state.known, changes.upserts.iter().map(|header| header.reference.clone()));
+        progress = Progress { cursor: changes.cursor, reached_end: changes.reached_end, ..progress };
+    }
+    assert_eq!(read, [50, 50, 20], "a batch at a time, and nothing twice");
+    assert!(inbox.iter().all(|id| held.holds(id)));
+}
+
+/// A message that carries a file.
+const FILED: &[u8] = b"From: a@example.com\r\nSubject: Filed\r\nMIME-Version: 1.0\r\n\
+    Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nHello\r\n\
+    --b\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=a.pdf\r\n\r\nx\r\n--b--\r\n";
+
+/// Between a quiet label's few messages lie more of the account's with files than Gmail lists on a page.
+#[test]
+fn a_message_of_a_quiet_label_carries_its_file_however_much_mail_came_since() {
+    let gmail = Gmail::new();
+    let first = gmail.put(FILED, &["Label_1"], at(0));
+    (1..=600).for_each(|n| drop(gmail.put(FILED, &["SENT"], at(n))));
+    gmail.put(&message("a@example.com", "Plain", "plain@x"), &["Label_1"], at(601));
+    gmail.label("Label_1", "Quiet");
+    let api = api(&gmail);
+    let read = older_under(&api, &mut labels(&api), &RemoteMailboxId::new("Label_1"), &SyncState::default()).unwrap();
+    let carries: Vec<(&str, bool)> = read
+        .upserts
+        .iter()
+        .map(|header| (header.reference.as_str(), header.attachments == Attachments::Unlisted { files: true }))
+        .collect();
+    assert_eq!(carries.len(), 2);
+    assert!(carries.contains(&(first.as_str(), true)), "{carries:?}");
+}
+
+#[test]
+fn older_mail_is_listed_in_brief_with_whether_it_carries_files() {
+    let gmail = Gmail::new();
+    let plain = gmail.put(&message("a@example.com", "Plain", "plain@x"), &["INBOX"], at(0));
+    let filed = gmail.put(FILED, &["INBOX"], at(60));
+    let mut held = Held::default();
+    let read = held.sync(&api(&gmail));
+    let files: Vec<(&str, &Attachments)> =
+        read[0].upserts.iter().map(|header| (header.reference.as_str(), &header.attachments)).collect();
+    let (with, without) = (Attachments::Unlisted { files: true }, Attachments::Unlisted { files: false });
+    assert_eq!(files, [(filed.as_str(), &with), (plain.as_str(), &without)]);
+    assert_eq!(read[0].upserts[0].subject, "Filed");
+    let urls: Vec<String> = gmail.asked().iter().map(|request| request.url.clone()).collect();
+    assert!(!urls.iter().any(|url| url.contains("format=full")));
 }
 
 /// Messages of Google's old chat, which Gmail keeps among the mail under a label of their own.
@@ -788,7 +855,11 @@ fn headers_are_read_in_batches() {
         .collect();
     // The chats among the mail, to pass over, then all of it; the labels, to file it by, once.
     assert_eq!(asked[..5], ["profile", "chats", "messages", "batch", "labels"]);
-    assert_eq!(asked[5..], ["chats", "messages", "batch", "batch"], "25 headers, at most 20 a batch");
+    assert_eq!(
+        asked[5..],
+        ["messages", "chats", "messages", "batch", "batch", "messages"],
+        "which of them carry files, then 25 headers, at most 20 a batch"
+    );
 }
 
 #[test]

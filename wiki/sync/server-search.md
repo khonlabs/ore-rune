@@ -65,7 +65,7 @@ account ที่การค้นไปถึงข้าง ๆ กัน; hi
     `next_due`) เฉพาะเมื่อมี server ให้ถามและคำค้นเจาะจงพอ (`is_specific_enough_for_server`: คำยาว ≥ 3 ตัว หรือ filter ล้วน);
     Return / `search_for` / ปุ่ม "Search on Server" ถามทันที (ถามแล้วและมีที่ล้ม → ขอที่ล้มอีกครั้ง); เปลี่ยน "Search in" ถามใหม่
     ทันที; ล้างช่อง / จบการค้น → `search_servers(None)`
-  - **หน้าถัดไป** — มาเอง (`more_results(false)`) เมื่อผลค้นใกล้ท้ายแบบ Load Older (`near_end`, `AHEAD` ร่วมกัน), server มีอีก,
+  - **หน้าถัดไป** — มาเอง (`more_results(false)`) เมื่อผลค้นเหลืออีก 25 แถว (`near_end`, `AHEAD`), server มีอีก,
     ไม่มีที่กำลังอ่าน และไม่มีที่ล้ม
   - **แถวท้าย** (key `message-search-servers`) — spinner + "Searching {A, B and C}…" ระหว่างอ่าน, "Loading more results"
     ระหว่างที่หน้าถัดไปจะมาเอง, ล้ม → เหตุผลต่อ account + ปุ่ม "More Results" (มีอีกด้วย) หรือ "Try Again" (key

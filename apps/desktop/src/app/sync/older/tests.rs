@@ -3,8 +3,8 @@
 use std::sync::mpsc::Receiver;
 
 use ore_core::{
-    Account, AccountId, Address, Attachments, Flags, Header, MailboxRole, Provider, RemoteMailbox, RemoteMailboxId,
-    RemoteRef, Scope, ServerError, SyncScope, Timestamp,
+    Account, AccountId, Address, Attachments, Flags, Header, MailboxRole, NewMessage, Provider, RemoteMailbox,
+    RemoteMailboxId, RemoteRef, Scope, ServerError, SyncScope, Timestamp, fixture,
 };
 use ore_feature_message_list::OlderMail;
 use ore_sync::Older;
@@ -19,7 +19,7 @@ use crate::testing::{click, demo, rows, settle, shows, window};
 const SYNCED: AccountId = AccountId(3);
 
 /// How many messages its server holds in its Inbox.
-const HELD: usize = 100;
+const HELD: usize = 400;
 
 /// How many messages a read gives at a time, the first included.
 const BATCH: usize = 10;
@@ -87,10 +87,16 @@ fn open(rt: &mut Runtime<App>, woken: &Receiver<()>, role: MailboxRole) {
     settle(rt, woken);
 }
 
-/// Scrolls the list down to its end, and lets what that asks for come in.
-fn scroll_to_end(rt: &mut Runtime<App>, woken: &Receiver<()>) {
-    rt.update(|_, tx| tx.scroll_into_view("message-older"));
+/// Scrolls the list to the row keyed `key`, and lets what that asks for come in.
+fn scroll_to(rt: &mut Runtime<App>, woken: &Receiver<()>, key: &str) {
+    rt.update(|_, tx| tx.scroll_into_view(key));
     settle(rt, woken);
+}
+
+/// Scrolls the list down to the end of the mail here.
+fn scroll_to_end(rt: &mut Runtime<App>, woken: &Receiver<()>) {
+    let last = rows(&rt.state).last().unwrap().0;
+    scroll_to(rt, woken, &format!("message-{last}"));
 }
 
 /// How the synced account's ask for older mail stands: its server reads the account whole.
@@ -99,26 +105,68 @@ fn ask(app: &App) -> Option<&Older> {
 }
 
 #[test]
-fn older_mail_comes_a_batch_at_a_time_as_the_end_of_the_list_comes_near_down_to_the_first() {
+fn older_mail_comes_well_ahead_of_the_person_down_to_the_first() {
     let server = server();
     let (mut rt, woken) = inbox_open(&server);
     let shown = rows(&rt.state).len();
-    assert!(shown > BATCH, "the end was in view, so older mail came: {shown}");
-    assert!(shown < HELD, "until the end was well out of view: {shown}");
+    assert!(shown > 100, "far more than the window shows came, a batch after another: {shown}");
+    assert!(shown < HELD / 2, "and no more than the person may come to soon: {shown}");
     assert_eq!(shown % BATCH, 0, "a batch at a time");
-    assert_eq!(rt.state.older_mail(), OlderMail::Waiting, "the rest waits");
+    assert_eq!(rt.state.older_mail(), OlderMail::Coming, "the rest waits");
     assert_eq!(ask(&rt.state), None, "every ask settled");
 
-    scroll_to_end(&mut rt, &woken);
-    assert!(rows(&rt.state).len() > shown, "near the end again, more came");
-
+    // Down a window at a time, the person never comes to where the mail here ends.
     while rt.state.older_mail() != OlderMail::None {
-        scroll_to_end(&mut rt, &woken);
+        rt.wheel(500.0, 400.0, -600.0);
+        rt.frame(1.0 / 60.0);
+        assert!(!shows_places(&rt), "with {} rows here", rows(&rt.state).len());
+        settle(&mut rt, &woken);
     }
     assert_eq!(rows(&rt.state).len(), HELD, "down to the first");
     let oldest = rt.state.store.message(*rows(&rt.state).last().unwrap()).unwrap();
     assert_eq!(oldest.subject, "Note 0");
-    assert!(!rt.elements().iter().any(|element| element.key.as_deref() == Some("message-older")));
+    let last = format!("message-{}", rows(&rt.state).last().unwrap().0);
+    scroll_to(&mut rt, &woken, &last);
+    assert!(!shows_places(&rt), "and there the list ends");
+}
+
+/// Whether the places of rows yet to come are on screen.
+fn shows_places(rt: &Runtime<App>) -> bool {
+    rt.elements().iter().any(|element| element.key.as_deref() == Some("message-older"))
+}
+
+/// Two accounts in All Inboxes, the one's first read reaching back months and the other's an hour: what
+/// the second lacks lies among the first's rows, far from the list's end.
+#[test]
+fn an_account_read_back_less_far_than_the_rest_is_read_on_before_the_person_comes_to_the_gap() {
+    let server = server();
+    let (mut rt, woken) = inbox_open(&server);
+    rt.update(|app, _| {
+        let inbox = app.store.mailbox_with_role(fixture::WORK, MailboxRole::Inbox).unwrap().id;
+        for n in 0..1_000_i64 {
+            let new = NewMessage {
+                account: fixture::WORK,
+                mailboxes: vec![inbox],
+                subject: format!("Sparse {n}"),
+                // Between the busy account's messages, and on for long after its first.
+                received: Timestamp::from_second(1_796_428_800 + (HELD as i64 - n) * 60 + 30).unwrap(),
+                ..NewMessage::default()
+            };
+            app.store.ingest(new).unwrap();
+        }
+        app.open_scope(Scope::AllInboxes);
+    });
+    settle(&mut rt, &woken);
+    let subjects = |app: &App| -> Vec<String> {
+        rows(app).iter().map(|row| app.store.message(*row).unwrap().subject.clone()).collect()
+    };
+    let near = subjects(&rt.state).into_iter().take(150).filter(|subject| subject.starts_with("Note")).count();
+    assert!(near > 60, "the rows the person comes to next lack none of the busy account's: {near}");
+    assert_eq!(rt.state.older_mail(), OlderMail::Coming);
+
+    let far = rows(&rt.state)[600];
+    scroll_to(&mut rt, &woken, &format!("message-{}", far.0));
+    assert_eq!(rt.state.older_mail(), OlderMail::None, "all of it, six hundred rows down");
 }
 
 #[test]
@@ -130,6 +178,7 @@ fn older_mail_that_cant_be_read_says_why_until_the_person_asks_again() {
     server.fail_with(Some(ServerError::Unavailable(UNREACHABLE.to_owned())));
     scroll_to_end(&mut rt, &woken);
     assert_eq!(rt.state.older_mail(), OlderMail::Failed(ServerError::Unavailable(UNREACHABLE.to_owned())));
+    scroll_to(&mut rt, &woken, "message-older-failed");
     assert!(shows(&rt, &format!("Couldn’t load older messages. {UNREACHABLE}")));
     let calls = server.calls();
     for _ in 0..3 {
@@ -155,5 +204,5 @@ fn turning_to_other_mail_forgets_that_older_mail_couldnt_be_read() {
     settle(&mut rt, &woken);
     assert_eq!(ask(&rt.state), None, "Flagged has no older mail to ask for again");
     open(&mut rt, &woken, MailboxRole::Inbox);
-    assert_eq!(rt.state.older_mail(), OlderMail::Waiting, "back at the top, it waits for the end to show");
+    assert_eq!(rt.state.older_mail(), OlderMail::Coming, "back at the top, it waits for the end to show");
 }

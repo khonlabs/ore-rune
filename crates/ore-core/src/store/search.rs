@@ -229,7 +229,7 @@ impl MailStore {
     pub fn thread_search(&self, message: MessageId) -> Option<(AccountId, ThreadId, ThreadSearch)> {
         let opened = self.message(message)?;
         let account = opened.account;
-        if !self.older_mail(Scope::AllMail).iter().any(|(of, _)| *of == account) {
+        if !self.older_mail(Scope::AllMail).iter().any(|behind| behind.account == account) {
             return None;
         }
         let mut members: Vec<_> =

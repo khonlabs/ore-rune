@@ -16,7 +16,8 @@
 //! ([`read_gap`]), so however much it is, neither new mail nor what changes now waits for it.
 //!
 //! Older mail is read back a batch at a time by listing what came before all that is read so far,
-//! since when the cursor also holds. A message is listed from what Gmail says of it without its
+//! since when the cursor also holds: the account's ([`older`]), or one label's by itself
+//! ([`older_under`]), under a cursor of its own. A message is listed from what Gmail says of it without its
 //! bodies ([`messages`](super::messages)), many at a time in batches. One Gmail fails to describe
 //! holds up none of the others: it is asked for again with each sync, or, one there all along, by
 //! the survey of the account ([`surveying`](super::surveying)).
@@ -26,12 +27,12 @@ use std::collections::HashSet;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use ore_core::{ChangeSet, Header, Reading, RemoteRef, ServerError, SyncScope, SyncState};
+use ore_core::{ChangeSet, Header, Reading, RemoteMailboxId, RemoteRef, ServerError, SyncScope, SyncState};
 use serde::Deserialize;
 
 use super::api::{Api, cost, query, read};
 use super::categories;
-use super::cursor::{Cursor, Failing, Left};
+use super::cursor::{Cursor, Failing, Left, label_back, write_label_back};
 use super::history::{BATCH, Batch, Fold, Record, history_now, history_since};
 use super::labels::{self, Labels};
 use super::messages::{self, LISTING, Listed};
@@ -82,9 +83,27 @@ pub(super) fn older(api: &Api, labels: &mut Labels, state: &SyncState) -> Result
         changes.reached_end = true;
         return Ok(changes);
     };
-    let step = read_back(api, labels, state, &cursor, Span { since: None, until: Some(back) }, BATCH)?;
+    let step = read_back(api, labels, state, Among::account(&cursor), Span { since: None, until: Some(back) }, BATCH)?;
     changes.reached_end = step.exhausted;
     changes.cursor = Some(Cursor { back: step.back.or(cursor.back), ..cursor }.write());
+    changes.upserts = step.listed.headers;
+    Ok(changes)
+}
+
+/// The newest batch of the mail under `label` older than the oldest `state` read it back to by itself, or
+/// than what Ore holds of it: what the rest of the account holds from between isn't listed with it.
+/// Where the account is read on from stays as it was.
+pub(super) fn older_under(
+    api: &Api,
+    labels: &mut Labels,
+    label: &RemoteMailboxId,
+    state: &SyncState,
+) -> Result<ChangeSet, ServerError> {
+    let mut changes = ChangeSet::older(SyncScope::Mailbox(label.clone()));
+    let span = Span { since: None, until: label_back(state.progress.cursor.as_ref()) };
+    let step = read_back(api, labels, state, Among { label: Some(label), ..Among::default() }, span, BATCH)?;
+    changes.reached_end = step.exhausted;
+    changes.cursor = step.back.or(span.until).map(write_label_back);
     changes.upserts = step.listed.headers;
     Ok(changes)
 }
@@ -137,7 +156,7 @@ fn read_on_first(
     mut changes: ChangeSet,
 ) -> Result<ChangeSet, ServerError> {
     let span = Span { since: None, until: cursor.back };
-    let step = read_back(&api.in_background(), labels, state, &cursor, span, next_step(left))?;
+    let step = read_back(&api.in_background(), labels, state, Among::account(&cursor), span, next_step(left))?;
     let left = match left.saturating_sub(step.asked) {
         left if left > 0 && !step.exhausted => Left::First(left),
         _ => Left::Nothing,
@@ -277,7 +296,7 @@ fn read_gap(
     mut changes: ChangeSet,
 ) -> Result<ChangeSet, ServerError> {
     let span = Span { since: gap_since(&cursor, state), until: before };
-    let step = read_back(&api.in_background(), labels, state, &cursor, span, BATCH)?;
+    let step = read_back(&api.in_background(), labels, state, Among::account(&cursor), span, BATCH)?;
     let left = if step.exhausted { Left::Nothing } else { Left::Gap(step.back.or(before)) };
     let failing = failing_on(cursor.failing, &step.listed, |_| false)?;
     changes.came = Some(new_to(state, &step.listed).chain(step.held).collect());
@@ -338,6 +357,21 @@ impl Span {
     }
 }
 
+/// Which of the account's messages a step back in time looks among.
+#[derive(Clone, Copy, Default)]
+struct Among<'a> {
+    /// Those under this label; all of them for none.
+    label: Option<&'a RemoteMailboxId>,
+    /// But these, which Gmail failed on before.
+    failing: &'a [Failing],
+}
+
+impl<'a> Among<'a> {
+    fn account(cursor: &'a Cursor) -> Self {
+        Self { label: None, failing: &cursor.failing }
+    }
+}
+
 /// What one step back in time read.
 struct Step {
     listed: Listed,
@@ -352,13 +386,13 @@ struct Step {
     exhausted: bool,
 }
 
-/// The newest `wanted` of the account's messages in `span` that `state` lacks, but those Gmail
-/// failed on before, as `cursor` says.
+/// The newest `wanted` of the messages `among` picks in `span` that `state` lacks, listed in brief: a
+/// person scrolling back reads far more of them than they open.
 fn read_back(
     api: &Api,
     labels: &mut Labels,
     state: &SyncState,
-    cursor: &Cursor,
+    among: Among<'_>,
     span: Span,
     wanted: usize,
 ) -> Result<Step, ServerError> {
@@ -368,13 +402,14 @@ fn read_back(
     let mut page_token: Option<String> = None;
     let exhausted = loop {
         let mut pairs = vec![("includeSpamTrash", "true"), ("maxResults", LISTING)];
+        pairs.extend(among.label.map(|label| ("labelIds", label.as_str())));
         pairs.extend(span.as_deref().map(|span| ("q", span)));
         pairs.extend(page_token.as_deref().map(|token| ("pageToken", token)));
         let page = messages::list(api, &pairs)?;
         let mut left_over = false;
         for id in page.messages.into_iter().map(|named| named.id).filter(|id| !chats.contains(id)) {
             let message = RemoteRef::new(id.as_str());
-            if state.wants(&message) && !cursor.failing.iter().any(|failing| failing.id == id) {
+            if state.wants(&message) && !among.failing.iter().any(|failing| failing.id == id) {
                 if ids.len() == wanted {
                     left_over = true;
                     break;
@@ -390,7 +425,7 @@ fn read_back(
         }
         page_token = page.next_page_token;
     };
-    let listed = messages::listed(api, labels, &ids)?;
+    let listed = messages::listed_in_brief(api, labels, &ids, among.label)?;
     let back = read_to(&listed.headers, exhausted);
     Ok(Step { listed, held, asked: ids.len(), back, exhausted })
 }

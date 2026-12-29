@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 use std::iter;
 
-use ore_core::{Header, RemoteRef, ServerError, Timestamp};
+use ore_core::{Attachments, Header, RemoteMailboxId, RemoteRef, ServerError, Timestamp};
 use ore_mime::content_id;
 use ore_mime::headers::Params;
 use ore_mime::layout::{Leaf, Outline};
@@ -105,6 +105,13 @@ pub(super) fn sent_since(api: &Api, second: i64) -> Result<Vec<String>, ServerEr
     every(api, &[("labelIds", SENT), ("q", &format!("after:{second}"))])
 }
 
+/// The ids of the messages the query `words` finds that carry files, under `label` where there is one.
+fn with_files(api: &Api, label: Option<&RemoteMailboxId>, words: &str) -> Result<HashSet<String>, ServerError> {
+    let words = format!("has:attachment {words}");
+    let picks: Vec<_> = label.map(|label| ("labelIds", label.as_str())).into_iter().chain([("q", &*words)]).collect();
+    Ok(every(api, &picks)?.into_iter().collect())
+}
+
 /// The id of every message the query `picks`, page after page.
 fn every(api: &Api, picks: &[(&str, &str)]) -> Result<Vec<String>, ServerError> {
     let mut ids = Vec::new();
@@ -154,17 +161,53 @@ pub(super) fn listed(api: &Api, labels: &mut Labels, ids: &[String]) -> Result<L
 /// [`listed`], for messages Gmail failed on before: that it fails on them all again says nothing of
 /// Gmail.
 pub(super) fn listed_alone(api: &Api, labels: &mut Labels, ids: &[String]) -> Result<Listed, ServerError> {
+    described(api, labels, ids, Telling::Parts)
+}
+
+/// [`listed`] by their header fields alone, for a third of the quota: which files each carries isn't
+/// said, only listed once it is read whole. Whether it carries any is asked of all of them at once, by
+/// the span of time they came in, and the `label` they are all under where there is one: the few of a
+/// quiet label may span years of the account's mail.
+pub(super) fn listed_in_brief(
+    api: &Api,
+    labels: &mut Labels,
+    ids: &[String],
+    label: Option<&RemoteMailboxId>,
+) -> Result<Listed, ServerError> {
+    let mut listed = described(api, labels, ids, Telling::Fields)?.or_failed()?;
+    let seconds = || listed.headers.iter().map(|header| header.received.as_second());
+    let (Some(first), Some(last)) = (seconds().min(), seconds().max()) else { return Ok(listed) };
+    let with_files = with_files(api, label, &format!("after:{} before:{}", first - 1, last + 1))?;
+    for header in &mut listed.headers {
+        header.attachments = Attachments::Unlisted { files: with_files.contains(header.reference.as_str()) };
+    }
+    Ok(listed)
+}
+
+/// How much Gmail tells of each message to be listed.
+#[derive(Clone, Copy)]
+enum Telling {
+    /// Its header fields.
+    Fields,
+    /// Its MIME tree too, which names its files.
+    Parts,
+}
+
+impl Telling {
+    fn item(self, id: &str) -> Item {
+        let (format, fields, units) = match self {
+            Self::Fields => ("metadata", listing_fields("mimeType,headers"), cost::MESSAGE_MINIMAL),
+            Self::Parts => ("full", header_fields(), cost::MESSAGE),
+        };
+        Item::get(format!("{MAILBOX}/messages/{id}{}", query(&[("format", format), ("fields", &fields)])), units)
+    }
+}
+
+fn described(api: &Api, labels: &mut Labels, ids: &[String], telling: Telling) -> Result<Listed, ServerError> {
     if ids.is_empty() {
         return Ok(Listed::default());
     }
-    let fields = header_fields();
-    let items: Vec<Item> = ids
-        .iter()
-        .map(|id| {
-            let path = format!("{MAILBOX}/messages/{id}{}", query(&[("format", "full"), ("fields", &fields)]));
-            Item::get(path, cost::MESSAGE)
-        })
-        .collect();
+    let items: Vec<Item> = ids.iter().map(|id| telling.item(id)).collect();
     let (mut found, mut listed) = (Vec::new(), Listed::default());
     for (id, answer) in ids.iter().zip(api.batch(&items)?) {
         match answer.and_then(|body| body.as_deref().map(read::<Message>).transpose()) {
@@ -244,7 +287,12 @@ pub(super) fn header_fields() -> String {
     for _ in 0..DEPTH {
         part = format!("mimeType,filename,headers,body/size,parts({part})");
     }
-    format!("id,threadId,labelIds,snippet,internalDate,sizeEstimate,payload({part})")
+    listing_fields(&part)
+}
+
+/// The same, with `payload` of the message's MIME tree.
+fn listing_fields(payload: &str) -> String {
+    format!("id,threadId,labelIds,snippet,internalDate,sizeEstimate,payload({payload})")
 }
 
 /// The headers Ore lists `messages` by, in the same order, filed under those of `labels` that are

@@ -4,7 +4,7 @@
 //!
 //! [`Syncing::load_older`]: ore_sync::Syncing::load_older
 
-use ore_core::{MailStore, Scope, Timestamp};
+use ore_core::{Behind, MailStore, Scope, Timestamp};
 use ore_feature_message_list::OlderMail;
 use ore_sync::Older;
 use ore_ui::format;
@@ -14,35 +14,51 @@ use crate::App;
 
 impl Syncs {
     /// How asking for the older mail `scope`'s list lacks stands, taken across the accounts kept up
-    /// to date whose servers hold some: loading while any of it is being read; waiting while any is
-    /// yet to be asked for, so that what the other servers give still comes; failed while what was
-    /// asked for couldn't be read; none when no server holds any.
+    /// to date whose servers hold some: on its way while any of it is being read, or is yet to be asked
+    /// for, so that what the other servers give still comes; failed while what was asked for couldn't
+    /// be read; none when no server holds any.
     fn older_mail(&self, store: &MailStore, scope: Scope) -> OlderMail {
-        let mut older = OlderMail::None;
-        for (account, read) in store.older_mail(scope) {
-            let Some(syncing) = self.mail.get(account) else { continue };
-            match syncing.older(&read) {
-                Some(Older::Loading) => return OlderMail::Loading,
-                None => older = OlderMail::Waiting,
-                Some(Older::Failed(why)) => {
-                    if older == OlderMail::None {
-                        older = OlderMail::Failed(why.clone());
-                    }
-                }
+        let mut stands = OlderMail::None;
+        for behind in store.older_mail(scope) {
+            let Some(syncing) = self.mail.get(behind.account) else { continue };
+            match syncing.older(&behind.scope) {
+                Some(Older::Loading) | None => return OlderMail::Coming,
+                Some(Older::Failed(why)) if stands == OlderMail::None => stands = OlderMail::Failed(why.clone()),
+                Some(Older::Failed(_)) => {}
             }
         }
-        older
+        stands
     }
 
-    /// Asks each server holding older mail of `scope`'s for a batch of it, at `now`, unless it is
-    /// being read already. One that couldn't give it is asked again only when the person asks
-    /// `again`, which ends a pause first.
-    fn load_older(&mut self, store: &mut MailStore, scope: Scope, again: bool, now: Timestamp) {
-        for (account, read) in store.older_mail(scope) {
-            self.mail.step(store, account, now, |syncing, store| match (syncing.older(&read), again) {
-                (Some(Older::Loading), _) | (Some(Older::Failed(_)), false) => None,
-                (_, true) => syncing.retry_older(store, read, now),
-                (None, false) => syncing.load_older(store, read, now),
+    /// Asks each server for a batch of `scope`'s older mail whose mail here is short of what came at
+    /// `back_to` (for none, that holds any at all), at `now`: but one that is reading some already, or
+    /// that failed to. Whether it asked any.
+    ///
+    /// Each account is asked by how far back its own mail goes: in All Inboxes, one that gets a hundred
+    /// messages a day was read a few days back when one that gets one was read a year, and without the
+    /// first's the days between would show as if it had none.
+    fn load_older(&mut self, store: &mut MailStore, scope: Scope, back_to: Option<Timestamp>, now: Timestamp) -> bool {
+        let short: Vec<Behind> = store.older_mail(scope).into_iter().filter(|b| b.is_short_of(back_to)).collect();
+        let mut asked = false;
+        for Behind { account, scope, .. } in short {
+            self.mail.step(store, account, now, |syncing, store| {
+                if syncing.older(&scope).is_some() {
+                    return None;
+                }
+                asked = true;
+                syncing.load_older(store, scope, now)
+            });
+        }
+        asked
+    }
+
+    /// Asks again, at `now`, each server that couldn't give older mail of `scope`'s: the person asks,
+    /// which ends a pause first.
+    fn retry_older(&mut self, store: &mut MailStore, scope: Scope, now: Timestamp) {
+        for Behind { account, scope, .. } in store.older_mail(scope) {
+            self.mail.step(store, account, now, |syncing, store| match syncing.older(&scope) {
+                Some(Older::Failed(_)) => syncing.retry_older(store, scope, now),
+                Some(Older::Loading) | None => None,
             });
         }
     }
@@ -62,10 +78,15 @@ impl App {
         self.syncs.older_mail(&self.store, self.scope)
     }
 
-    /// Asks the open scope's servers for a batch of the older mail they hold: `again` when the
-    /// person asks after it failed.
-    pub(crate) fn load_older(&mut self, again: bool) {
-        self.syncs.load_older(&mut self.store, self.scope, again, format::now());
+    /// Asks for a batch of the older mail the open scope lacks of what came since `back_to`, or of any
+    /// at all, from each server that can give some. Whether it asked any.
+    pub(crate) fn load_older(&mut self, back_to: Option<Timestamp>) -> bool {
+        self.syncs.load_older(&mut self.store, self.scope, back_to, format::now())
+    }
+
+    /// Asks the open scope's servers again for the older mail they couldn't give: the person asked.
+    pub(crate) fn retry_older(&mut self) {
+        self.syncs.retry_older(&mut self.store, self.scope, format::now());
     }
 
     /// The person turned to other mail: older mail that couldn't be read is theirs to ask for

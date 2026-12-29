@@ -3,10 +3,10 @@ use std::collections::HashSet;
 use jiff::Timestamp;
 
 use crate::{
-    Account, AccountId, Address, Applied, Attachment, Attachments, Body, Call, Change, ChangeSet, Directory, Draft,
-    DraftId, DraftVersion, Flags, Header, MailStore, MailboxId, MailboxRole, MessageId, NewMessage, Organization,
-    Progress, Provider, Reading, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope, ServerCopy, StoreError, SyncCursor,
-    SyncScope, SyncState, TakenUp, Work,
+    Account, AccountId, Address, Applied, Attachment, Attachments, Behind, Body, Call, Change, ChangeSet, Directory,
+    Draft, DraftId, DraftVersion, Flags, Header, MailStore, MailboxId, MailboxRole, MessageId, NewMessage,
+    Organization, Progress, Provider, Reading, RemoteMailbox, RemoteMailboxId, RemoteRef, Scope, ServerCopy,
+    StoreError, SyncCursor, SyncScope, SyncState, TakenUp, Work,
 };
 
 use crate::fixture;
@@ -383,15 +383,15 @@ fn a_cursor_moves_with_its_changes_and_stays_where_none_is_given() {
         ..upserts(inbox(), vec![header("1", &["INBOX"], 10)])
     };
     store.apply_changes(HOME, first).unwrap();
-    let progress = Progress { cursor: cursor("A"), reached_end: false, new_since: None };
+    let progress = Progress { cursor: cursor("A"), reached_end: false, read_to: Some(at(10)), new_since: None };
     assert_eq!(store.sync_state(HOME, &inbox()).progress, progress);
 
     store.apply_changes(HOME, ChangeSet { reached_end: true, ..ChangeSet::new(inbox()) }).unwrap();
-    let progress = Progress { cursor: cursor("A"), reached_end: true, new_since: None };
+    let progress = Progress { cursor: cursor("A"), reached_end: true, read_to: Some(at(10)), new_since: None };
     assert_eq!(store.sync_state(HOME, &inbox()).progress, progress, "read no further, so not up to the present");
 
     store.apply_changes(HOME, ChangeSet { cursor: cursor("B"), ..ChangeSet::new(inbox()) }).unwrap();
-    let progress = Progress { cursor: cursor("B"), reached_end: true, new_since: Some(at(10)) };
+    let progress = Progress { cursor: cursor("B"), reached_end: true, read_to: Some(at(10)), new_since: Some(at(10)) };
     assert_eq!(store.sync_state(HOME, &inbox()).progress, progress, "the oldest message stays found");
     store.take_changes();
 
@@ -422,13 +422,14 @@ fn older_mail_read_back_was_there_all_along_and_leaves_how_far_on_the_scope_was_
     let applied = read_back(&mut store, &["1", "2"], "A-older", false);
     assert_eq!(applied.inserted.len(), 2);
     assert!(applied.arrived.is_empty());
-    let progress = Progress { cursor: cursor("A-older"), reached_end: false, new_since: None };
+    let progress = Progress { cursor: cursor("A-older"), reached_end: false, read_to: Some(at(1)), new_since: None };
     assert_eq!(store.sync_state(HOME, &inbox()).progress, progress, "the first read hasn't reached the present yet");
 
     read_on(&mut store, &["7"], "B", false);
     let applied = read_back(&mut store, &["0"], "B-oldest", true);
     assert!(applied.arrived.is_empty(), "older mail never arrives, however far on its scope was read");
-    let progress = Progress { cursor: cursor("B-oldest"), reached_end: true, new_since: Some(at(10)) };
+    let progress =
+        Progress { cursor: cursor("B-oldest"), reached_end: true, read_to: Some(at(1)), new_since: Some(at(10)) };
     assert_eq!(store.sync_state(HOME, &inbox()).progress, progress);
     assert_eq!(read_on(&mut store, &["8"], "C", false).arrived.len(), 1, "mail read on still arrives");
 }
@@ -436,7 +437,9 @@ fn older_mail_read_back_was_there_all_along_and_leaves_how_far_on_the_scope_was_
 #[test]
 fn older_mail_is_kept_by_the_scopes_read_and_not_yet_back_to_their_oldest_that_a_list_shows() {
     let mut store = store();
-    let older = |store: &MailStore, scope| store.older_mail(scope);
+    let older = |store: &MailStore, scope| -> Vec<(AccountId, SyncScope)> {
+        store.older_mail(scope).into_iter().map(|behind| (behind.account, behind.scope)).collect()
+    };
     assert!(older(&store, Scope::AllMail).is_empty(), "nothing read yet");
 
     read_on(&mut store, &["1"], "A", false);
@@ -449,17 +452,74 @@ fn older_mail_is_kept_by_the_scopes_read_and_not_yet_back_to_their_oldest_that_a
     store.apply_changes(WORK, ChangeSet { cursor: cursor("W"), ..ChangeSet::new(SyncScope::Account) }).unwrap();
 
     let work = (WORK, SyncScope::Account);
-    assert_eq!(older(&store, Scope::AllInboxes), [(HOME, inbox()), work.clone()]);
+    let work_inbox = (WORK, inbox());
+    assert_eq!(older(&store, Scope::AllInboxes), [(HOME, inbox()), work_inbox.clone()], "a label by itself");
     assert_eq!(older(&store, Scope::AllMail), [(HOME, archive.clone()), (HOME, inbox()), work.clone()]);
-    assert_eq!(older(&store, Scope::AllSent), std::slice::from_ref(&work), "HOME's server lists no Sent");
+    assert_eq!(older(&store, Scope::AllSent), [work], "neither server lists a Sent: no label to read back by itself");
     assert!(older(&store, Scope::Flagged).is_empty());
     assert_eq!(older(&store, Scope::Mailbox(mailbox(&store, HOME, "Trash"))), [(HOME, trash)]);
-    assert_eq!(older(&store, Scope::Mailbox(mailbox(&store, WORK, "Label_1"))), std::slice::from_ref(&work));
+    assert_eq!(
+        older(&store, Scope::Mailbox(mailbox(&store, WORK, "Label_1"))),
+        [(WORK, SyncScope::Mailbox(name("Label_1")))]
+    );
     assert!(older(&store, Scope::Mailbox(mailbox(&store, WORK, "STARRED"))).is_empty());
     assert!(older(&store, Scope::Mailbox(mailbox(&store, HOME, "Projects"))).is_empty(), "not read yet");
 
     read_back(&mut store, &["0"], "A-oldest", true);
-    assert_eq!(older(&store, Scope::AllInboxes), [work], "back to its oldest message");
+    assert_eq!(older(&store, Scope::AllInboxes), [work_inbox], "back to its oldest message");
+}
+
+/// `scope` read back on WORK, of labels, by the messages `came` says: each under Label_1.
+fn label_read_back(store: &mut MailStore, scope: SyncScope, came: &[(&str, i64)], reached_end: bool) {
+    let headers = came.iter().map(|(remote, seconds)| header(remote, &["Label_1"], *seconds)).collect();
+    let changes = ChangeSet { cursor: cursor("back"), reached_end, upserts: headers, ..ChangeSet::older(scope) };
+    store.apply_changes(WORK, changes).unwrap();
+}
+
+#[test]
+fn a_label_is_read_back_by_itself_and_leaves_the_account_where_it_was() {
+    let mut store = store();
+    let first = upserts(SyncScope::Account, vec![header("9", &["INBOX"], 90)]);
+    store.apply_changes(WORK, ChangeSet { cursor: cursor("W"), ..first }).unwrap();
+    let label = SyncScope::Mailbox(name("Label_1"));
+    let shown = Scope::Mailbox(mailbox(&store, WORK, "Label_1"));
+    let behind =
+        |scope: &SyncScope, seconds| Behind { account: WORK, scope: scope.clone(), read_to: Some(at(seconds)) };
+    assert_eq!(store.older_mail(shown), [behind(&label, 90)], "read with the account so far");
+
+    label_read_back(&mut store, label.clone(), &[("3", 30), ("2", 20), ("1", 10)], false);
+    assert_eq!(store.older_mail(shown), [behind(&label, 20)]);
+    assert_eq!(store.older_mail(Scope::AllMail), [behind(&SyncScope::Account, 90)], "the rest is read no further");
+    let known = store.sync_state(WORK, &label).known;
+    assert!(known.contains(&reference("1")) && known.contains(&reference("9")), "by its names in the account");
+
+    // The account, read back past it, brings the label's too.
+    label_read_back(&mut store, SyncScope::Account, &[("0", 5)], false);
+    assert_eq!(store.older_mail(shown), [behind(&label, 5)]);
+
+    label_read_back(&mut store, label, &[], true);
+    assert!(store.older_mail(shown).is_empty(), "back to its oldest message");
+    assert_eq!(store.older_mail(Scope::AllMail).len(), 1);
+}
+
+#[test]
+fn how_far_back_a_scope_was_read_is_no_further_than_most_of_a_batch_says() {
+    let mut store = store();
+    // A message of years ago moved here lately stands among the newest.
+    let read = |remote: &str, seconds| header(remote, &["INBOX"], seconds);
+    let first = upserts(inbox(), vec![read("9", 90), read("8", -90_000_000), read("7", 80)]);
+    store.apply_changes(HOME, ChangeSet { cursor: cursor("A"), ..first }).unwrap();
+    let read_to = |store: &MailStore| store.sync_state(HOME, &inbox()).progress.read_to;
+    assert_eq!(read_to(&store), Some(at(80)));
+
+    // Read up to the present once, what comes after says nothing of old mail.
+    let on = upserts(inbox(), vec![read("10", 10)]);
+    store.apply_changes(HOME, ChangeSet { cursor: cursor("B"), ..on }).unwrap();
+    assert_eq!(read_to(&store), Some(at(80)));
+
+    let behind = store.older_mail(Scope::AllInboxes).remove(0);
+    assert!(behind.is_short_of(Some(at(79))) && behind.is_short_of(None));
+    assert!(!behind.is_short_of(Some(at(80))));
 }
 
 #[test]

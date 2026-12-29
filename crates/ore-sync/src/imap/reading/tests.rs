@@ -312,6 +312,7 @@ fn a_cursor_the_session_didnt_write_has_the_mailbox_read_anew() {
             cursor: Some(SyncCursor::new("imap0 7")),
             reached_end: true,
             new_since: Some(Timestamp::UNIX_EPOCH),
+            read_to: None,
         },
         known: known([named("INBOX", 101, 1)]),
         ..SyncState::default()

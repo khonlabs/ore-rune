@@ -93,7 +93,7 @@ pub struct GmailSession {
     labels: Labels,
 }
 
-/// Refuses a scope other than the whole account, the one a Gmail session reads by.
+/// Refuses a scope other than the whole account, the one a Gmail session reads on by.
 fn whole(scope: &SyncScope) -> Result<(), ServerError> {
     match scope {
         SyncScope::Account => Ok(()),
@@ -124,8 +124,10 @@ impl Session for GmailSession {
     }
 
     fn older(&mut self, scope: &SyncScope, state: &SyncState) -> Result<ChangeSet, ServerError> {
-        whole(scope)?;
-        reading::older(&self.api, &mut self.labels, state)
+        match scope {
+            SyncScope::Account => reading::older(&self.api, &mut self.labels, state),
+            SyncScope::Mailbox(label) => reading::older_under(&self.api, &mut self.labels, label, state),
+        }
     }
 
     fn perform(&mut self, call: &Call) -> Answered {

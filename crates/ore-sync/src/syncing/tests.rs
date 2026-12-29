@@ -9,9 +9,9 @@ use ore_core::request::HOLD;
 use ore_core::sync::mail::{Ask, Event, State};
 use ore_core::sync::{FULL_PASS_EVERY, Last};
 use ore_core::{
-    Account, AccountEdit, AccountId, Action, Address, Change, ChangeSet, Draft, DraftId, Flags, Header, MailIntent,
-    MailStore, MailboxRole, MessageId, OutboxId, Prefill, Provider, Reading, RemoteMailbox, Scope, SenderAlias,
-    ServerError, Stage, SyncCursor, SyncScope, Timestamp, Upload, fixture,
+    Account, AccountEdit, AccountId, Action, Address, Behind, Change, ChangeSet, Draft, DraftId, Flags, Header,
+    MailIntent, MailStore, MailboxRole, MessageId, OutboxId, Prefill, Provider, Reading, RemoteMailbox, Scope,
+    SenderAlias, ServerError, Stage, SyncCursor, SyncScope, Timestamp, Upload, fixture,
 };
 
 use super::{News, Older, Syncing};
@@ -763,7 +763,9 @@ fn older_mail_asked_for_is_read_back_a_batch_at_a_time_and_the_ask_settles() {
     let server = windowed();
     let (mut store, mut syncing) = synced(&server);
     assert!(here(&store, "m4") && !here(&store, "m3"));
-    assert_eq!(store.older_mail(Scope::AllInboxes), [(ACCOUNT, SyncScope::Account)]);
+    let newest = store.message_named(ACCOUNT, &reference("m5")).and_then(|id| store.message(id)).unwrap().received;
+    let behind = Behind { account: ACCOUNT, scope: SyncScope::Account, read_to: Some(newest) };
+    assert_eq!(store.older_mail(Scope::AllInboxes), [behind]);
 
     let job = syncing.load_older(&mut store, SyncScope::Account, at(10));
     assert!(matches!(job, Some(Job::Older { .. })));

@@ -7,6 +7,8 @@ use ore_core::{SyncCursor, Timestamp};
 const VERSION: &str = "gmail2";
 /// What one starts with from before Ore read Gmail's categories.
 const UNSORTED: &str = "gmail1";
+/// What the cursor of one label's reading back starts with.
+const LABEL: &str = "gmail-label1:";
 /// What stands for mail that came while Gmail kept no history of it, yet to be listed
 /// ([`Left::Gap`]).
 const GAP: &str = "gap";
@@ -100,6 +102,17 @@ impl Cursor {
         }
         SyncCursor::new(cursor)
     }
+}
+
+/// Since when all that came under one label is read, in milliseconds since 1970, as the cursor of that
+/// label's own reading back holds it: none while none has been read, or this session didn't write it.
+pub(super) fn label_back(cursor: Option<&SyncCursor>) -> Option<i64> {
+    cursor?.as_str().strip_prefix(LABEL)?.parse().ok()
+}
+
+/// The cursor that [`label_back`] reads.
+pub(super) fn write_label_back(back: i64) -> SyncCursor {
+    SyncCursor::new(format!("{LABEL}{back}"))
 }
 
 impl Failing {

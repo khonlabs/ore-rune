@@ -500,6 +500,10 @@ impl State {
                 message["internalDate"] = json!(kept.received.as_millisecond().to_string());
                 message["sizeEstimate"] = json!(kept.source.len());
                 message["payload"] = payload(&part::parse(&kept.source));
+                if format == "metadata" {
+                    let parts = ["partId", "filename", "body", "parts"];
+                    parts.iter().for_each(|part| drop(message["payload"].as_object_mut().unwrap().remove(*part)));
+                }
             }
         }
         Some(message)

@@ -30,8 +30,9 @@ const TWO: AccountId = AccountId(2);
 /// The account kept up to date with a server, beside the demo's own.
 const SYNCED: AccountId = AccountId(3);
 
-/// How many of its newest messages the server's first read lists.
-const FIRST_READ: usize = 48;
+/// How many of its newest messages the server's first read lists: so many that the list, at its top,
+/// has all it wants ahead of it from the newer half.
+const FIRST_READ: usize = 400;
 
 const INBOX: &str = "INBOX";
 const ARCHIVE: &str = "Archive";
@@ -512,7 +513,7 @@ fn what_sync_brings_of_a_conversation_filed_is_filed_before_its_server_is_asked_
     settle(&mut rt, &woken);
     assert_eq!(titled(&rt.state, MailboxRole::Archive, NOTES), None, "not here yet");
 
-    rt.update(|app, _| app.load_older(false));
+    rt.update(|app, _| _ = app.load_older(None));
     settle(&mut rt, &woken);
     let notes = titled(&rt.state, MailboxRole::Archive, NOTES).expect("filed as it came");
     assert_eq!(titled(&rt.state, MailboxRole::Inbox, NOTES), None);
@@ -564,7 +565,7 @@ fn what_comes_of_a_conversation_moved_back_to_the_inbox_stays_there() {
     rt.state.syncs.threads.queue(SYNCED).paced = Some(f64::MAX);
     act(&mut rt, answer, RowAct::Archive);
     rt.update(|app, _| app.perform_on_rows(ore_core::MailIntent::one(Action::MoveToInbox, answer)));
-    rt.update(|app, _| app.load_older(false));
+    rt.update(|app, _| _ = app.load_older(None));
     settle(&mut rt, &woken);
     let inbox = [ANSWER, NOTES].map(|subject| titled(&rt.state, MailboxRole::Inbox, subject).is_some());
     assert_eq!(inbox, [true, true]);
@@ -591,8 +592,8 @@ fn a_server_is_asked_only_where_something_would_go_on_mail_ore_lacks() {
 }
 
 /// A server whose first read lists its newest [`FIRST_READ`] messages: an answer to notes, unread,
-/// filed in its Archive before them, and enough other mail in its Inbox that the list doesn't come near
-/// its end and ask for older mail.
+/// filed in its Archive before them, and enough other mail in its Inbox that the list doesn't ask for
+/// older mail.
 fn server() -> DemoServer {
     server_with_notes_in(ARCHIVE)
 }

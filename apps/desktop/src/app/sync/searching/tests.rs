@@ -19,7 +19,7 @@ const SYNCED: AccountId = AccountId(3);
 
 /// How many messages its server holds in its Inbox, of which its first read lists the newest
 /// [`WINDOW`].
-const HELD: usize = 100;
+const HELD: usize = 300;
 const WINDOW: usize = 10;
 
 /// The old messages about the ledger, which only the server holds at first.
