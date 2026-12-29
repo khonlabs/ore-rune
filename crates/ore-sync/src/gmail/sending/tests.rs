@@ -6,8 +6,8 @@ use ore_net::FetchError;
 
 use super::*;
 use crate::Transport;
-use crate::gmail::batch;
 use crate::gmail::testing::{self, Break, Gmail, message, note};
+use crate::google::batch;
 use crate::transport::testing::{prepared, send_in_steps, send_ready};
 
 /// The Message-ID of the message in the Inbox, which [`reply`] answers.

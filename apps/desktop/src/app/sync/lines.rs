@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
-use ore_core::sync::Event;
+use ore_core::sync::{Event, State};
 use ore_core::{Account, AccountId, MailStore, ServerError, Timestamp};
 use ore_sync::{Kept, Turn};
 
@@ -91,6 +91,12 @@ impl<K: Kind> Lines<K> {
     /// Whether no account's worker is at a job.
     pub(super) fn is_idle(&self) -> bool {
         !self.kept().any(|(_, syncing)| syncing.state().is_at_work())
+    }
+
+    /// The accounts a failure has paused.
+    pub(super) fn paused(&self) -> Vec<AccountId> {
+        let paused = self.kept().filter(|(_, syncing)| matches!(syncing.state(), State::Paused { .. }));
+        paused.map(|(account, _)| account).collect()
     }
 
     /// When an account's syncing next has something to do on its own.

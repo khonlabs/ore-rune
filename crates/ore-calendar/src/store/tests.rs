@@ -59,7 +59,7 @@ fn a_pass_that_reads_the_account_as_it_was_changes_nothing() {
     assert!(store.take_changes().is_empty(), "nothing to keep");
     let token = CalendarList { token: Some("list-2".to_owned()), ..CalendarList::default() };
     store.apply_calendar_list(ACCOUNT, token);
-    assert!(store.revision() > revision);
+    assert_eq!(store.revision(), revision, "where the list is read from next doesn't show");
     assert_eq!(store.take_changes().accounts.len(), 1, "a new token is kept");
 }
 const TEAM: CalendarId = CalendarId(2);

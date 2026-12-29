@@ -25,6 +25,7 @@ use serde_json::Value;
 
 use super::resources::{CalendarListEntry, CalendarListPage, Colors, Event, EventsPage, FreeBusy, SettingsPage};
 use crate::Timer;
+use crate::google::batch::Item;
 use crate::google::{self, Google, Service, query, segment};
 use crate::quota::{Budget, Units};
 
@@ -35,6 +36,8 @@ static CALENDAR: Service = Service {
     reaches: "calendars",
     allows: "see and change this account’s calendars",
     budget: Budget::under(600),
+    host: HOST,
+    batch: "/batch/calendar/v3",
 };
 
 /// What a request costs of the quota.
@@ -45,7 +48,10 @@ const REQUEST: Units = 1;
 const PATCH: Units = 3;
 
 /// Where Google Calendar's API answers.
-const HOST: &str = "https://www.googleapis.com/calendar/v3";
+const HOST: &str = "https://www.googleapis.com";
+
+/// The API on its host, which every request names what it asks under.
+const API: &str = "/calendar/v3";
 
 /// The most events a page of a calendar's holds: enough that a year of a busy calendar takes a
 /// few pages, little enough that a page comes quickly.
@@ -149,11 +155,11 @@ impl Api {
         let mut pairs = vec![("maxResults", CALENDARS_PER_PAGE), ("showDeleted", "true"), ("showHidden", "true")];
         pairs.extend(token.map(|token| ("syncToken", token)));
         pairs.extend(page.map(|page| ("pageToken", page)));
-        self.reply(Request::get(format!("{HOST}/users/me/calendarList{}", query(&pairs))))
+        self.reply(Request::get(format!("{HOST}{API}/users/me/calendarList{}", query(&pairs))))
     }
 
     pub fn colors(&self) -> Result<Colors, ServerError> {
-        match self.reply(Request::get(format!("{HOST}/colors")))? {
+        match self.reply(Request::get(format!("{HOST}{API}/colors")))? {
             Reply::Done(colors) => Ok(colors),
             Reply::Gone | Reply::Conflict => Err(ServerError::Garbled("Google Calendar has no colours.".to_owned())),
         }
@@ -164,7 +170,7 @@ impl Api {
     pub fn settings(&self, page: Option<&str>) -> Result<SettingsPage, ServerError> {
         let mut pairs = vec![("maxResults", CALENDARS_PER_PAGE)];
         pairs.extend(page.map(|page| ("pageToken", page)));
-        let response = self.send(Request::get(format!("{HOST}/users/me/settings{}", query(&pairs))))?;
+        let response = self.send(Request::get(format!("{HOST}{API}/users/me/settings{}", query(&pairs))))?;
         if response.status == 403 && google::is_not_allowed(&response.body) {
             return Err(ServerError::Refused("Google didn’t let Ore see this account’s calendar settings.".to_owned()));
         }
@@ -178,22 +184,25 @@ impl Api {
     /// cancelled on their own beside them; a read of what changed lists what was deleted too. A
     /// search is Google Calendar's own: the words in the title, place, details or people.
     pub fn events(&self, calendar: &str, read: &EventRead, page: Option<&str>) -> Result<Events, ServerError> {
-        let bounds: Vec<(&str, String)> = match read {
-            EventRead::Between(window) | EventRead::Past(window) => {
-                vec![("timeMin", window.start.to_string()), ("timeMax", window.end.to_string())]
-            }
-            EventRead::Since(since) => vec![("timeMin", since.to_string())],
-            EventRead::Changes(token) => vec![("syncToken", token.clone())],
-            EventRead::Matching(words) => vec![("q", words.clone())],
-        };
-        let mut pairs = vec![("maxResults", EVENTS_PER_PAGE)];
-        pairs.extend(bounds.iter().map(|(name, value)| (*name, value.as_str())));
-        pairs.extend(page.map(|page| ("pageToken", page)));
-        let response = self.send(Request::get(format!("{}{}", events(calendar), query(&pairs))))?;
+        let response = self.send(Request::get(format!("{HOST}{}", events_page(calendar, read, page))))?;
+        self.listed(read, &response)
+    }
+
+    /// The first page of each calendar's events by the read beside it, as [`Self::events`] gives it,
+    /// all asked at once.
+    pub fn events_of(&self, reads: &[(&str, &EventRead)]) -> Result<Vec<Result<Events, ServerError>>, ServerError> {
+        let items: Vec<Item> =
+            reads.iter().map(|(calendar, read)| Item::get(events_page(calendar, read, None), REQUEST)).collect();
+        let answers = self.google.batch(&items)?;
+        Ok(reads.iter().zip(answers).map(|((_, read), answer)| self.listed(read, &answer)).collect())
+    }
+
+    /// What Google Calendar answered in `response` to being asked for a page of `read`.
+    fn listed(&self, read: &EventRead, response: &Response) -> Result<Events, ServerError> {
         match response.status {
             200..=299 => Ok(Events::Page(google::read(&CALENDAR, &response.body)?)),
-            400 | 410 if is_said(&response) && matches!(read, EventRead::Changes(_)) => Ok(Events::Expired),
-            404 if is_said(&response) => Ok(Events::Missing),
+            400 | 410 if is_said(response) && matches!(read, EventRead::Changes(_)) => Ok(Events::Expired),
+            404 if is_said(response) => Ok(Events::Missing),
             status => Err(self.google.refusal(status, &response.body)),
         }
     }
@@ -263,25 +272,26 @@ impl Api {
 
     /// Changes how `calendar` shows in the account's list by `body`.
     pub fn patch_calendar(&self, calendar: &str, body: &Value) -> Result<Reply<CalendarListEntry>, ServerError> {
-        let url = format!("{HOST}/users/me/calendarList/{}{}", segment(calendar), query(&[("colorRgbFormat", "true")]));
+        let url =
+            format!("{HOST}{API}/users/me/calendarList/{}{}", segment(calendar), query(&[("colorRgbFormat", "true")]));
         self.reply(json(Request::new(Method::Patch, url), body))
     }
 
     /// Puts a calendar on the account's list by `body`, which names it.
     pub fn subscribe(&self, body: &Value) -> Result<Reply<CalendarListEntry>, ServerError> {
-        let url = format!("{HOST}/users/me/calendarList{}", query(&[("colorRgbFormat", "true")]));
+        let url = format!("{HOST}{API}/users/me/calendarList{}", query(&[("colorRgbFormat", "true")]));
         self.reply(json(Request::post(url), body))
     }
 
     /// Takes `calendar` off the account's list.
     pub fn unsubscribe(&self, calendar: &str) -> Result<Reply<()>, ServerError> {
-        let url = format!("{HOST}/users/me/calendarList/{}", segment(calendar));
+        let url = format!("{HOST}{API}/users/me/calendarList/{}", segment(calendar));
         self.status(&self.send(Request::new(Method::Delete, url))?)
     }
 
     /// When the calendars `body` names are busy.
     pub fn free_busy(&self, body: &Value) -> Result<FreeBusy, ServerError> {
-        let response = self.send(json(Request::post(format!("{HOST}/freeBusy")), body))?;
+        let response = self.send(json(Request::post(format!("{HOST}{API}/freeBusy")), body))?;
         match response.status {
             200..=299 => google::read(&CALENDAR, &response.body),
             403 if google::is_not_allowed(&response.body) => Err(ServerError::Refused(BUSY_NOT_ALLOWED.to_owned())),
@@ -320,7 +330,28 @@ fn is_said(response: &Response) -> bool {
 
 /// Where `calendar`'s events are.
 fn events(calendar: &str) -> String {
-    format!("{HOST}/calendars/{}/events", segment(calendar))
+    format!("{HOST}{}", events_path(calendar))
+}
+
+/// The same, on the API's host.
+fn events_path(calendar: &str) -> String {
+    format!("{API}/calendars/{}/events", segment(calendar))
+}
+
+/// The page of `calendar`'s events by `read` that `page` names, or the first, on the API's host.
+fn events_page(calendar: &str, read: &EventRead, page: Option<&str>) -> String {
+    let bounds: Vec<(&str, String)> = match read {
+        EventRead::Between(window) | EventRead::Past(window) => {
+            vec![("timeMin", window.start.to_string()), ("timeMax", window.end.to_string())]
+        }
+        EventRead::Since(since) => vec![("timeMin", since.to_string())],
+        EventRead::Changes(token) => vec![("syncToken", token.clone())],
+        EventRead::Matching(words) => vec![("q", words.clone())],
+    };
+    let mut pairs = vec![("maxResults", EVENTS_PER_PAGE)];
+    pairs.extend(bounds.iter().map(|(name, value)| (*name, value.as_str())));
+    pairs.extend(page.map(|page| ("pageToken", page)));
+    format!("{}{}", events_path(calendar), query(&pairs))
 }
 
 /// What every request that makes or changes an event asks: who is told, that calls are asked for and

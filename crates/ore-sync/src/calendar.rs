@@ -2,7 +2,9 @@
 //! account's calendar list is read whole, with the service's colours and the account's settings,
 //! now and then ([`WHOLE_EVERY`]), and by what changed in it otherwise; a calendar's events a page
 //! at a time, by an [`EventRead`]: the weeks around today first, then everything from a year back
-//! on, then only what changed since. Changes made here reach the service one call at a time
+//! on, then only what changed since. What is short to read of many calendars is asked for together
+//! ([`CalendarSession::events_of`]), so that an account with dozens is in step as soon as one with
+//! two. Changes made here reach the service one call at a time
 //! ([`CalendarSession::perform`]). A calendar the person adds by its id is put on the list at once,
 //! the person waiting on the answer ([`CalendarSession::subscribe`]), as they wait on when the
 //! people an event invites are busy ([`CalendarSession::busy`]).
@@ -21,7 +23,7 @@ use ore_core::ServerError;
 mod job;
 mod syncing;
 
-pub use job::{AccountRead, Done, Job, Performed, run};
+pub use job::{AccountRead, Done, Job, Performed, Read, Reading, run};
 pub use syncing::{Syncing, WHOLE_EVERY};
 
 /// A connection to an account's calendar service, held by the account's worker: each call is made
@@ -40,6 +42,13 @@ pub trait CalendarSession: Send {
 
     /// A page of `calendar`'s events by `read`: the first for no `page`, else the one `page` names.
     fn events(&mut self, calendar: &Calendar, read: &EventRead, page: Option<&str>) -> Result<EventsRead, ServerError>;
+
+    /// The first page of each of `reads`, as [`events`](Self::events) gives it, in their order: at
+    /// once, where the service can be asked so. One that fails alone fails in its place; it all fails
+    /// when the asking did.
+    fn events_of(&mut self, reads: &[Reading]) -> Result<Vec<Result<EventsRead, ServerError>>, ServerError> {
+        Ok(reads.iter().map(|Reading { calendar, read }| self.events(calendar, read, None)).collect())
+    }
 
     /// Asks the service to do what `call` asks: its copies of what it changed.
     fn perform(&mut self, call: &Call) -> Result<Answer, CallError>;

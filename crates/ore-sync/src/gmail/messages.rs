@@ -16,9 +16,9 @@ use ore_mime::{listing, text};
 use serde::Deserialize;
 
 use super::api::{Api, MAILBOX, cost, query, read};
-use super::batch::Item;
 use super::categories;
 use super::labels::{self, CHAT, Labels, Places, SENT};
+use crate::google::batch::Item;
 
 /// How deep a message's MIME tree is read for its list: deeper than mail nests its text and files.
 /// A part nested deeper still is read once the message is read whole.

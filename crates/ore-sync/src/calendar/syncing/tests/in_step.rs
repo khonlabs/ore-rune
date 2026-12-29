@@ -31,6 +31,7 @@ use ore_net::{FetchError, Http, Request};
 use serde_json::json;
 
 use super::{ACCOUNT, MINE, PRIMARY, SHARED, TEAM, now};
+use crate::Pace;
 use crate::calendar::{CalendarSession, Done, Job, Syncing, run};
 use crate::demo::DemoCalendar;
 use crate::dice::Dice;
@@ -66,7 +67,7 @@ struct Way {
 
 impl Http for Way {
     fn send(&self, request: &Request) -> Result<ore_net::Response, FetchError> {
-        let asks_calendar = request.url.starts_with("https://www.googleapis.com/calendar/");
+        let asks_calendar = request.url.starts_with("https://www.googleapis.com/");
         if !asks_calendar || !self.shaky.load(Ordering::Relaxed) {
             return self.google.send(request);
         }
@@ -159,13 +160,21 @@ struct Device {
 
 impl Device {
     fn new(service: &Arc<dyn Service>, now: Timestamp) -> Self {
-        Self {
+        let mut device = Self {
             store: CalendarStore::new(),
             syncing: Syncing::new(ACCOUNT, now),
             session: service.clone().session(),
             worker: Worker::Idle,
             last: None,
-        }
+        };
+        device.look(now);
+        device
+    }
+
+    /// The person sees its calendars from `now` on.
+    fn look(&mut self, now: Timestamp) {
+        let job = self.syncing.follow(&mut self.store, Some(Pace::CLOSE), now);
+        self.worker = job.map_or(Worker::Idle, Worker::Asked);
     }
 
     /// Its worker goes on by a step at `now`: what the person is told of changes that didn't go
@@ -200,6 +209,7 @@ impl Device {
         self.worker = Worker::Idle;
         self.store.lose_answers(ACCOUNT, now);
         self.syncing = Syncing::new(ACCOUNT, now);
+        self.look(now);
     }
 
     /// Whether all it had to do is done.

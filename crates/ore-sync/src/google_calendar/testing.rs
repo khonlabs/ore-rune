@@ -17,6 +17,8 @@
 //! - When a calendar on the list or shared with the account is busy comes from its events that take
 //!   time, a series by its first time only; any other calendar asked about is `notFound`.
 //!
+//! - A batch of requests is answered by what each is on its own.
+//!
 //! What tests do to it stands for other devices and other people.
 
 mod checks;
@@ -31,12 +33,13 @@ use ore_net::{FetchError, Http, Method, Request, Response};
 use serde_json::{Map, Value, json};
 
 use super::{GoogleCalendarAccount, GoogleCalendarSession};
-use crate::google::testing::{answer, nothing, refusing, token_server, tokens};
+use crate::google::testing::{answer, batched, nothing, refusing, token_server, tokens};
 use crate::quota::testing::Stopwatch;
 use crate::web::testing::{Query, decode};
 use events::{bounds, merge};
 
 const HOST: &str = "https://www.googleapis.com/calendar/v3";
+const BATCH: &str = "https://www.googleapis.com/batch/calendar/v3";
 
 /// Google Calendar in memory. Clones of the handle are the same Google Calendar.
 pub(crate) struct GoogleCalendar {
@@ -46,7 +49,10 @@ pub(crate) struct GoogleCalendar {
 #[derive(Default)]
 struct State {
     trades: u32,
+    /// Every request, each of a batch's as one of its own.
     asked: Vec<Request>,
+    /// How many batches they came in, those on their own not counted.
+    batches: usize,
     /// The account's calendar list, as Google Calendar writes each entry.
     calendars: Vec<Kept>,
     /// The calendars shared with the account that aren't on its list, as entries of it.
@@ -63,6 +69,8 @@ struct State {
     per_page: usize,
     /// Answers the next requests of each method get in place of theirs, in order.
     failures: Vec<(Method, Response)>,
+    /// The next batch is turned down whole with this.
+    fails_batch: Option<Response>,
     /// The next request by this method is done, and its answer lost on the way.
     loses: Option<Method>,
 }
@@ -155,7 +163,17 @@ impl GoogleCalendar {
         self.lock().loses = Some(method);
     }
 
-    /// The requests asked of Google Calendar, in order.
+    /// The next batch is answered with `response`, none of its requests being asked.
+    pub fn answer_next_batch(&self, response: Response) {
+        self.lock().fails_batch = Some(response);
+    }
+
+    /// How many batches it was asked.
+    pub fn batches(&self) -> usize {
+        self.lock().batches
+    }
+
+    /// The requests asked of Google Calendar, in order, each of a batch's as one of its own.
     pub fn asked(&self) -> Vec<Request> {
         self.lock().asked.clone()
     }
@@ -180,6 +198,9 @@ impl Http for GoogleCalendar {
         if let Some(traded) = token_server(request, &mut self.lock().trades) {
             return Ok(traded);
         }
+        if request.url == BATCH {
+            return self.batch(request);
+        }
         discovery::holds(request);
         let mut state = self.lock();
         state.asked.push(request.clone());
@@ -196,6 +217,30 @@ impl Http for GoogleCalendar {
             return Err(FetchError::Unanswered("connection reset".to_owned()));
         }
         Ok(answered)
+    }
+}
+
+impl GoogleCalendar {
+    /// Each of the requests in `batch`, answered as if it came alone.
+    fn batch(&self, batch: &Request) -> Result<Response, FetchError> {
+        let mut state = self.lock();
+        state.batches += 1;
+        if let Some(failure) = state.fails_batch.take() {
+            return Ok(failure);
+        }
+        drop(state);
+        let header = |wanted| batch.headers.iter().find(|(name, _)| *name == wanted).map(|(_, value)| value.clone());
+        let authorization = header("Authorization").unwrap_or_default();
+        let mut lost = None;
+        let answered = batched(&header("Content-Type").unwrap_or_default(), &batch.body, |method, path, _, _| {
+            assert_eq!(method, Method::Get, "a batch only reads");
+            let request = Request::new(method, format!("https://www.googleapis.com{path}"));
+            self.send(&request.header("Authorization", authorization.clone())).unwrap_or_else(|error| {
+                lost = Some(error);
+                nothing(500)
+            })
+        });
+        lost.map_or(Ok(answered), Err)
     }
 }
 

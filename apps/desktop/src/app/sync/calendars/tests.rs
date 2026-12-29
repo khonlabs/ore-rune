@@ -20,7 +20,7 @@ use ore_feature_calendar::sidebar::calendar_key;
 use ore_feature_settings::Removal;
 use ore_sync::calendar::NOT_FOUND;
 use ore_sync::demo::{DemoCalendar, DemoCalendarSession};
-use ore_sync::{CalendarSession, CallError, EventsRead, Session, Transport, Watch};
+use ore_sync::{CalendarSession, CallError, EventsRead, Pace, Session, Transport, Watch};
 use ore_ui::format;
 use rune::{Key, Mods, Runtime};
 
@@ -629,4 +629,71 @@ fn asking_of_an_account_whose_calendars_arent_kept_is_answered_at_once_and_once(
     syncs.find_busy(&mut store, SYNCED, query.clone(), format::now());
     assert_eq!(syncs.take_found(), [Found { account: SYNCED, query, result: Err(not_kept()) }]);
     assert!(syncs.take_found().is_empty());
+}
+
+/// Moves the calendars on as the window does once `after` has gone by, and lets what that asks for
+/// come in.
+fn poll_after(rt: &mut Runtime<App>, woken: &Receiver<()>, after: Duration) {
+    let later = format::now() + SignedDuration::try_from(after).unwrap();
+    rt.update_if(|app, tx| app.poll_calendars(later, tx));
+    settle(rt, woken);
+}
+
+/// Someone else puts lunch on the team's calendar.
+fn put_lunch(service: &DemoCalendar) {
+    let time = EventTime::timed(tomorrow_at(12), tomorrow_at(13), None);
+    let lunch = Event { title: "lunch".to_owned(), ..Event::new(CalendarId::default(), "lunch", time) };
+    service.put(TEAM, lunch);
+}
+
+/// Whether the calendars here hold that lunch.
+fn has_lunch(rt: &Runtime<App>) -> bool {
+    rt.state.calendars.event(&event_id(rt, TEAM, "lunch")).is_some()
+}
+
+#[test]
+fn the_calendar_shown_follows_what_changes_on_its_service_without_being_asked() {
+    let service = service();
+    let (mut rt, woken) = calendars_of(&service);
+    settle(&mut rt, &woken);
+    rt.update(|app, tx| app.focus(true, tx));
+    press_tab(&mut rt, &woken, "Calendar");
+    put_lunch(&service);
+    poll_after(&mut rt, &woken, Duration::from_secs(1));
+    assert!(!has_lunch(&rt), "asked a moment ago");
+    poll_after(&mut rt, &woken, Pace::CLOSE.wait());
+    assert!(has_lunch(&rt));
+}
+
+#[test]
+fn the_calendar_out_of_sight_is_asked_after_once_the_person_comes_to_it() {
+    let service = service();
+    let (mut rt, woken) = calendars_of(&service);
+    settle(&mut rt, &woken);
+    rt.update(|app, tx| app.focus(true, tx));
+    settle(&mut rt, &woken);
+    put_lunch(&service);
+    poll_after(&mut rt, &woken, Pace::CLOSE.wait());
+    assert!(!has_lunch(&rt), "nobody looks at it");
+    press_tab(&mut rt, &woken, "Calendar");
+    assert!(has_lunch(&rt), "however lately it was read");
+}
+
+#[test]
+fn coming_back_to_ore_tries_a_calendar_service_that_was_out_of_reach() {
+    let service = service();
+    let (mut rt, woken) = calendars_of(&service);
+    settle(&mut rt, &woken);
+    service.fail_with(Some(ServerError::Unavailable("The demo service is down.".to_owned())));
+    assert!(rt.update_if(|app, _| app.refresh_all_calendars()));
+    settle(&mut rt, &woken);
+    assert_eq!(rt.state.syncs.calendars.lines.paused(), [SYNCED]);
+
+    service.fail_with(None);
+    put_lunch(&service);
+    let later = format::now() + SignedDuration::from_secs(10);
+    rt.update(|app, _| app.syncs.attend(&mut app.store, &mut app.calendars, true, later));
+    settle(&mut rt, &woken);
+    assert!(rt.state.syncs.calendars.lines.paused().is_empty());
+    assert!(has_lunch(&rt));
 }

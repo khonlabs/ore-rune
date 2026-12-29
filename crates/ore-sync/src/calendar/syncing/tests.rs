@@ -20,6 +20,7 @@ use crate::google::testing::refusing;
 use crate::google_calendar::testing::{GoogleCalendar, session};
 use crate::kept::{Kept, Turn};
 
+mod following;
 mod in_step;
 
 const ACCOUNT: AccountId = AccountId(1);
@@ -283,9 +284,9 @@ fn a_calendar_that_cant_be_read_lets_the_others_be_and_says_why() {
     let mut session = session(&google);
     let read_mine = syncing.finished(&mut store, run(&mut session, list), later).job.unwrap();
     google.answer_next(Method::Get, refusing(404, "notFound", "Not Found"));
-    let rest = syncing.finished(&mut store, run(&mut session, read_mine), later).job;
-    assert!(matches!(&rest, Some(Job::Read { calendar, .. }) if calendar.id == SHARED));
-    drive(&mut syncing, &mut store, &mut session, rest, later);
+    google.put(TEAM, timed("retro", "2026-12-11T08:00:00Z", "2026-12-11T09:00:00Z"));
+    drive(&mut syncing, &mut store, &mut session, Some(read_mine), later);
+    assert_eq!(titles(&store, SHARED), ["retro", "standup"]);
     let gone = ServerError::Refused("Google Calendar no longer has the calendar “me@gmail.com”.".to_owned());
     assert_eq!(syncing.state().unread(), [(MINE, gone.clone())]);
     assert_eq!(syncing.state().status(), Status::Failed(gone));

@@ -3,7 +3,9 @@ use std::time::Duration;
 use serde_json::json;
 
 use super::*;
+use crate::google::batch;
 use crate::google::testing::{Scripted, answer, authorization, tokens};
+use crate::quota::TRIES;
 use crate::quota::testing::Stopwatch;
 
 fn api(google: &Arc<Scripted>) -> Api {

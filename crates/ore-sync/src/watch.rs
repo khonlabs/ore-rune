@@ -37,7 +37,7 @@ pub enum Unwatched {
     Failed(ServerError),
 }
 
-/// How long a watch that has to ask its server waits between questions.
+/// How long a server that says nothing unasked is left between questions of what changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Pace(Duration);
 
@@ -49,6 +49,11 @@ impl Pace {
 
     pub const fn every(wait: Duration) -> Self {
         Self(wait)
+    }
+
+    /// How long that is between questions.
+    pub const fn wait(self) -> Duration {
+        self.0
     }
 }
 
