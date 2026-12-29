@@ -425,7 +425,7 @@ fn read_back(
         }
         page_token = page.next_page_token;
     };
-    let listed = messages::listed_in_brief(api, labels, &ids)?;
+    let listed = messages::listed_in_brief(api, labels, &ids, among.label)?;
     let back = read_to(&listed.headers, exhausted);
     Ok(Step { listed, held, asked: ids.len(), back, exhausted })
 }

@@ -57,7 +57,7 @@ Gmail อ่านเป็น scope เดียว (`SyncScope::Account`) ร�
 - **`older`** = list `before:` วินาทีที่อ่านย้อนถึง (+1, ข้ามที่มีแล้ว) ทีละ 50 ของทั้ง account หรือของ label เดียว (`older_under`: `labelIds`, cursor ของมันเอง `gmail-label1:<ms>` ไม่แตะของ account:
   [ทำไม](older-mail.md))
 - **ทุกอย่างที่ list ย้อน (ครั้งแรก, ช่องว่าง, `older`) อ่านแบบย่อ** (`listed_in_brief`): `format=metadata` 20 unit แทน `full` 60 จึงได้ราว 265 ฉบับต่อนาทีแทน 90. metadata ไม่บอกว่ามีไฟล์ไหม → ถามรวมครั้งเดียวต่อ batch
-  ด้วย `has:attachment` ในช่วงเวลาของชุด (5 unit) ได้ `Attachments::Unlisted` แบบเดียวกับ Outlook; ชื่อไฟล์มาเมื่ออ่านทั้งฉบับ จนกว่านั้น `filename:` เจอมันจากการค้นบน server เท่านั้น.
+  ด้วย `has:attachment` ในช่วงเวลาของชุด และใน label ของชุดเมื่ออ่านทีละ label (5 unit ต่อหน้า) ได้ `Attachments::Unlisted` แบบเดียวกับ Outlook; ชื่อไฟล์มาเมื่ออ่านทั้งฉบับ จนกว่านั้น `filename:` เจอมันจากการค้นบน server เท่านั้น.
   เมลใหม่ยังอ่านด้วย `format=full` ที่ขอเฉพาะ field ที่ list ใช้ (payload ไม่มี body → `listing::listed` แบบเดียวกับเมลที่อ่านทั้งฉบับ)
 - `source` = `format=raw`
 

@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 use std::iter;
 
-use ore_core::{Attachments, Header, RemoteRef, ServerError, Timestamp};
+use ore_core::{Attachments, Header, RemoteMailboxId, RemoteRef, ServerError, Timestamp};
 use ore_mime::content_id;
 use ore_mime::headers::Params;
 use ore_mime::layout::{Leaf, Outline};
@@ -105,11 +105,11 @@ pub(super) fn sent_since(api: &Api, second: i64) -> Result<Vec<String>, ServerEr
     every(api, &[("labelIds", SENT), ("q", &format!("after:{second}"))])
 }
 
-/// Which of the messages the query `words` finds carry files, by their ids: of the newest page of them.
-pub(super) fn with_files(api: &Api, words: &str) -> Result<HashSet<String>, ServerError> {
+/// The ids of the messages the query `words` finds that carry files, under `label` where there is one.
+fn with_files(api: &Api, label: Option<&RemoteMailboxId>, words: &str) -> Result<HashSet<String>, ServerError> {
     let words = format!("has:attachment {words}");
-    let page = list(api, &[("includeSpamTrash", "true"), ("maxResults", LISTING), ("q", &words)])?;
-    Ok(page.messages.into_iter().map(|listed| listed.id).collect())
+    let picks: Vec<_> = label.map(|label| ("labelIds", label.as_str())).into_iter().chain([("q", &*words)]).collect();
+    Ok(every(api, &picks)?.into_iter().collect())
 }
 
 /// The id of every message the query `picks`, page after page.
@@ -166,12 +166,18 @@ pub(super) fn listed_alone(api: &Api, labels: &mut Labels, ids: &[String]) -> Re
 
 /// [`listed`] by their header fields alone, for a third of the quota: which files each carries isn't
 /// said, only listed once it is read whole. Whether it carries any is asked of all of them at once, by
-/// the span of time they came in.
-pub(super) fn listed_in_brief(api: &Api, labels: &mut Labels, ids: &[String]) -> Result<Listed, ServerError> {
+/// the span of time they came in, and the `label` they are all under where there is one: the few of a
+/// quiet label may span years of the account's mail.
+pub(super) fn listed_in_brief(
+    api: &Api,
+    labels: &mut Labels,
+    ids: &[String],
+    label: Option<&RemoteMailboxId>,
+) -> Result<Listed, ServerError> {
     let mut listed = described(api, labels, ids, Telling::Fields)?.or_failed()?;
     let seconds = || listed.headers.iter().map(|header| header.received.as_second());
     let (Some(first), Some(last)) = (seconds().min(), seconds().max()) else { return Ok(listed) };
-    let with_files = with_files(api, &format!("after:{} before:{}", first - 1, last + 1))?;
+    let with_files = with_files(api, label, &format!("after:{} before:{}", first - 1, last + 1))?;
     for header in &mut listed.headers {
         header.attachments = Attachments::Unlisted { files: with_files.contains(header.reference.as_str()) };
     }

@@ -187,14 +187,35 @@ fn a_label_is_read_back_without_the_rest_of_the_account() {
     assert!(inbox.iter().all(|id| held.holds(id)));
 }
 
+/// A message that carries a file.
+const FILED: &[u8] = b"From: a@example.com\r\nSubject: Filed\r\nMIME-Version: 1.0\r\n\
+    Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nHello\r\n\
+    --b\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=a.pdf\r\n\r\nx\r\n--b--\r\n";
+
+/// Between a quiet label's few messages lie more of the account's with files than Gmail lists on a page.
+#[test]
+fn a_message_of_a_quiet_label_carries_its_file_however_much_mail_came_since() {
+    let gmail = Gmail::new();
+    let first = gmail.put(FILED, &["Label_1"], at(0));
+    (1..=600).for_each(|n| drop(gmail.put(FILED, &["SENT"], at(n))));
+    gmail.put(&message("a@example.com", "Plain", "plain@x"), &["Label_1"], at(601));
+    gmail.label("Label_1", "Quiet");
+    let api = api(&gmail);
+    let read = older_under(&api, &mut labels(&api), &RemoteMailboxId::new("Label_1"), &SyncState::default()).unwrap();
+    let carries: Vec<(&str, bool)> = read
+        .upserts
+        .iter()
+        .map(|header| (header.reference.as_str(), header.attachments == Attachments::Unlisted { files: true }))
+        .collect();
+    assert_eq!(carries.len(), 2);
+    assert!(carries.contains(&(first.as_str(), true)), "{carries:?}");
+}
+
 #[test]
 fn older_mail_is_listed_in_brief_with_whether_it_carries_files() {
     let gmail = Gmail::new();
     let plain = gmail.put(&message("a@example.com", "Plain", "plain@x"), &["INBOX"], at(0));
-    let filed = b"From: a@example.com\r\nSubject: Filed\r\nMIME-Version: 1.0\r\n\
-        Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nHello\r\n\
-        --b\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=a.pdf\r\n\r\nx\r\n--b--\r\n";
-    let filed = gmail.put(filed, &["INBOX"], at(60));
+    let filed = gmail.put(FILED, &["INBOX"], at(60));
     let mut held = Held::default();
     let read = held.sync(&api(&gmail));
     let files: Vec<(&str, &Attachments)> =
