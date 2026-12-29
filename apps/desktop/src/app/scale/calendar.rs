@@ -5,6 +5,7 @@ use jiff::SignedDuration;
 use ore_calendar::store::EventPage;
 use ore_calendar::{CalendarId, Event, EventTime, Recurrence, Series};
 use ore_feature_calendar::Kind;
+use ore_feature_calendar::keys::{self, Command};
 use ore_ui::format;
 
 use super::{once, times};
@@ -33,11 +34,11 @@ fn scale_of_a_calendar() {
 
     let rt = &mut rt;
     once("open the calendar", || press_tab(rt, &woken, Half::Calendar.title()));
-    for kind in [Kind::Week, Kind::Month, Kind::Schedule] {
+    for kind in [Kind::Week, Kind::Month, Kind::Year, Kind::Schedule] {
         rt.update(|app, _| _ = app.calendar.half.browsing_mut().show(kind));
         settle(rt, &woken);
         times(rt, &format!("the next {kind:?}"), |rt, _| {
-            rt.update(|app, _| app.calendar.half.browsing_mut().step(1));
+            rt.update(|app, tx| _ = keys::run(app, Command::Next, tx));
             rt.frame(1.0 / 60.0);
         });
         times(rt, "scroll it", |rt, _| {

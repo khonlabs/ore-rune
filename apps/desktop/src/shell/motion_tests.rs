@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use ore_feature_workspace::{PaneId, Shows};
 use rune::motion_gate::{self, AllowRow, Job, Recording, Run};
-use rune::{ElementInfo, Key, KeyEvent, Runtime};
+use rune::{ElementInfo, Key, KeyEvent, Runtime, WheelEvent};
 
 use crate::app::App;
 use crate::testing::{arriving, command, inbox_server, scene, served, settle, shift_command, window, window_sized};
@@ -49,10 +49,21 @@ const ALLOW: &[AllowRow] = &[
     AllowRow::new("never-settles", "status/ground-", "browsing: new-tab", "what lies under the close button").max(2),
     AllowRow::new("never-settles", "rest/label", "browsing: new-tab", "the name as long as the tab").max(1),
     AllowRow::new("never-settles", "title/hovered", "browsing: new-tab", "the name beside the close button").max(1),
+    // The page's month or year, as another is scrolled to: named anew, at once.
+    AllowRow::new("pop-in", "mini-month/", "scroll on", "the sidebar's month is the one scrolled to at once"),
+    AllowRow::new("pop-out", "mini-month/", "scroll on", "the sidebar's month is the one scrolled to at once"),
+    AllowRow::new("jump", "mini-month/", "scroll on", "the name of the sidebar's month is as long as it reads").max(1),
+    AllowRow::new("jump", "calendar-", "scroll on", "what stands after the page's title goes with its length").max(4),
     // What crosses for a moment as it moves.
     AllowRow::new("ink-overlap", "", "scope-flagged", "another mailbox crossfades in"),
     AllowRow::new("remount", "message-rows/", "scope-flagged", "another mailbox crossfades in"),
     AllowRow::new("ink-overlap", "", "add-calendar", "the calendar's sidebar crossfades in for the mail's"),
+    AllowRow::new(
+        "ink-overlap",
+        "mini-month/",
+        "scroll on",
+        "the sidebar's month crossfades to the one the page is taken to",
+    ),
     AllowRow::new("ink-overlap", "title/label", "new-tab", "the kit fades a tab's name between its two inks"),
     AllowRow::new(
         "ink-overlap",
@@ -124,6 +135,13 @@ const ALLOW: &[AllowRow] = &[
         "the page goes far to the answer, through the last hundredths of a point of its spring",
     )
     .max(1),
+    AllowRow::new(
+        "never-settles",
+        "",
+        "scroll on",
+        "the rows go a page on, through the last tenths of a point of the spring any page scrolls on",
+    )
+    .max(2),
     AllowRow::new("never-settles", "days/now", "add-calendar", "the line of now goes down a minute as one turns")
         .max(2),
     AllowRow::new(
@@ -271,6 +289,30 @@ fn event_beside_the_page() -> Recording {
     played.play(REST);
     tap(&mut played, "calendar-editor-cancel");
     played.run.rec
+}
+
+/// The scene `name`'s calendar page, whose rows go on in `rows`, scrolled down by a mouse wheel turned
+/// thrice and up by one turn, then taken back and forth by its buttons.
+fn scrolled_on(name: &'static str, rows: &'static str) -> (String, Job) {
+    let job = move || {
+        let mut played = Played::at(name);
+        let (x, y) = played.run.rt.find(rows).expect("the page's rows show");
+        played.act("point at the page", |rt| rt.pointer_move(x, y));
+        played.play(0.2);
+        for (ticks, rest) in [(-1.0, 0.1), (-1.0, 0.1), (-1.0, REST), (1.0, REST)] {
+            played.act("turn the wheel", |rt| {
+                let mut notch = WheelEvent::new(0.0, 100.0 * ticks);
+                (notch.x, notch.y, notch.notch, notch.ticks) = (x, y, true, Some(ticks));
+                rt.wheel_event(notch);
+            });
+            played.play(rest);
+        }
+        for key in ["calendar-next", "calendar-previous"] {
+            tap(&mut played, key);
+        }
+        played.run.rec
+    };
+    (format!("{name}: scroll on"), Box::new(job))
 }
 
 /// The pane of `shows` in the tab that shows.
@@ -504,6 +546,8 @@ fn what_the_person_does_in_the_window_moves_as_one_glide() {
         ("browsing: newer mail".into(), Box::new(newer_mail)),
         ("compose: attach files".into(), Box::new(files_attached)),
         ("calendar-schedule: new event beside it".into(), Box::new(event_beside_the_page)),
+        scrolled_on("calendar-month", "month-weeks"),
+        scrolled_on("calendar-year", "year"),
     ];
     motion_gate::gate_rows(cells, ALLOW);
 }

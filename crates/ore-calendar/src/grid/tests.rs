@@ -1,6 +1,10 @@
 use jiff::civil::{Weekday, date};
 
-use super::{is_weekend, month_start, month_weeks, six_weeks, week, week_number, week_start};
+use super::{
+    counted_month, counted_week, is_weekend, month_count, month_start, six_weeks, week, week_count, week_number,
+    week_start,
+};
+use crate::time::add_days;
 
 #[test]
 fn a_week_starts_on_the_persons_first_weekday_and_can_leave_out_the_weekend() {
@@ -17,15 +21,27 @@ fn a_week_starts_on_the_persons_first_weekday_and_can_leave_out_the_weekend() {
 }
 
 #[test]
-fn a_month_view_shows_every_week_holding_one_of_its_days() {
-    let december = month_weeks(date(2026, 12, 15), Weekday::Monday);
-    assert_eq!(december.len(), 5);
-    assert_eq!(december[0][0], date(2026, 11, 30));
-    assert_eq!(december[4][6], date(2027, 1, 3));
-    // February 2027 starts on a Monday and has four weeks exactly.
-    assert_eq!(month_weeks(date(2027, 2, 1), Weekday::Monday).len(), 4);
-    assert_eq!(month_weeks(date(2026, 8, 1), Weekday::Monday).len(), 6);
-    assert_eq!(month_weeks(date(9999, 12, 1), Weekday::Monday).len(), 5, "the last month there is ends too");
+fn weeks_and_months_are_counted_one_after_another() {
+    let wednesday = date(2026, 12, 9);
+    for first in [Weekday::Monday, Weekday::Sunday, Weekday::Saturday] {
+        let count = week_count(wednesday, first);
+        let monday = week_start(wednesday, first);
+        assert_eq!(counted_week(count, first), monday, "{first:?}");
+        assert_eq!(week_count(monday, first), count, "its first day");
+        assert_eq!(counted_week(count + 1, first), add_days(monday, 7));
+        assert_eq!(week_count(add_days(monday, -1), first), count - 1, "the day before is the week before's");
+    }
+    assert_eq!(week_count(date(1999, 12, 1), Weekday::Monday), -4, "before the one they are counted from");
+    assert_eq!(counted_month(month_count(wednesday)), date(2026, 12, 1));
+    assert_eq!((month_count(date(2000, 1, 31)), month_count(date(1999, 12, 31))), (0, -1));
+    assert_eq!(counted_month(-1), date(1999, 12, 1));
+}
+
+#[test]
+fn counting_past_the_days_there_are_stops_at_the_last() {
+    let last = week_count(date(9999, 12, 31), Weekday::Monday);
+    assert_eq!(counted_week(last, Weekday::Monday), date(9999, 12, 27));
+    assert_eq!(counted_week(last + 1000, Weekday::Monday), date(9999, 12, 31));
 }
 
 #[test]

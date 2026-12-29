@@ -1,11 +1,14 @@
-//! The pages the calendar shows: a day, a week, a month's whole weeks, a year, or the schedule's
-//! run of days. Date arithmetic on the Gregorian grid alone (`ore_calendar::grid`), so the views,
-//! the header and the mini month agree on what is on screen.
+//! The pages the calendar shows: a day, a week, six weeks of a month, a year, or the schedule's run
+//! of days. Date arithmetic on the Gregorian grid alone (`ore_calendar::grid`), so the views, the
+//! header and the mini month agree on what is on screen.
+//!
+//! The month and the year go on without end as they are scrolled: their page is then what is in
+//! sight, and is of the month, or the year, halfway down it ([`Page::scrolled_to`]).
 
 use jiff::civil::{Date, Weekday};
 use jiff::tz::TimeZone;
 use ore_calendar::describe::month_name;
-use ore_calendar::grid;
+use ore_calendar::grid::{self, month_start};
 use ore_calendar::time::{Window, add_days};
 
 /// How many days the schedule lists at a time: four weeks, so a step on or back lands right
@@ -71,6 +74,10 @@ pub struct Weeks {
     pub weekends: bool,
 }
 
+/// How many weeks of the month view are in sight at once: every month whole, however its first and
+/// last weeks fall.
+pub(crate) const WEEKS_IN_SIGHT: i32 = 6;
+
 /// The days one page of a view lays out, made around the day the person went to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Page {
@@ -81,8 +88,11 @@ pub struct Page {
     /// and then 31 March.
     day_of_month: i8,
     weeks: Weeks,
-    /// First to last, in order. A week without its weekends leaves them out; a month holds the
-    /// days of its first and last weeks that fall in the months beside it.
+    /// The first day in sight, where the person scrolled the month or the year there; None as the
+    /// page opens.
+    scrolled: Option<Date>,
+    /// First to last, in order. A week without its weekends leaves them out; a month holds the weeks
+    /// in sight, the days of the months beside it among them.
     days: Vec<Date>,
 }
 
@@ -92,11 +102,11 @@ impl Page {
         let days = match kind {
             Kind::Day => vec![anchor],
             Kind::Week => grid::week(anchor, weeks.first, weeks.weekends),
-            Kind::Month => grid::month_weeks(anchor, weeks.first).into_iter().flatten().collect(),
+            Kind::Month => days_from(grid::week_start(anchor.first_of_month(), weeks.first), WEEKS_IN_SIGHT),
             Kind::Year => run(anchor.first_of_year(), anchor.last_of_year()),
             Kind::Schedule => run(anchor, add_days(anchor, SCHEDULE_DAYS - 1)),
         };
-        Self { kind, anchor, day_of_month: anchor.day(), weeks, days }
+        Self { kind, anchor, day_of_month: anchor.day(), weeks, scrolled: None, days }
     }
 
     pub fn kind(&self) -> Kind {
@@ -135,7 +145,7 @@ impl Page {
         let on = |anchor| Self::new(self.kind, anchor, self.weeks);
         let days_on = |days| on(add_days(self.anchor, steps.saturating_mul(days)));
         let months_on = |months| {
-            let month = grid::month_start(self.anchor, steps.saturating_mul(months));
+            let month = month_start(self.anchor, steps.saturating_mul(months));
             let day = self.day_of_month.min(month.days_in_month());
             Self { day_of_month: self.day_of_month, ..on(add_days(month, i32::from(day) - 1)) }
         };
@@ -148,15 +158,56 @@ impl Page {
         }
     }
 
+    /// The month or the year with `top` the first day in sight and `middle` the one halfway down:
+    /// the page is of `middle`'s month, or year, as if the person had stepped there. A page of
+    /// another view stays as it is.
+    pub fn scrolled_to(&self, top: Date, middle: Date) -> Self {
+        let years = i32::from(middle.year()) - i32::from(self.anchor.year());
+        let months = i32::from(middle.month()) - i32::from(self.anchor.month());
+        let page = match self.kind {
+            Kind::Month => Self { days: days_from(top, WEEKS_IN_SIGHT), ..self.stepped(12 * years + months) },
+            Kind::Year => self.stepped(years),
+            Kind::Day | Kind::Week | Kind::Schedule => return self.clone(),
+        };
+        Self { scrolled: Some(top), ..page }
+    }
+
+    /// The page with its weeks made as `weeks` says: scrolled to where it was, where the person had
+    /// scrolled it.
+    pub fn with_weeks(&self, weeks: Weeks) -> Self {
+        let page = Self { day_of_month: self.day_of_month, ..Self::new(self.kind, self.anchor, weeks) };
+        match (self.kind, self.scrolled) {
+            (Kind::Month, Some(top)) => {
+                let top = grid::week_start(top, weeks.first);
+                Self { days: days_from(top, WEEKS_IN_SIGHT), scrolled: Some(top), ..page }
+            }
+            (_, scrolled) => Self { scrolled, ..page },
+        }
+    }
+
+    /// The first day in sight, where the person scrolled the month or the year there; None while the
+    /// page stands as it opens.
+    pub fn scrolled(&self) -> Option<Date> {
+        self.scrolled
+    }
+
     /// From the first day's midnight to the midnight after the last, in `zone`.
     pub fn window(&self, zone: &TimeZone) -> Window {
         Window::days(self.first(), self.last(), zone)
     }
 
     /// What a view reads to draw the page: the page and the ones either side of it, so a step to
-    /// the next finds its events read already.
+    /// the next finds its events read already. A month reads whole months beside those in sight, so
+    /// scrolling it week by week asks for more a month at a time.
     pub fn reading_window(&self, zone: &TimeZone) -> Window {
-        Window::days(self.stepped(-1).first(), self.stepped(1).last(), zone)
+        let (first, last) = match self.kind {
+            Kind::Month => (
+                grid::week_start(month_start(self.first(), -1), self.weeks.first),
+                month_start(self.last(), 1).last_of_month(),
+            ),
+            Kind::Day | Kind::Week | Kind::Year | Kind::Schedule => (self.stepped(-1).first(), self.stepped(1).last()),
+        };
+        Window::days(first, last, zone)
     }
 
     /// What the header calls the page: "9 December 2026" for a day; for a week or a schedule,
@@ -203,6 +254,11 @@ pub fn month_and_year(day: Date) -> String {
 /// "Dec".
 fn short_month(day: Date) -> &'static str {
     month_name(day.month()).get(..3).unwrap_or_default()
+}
+
+/// The days of `weeks` weeks of the month view, from `first`, the first day of one.
+pub(crate) fn days_from(first: Date, weeks: i32) -> Vec<Date> {
+    run(first, add_days(first, 7 * weeks - 1))
 }
 
 /// Every day from `first` through `last`.

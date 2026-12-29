@@ -14,16 +14,17 @@ use ore_calendar::time::Window;
 use rune::Selector;
 
 use crate::drawn::is_event;
+use crate::kept::{Kept, Source};
 
 /// The events on each day that has any.
 pub(crate) type Counts = BTreeMap<Date, u32>;
 
-/// The counts the window shows at once, each kept on its own: the sidebar's month, and the year
-/// beside it.
+/// The counts the window shows at once, each kept on its own: the sidebar's month, and the years in
+/// sight beside it.
 #[derive(Default)]
 pub(crate) struct Busyness {
     month: Selector<Counts>,
-    year: Selector<Counts>,
+    years: Kept<i16, Counts>,
 }
 
 impl Busyness {
@@ -34,7 +35,14 @@ impl Busyness {
 
     /// The events on each day of `day`'s year.
     pub(crate) fn year(&self, store: &CalendarStore, day: Date, zone: &TimeZone, declined: bool) -> Rc<Counts> {
-        counted(&self.year, store, (day.first_of_year(), day.last_of_year()), zone, declined)
+        self.years.part(Source::new(store, zone, declined), day.year(), || {
+            count(store, day.first_of_year(), day.last_of_year(), zone, declined)
+        })
+    }
+
+    /// Lets go of the counts of the years far from `day`'s.
+    pub(crate) fn keep_years_near(&self, day: Date) {
+        self.years.keep(|year| year.abs_diff(day.year()) <= 1);
     }
 }
 

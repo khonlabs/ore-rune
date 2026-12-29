@@ -16,7 +16,8 @@ use ore_core::Provider;
 use ore_core::people::{Met, People};
 use ore_ui::keys::Keymap;
 use ore_ui::{Contrast, PaneStyle, Theme};
-use rune::{Cx, Env, Runtime, col, row};
+use rune::memo::MemoVerifyMode;
+use rune::{Cx, Env, Runtime, WheelEvent, col, row};
 
 use super::*;
 
@@ -361,6 +362,8 @@ fn view(host: &Host, cx: &mut Cx<Host>) -> El {
 
 pub(crate) fn window(host: Host) -> Runtime<Host> {
     let mut rt = Runtime::new(host, view, (1280.0, 800.0), Env { system_dark: false, scale: 1.0 });
+    // What a memo keeps is drawn again each time, and has to come out the same.
+    rt.verify_memos(MemoVerifyMode::Strict { every: 1 });
     rt.frame(0.0);
     settle(&mut rt);
     rt
@@ -393,6 +396,25 @@ pub(crate) fn shown(rt: &Runtime<Host>, key: &str) -> bool {
 pub(crate) fn contrast(ink: rune::Color, on: rune::Color) -> f32 {
     let (ink, on) = (ink.luminance(), on.luminance());
     (ink.max(on) + 0.05) / (ink.min(on) + 0.05)
+}
+
+/// Turns a mouse's wheel `notches` on over the corner of the element keyed `key`, up when negative,
+/// each once the last has come to rest.
+pub(crate) fn turn_wheel(rt: &mut Runtime<Host>, key: &str, notches: i32) {
+    let [x, y, ..] = element(rt, key).rect;
+    for _ in 0..notches.abs() {
+        rt.wheel_event(notch(x + 10.0, y + 10.0, -notches.signum() as f32));
+        settle(rt);
+        // Where it rests, the page follows it.
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+/// `ticks` of a mouse's wheel at (`x`, `y`), positive moving the page down, back towards its start.
+pub(crate) fn notch(x: f32, y: f32, ticks: f32) -> WheelEvent {
+    let mut notch = WheelEvent::new(0.0, 100.0 * ticks);
+    (notch.x, notch.y, notch.notch, notch.ticks) = (x, y, true, Some(ticks));
+    notch
 }
 
 /// Presses at `from` and carries the pointer `by` points, not letting go yet.

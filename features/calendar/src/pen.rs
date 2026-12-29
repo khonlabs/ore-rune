@@ -11,7 +11,6 @@ use ore_calendar::store::CalendarStore;
 use ore_ui::Scheme;
 use rune::{El, PointerPress, Tx};
 
-use crate::details::Hang;
 use crate::look::Look;
 use crate::{CalendarHalf, CalendarHost, actions, dragging, event_menu};
 
@@ -46,11 +45,9 @@ impl<'a, H: CalendarHost> Pen<'a, H> {
         Look { picked: true, ..self.look(ghost) }
     }
 
-    /// `chip`, drawn as the element keyed `key` for `occurrence`, whose details hang `hang` from
-    /// there: in the person's hands, faint while they drag it.
-    pub(crate) fn drawn(&self, chip: El, occurrence: &Occurrence, look: &Look, key: &str, hang: Hang) -> El {
+    /// `chip`, drawn for `occurrence`: in the person's hands, faint while they drag it.
+    pub(crate) fn drawn(&self, chip: El, occurrence: &Occurrence, look: &Look) -> El {
         let id = occurrence.id();
-        self.half.drew(&id, key, hang);
         let mut chip = presses::<H>(chip.checked(look.picked), id.clone());
         chip = spoken::offered::<H>(chip, occurrence, self.store, self.zone);
         if self.half.dragging.holds(&id) {

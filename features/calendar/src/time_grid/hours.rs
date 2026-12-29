@@ -254,10 +254,11 @@ fn day_column<'a, H: CalendarHost>(
         if width < chips::NARROW {
             block = block.help(format!("{}\n{}", look.title, when::start_and_end(&occurrence.time, pen.zone)));
         }
-        block = match alone {
-            true => pen.drawn(block, occurrence, &look, &chips::title_key(&key), Hang::Under),
-            false => pen.drawn(block, occurrence, &look, &key, Hang::Beside),
-        };
+        match alone {
+            true => pen.half.drew(&id, &chips::title_key(&key), Hang::Under),
+            false => pen.half.drew(&id, &key, Hang::Beside),
+        }
+        block = pen.drawn(block, occurrence, &look);
         if actions::may_move(occurrence, pen.store) {
             let (first, last) = days_of(&occurrence.time, pen.zone);
             block = block

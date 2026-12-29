@@ -32,7 +32,7 @@ fn travel(days: i32, minutes: f32) -> Event {
 }
 
 fn carrying(grip: Grip, days: i32, minutes: f32) -> Dragging {
-    Dragging::Carrying { grip, travel: by(days, minutes) }
+    Dragging::Carrying { grip, day: None, travel: by(days, minutes) }
 }
 
 /// Let go `days` days and `minutes` minutes from where it was pressed.
@@ -57,7 +57,7 @@ fn id() -> EventId {
 
 /// Pressed, closing nothing.
 fn pressed(grip: Grip) -> Dragging {
-    Dragging::Pressed { grip, closed: false }
+    Dragging::Pressed { grip, day: None, closed: false }
 }
 
 /// Let go after a single press.
@@ -66,13 +66,13 @@ const RELEASE: Event = Event::Release { clicks: 1 };
 #[test]
 fn a_press_is_a_press_until_carried_past_half_a_quarter_hour_or_onto_another_day() {
     let mut dragging = Dragging::Still;
-    assert_eq!(step(&mut dragging, Event::press(Grip::Event(id()))), None);
+    assert_eq!(step(&mut dragging, Event::press(Grip::Event(id()), None)), None);
     assert_eq!(step(&mut dragging, travel(0, 7.5)), None, "half a quarter hour is still a press");
     assert_eq!(dragging, pressed(Grip::Event(id())));
     assert_eq!(step(&mut dragging, RELEASE), None, "a press changes nothing: it picks the event");
     assert_eq!(dragging, Dragging::Still);
 
-    step(&mut dragging, Event::press(Grip::Event(id())));
+    step(&mut dragging, Event::press(Grip::Event(id()), None));
     assert_eq!(step(&mut dragging, travel(0, 8.0)), Some(Effect::Lifted));
     assert_eq!(lands(&dragging), timed("2026-12-08T09:15:00Z", "2026-12-08T09:30:00Z"));
     assert_eq!(step(&mut dragging, travel(0, 37.0)), None, "lifted once");
@@ -87,13 +87,13 @@ fn a_press_is_a_press_until_carried_past_half_a_quarter_hour_or_onto_another_day
 #[test]
 fn an_event_carried_back_to_where_it_was_or_put_back_changes_nothing() {
     let mut dragging = Dragging::Still;
-    step(&mut dragging, Event::press(Grip::Event(id())));
+    step(&mut dragging, Event::press(Grip::Event(id()), None));
     step(&mut dragging, travel(1, 30.0));
     step(&mut dragging, travel(0, -3.0));
     assert!(dragging.is_carrying(), "still lifted");
     assert_eq!(step(&mut dragging, RELEASE), None);
 
-    step(&mut dragging, Event::press(Grip::Event(id())));
+    step(&mut dragging, Event::press(Grip::Event(id()), None));
     step(&mut dragging, travel(2, 0.0));
     assert_eq!(step(&mut dragging, Event::Cancel), None, "Escape puts it back");
     assert_eq!(dragging, Dragging::Still);
@@ -147,7 +147,7 @@ fn a_press_on_an_empty_spot_places_a_new_event_there_unless_it_closed_what_was_o
     assert_eq!(step(&mut dragging, RELEASE), Some(Effect::Place(hour)));
     assert_eq!(dragging, Dragging::Still);
 
-    let closing = Event::Press { grip: Grip::Empty(Spot::Day(tuesday)), closed: true };
+    let closing = Event::Press { grip: Grip::Empty(Spot::Day(tuesday)), day: None, closed: true };
     step(&mut dragging, closing.clone());
     assert_eq!(step(&mut dragging, RELEASE), None, "it only closed what was open over the page");
     step(&mut dragging, closing);
@@ -249,7 +249,7 @@ fn the_pointer_crosses_lanes_only_from_one_into_the_other() {
 #[test]
 fn a_press_carried_into_the_other_lane_alone_lifts_the_event() {
     let mut dragging = Dragging::Still;
-    step(&mut dragging, Event::press(Grip::Event(id())));
+    step(&mut dragging, Event::press(Grip::Event(id()), None));
     let crossing = Some(Crossing::Days(jiff::civil::date(2026, 12, 9)));
     let travel = Travel { crossing, ..Travel::default() };
     assert_eq!(step(&mut dragging, Event::Travel(travel)), Some(Effect::Lifted));

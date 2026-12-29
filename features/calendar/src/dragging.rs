@@ -149,8 +149,8 @@ impl Crossing {
     }
 }
 
-/// Where the page's days were last laid out: side by side in rows alike, a page of hours in one
-/// row, a month's weeks one under the other.
+/// Where the page's days lie: side by side in rows alike, a page of hours in one row, a month's
+/// weeks one under the other.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct DayCells {
     /// The first row, in window points.
@@ -224,18 +224,19 @@ pub(crate) enum Dragging {
     #[default]
     Still,
     /// `grip` is pressed but not carried far enough to change anything: so far, a press. `closed`
-    /// when pressing it closed what was open over the page.
-    Pressed { grip: Grip, closed: bool },
-    /// `grip` was lifted, and is carried `travel` from where it was pressed.
-    Carrying { grip: Grip, travel: Travel },
+    /// when pressing it closed what was open over the page. `day` is the one the page had there.
+    Pressed { grip: Grip, day: Option<Date>, closed: bool },
+    /// `grip` was lifted, and is carried `travel` from where it was pressed, on `day`.
+    Carrying { grip: Grip, day: Option<Date>, travel: Travel },
 }
 
 /// What the pointer did.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Event {
-    /// Pressed `grip`; `closed` when the press closed what was open over the page.
+    /// Pressed `grip` on `day`; `closed` when the press closed what was open over the page.
     Press {
         grip: Grip,
+        day: Option<Date>,
         closed: bool,
     },
     Travel(Travel),
@@ -249,9 +250,9 @@ pub(crate) enum Event {
 }
 
 impl Event {
-    /// A press on `grip` that closed nothing.
-    pub(crate) fn press(grip: Grip) -> Self {
-        Self::Press { grip, closed: false }
+    /// A press on `grip`, on `day` where the page has one there, that closed nothing.
+    pub(crate) fn press(grip: Grip, day: Option<Date>) -> Self {
+        Self::Press { grip, day, closed: false }
     }
 }
 
@@ -278,14 +279,32 @@ impl Dragging {
         matches!(self, Self::Carrying { .. })
     }
 
+    /// The day the page had where what is held was pressed.
+    fn pressed_on(&self) -> Option<Date> {
+        match self {
+            Self::Still => None,
+            Self::Pressed { day, .. } | Self::Carrying { day, .. } => *day,
+        }
+    }
+
+    /// The page scrolled `days` on under the pointer: what it carries goes along, to the day that is
+    /// under it now.
+    pub(crate) fn scrolled(&mut self, days: i32) {
+        if let Self::Carrying { travel, .. } = self {
+            travel.days += days;
+        }
+    }
+
     /// What is carried, where it would land if let go now, to show it there: the event dragged or
     /// its copy, at its new time; or the new one drawn, untitled, on the calendar new events go
     /// on. None while nothing is carried, or what is is gone.
     pub(crate) fn ghost(&self, drawn: &Drawn, store: &CalendarStore, zone: &TimeZone) -> Option<Occurrence> {
-        let Self::Carrying { grip, travel } = self else { return None };
-        let time = grip.time(*travel, |id| drawn.find(id).map(|held| held.time.clone()), zone)?;
+        let Self::Carrying { grip, travel, .. } = self else { return None };
+        // The month may be scrolled on from where it was pressed: the page then draws it no longer.
+        let held = |id: &EventId| drawn.find(id).cloned().or_else(|| store.occurrence(id));
+        let time = grip.time(*travel, |id| held(id).map(|held| held.time), zone)?;
         Some(match grip {
-            Grip::Event(id) | Grip::Copy(id) | Grip::Edge(id, _) => Occurrence { time, ..drawn.find(id)?.clone() },
+            Grip::Event(id) | Grip::Copy(id) | Grip::Edge(id, _) => Occurrence { time, ..held(id)? },
             Grip::Empty(_) => {
                 let calendar = store.default_calendar()?;
                 Occurrence::new(Arc::new(CalendarEvent::new(calendar.id, "", time.clone())), time, None)
@@ -297,17 +316,21 @@ impl Dragging {
 /// Steps `dragging` by what the pointer did.
 pub(crate) fn step(dragging: &mut Dragging, event: Event) -> Option<Effect> {
     let (next, effect) = match (std::mem::take(dragging), event) {
-        (_, Event::Press { grip, closed }) => (Dragging::Pressed { grip, closed }, None),
-        (Dragging::Pressed { grip, .. }, Event::Travel(travel)) if grip.goes(travel) => {
-            (Dragging::Carrying { grip, travel }, Some(Effect::Lifted))
+        (_, Event::Press { grip, day, closed }) => (Dragging::Pressed { grip, day, closed }, None),
+        (Dragging::Pressed { grip, day, .. }, Event::Travel(travel)) if grip.goes(travel) => {
+            (Dragging::Carrying { grip, day, travel }, Some(Effect::Lifted))
         }
-        (Dragging::Carrying { grip, .. }, Event::Travel(travel)) => (Dragging::Carrying { grip, travel }, None),
+        (Dragging::Carrying { grip, day, .. }, Event::Travel(travel)) => {
+            (Dragging::Carrying { grip, day, travel }, None)
+        }
         (still, Event::Travel(_)) => (still, None),
-        (Dragging::Pressed { grip: Grip::Empty(spot), closed }, Event::Release { clicks }) if !closed || clicks > 1 => {
+        (Dragging::Pressed { grip: Grip::Empty(spot), closed, .. }, Event::Release { clicks })
+            if !closed || clicks > 1 =>
+        {
             (Dragging::Still, Some(Effect::Place(spot)))
         }
         // An event carried back to where it was stays as it is; a new one is there once drawn.
-        (Dragging::Carrying { grip, travel }, Event::Release { .. })
+        (Dragging::Carrying { grip, travel, .. }, Event::Release { .. })
             if matches!(grip, Grip::Empty(_)) || grip.goes(travel) =>
         {
             (Dragging::Still, Some(Effect::Drop { grip, travel }))
@@ -342,7 +365,7 @@ pub(crate) fn held(chip: El) -> El {
 /// less than [`SLOP`] is still a press, however near the edge of its day.
 fn follow<H: CalendarHost>(host: &mut H, drag: &Drag, grip: impl Fn(&H, &Drag) -> Grip) {
     let event = match drag.phase {
-        Phase::Down => Event::press(grip(host, drag)),
+        Phase::Down => Event::press(grip(host, drag), day_under(host, drag)),
         Phase::Move => {
             let pressed = matches!(host.calendar_half().dragging, Dragging::Pressed { .. });
             if pressed && drag.dx.hypot(drag.dy) < SLOP {
@@ -356,16 +379,24 @@ fn follow<H: CalendarHost>(host: &mut H, drag: &Drag, grip: impl Fn(&H, &Drag) -
     act(host, event);
 }
 
-/// How far `drag` went across the page as it was last laid out.
-fn travel<H: CalendarHost>(host: &H, drag: &Drag) -> Travel {
+/// The day of the page under the pointer of `drag`, or the nearest, as it was last laid out.
+fn day_under<H: CalendarHost>(host: &H, drag: &Drag) -> Option<Date> {
     let half = host.calendar_half();
     let page = half.browsing().page();
+    half.seen.day_cells(page)?.day_at(drag.window_point(), page.days())
+}
+
+/// How far `drag` went across the page as it was last laid out, from the day it was pressed on: the
+/// page may have been scrolled away from that one since.
+fn travel<H: CalendarHost>(host: &H, drag: &Drag) -> Travel {
+    let half = host.calendar_half();
+    let (Some(pressed), Some(over)) = (half.dragging.pressed_on(), day_under(host, drag)) else {
+        return Travel::default();
+    };
+    let days = pressed.until(over).map_or(0, |span| span.get_days());
+    let Some(lanes) = half.seen.lanes(half.browsing().page()) else { return Travel { days, ..Travel::default() } };
     let to = drag.window_point();
     let from = [to[0] - drag.dx, to[1] - drag.dy];
-    let day_at = |point| half.seen.day_cells(page)?.day_at(point, page.days());
-    let (Some(pressed), Some(over)) = (day_at(from), day_at(to)) else { return Travel::default() };
-    let days = pressed.until(over).map_or(0, |span| span.get_days());
-    let Some(lanes) = half.seen.lanes(page) else { return Travel { days, ..Travel::default() } };
     let minutes = match lanes.lane(from) {
         // From where it went down in what was pressed, so the hours scrolling under a held pointer
         // carry it too.
@@ -382,7 +413,7 @@ fn travel<H: CalendarHost>(host: &H, drag: &Drag) -> Travel {
 /// shows ([`stays_on_page`]).
 pub(crate) fn act<H: CalendarHost>(host: &mut H, event: Event) {
     let event = match event {
-        Event::Press { grip, closed } => {
+        Event::Press { grip, day, closed } => {
             let half = host.calendar_half_mut();
             let closed = match &grip {
                 Grip::Empty(spot) => {
@@ -396,7 +427,7 @@ pub(crate) fn act<H: CalendarHost>(host: &mut H, event: Event) {
             if half.editor.is_beside() {
                 return;
             }
-            Event::Press { grip, closed }
+            Event::Press { grip, day, closed }
         }
         Event::Travel(travel) if !stays_on_page(host, travel) => return,
         event => event,

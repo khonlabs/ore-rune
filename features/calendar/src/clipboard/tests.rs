@@ -86,7 +86,10 @@ fn paste_puts_the_event_at_the_spot_last_pressed() {
     assert!(does(&mut rt, Command::Copy));
     let thursday = date(2026, 12, 10);
     rt.update(|host, _| {
-        dragging::act(host, Event::press(Grip::Empty(Spot::Hour { day: thursday, minute: 13 * 60 + 5 })));
+        dragging::act(
+            host,
+            Event::press(Grip::Empty(Spot::Hour { day: thursday, minute: 13 * 60 + 5 }), Some(thursday)),
+        );
         dragging::act(host, Event::Release { clicks: 1 });
         editor::close(host);
     });

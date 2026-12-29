@@ -2,16 +2,18 @@
 //! it drew. The details of the event whose details show hang from there, and the keyboard goes
 //! through these events alone, as the person sees them: a month folds a crowded day's away, and
 //! the year draws none but those of the day listed beside it. And where it drew the ghost of what
-//! is carried or placed, from which the quick editor hangs.
+//! is carried or placed, from which the quick editor hangs. The month and the schedule draw as they
+//! are scrolled, and say themselves where ([`month::place`], [`schedule::place`]).
 
 use std::collections::HashMap;
 
 use ore_calendar::event::EventId;
+use ore_calendar::time::EventTime;
 use rune::Tx;
 
 use crate::details::Hang;
 use crate::drawn::Drawn;
-use crate::{CalendarHalf, Kind, Page, schedule};
+use crate::{CalendarHalf, Kind, Page, month, schedule};
 
 /// Where the page drew an event first: as the element keyed `key`, its details hanging `hang`
 /// from there.
@@ -26,7 +28,7 @@ pub(crate) struct Place {
 
 impl Place {
     /// The element keyed `key`, on a page drawn whole.
-    fn new(key: &str, hang: Hang) -> Self {
+    pub(crate) fn new(key: &str, hang: Hang) -> Self {
         Self { key: key.to_owned(), hang, line: None }
     }
 
@@ -86,14 +88,27 @@ impl Shown {
 
 impl CalendarHalf {
     /// Where the page draws event `id` of `drawn` first: None where it draws none of it, as a month
-    /// that folds a crowded day away, or while what a search finds shows in its place. The schedule
-    /// lists every one, those far from what shows of it built once they come near.
+    /// that folds a crowded day away, or while what a search finds shows in its place. The month and
+    /// the schedule build what they draw as it comes near what shows, after the page is drawn, so they
+    /// say where they will.
     pub(crate) fn place(&self, drawn: &Drawn, id: &EventId) -> Option<Place> {
         let page = self.browsing.page();
         match page.kind() {
             _ if self.is_searching() => None,
             Kind::Schedule => schedule::place(page, drawn, id),
-            Kind::Day | Kind::Week | Kind::Month | Kind::Year => self.shown.borrow().place(page, id).cloned(),
+            Kind::Month => month::place(self, drawn, id).or_else(|| self.shown.borrow().place(page, id).cloned()),
+            Kind::Day | Kind::Week | Kind::Year => self.shown.borrow().place(page, id).cloned(),
+        }
+    }
+
+    /// Where the page draws the ghost of an event at `time` first, what a drag carries or the quick
+    /// editor is open on: None where it draws none of it.
+    pub(crate) fn ghost_place(&self, time: &EventTime) -> Option<Place> {
+        let page = self.browsing.page();
+        match page.kind() {
+            _ if self.is_searching() => None,
+            Kind::Month => month::ghost_place(self, time),
+            Kind::Day | Kind::Week | Kind::Year | Kind::Schedule => self.shown.borrow().ghost(page).cloned(),
         }
     }
 

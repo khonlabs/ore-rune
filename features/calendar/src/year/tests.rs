@@ -5,7 +5,7 @@ use rune::Runtime;
 
 use super::*;
 use crate::CalendarChoice;
-use crate::tests::{Host, click, contrast, element, host, settle, shown, shows, texts, window};
+use crate::tests::{Host, click, contrast, element, host, settle, shown, shows, texts, turn_wheel, window};
 
 /// The numbers drawn inside the element keyed `key`, in the order they read.
 fn numbers_in(rt: &Runtime<Host>, key: &str) -> Vec<String> {
@@ -21,17 +21,56 @@ fn numbers_in(rt: &Runtime<Host>, key: &str) -> Vec<String> {
         .collect()
 }
 
+/// Whether the whole of `month`, as "2026-12", shows on the page.
+fn in_sight(rt: &Runtime<Host>, month: &str) -> bool {
+    let [_, top, _, height] = element(rt, "year").rect;
+    let key = format!("year-month-{month}");
+    let months = rt.elements().into_iter().filter(|month| !month.exiting && month.key.as_deref() == Some(&key));
+    months.map(|month| month.rect).any(|[_, y, _, h]| y >= top - 0.5 && y + h <= top + height + 0.5)
+}
+
 #[test]
-fn the_year_lays_out_its_twelve_months_and_every_day_of_them() {
+fn the_year_fills_the_page_with_its_twelve_months_and_every_day_of_them() {
     let rt = window(host(Kind::Year));
     for month in 1..=12 {
-        assert!(shown(&rt, &format!("year-month-2026-{month:02}")), "{month}");
+        assert!(in_sight(&rt, &format!("2026-{month:02}")), "{month}");
     }
-    for name in ["January", "December"] {
+    assert!(!in_sight(&rt, "2025-12") && !in_sight(&rt, "2027-01"), "the years either side are a scroll away");
+    for name in ["January", "2026", "December"] {
         assert!(shows(&rt, name), "{name}: {:?}", texts(&rt));
     }
     assert!(shown(&rt, "year-2026-02-28") && !shown(&rt, "year-2026-02-29"), "February's own days alone");
-    assert!(shown(&rt, "year-2026-12-31") && !shown(&rt, "year-2027-01-01"));
+    assert!(shown(&rt, "year-2026-01-01") && shown(&rt, "year-2026-12-31"));
+}
+
+#[test]
+fn the_wheel_scrolls_on_a_row_of_months_at_a_time_and_the_title_is_the_year_in_the_middle() {
+    let mut rt = window(host(Kind::Year));
+    let title = |rt: &Runtime<Host>| rt.state.half.browsing().page().title();
+    turn_wheel(&mut rt, YEAR, 1);
+    assert!(in_sight(&rt, "2026-05") && in_sight(&rt, "2027-04") && !in_sight(&rt, "2026-04"));
+    assert_eq!(title(&rt), "2026");
+    turn_wheel(&mut rt, YEAR, 1);
+    assert!(in_sight(&rt, "2026-09") && in_sight(&rt, "2027-08"));
+    assert_eq!(title(&rt), "2027");
+    assert!(shows(&rt, "January") && shows(&rt, "2027"), "January says which year it starts");
+    // On through the years, and back past the one it opened on.
+    turn_wheel(&mut rt, YEAR, 4);
+    assert_eq!(title(&rt), "2028");
+    assert!(in_sight(&rt, "2028-01") && in_sight(&rt, "2028-12"));
+    turn_wheel(&mut rt, YEAR, -12);
+    assert_eq!(title(&rt), "2024");
+    assert!(in_sight(&rt, "2024-01") && in_sight(&rt, "2024-12"));
+}
+
+#[test]
+fn the_shades_of_the_years_in_sight_are_each_their_own_years() {
+    let mut rt = window(host(Kind::Year));
+    rt.update(|host, _| host.make_calendar_choice(CalendarChoice::BusyYear(true)));
+    settle(&mut rt);
+    turn_wheel(&mut rt, YEAR, 1);
+    assert!(circle(&rt, date(2026, 12, 10)).a > 0.0 && circle(&rt, date(2027, 1, 1)).a > 0.0, "a holiday");
+    assert_eq!(circle(&rt, date(2027, 1, 2)).a, 0.0);
 }
 
 #[test]
@@ -146,10 +185,10 @@ fn a_page_too_short_for_the_year_scrolls_rather_than_crowd_its_weeks() {
     let mut rt = window(host(Kind::Year));
     rt.set_viewport((720.0, 480.0), 1.0);
     settle(&mut rt);
-    let page = element(&rt, "year").rect;
-    let [january, december] = ["01", "12"].map(|month| element(&rt, &format!("year-month-2026-{month}")).rect);
-    assert!(december[1] + december[3] - january[1] > page[3], "taller than the page: {page:?} {december:?}");
-    assert!(element(&rt, "year-2026-01-05").rect[3] >= SMALLEST_WEEK, "a week no shorter than a line");
+    let (page, december) = (element(&rt, "year").rect, element(&rt, "year-month-2026-12").rect);
+    let across = (page[2] / december[2]).round();
+    assert!(12.0 / across * december[3] > page[3], "taller than the page: {page:?} {december:?}");
+    assert!(element(&rt, "year-2026-12-07").rect[3] >= SMALLEST_WEEK, "a week no shorter than a line");
 }
 
 #[test]
@@ -161,22 +200,18 @@ fn a_year_too_tall_for_the_page_opens_on_the_month_the_person_is_in_and_keeps_th
         host.half.browsing_mut().show(Kind::Year);
     });
     settle(&mut rt);
-    let in_sight = |rt: &Runtime<Host>, month: &str| {
-        let ([_, top, _, height], [_, y, _, h]) =
-            (element(rt, "year").rect, element(rt, &format!("year-month-{month}")).rect);
-        y >= top - 0.5 && y + h <= top + height + 0.5
-    };
     assert!(in_sight(&rt, "2026-12"), "today's, though the last");
 
-    rt.update(|_, tx| tx.scroll_to_y(YEAR, 0.0));
-    settle(&mut rt);
+    turn_wheel(&mut rt, YEAR, -4);
     assert!(!in_sight(&rt, "2026-12"));
     rt.update(crate::header::go_to_today);
     settle(&mut rt);
+    settle(&mut rt);
     assert!(in_sight(&rt, "2026-12"), "Today brings it back");
 
-    rt.update(|_, tx| tx.scroll_to_y(YEAR, 0.0));
-    settle(&mut rt);
+    while !in_sight(&rt, "2026-02") {
+        turn_wheel(&mut rt, YEAR, -1);
+    }
     click(&mut rt, "year-2026-02-10");
     settle(&mut rt);
     assert!(shown(&rt, "aside") && in_sight(&rt, "2026-02"), "beside its list, in fewer columns");

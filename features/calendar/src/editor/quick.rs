@@ -25,10 +25,10 @@ const DOT: f32 = 10.0;
 /// while the page draws none of it.
 pub(super) fn popover<H: CalendarHost>(host: &H, editor: &Editor, scheme: &Scheme, layer: &mut Vec<El>) {
     let half = host.calendar_half();
-    let Some(place) = half.shown.borrow().ghost(half.browsing().page()).cloned() else { return };
+    let event = editor.draft.event();
+    let Some(place) = half.ghost_place(&event.time) else { return };
     let k = &scheme.kit;
     let sections = Sections { host, editor, scheme };
-    let event = editor.draft.event();
     let words = when(&event.time, half.zone(), half.browsing().today());
     let mut lines = col()
         .w_full()
