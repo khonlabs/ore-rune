@@ -1,27 +1,29 @@
-//! The year view: its twelve months filling the page, each as a wall calendar sets it out, six
-//! weeks under its name with nothing on the days but their numbers: working days in ink, weekends
-//! quieter, the days of the months either side faint, and today in the signal colour. Each day is
-//! shaded by how busy it is, as Apple Calendar's year view can be, while the person chose so
-//! ([`Heat`]). A press on a day lists its events beside the year, a double press shows the day
-//! ([`DayPress`]), and a month's name shows the month.
+//! The year view: twelve months filling the page, the years going on without end as they are
+//! scrolled ([`Strip`]), a row of months at a time; January says which year it starts. Each month is as
+//! a wall calendar sets it out, six weeks under its name with nothing on the days but their
+//! numbers: working days in ink, weekends quieter, the days of the months either side faint, and
+//! today in the signal colour. Each day is shaded by how busy it is, as Apple Calendar's year view
+//! can be, while the person chose so ([`Heat`]). A press on a day lists its events beside the year, a
+//! double press shows the day ([`DayPress`]), and a month's name shows the month.
 
 use std::rc::Rc;
 
-use jiff::civil::Date;
-use ore_calendar::grid::{is_weekend, six_weeks};
+use jiff::civil::{Date, Weekday};
+use ore_calendar::grid::{counted_month, is_weekend, month_count, month_start, six_weeks};
 use ore_ui::{Scheme, format, space};
-use rune::{El, PointerButton, PointerEvent, PointerPress, ScrollSpec, TextStyle, Tx, col, el, row, text};
+use rune::{El, PointerButton, PointerEvent, PointerPress, TextStyle, Tx, col, el, memo, row, text};
 use rune_kit::over;
 
 use crate::busyness::{Counts, Heat};
 use crate::day::DAY_NUMBER;
-use crate::header::show_on;
+use crate::header::{scroll_page, show_on};
 use crate::page::month_and_year;
-use crate::{Aside, CalendarHost, Kind, keep, when};
+use crate::strip::Strip;
+use crate::{Aside, Browsing, CalendarHost, Kind, when};
 
 /// Months across, four first as calendars lay a year out: whole divisors of twelve, so each year
 /// fills its rows, down to one under the other on a page too narrow for two.
-const COLUMN_CHOICES: [usize; 5] = [4, 6, 3, 2, 1];
+const COLUMN_CHOICES: [i32; 5] = [4, 6, 3, 2, 1];
 /// Around each month: the room between it and the months beside it, across and down.
 const MONTH_ROOM: [f32; 2] = [space::MD, space::MD];
 /// A month's name, large enough to head its weeks from across the page: size and line height.
@@ -33,6 +35,10 @@ const MONTH_HEADING: f32 = MONTH_NAME.1 + INITIALS + 2.0 * space::SM;
 /// The weeks each month is drawn with ([`six_weeks`]), whatever its own, so the months of a row
 /// line up.
 const WEEKS: f32 = 6.0;
+/// Above, between and below a row's months' weeks.
+const AROUND_WEEKS: f32 = MONTH_HEADING + 2.0 * MONTH_ROOM[1];
+/// How little of a row, as its height rounds, may be out of sight for it to be whole.
+const WHOLE_ENOUGH: f32 = 0.01;
 /// The year as large as a page usually is, before it is first laid out.
 const USUAL_PAGE: [f32; 2] = [1000.0, 700.0];
 /// The room a day's number wants for each point of its size: its two digits and the gap to the
@@ -68,85 +74,118 @@ impl DayPress {
     }
 }
 
-/// The scroll viewport's key, which the months are scrolled by.
+/// The key of the months' viewport, which they are scrolled by.
 const YEAR: &str = "year";
+/// How many months a year has.
+const MONTHS: i32 = 12;
 
 /// The key of the month `day` is in.
 fn month_key(day: Date) -> String {
     format!("year-month-{}", day.strftime("%Y-%m"))
 }
 
-/// Brings the month `day` is in into sight, on a page too short to show the whole year.
-pub(crate) fn show_month(day: Date, tx: &mut Tx) {
-    tx.scroll_center_unless_visible_in(YEAR, month_key(day));
+/// Glides to where the page is, once it moved by itself.
+pub(crate) fn glide<H: CalendarHost>(host: &H, tx: &mut Tx) {
+    let half = host.calendar_half();
+    let size = half.seen.months.get().map_or(USUAL_PAGE, |[_, _, width, height]| [width, height]);
+    strip(half.browsing(), YearLayout::new(size)).glide(&half.seen.top_months, tx);
+}
+
+/// The rows of months, laid out as `layout` says, those of the page in sight.
+fn strip(browsing: &Browsing, layout: YearLayout) -> Strip {
+    let page = browsing.page();
+    let top = match page.scrolled() {
+        Some(top) => layout.row(top),
+        None => layout.opening_row(page.anchor()),
+    };
+    // Opening beside the year, a day's list sets the months out otherwise: the day stays in sight.
+    let opening = match browsing.aside() {
+        Aside::Day(day) => top.clamp(layout.row(*day) + 1 - layout.in_sight, layout.row(*day)),
+        Aside::Nothing => top,
+    };
+    let made = format!("year-by-{}", layout.columns);
+    Strip { key: YEAR, made, height: layout.row_height(), top, opening }
 }
 
 /// The year page.
 pub(crate) fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> El {
     let half = host.calendar_half();
-    let layout = YearLayout::new(half.seen.year_size.get().unwrap_or(USUAL_PAGE));
-    let year = half.browsing().anchor().year();
-    let seen = half.seen.clone();
-    let anchor = half.browsing().anchor();
-    // What the person looks at, for a year too tall for the page to keep in sight.
-    let looked_at = match half.browsing().aside() {
-        Aside::Day(day) => *day,
-        Aside::Nothing => anchor,
-    };
+    let browsing = half.browsing();
+    let layout = YearLayout::new(rune::memo::layout_size(YEAR).unwrap_or(USUAL_PAGE));
+    half.busy.keep_years_near(browsing.anchor());
+    let scheme = scheme.clone();
+    let months = strip(browsing, layout).view(
+        Rc::clone(&half.seen.top_months),
+        move |row| format!("year-row-{}", layout.month(row).strftime("%Y-%m")),
+        move |host: &H, row| months_row(host, layout.month(row), layout, &scheme),
+        move |host: &mut H, top| scroll_page(host, layout.month(top), layout.month(top + layout.in_sight / 2)),
+    );
+    let seen = Rc::clone(&half.seen);
+    months.on_layout_any(move |rect, _: &mut Tx| seen.months.set(Some(rect))).on_any_press(open_doubled::<H>)
+}
+
+/// The row of months from `first`, the first of its own.
+fn months_row<H: CalendarHost>(host: &H, first: Date, layout: YearLayout, scheme: &Scheme) -> El {
+    let half = host.calendar_half();
     let choices = host.calendar_choices();
     let busy = match choices.busy_year {
-        true => half.busy.year(host.calendars(), anchor, &half.zone, choices.declined),
+        true => half.busy.year(host.calendars(), first, &half.zone, choices.declined),
         false => Rc::default(),
     };
-    // The months fill the page while they fit, and scroll once the page is too short for them.
-    let mut months = col()
-        .key(YEAR)
-        .w_full()
-        .h_full()
-        .scroll(ScrollSpec::default())
-        .on_mount(move |_: &mut H, tx: &mut Tx| {
-            tx.scroll_center_unless_visible_in_instant(YEAR, month_key(looked_at));
-            tx.live_only();
-        })
-        // Another size sets the months out otherwise, moving the one looked at.
-        .on_layout_any(move |[_, _, width, height], tx: &mut Tx| {
-            if keep(&seen.year_size, [width, height], tx) {
-                tx.scroll_center_unless_visible_in_instant(YEAR, month_key(looked_at));
-            }
-        })
-        .on_any_press(open_doubled::<H>);
-    for first in (1..=12).step_by(layout.columns) {
-        let mut months_row = row().key(format!("year-row-{first}")).w_full().grow(1.0);
-        for month in first..first + layout.columns as i8 {
-            let Ok(month) = Date::new(year, month, 1) else { continue };
-            months_row = months_row.child(month_view(host, month, &busy, layout, scheme));
-        }
-        months = months.child(months_row);
-    }
-    months
+    let months = (0..layout.columns).map(|month| month_view(host, month_start(first, month), &busy, layout, scheme));
+    row().w_full().children(months)
 }
 
 /// How the twelve months fit the page: as many across as make their days' numbers largest.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct YearLayout {
     /// Months to a row.
-    columns: usize,
+    columns: i32,
     /// How wide and how tall a day is.
     cell: [f32; 2],
+    /// How many rows are whole in sight: the year's, unless the page is too short for it.
+    in_sight: i32,
 }
 
 impl YearLayout {
     /// The layout of a page `[width, height]` points large.
     fn new([width, height]: [f32; 2]) -> Self {
-        let layout = |columns: usize| {
+        let layout = |columns: i32| {
             let across = width / columns as f32 - 2.0 * MONTH_ROOM[0];
-            let down = height / (12 / columns) as f32 - 2.0 * MONTH_ROOM[1] - MONTH_HEADING;
-            Self { columns, cell: [(across / 7.0).max(0.0), (down / WEEKS).max(SMALLEST_WEEK)] }
+            // In whole points, so none is blurred as they scroll.
+            let down = (height / (MONTHS / columns) as f32).floor() - AROUND_WEEKS;
+            let cell = [(across / 7.0).max(0.0), (down / WEEKS).max(SMALLEST_WEEK)];
+            let layout = Self { columns, cell, in_sight: MONTHS / columns };
+            let whole = (height / layout.row_height() + WHOLE_ENOUGH).floor() as i32;
+            Self { in_sight: whole.clamp(1, layout.in_sight), ..layout }
         };
         // The first of those as large as any, so a tie keeps the usual four across.
         COLUMN_CHOICES.into_iter().map(layout).fold(layout(COLUMN_CHOICES[0]), |best, layout| {
             if layout.fitting() > best.fitting() { layout } else { best }
         })
+    }
+
+    /// How tall a row of months is.
+    fn row_height(self) -> f32 {
+        self.cell[1] * WEEKS + AROUND_WEEKS
+    }
+
+    /// The row the month `day` is in is in, counted from the one January 2000 starts.
+    fn row(self, day: Date) -> i32 {
+        month_count(day).div_euclid(self.columns)
+    }
+
+    /// The first month of `row`.
+    fn month(self, row: i32) -> Date {
+        counted_month(row * self.columns)
+    }
+
+    /// The row at the top of the page as it opens on `day`: the year's first, or, on a page too short
+    /// for the whole year, one that has `day`'s month in the middle of those of its year.
+    fn opening_row(self, day: Date) -> i32 {
+        let first = self.row(day.first_of_year());
+        let hidden = MONTHS / self.columns - self.in_sight;
+        first + (self.row(day) - first - (self.in_sight - 1) / 2).clamp(0, hidden)
     }
 
     /// The size of the largest number a day has room for. A short page scrolls rather than squeeze
@@ -174,29 +213,59 @@ impl YearLayout {
     }
 }
 
-/// One month: its name over six weeks, under the initials of their weekdays, each of its days
-/// shaded by the events `busy` counts on it. This month's name is in the signal colour, the
-/// calendar's "now".
+/// What a month draws its days by, besides their numbers.
+#[derive(Hash)]
+struct Days {
+    today: Date,
+    /// The one listed beside the year.
+    listed: Option<Date>,
+    /// The events on each that has any.
+    busy: Counts,
+    /// The day their weeks start on.
+    first: Weekday,
+}
+
+/// One month, drawn anew only once something it is drawn from changed: a row of months coming into
+/// sight leaves the others, hundreds of days, as they are.
 fn month_view<H: CalendarHost>(host: &H, month: Date, busy: &Counts, layout: YearLayout, scheme: &Scheme) -> El {
-    let k = &scheme.kit;
     let browsing = host.calendar_half().browsing();
-    let today = browsing.today();
+    let own = month..=month.last_of_month();
+    let listed = match browsing.aside() {
+        Aside::Day(day) if own.contains(day) => Some(*day),
+        _ => None,
+    };
+    let busy = busy.range(own).map(|(&day, &events)| (day, events)).collect();
+    let days = Days { today: browsing.today(), listed, busy, first: browsing.weeks().first };
+    let sized = (layout.columns, layout.cell.map(f32::to_bits));
+    memo(month_key(month), (&days, sized, scheme), || draw_month::<H>(month, &days, layout, scheme))
+}
+
+/// One month: its name over six weeks, under the initials of their weekdays, each of its days shaded
+/// by its events. This month's name is in the signal colour, the calendar's "now".
+fn draw_month<H: CalendarHost>(month: Date, days: &Days, layout: YearLayout, scheme: &Scheme) -> El {
+    let k = &scheme.kit;
+    let Days { today, listed, ref busy, first } = *days;
     let this_month = (month.year(), month.month()) == (today.year(), today.month());
     let key = month_key(month);
     let name_font = TextStyle { size: MONTH_NAME.0, line_height: MONTH_NAME.1, ..k.ty.ui };
     let ink = if this_month { scheme.signal } else { k.c.text_base };
     // As wide as the name, so its hover hugs it; cut short rather than run into the next month.
-    let name = row()
+    let mut name = row()
         .key(format!("{key}-name"))
         .shrink()
         .px(space::XS)
+        .gap(space::XS)
         .radius(k.radius.sm)
         .role("button")
         .help(format!("Show {}", month_and_year(month)))
         .child(text(ore_calendar::describe::month_name(month.month())).font(name_font).color(ink).truncate());
+    if month.month() == 1 {
+        // Where one year ends and the next starts, as they are scrolled.
+        name = name.child(text(month.year().to_string()).font(name_font).color(k.c.text_muted));
+    }
     let name = k.interactive(name).on_press(move |host: &mut H| show_on(host, Kind::Month, month));
     let heading = row().w_full().pl((layout.inset() - space::XS).max(0.0)).child(name);
-    let weeks = six_weeks(month, browsing.weeks().first);
+    let weeks = six_weeks(month, first);
     let initials = weeks[0].iter().map(|day| {
         row()
             .grow(1.0)
@@ -204,11 +273,7 @@ fn month_view<H: CalendarHost>(host: &H, month: Date, busy: &Counts, layout: Yea
             .center()
             .child(text(when::narrow_weekday(*day)).font(k.ty.small).color(k.c.text_muted))
     });
-    let listed = match browsing.aside() {
-        Aside::Day(day) => Some(*day),
-        Aside::Nothing => None,
-    };
-    let mut days = col().w_full().grow(1.0);
+    let mut rows = col().w_full().grow(1.0);
     for week in &weeks {
         let week_days = week.iter().map(|&day| {
             let stands = if day.month() != month.month() {
@@ -222,7 +287,7 @@ fn month_view<H: CalendarHost>(host: &H, month: Date, busy: &Counts, layout: Yea
             };
             day_view::<H>(day, stands, busy.get(&day).copied().unwrap_or(0), layout, scheme)
         });
-        days = days.child(row().w_full().grow(1.0).min_h(SMALLEST_WEEK).children(week_days));
+        rows = rows.child(row().w_full().grow(1.0).min_h(SMALLEST_WEEK).children(week_days));
     }
     col()
         .key(key)
@@ -234,7 +299,7 @@ fn month_view<H: CalendarHost>(host: &H, month: Date, busy: &Counts, layout: Yea
         .gap(space::SM)
         .child(heading)
         .child(row().w_full().h(INITIALS).a11y_hidden().children(initials))
-        .child(days)
+        .child(rows)
 }
 
 /// How a day of a month's six weeks stands out: by being today before being listed beside the

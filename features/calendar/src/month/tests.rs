@@ -9,7 +9,8 @@ use ore_calendar::time::EventTime;
 use rune::Runtime;
 
 use crate::tests::{
-    Host, OWN, TEAM, at, carry, click, element, host, let_go, meeting, settle, shown, shows, texts, time_of, window,
+    Host, OWN, TEAM, at, carry, click, element, host, let_go, meeting, settle, shown, shows, texts, time_of,
+    turn_wheel, window,
 };
 
 fn event(calendar: CalendarId, remote: &str) -> EventId {
@@ -31,17 +32,128 @@ fn crowded(count: usize) -> crate::tests::Host {
 }
 
 #[test]
-fn the_month_lays_out_its_whole_weeks_under_the_days_of_the_week() {
+fn the_month_fills_the_page_with_six_whole_weeks_under_the_days_of_the_week() {
     let rt = window(host(Kind::Month));
-    for first in [date(2026, 11, 30), date(2026, 12, 7), date(2026, 12, 14), date(2026, 12, 21), date(2026, 12, 28)] {
-        assert!(shown(&rt, &format!("week-{first}")), "{first}");
-    }
-    assert!(!shown(&rt, "week-2027-01-04"));
+    let [_, top, _, tall] = element(&rt, WEEKS).rect;
+    let week = |first: Date| element(&rt, &format!("week-{first}")).rect;
+    let (first, last) = (week(date(2026, 11, 30)), week(date(2027, 1, 4)));
+    assert_eq!((first[1], last[1] + last[3]), (top, top + tall + LINE), "the last one's line under the page's edge");
+    assert!(first[3].fract() == 0.0 && first[1] > element(&rt, "month").rect[1], "{first:?}");
     for name in ["Mon", "Thu", "Sun", "1 Dec", "1 Jan", "30"] {
         assert!(shows(&rt, name), "{name}: {:?}", texts(&rt));
     }
-    let weeks: Vec<f32> = ["week-2026-11-30", "week-2026-12-28"].iter().map(|key| element(&rt, key).rect[3]).collect();
-    assert!((weeks[0] - weeks[1]).abs() < 1.0, "the weeks share the height alike: {weeks:?}");
+}
+
+#[test]
+fn the_wheel_scrolls_on_week_by_week_and_the_page_is_of_the_month_in_the_middle() {
+    let mut rt = window(host(Kind::Month));
+    let page = |rt: &Runtime<Host>| (rt.state.half.browsing().page().title(), rt.state.half.browsing().page().first());
+    // How dark the ground of a day is: none for one of the page's month.
+    let ground = |rt: &Runtime<Host>, day: Date| element(rt, &format!("cell-{day}")).fill.a;
+    assert!(ground(&rt, date(2027, 1, 1)) > ground(&rt, date(2026, 12, 31)));
+    turn_wheel(&mut rt, WEEKS, 1);
+    assert_eq!(page(&rt), ("December 2026".to_owned(), date(2026, 12, 7)));
+    turn_wheel(&mut rt, WEEKS, 1);
+    assert_eq!(page(&rt), ("January 2027".to_owned(), date(2026, 12, 14)));
+    settle(&mut rt);
+    assert!(ground(&rt, date(2027, 1, 1)) < ground(&rt, date(2026, 12, 31)), "January's days are the page's now");
+    assert_eq!(rt.state.half.browsing().month(), date(2027, 1, 1), "and the sidebar's");
+    let holiday = EventId { calendar: crate::tests::HOLIDAYS, ..event(OWN, "New Year’s Day") };
+    assert!(shown(&rt, &when::event_key_on(&holiday, date(2027, 1, 1))));
+    turn_wheel(&mut rt, WEEKS, -12);
+    assert_eq!(page(&rt), ("October 2026".to_owned(), date(2026, 9, 21)));
+}
+
+#[test]
+fn an_event_scrolled_out_of_sight_is_let_go_of_with_its_details_or_as_it_is_placed() {
+    let mut rt = window(host(Kind::Month));
+    let standup = event(OWN, "Standup");
+    click(&mut rt, &when::event_key_on(&standup, date(2026, 12, 8)));
+    assert!(shown(&rt, "calendar-details"));
+    let hung = element(&rt, "calendar-details").rect;
+    turn_wheel(&mut rt, WEEKS, 1);
+    assert_eq!(rt.state.half.browsing().picked(), Some(&standup), "its week is the first in sight");
+    assert!(shown(&rt, "calendar-details") && element(&rt, "calendar-details").rect[1] < hung[1], "along with it");
+    turn_wheel(&mut rt, WEEKS, 1);
+    assert_eq!(rt.state.half.browsing().picked(), None);
+    assert!(!shown(&rt, "calendar-details"));
+
+    let mut rt = window(host(Kind::Month));
+    let (x, y) = room_of(&rt, date(2026, 12, 15));
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    turn_wheel(&mut rt, WEEKS, 2);
+    assert_eq!(quick(&rt), Some(EventTime::day(date(2026, 12, 15))));
+    turn_wheel(&mut rt, WEEKS, 1);
+    assert_eq!(quick(&rt), None);
+}
+
+#[test]
+fn an_event_picked_on_the_day_listed_beside_the_month_stays_picked_as_the_month_is_scrolled() {
+    let mut rt = window(host(Kind::Month));
+    let standup = event(OWN, "Standup");
+    rt.update(|host, _| {
+        host.half.browsing_mut().list_day(date(2026, 12, 8));
+        host.half.browsing_mut().pick(Some(event(OWN, "Standup")));
+    });
+    settle(&mut rt);
+    turn_wheel(&mut rt, WEEKS, 6);
+    let browsing = rt.state.half.browsing();
+    assert_eq!((browsing.picked(), browsing.aside()), (Some(&standup), &crate::Aside::Day(date(2026, 12, 8))));
+}
+
+#[test]
+fn an_event_carried_while_the_month_scrolls_lands_on_the_day_under_the_pointer() {
+    let mut rt = window(host(Kind::Month));
+    let standup = event(OWN, "Standup");
+    let at_standup = grab(&rt, &standup, date(2026, 12, 8));
+    let [day, week] = day_and_week(&rt);
+    let by = [day, week];
+    carry(&mut rt, at_standup, by);
+    // Far past the weeks built when it was pressed.
+    turn_wheel(&mut rt, WEEKS, 10);
+    let to = rt.state.half.browsing().page().days()[2 * 7 + 2];
+    assert_eq!(to, date(2027, 2, 24));
+    assert!(shown(&rt, "lifted-2027-02-22"), "its ghost under the pointer still");
+    let_go(&mut rt, at_standup, by);
+    let landed = EventTime::timed(at("2027-02-24T09:00:00Z"), at("2027-02-24T09:15:00Z"), Some("UTC"));
+    assert_eq!(time_of(&rt, &standup), landed);
+}
+
+#[test]
+fn what_is_carried_to_the_weeks_edge_scrolls_them_on_and_a_press_there_does_not() {
+    let mut rt = window(host(Kind::Month));
+    let first = |rt: &Runtime<Host>| rt.state.half.browsing().page().first();
+    let standup = event(OWN, "Standup");
+    let from = grab(&rt, &standup, date(2026, 12, 8));
+    let [_, top, _, tall] = element(&rt, WEEKS).rect;
+    let edge = [0.0, top + tall - 6.0 - from.1];
+    rt.pointer_move(from.0, from.1 + edge[1]);
+    rt.pointer_down(from.0, from.1 + edge[1]);
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(first(&rt), date(2026, 11, 30));
+    rt.pointer_up(from.0, from.1 + edge[1]);
+    settle(&mut rt);
+    rt.update(|host, _| {
+        host.half.editor.close_quick();
+    });
+    settle(&mut rt);
+
+    carry(&mut rt, from, edge);
+    // Held still there but for a tremble.
+    rt.pointer_move(from.0, from.1 + edge[1] + 1.0);
+    for _ in 0..240 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(first(&rt) > date(2026, 12, 21), "{}", first(&rt));
+    let_go(&mut rt, from, edge);
+    let landed = days_of(&time_of(&rt, &standup), &jiff::tz::TimeZone::UTC).0;
+    assert_eq!(landed.weekday(), jiff::civil::Weekday::Tuesday);
+    assert!((first(&rt)..=rt.state.half.browsing().page().last()).contains(&landed), "{landed}");
 }
 
 #[test]
@@ -66,7 +178,7 @@ fn events_over_days_run_as_bars_and_the_rest_as_lines_on_the_day_they_start() {
 #[test]
 fn a_crowded_day_shows_what_fits_and_folds_the_rest_into_a_count() {
     let mut rt = window(crowded(9));
-    let rows = rows_fitting(element(&rt, "week-2026-12-14").rect[3]);
+    let rows = lanes_fitting(element(&rt, "week-2026-12-14").rect[3]);
     assert!(rows >= 3, "a week of an 800-point window has room for a few events: {rows}");
     let lines =
         (0..9).filter(|n| shown(&rt, &when::event_key_on(&event(TEAM, &format!("Meeting {n}")), date(2026, 12, 17))));
@@ -117,9 +229,9 @@ fn each_week_is_numbered_by_its_first_day_while_the_person_shows_numbers() {
 
 #[test]
 fn a_week_has_room_for_a_lane_of_events_for_each_lane_under_its_numbers() {
-    assert_eq!(rows_fitting(NUMBERED - 1.0), 0);
-    assert_eq!(rows_fitting(NUMBERED + LANE - 1.0), 0);
-    assert_eq!(rows_fitting(NUMBERED + 3.0 * LANE), 3);
+    assert_eq!(lanes_fitting(NUMBERED - 1.0), 0);
+    assert_eq!(lanes_fitting(NUMBERED + LANE - 1.0), 0);
+    assert_eq!(lanes_fitting(NUMBERED + 3.0 * LANE), 3);
 }
 
 /// Where the event drawn as `id` from `day` is, in the window: the middle of its start.

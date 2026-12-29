@@ -94,6 +94,17 @@ fn only_the_month_and_the_year_list_a_day_beside_them() {
 }
 
 #[test]
+fn scrolling_keeps_what_is_picked_and_the_day_listed_and_the_sidebar_follows() {
+    let mut month = browsing(Kind::Month);
+    month.pick(Some(standup()));
+    month.list_day(today());
+    month.scroll_to(date(2027, 1, 10), date(2027, 1, 31));
+    assert_eq!((month.anchor(), month.month()), (date(2027, 1, 9), date(2027, 1, 1)));
+    assert_eq!((month.picked(), month.aside()), (Some(&standup()), &Aside::Day(today())));
+    assert_eq!(month.page().first(), date(2027, 1, 10));
+}
+
+#[test]
 fn revealing_an_event_shows_its_day_in_a_view_that_draws_it() {
     let saturday = date(2026, 12, 12);
     let mut month = browsing(Kind::Month);

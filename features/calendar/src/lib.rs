@@ -21,6 +21,7 @@ mod editor;
 mod event_menu;
 mod go_to;
 mod header;
+mod kept;
 pub mod keys;
 mod lanes;
 mod listing;
@@ -34,6 +35,7 @@ mod search;
 mod settings;
 mod shown;
 pub mod sidebar;
+mod strip;
 mod time_grid;
 mod values;
 mod when;
@@ -70,6 +72,7 @@ pub use page::{Kind, Page, Weeks, month_and_year};
 pub use settings::settings_page;
 
 use drawn::Drawn;
+use kept::Kept;
 
 /// What the calendar needs from the app.
 pub trait CalendarHost: 'static {
@@ -140,8 +143,11 @@ pub struct CalendarHalf {
     /// The time, to the minute: events fade as they end, and the line across today moves, minute
     /// by minute.
     now: Timestamp,
-    /// The page's events sorted out for drawing, kept until the calendars or the page change.
+    /// The page's events sorted out for drawing, kept until the calendars or the page change, those
+    /// of each week the month draws, and those of the day listed beside it or the year.
     drawn: Selector<Drawn>,
+    weeks: Kept<Date, Drawn>,
+    listed: Selector<Drawn>,
     /// The events on each day of the sidebar's month and of the year, kept until the calendars or
     /// the days change.
     busy: busyness::Busyness,
@@ -200,6 +206,8 @@ impl CalendarHalf {
             zone,
             now: to_the_minute(now),
             drawn: Selector::new(),
+            weeks: Kept::default(),
+            listed: Selector::new(),
             busy: busyness::Busyness::default(),
             seen: Rc::default(),
             all_lanes: false,
@@ -352,23 +360,12 @@ impl CalendarHalf {
             Some(Occurrence::new(Arc::new(event.clone()), event.time.clone(), None))
         })
     }
-
-    /// The page's events sorted out, as the store holds them now.
-    fn drawn(&self, store: &CalendarStore, declined: bool) -> Rc<Drawn> {
-        let page = self.browsing.page();
-        let key = (store.revision(), page.first(), page.last(), page.days().len(), self.zone.iana_name(), declined);
-        self.drawn.get_or_compute(key, || {
-            let occurrences = store.occurrences(page.window(&self.zone), &self.zone);
-            Drawn::new(occurrences, page.days(), &self.zone, declined)
-        })
-    }
 }
 
 /// What the window last showed of the pages, as their layout and scrolling report it: the hour at
 /// the top of the day and week grids, for the grid to open there again; how wide their days are,
-/// for each event to show as much as its block has room for; how tall a week of the month is, for
-/// each day to show as many of its events as fit; and how large the year is, for its months to
-/// fill it.
+/// for each event to show as much as its block has room for; and where the month's weeks and the
+/// year's months are, scrolled as they show, to go to another and to drag across.
 #[derive(Debug, Default)]
 struct Seen {
     /// None until the person scrolls the hours.
@@ -381,12 +378,14 @@ struct Seen {
     /// Where the day and the week's all-day lane and hours were last laid out, in window points.
     all_day: Cell<Option<[f32; 4]>>,
     hours: Cell<Option<[f32; 4]>>,
-    /// Where the month's first week was last laid out, in window points, the others alike under it;
-    /// none before the month is first laid out.
-    first_week: Cell<Option<[f32; 4]>>,
-    /// How large the year's months are together, in points; none before the year is first laid
-    /// out.
-    year_size: Cell<Option<[f32; 2]>>,
+    /// Where the month's weeks in sight were last laid out together, in window points, the last one's
+    /// line included; none before the month is first laid out.
+    weeks: Cell<Option<[f32; 4]>>,
+    /// Where they are scrolled, by the number of the week at the top.
+    top_week: Rc<strip::Scrolled>,
+    /// Where the year's months in sight were last laid out together, and where their rows are scrolled.
+    months: Cell<Option<[f32; 4]>>,
+    top_months: Rc<strip::Scrolled>,
 }
 
 impl Seen {
@@ -397,11 +396,11 @@ impl Seen {
         Some(dragging::Lanes { all_day: self.all_day.get(), hours })
     }
 
-    /// Where the days of `page` were last laid out, to drag events across: none in the year and the
+    /// Where the days of `page` lie, to drag events across: none in the year and the
     /// schedule, which nothing is dragged across, or before they are first laid out.
     fn day_cells(&self, page: &Page) -> Option<dragging::DayCells> {
         let (row, across) = match page.kind() {
-            Kind::Month => (self.first_week.get()?, 7),
+            Kind::Month => (month::first_row(self.weeks.get()?, self.top_week.at(), page), 7),
             Kind::Day | Kind::Week => (self.hours.get()?, page.days().len()),
             Kind::Year | Kind::Schedule => return None,
         };
@@ -515,7 +514,7 @@ pub fn place_at<H: CalendarHost>(host: &mut H, day: Date, minute: i32) -> bool {
 
 /// Presses `grip` and carries it `travel`, not letting go.
 fn hold<H: CalendarHost>(host: &mut H, grip: dragging::Grip, travel: dragging::Travel) {
-    dragging::act(host, dragging::Event::press(grip));
+    dragging::act(host, dragging::Event::press(grip, None));
     dragging::act(host, dragging::Event::Travel(travel));
 }
 
@@ -642,7 +641,7 @@ pub fn view<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> 
             Kind::Schedule => schedule::view(host, &drawn, scheme),
         };
         // The editor takes the place of the day listed beside the month or the year.
-        let aside = if half.editor.is_beside() { None } else { aside::view(host, &drawn, scheme) };
+        let aside = if half.editor.is_beside() { None } else { aside::view(host, scheme) };
         details::popover(host, &drawn, scheme, layer);
         (page, aside)
     };

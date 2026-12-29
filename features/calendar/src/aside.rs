@@ -6,7 +6,6 @@ use ore_ui::{Scheme, icons, space, widgets};
 use rune::{El, ScrollSpec, Tx, col, row, text};
 
 use crate::details::Hang;
-use crate::drawn::Drawn;
 use crate::header::{reveal, show_on};
 use crate::pen::Pen;
 use crate::{Aside, CalendarHost, Kind, listing, when};
@@ -15,12 +14,11 @@ use crate::{Aside, CalendarHost, Kind, listing, when};
 const WIDTH: f32 = 40.0 * space::GRID;
 
 /// The list beside the page; None while nothing lies beside it.
-pub(crate) fn view<H: CalendarHost>(host: &H, drawn: &Drawn, scheme: &Scheme) -> Option<El> {
+pub(crate) fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> Option<El> {
     let k = &scheme.kit;
     let half = host.calendar_half();
     let browsing = half.browsing();
     let Aside::Day(day) = *browsing.aside() else { return None };
-    let place = browsing.page().days().binary_search(&day).ok()?;
     let heading = row()
         .key("aside-day")
         .min_w(0.0)
@@ -37,7 +35,8 @@ pub(crate) fn view<H: CalendarHost>(host: &H, drawn: &Drawn, scheme: &Scheme) ->
         .key("aside-close");
     let top = row().w_full().gap(space::XS).center_y().justify_between().px(space::SM).child(heading).child(close);
     let mut list = col().key("aside-events").w_full().grow(1.0).min_h(0.0).px(space::XS).scroll(ScrollSpec::default());
-    let mut events = drawn.of_day(place).peekable();
+    let listed = half.listed(host.calendars(), day, host.calendar_choices().declined);
+    let mut events = listed.of_day(0).peekable();
     if events.peek().is_none() {
         list = list.child(text("No events").font(k.ty.ui).color(k.c.text_muted).padding(space::SM));
     }

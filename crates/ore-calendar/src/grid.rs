@@ -1,8 +1,8 @@
-//! The days the views lay out: weeks from the person's first weekday, the weeks a month view
-//! shows, and the six a small month shows. Always Gregorian: calendars' events are, and a
-//! Buddhist-era year has the same months.
+//! The days the views lay out: weeks from the person's first weekday, counted one after another, as
+//! months are, for a month and a year view that go on without end, and the six a small month shows. Always Gregorian: calendars'
+//! events are, and a Buddhist-era year has the same months.
 
-use jiff::civil::{Date, Weekday};
+use jiff::civil::{Date, Weekday, date};
 
 use crate::time::add_days;
 
@@ -17,11 +17,19 @@ pub fn week(day: Date, first: Weekday, weekends: bool) -> Vec<Date> {
     (0..7).map(|offset| add_days(start, offset)).filter(|&day| weekends || !is_weekend(day)).collect()
 }
 
-/// The weeks a month view shows: every week holding a day of the month, four to six.
-pub fn month_weeks(month: Date, first: Weekday) -> Vec<[Date; 7]> {
-    let before = month.first_of_month().weekday().since(first);
-    let weeks = (before + month.days_in_month()).unsigned_abs().div_ceil(7);
-    six_weeks(month, first).into_iter().take(weeks.into()).collect()
+/// The week and the month the others are counted from hold this day.
+const COUNTED_FROM: Date = date(2000, 1, 1);
+
+/// How many weeks after the one of 1 January 2000 the week holding `day` is, before it when
+/// negative, weeks starting on `first`.
+pub fn week_count(day: Date, first: Weekday) -> i32 {
+    let days = week_start(COUNTED_FROM, first).until(day).map_or(0, |span| span.get_days());
+    days.div_euclid(7)
+}
+
+/// The first day of the week `count` weeks after the one of 1 January 2000 ([`week_count`]).
+pub fn counted_week(count: i32, first: Weekday) -> Date {
+    add_days(week_start(COUNTED_FROM, first), count.saturating_mul(7))
 }
 
 /// The six weeks a small month is drawn with, the year's and the sidebar's, from the week holding its
@@ -41,6 +49,17 @@ pub fn is_weekend(day: Date) -> bool {
 pub fn month_start(day: Date, months: i32) -> Date {
     let first = day.first_of_month();
     first.checked_add(jiff::Span::new().months(months)).unwrap_or(first)
+}
+
+/// How many months after January 2000 the month holding `day` is, before it when negative.
+pub fn month_count(day: Date) -> i32 {
+    let years = i32::from(day.year()) - i32::from(COUNTED_FROM.year());
+    12 * years + i32::from(day.month()) - 1
+}
+
+/// The first day of the month `count` months after January 2000 ([`month_count`]).
+pub fn counted_month(count: i32) -> Date {
+    month_start(COUNTED_FROM, count)
 }
 
 /// The ISO 8601 number of the week `days` make, taken from its middle day: a week starting on

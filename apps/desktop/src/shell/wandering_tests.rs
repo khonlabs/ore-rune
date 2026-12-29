@@ -16,8 +16,18 @@ use crate::app::{App, Half};
 use crate::testing::{command, press, scene, settle, shift_command, window};
 
 /// Where a run starts: what most of the others build on.
-const STARTS: [&str; 8] =
-    ["browsing", "reading", "reading-chat", "reading-joined", "side-by-side", "calendar-week", "assistant", "compose"];
+const STARTS: [&str; 10] = [
+    "browsing",
+    "reading",
+    "reading-chat",
+    "reading-joined",
+    "side-by-side",
+    "calendar-week",
+    "calendar-month",
+    "calendar-year",
+    "assistant",
+    "compose",
+];
 /// How many runs there are, each from a seed of its own.
 const RUNS: u64 = 6;
 /// How much a run does.
@@ -293,6 +303,11 @@ fn astray(elements: &[ElementInfo]) -> Vec<String> {
         let [across, down] = e.parent.and_then(|parent| stuck.get(parent)).copied().unwrap_or_default();
         let held = [across + e.stuck_xy[0], down + e.stuck_xy[1]];
         stuck.push(held);
+        // All the rows of a list built as they come near draw nothing together, and lie from a mark on the
+        // way down a long one.
+        if e.virtual_extent {
+            continue;
+        }
         // A scroll bar is put where its list is drawn, with no layout of its own.
         let is_laid_out = e.target[2] > 0.0 || e.target[3] > 0.0;
         let floats = FLOATING.iter().any(|pane| e.path.contains(pane));

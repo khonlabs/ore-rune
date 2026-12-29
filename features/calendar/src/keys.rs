@@ -24,7 +24,7 @@ use ore_ui::keys::{Binding, Keymap, Keys, Offer, Press, Reads, ShortcutGroup, is
 use rune::{Chord, ChordKey, ChordMod, Tx};
 
 use crate::actions::{self, Actions};
-use crate::header::{go_to_today, move_page, show};
+use crate::header::{go_to_today, show, turn_page};
 use crate::shown::Place;
 use crate::{CalendarHost, HourHeight, Kind, Page, clipboard, editor, go_to, quick_event, time_grid};
 
@@ -414,14 +414,14 @@ pub fn run<H: CalendarHost>(host: &mut H, command: Command, tx: &mut Tx) -> bool
             true
         }
         Command::GoToDate => go_to::open(host, tx),
-        Command::Previous => move_page(host, |browsing| {
-            browsing.step(-1);
+        Command::Previous => {
+            turn_page(host, |browsing| browsing.step(-1), tx);
             true
-        }),
-        Command::Next => move_page(host, |browsing| {
-            browsing.step(1);
+        }
+        Command::Next => {
+            turn_page(host, |browsing| browsing.step(1), tx);
             true
-        }),
+        }
         Command::Refresh => host.refresh_services(),
         Command::ZoomIn => zoom(host, HourHeight::taller, tx),
         Command::ZoomOut => zoom(host, HourHeight::shorter, tx),

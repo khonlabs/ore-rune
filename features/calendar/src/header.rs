@@ -6,13 +6,15 @@
 use jiff::civil::Date;
 use ore_calendar::describe::long_date;
 use ore_calendar::event::EventId;
+use ore_calendar::layout::days_of;
+use ore_calendar::time::EventTime;
 use ore_core::sync::Status;
 use ore_ui::{Scheme, icons, space, widgets};
 use rune::{El, TextStyle, Tx, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Menu, MenuItem, SegmentedControl};
 
 use crate::keys::{Command, QUICK_EVENT, REFRESH, stepping};
-use crate::{Browsing, CalendarHost, Kind, go_to, quick_event, schedule, time_grid, year};
+use crate::{Aside, Browsing, CalendarHost, Kind, go_to, month, quick_event, schedule, time_grid, year};
 
 /// The key of the button that opens a new event: the editor hands the keyboard back to it as it
 /// closes.
@@ -183,7 +185,7 @@ fn moving<H: CalendarHost>(browsing: &Browsing, k: &Kit) -> El {
         widgets::quiet_button(glyph, stepping(browsing.page(), step))
             .control_size(ControlSize::Large)
             .label(label)
-            .on_press(move |host: &mut H| move_page(host, |browsing| browsing.step(step)))
+            .on_press(move |host: &mut H, tx: &mut Tx| turn_page(host, |browsing| browsing.step(step), tx))
             .build(k)
     };
     let today = Button::new("Today")
@@ -255,16 +257,61 @@ pub(crate) fn move_page<H: CalendarHost, R>(host: &mut H, go: impl FnOnce(&mut B
     go(half.browsing_mut())
 }
 
+/// Moves the page as `go` says, as [`move_page`] does, in the view shown: the month and the year,
+/// whose pages lie one after another, glide to it.
+pub(crate) fn turn_page<H: CalendarHost>(host: &mut H, go: impl FnOnce(&mut Browsing), tx: &mut Tx) {
+    let searching = host.calendar_half().is_searching();
+    move_page(host, go);
+    match host.calendar_half().browsing().kind() {
+        // In place of what a search found, they open there.
+        _ if searching => {}
+        Kind::Month => month::glide(host, tx),
+        Kind::Year => year::glide(host, tx),
+        Kind::Day | Kind::Week | Kind::Schedule => {}
+    }
+}
+
+/// Follows the person scrolling the month or the year ([`Browsing::scroll_to`]). An event picked, or
+/// one being placed in the quick editor, that is scrolled out of sight is let go of, as one is with
+/// the page it is on: no key reaches what isn't seen. One carried goes on with the pointer.
+pub(crate) fn scroll_page<H: CalendarHost>(host: &mut H, top: Date, middle: Date) {
+    let half = host.calendar_half_mut();
+    let before = half.browsing().page().first();
+    half.browsing_mut().scroll_to(top, middle);
+    if half.browsing().kind() != Kind::Month {
+        return;
+    }
+    let on = before.until(half.browsing().page().first()).map_or(0, |span| span.get_days());
+    half.dragging.scrolled(on);
+    let (half, store) = (host.calendar_half(), host.calendars());
+    let page = half.browsing().page();
+    let listed = match half.browsing().aside() {
+        Aside::Day(day) => Some(*day),
+        Aside::Nothing => None,
+    };
+    let in_sight = |time: &EventTime| {
+        let (first, last) = days_of(time, half.zone());
+        (first <= page.last() && last >= page.first()) || listed.is_some_and(|day| (first..=last).contains(&day))
+    };
+    let picked = half.browsing().picked().and_then(|id| store.occurrence(id));
+    let loses_pick = picked.is_some_and(|picked| !in_sight(&picked.time));
+    let loses_placed = half.editor.quick_event().is_some_and(|event| !in_sight(&event.time));
+    let half = host.calendar_half_mut();
+    if loses_pick {
+        half.browsing_mut().pick(None);
+    }
+    if loses_placed {
+        half.editor.close_quick();
+    }
+}
+
 /// Goes to `day` in the view shown, and brings it into sight where the page is scrolled away from
 /// it.
 pub(crate) fn show_day<H: CalendarHost>(host: &mut H, day: Date, tx: &mut Tx) {
-    move_page(host, |browsing| browsing.go_to(day));
+    turn_page(host, |browsing| browsing.go_to(day), tx);
     let page = host.calendar_half().browsing().page();
-    match page.kind() {
-        // Hours hold every day of theirs, and a month its page.
-        Kind::Day | Kind::Week | Kind::Month => {}
-        Kind::Year => year::show_month(day, tx),
-        Kind::Schedule => schedule::show_first_day(page, tx),
+    if page.kind() == Kind::Schedule {
+        schedule::show_first_day(page, tx);
     }
 }
 

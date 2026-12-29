@@ -135,6 +135,13 @@ impl Browsing {
         }
     }
 
+    /// Follows the person scrolling the month or the year: `top` is the first day in sight now, and
+    /// `middle` the one halfway down, whose month, or year, the page is of. What is picked and
+    /// listed stays.
+    pub fn scroll_to(&mut self, top: Date, middle: Date) {
+        self.set_page(self.page.scrolled_to(top, middle));
+    }
+
     /// Shows the event `id` that starts on `day`, picked, its details open. The month and the year
     /// don't draw every event, so they give way to the day, as does a week without its weekends
     /// for an event on one.
@@ -217,7 +224,7 @@ impl Browsing {
     /// weeks is made again, a day stays as it is.
     pub fn set_weeks(&mut self, weeks: Weeks) {
         if weeks != self.weeks() {
-            self.set_page(Page::new(self.kind(), self.anchor(), weeks));
+            self.set_page(self.page.with_weeks(weeks));
             if self.kind() != Kind::Day {
                 self.leave_page();
             }

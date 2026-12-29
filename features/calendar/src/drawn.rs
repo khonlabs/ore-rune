@@ -1,15 +1,28 @@
 //! A page's events sorted out once, as its views draw them: each day's, bars across the days for
 //! all-day events and long ones among them, and where the person works each day, which the day and
 //! week views write under the date rather than draw as an event. The keyboard goes through the
-//! events in the order the days list them.
+//! events in the order the days list them. The month's weeks have theirs sorted out one by one, as
+//! they come near what shows.
+
+use std::rc::Rc;
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use ore_calendar::event::{EventId, Kind, WorkPlace};
 use ore_calendar::layout::{days_of, is_spanning};
 use ore_calendar::occurrence::Occurrence;
+use ore_calendar::store::CalendarStore;
+use ore_calendar::time::{Window, add_days};
+use rune::Selector;
 
+use crate::kept::Source;
 use crate::look::Answer;
+use crate::page::{self, WEEKS_IN_SIGHT};
+use crate::{Aside, CalendarHalf, Page};
+
+/// How many days either side of the month's page the events of weeks are kept, worked out once until
+/// the person scrolls on: about two pages.
+const WEEKS_KEPT: i32 = 2 * 7 * WEEKS_IN_SIGHT;
 
 /// The events of a page, sorted out for drawing.
 #[derive(Clone, Debug, Default)]
@@ -88,6 +101,54 @@ impl Drawn {
             true => before.iter().rev().filter(|id| shows(id)).nth(nth),
             false => after.iter().filter(|id| shows(id)).nth(nth),
         }
+    }
+}
+
+impl CalendarHalf {
+    /// The page's events sorted out, as the store holds them now. The year draws none but those of
+    /// the day listed beside it.
+    pub(crate) fn drawn(&self, store: &CalendarStore, declined: bool) -> Rc<Drawn> {
+        let page = self.browsing.page();
+        match (page.kind(), self.browsing.aside()) {
+            (page::Kind::Year, Aside::Day(day)) => self.listed(store, *day, declined),
+            (page::Kind::Year, Aside::Nothing) => Rc::default(),
+            _ => self.sorted_out(&self.drawn, store, page.days(), declined),
+        }
+    }
+
+    /// The events of `day`, the one listed beside the month or the year.
+    pub(crate) fn listed(&self, store: &CalendarStore, day: Date, declined: bool) -> Rc<Drawn> {
+        self.sorted_out(&self.listed, store, &[day], declined)
+    }
+
+    /// The events of `week`, one the month draws.
+    pub(crate) fn week(&self, store: &CalendarStore, week: &[Date], declined: bool) -> Rc<Drawn> {
+        let source = Source::new(store, &self.zone, declined);
+        self.weeks.part(source, week[0], || self.sort_out(store, week, declined))
+    }
+
+    /// Lets go of the events of the weeks far from the month's `page`.
+    pub(crate) fn keep_weeks_near(&self, page: &Page) {
+        let near = add_days(page.first(), -WEEKS_KEPT)..=add_days(page.last(), WEEKS_KEPT);
+        self.weeks.keep(|first| near.contains(first));
+    }
+
+    /// The events of `days`, kept in `selector`.
+    fn sorted_out(
+        &self,
+        selector: &Selector<Drawn>,
+        store: &CalendarStore,
+        days: &[Date],
+        declined: bool,
+    ) -> Rc<Drawn> {
+        let key = (store.revision(), days.first(), days.last(), days.len(), self.zone.iana_name(), declined);
+        selector.get_or_compute(key, || self.sort_out(store, days, declined))
+    }
+
+    fn sort_out(&self, store: &CalendarStore, days: &[Date], declined: bool) -> Drawn {
+        let (Some(&first), Some(&last)) = (days.first(), days.last()) else { return Drawn::default() };
+        let occurrences = store.occurrences(Window::days(first, last, &self.zone), &self.zone);
+        Drawn::new(occurrences, days, &self.zone, declined)
     }
 }
 

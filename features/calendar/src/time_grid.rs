@@ -14,7 +14,7 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use ore_calendar::draft::work_place_title;
 use ore_calendar::event::WorkPlace;
-use ore_calendar::layout::{SpanItem, place_month_row, span_items};
+use ore_calendar::layout::{SpanItem, is_spanning, place_month_row, span_items};
 use ore_calendar::time::{start_of, zone_named};
 use ore_ui::{Scheme, icons, space, widgets};
 use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
@@ -24,8 +24,9 @@ use crate::day::day_number;
 use crate::dragging::{self, Grip, Spot};
 use crate::drawn::Drawn;
 use crate::header::show_on;
-use crate::lanes::Lanes;
+use crate::lanes::{Lanes, ghost_place, places};
 use crate::pen::Pen;
+use crate::shown::Place;
 use crate::{CalendarHalf, CalendarHost, Kind, when};
 
 /// The ruler of hours beside the days, and the all-day lane's name.
@@ -35,6 +36,8 @@ const DAY_HEADER: f32 = 48.0;
 /// A day this wide has room for its weekday's short name beside its number, and a narrower one for
 /// the initial.
 const WEEKDAY_BESIDE_NUMBER: f32 = 8.0 * space::GRID;
+/// What the key of a ghost lifted over the all-day lane says of it.
+const LANE_NAME: &str = "all-day";
 /// All-day lanes shown before the rest fold into "+N".
 const FOLDED_LANES: usize = 3;
 /// All-day lanes in sight once they are opened: more of them scroll, to leave the hours room.
@@ -188,7 +191,7 @@ fn all_day_lane<H: CalendarHost>(host: &H, drawn: &Drawn, gutter: f32, scheme: &
     }
     let lanes = Lanes {
         pen: &pen,
-        name: "all-day".to_owned(),
+        name: LANE_NAME.to_owned(),
         days,
         top: GAP,
         count,
@@ -197,7 +200,16 @@ fn all_day_lane<H: CalendarHost>(host: &H, drawn: &Drawn, gutter: f32, scheme: &
         show_more: |host: &mut H, _| host.calendar_half_mut().all_lanes = true,
     };
     let layout = place_month_row(spans, &vec![Vec::new(); days.len()], count);
-    let area = lanes.draw(area, &layout, half.ghost(drawn, pen.store).as_ref());
+    let ghost = half.ghost(drawn, pen.store).filter(|ghost| is_spanning(&ghost.time, pen.zone));
+    for (id, Place { key, hang, .. }) in places(&layout, days) {
+        half.drew(&id, &key, hang);
+    }
+    if let Some(Place { key, hang, .. }) =
+        ghost.as_ref().and_then(|ghost| ghost_place(LANE_NAME, days, &ghost.time, pen.zone))
+    {
+        half.drew_ghost(&key, hang);
+    }
+    let area = lanes.draw(area, &layout, ghost.as_ref());
     let seen = Rc::clone(&half.seen);
     let lane = col()
         .key("all-day")
