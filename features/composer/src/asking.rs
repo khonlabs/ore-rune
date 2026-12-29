@@ -59,8 +59,8 @@ pub(crate) enum Asking {
 /// What a composer asks in a menu, its button's press opening it and closing it again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InMenu {
-    /// Where it goes from: From.
-    From,
+    /// Where it goes from: From, opened while the person was `typing` or not.
+    From { typing: bool },
     /// How it answers: Reply, Reply All or Forward.
     Answering,
     /// When to send it later: Schedule Send.

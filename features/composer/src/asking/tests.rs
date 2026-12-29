@@ -1,8 +1,10 @@
 use ore_core::{Account, Directory, DraftId, OutgoingAttachment, Provider};
-use rune::{Key, Runtime};
+use rune::{Key, KeyEvent, Mods, Runtime};
 
 use super::*;
-use crate::tests::{Host, added, click, command, only, settle, texts, type_text, writing_new};
+use crate::tests::{
+    Host, added, asked, click, command, holding_keys, only, press_space, settle, texts, type_text, writing_new,
+};
 
 fn alert(title: &str) -> Alert {
     Alert::new(title, "Something to know.")
@@ -127,7 +129,7 @@ fn a_menus_button_pressed_again_closes_it() {
         None => None,
     };
     for (button, menu) in [
-        ("composer-1-from-trigger", InMenu::From),
+        ("composer-1-from-trigger", InMenu::From { typing: true }),
         ("composer-1-schedule", InMenu::Schedule),
         ("composer-1-format-color", InMenu::Colour),
     ] {
@@ -136,4 +138,39 @@ fn a_menus_button_pressed_again_closes_it() {
         click(&mut rt, button);
         assert_eq!(open(&rt), None, "{button}");
     }
+}
+
+#[test]
+fn the_from_menu_closes_to_where_the_person_was() {
+    type Way = fn(&mut Runtime<Host>);
+    fn press(rt: &mut Runtime<Host>, key: Key) {
+        rt.key(KeyEvent { key, mods: Mods::default() });
+        settle(rt);
+    }
+    let ways: [(&str, Way); 3] = [
+        ("Escape", |rt| press(rt, Key::Escape)),
+        ("its button", |rt| click(rt, "composer-1-from-trigger")),
+        ("the address it goes from already", |rt| press(rt, Key::Enter)),
+    ];
+    for (closing, close) in ways {
+        let mut rt = writing_new();
+        rt.update(|host, _| _ = added(host, 9, true));
+        click(&mut rt, "composer-1-subject");
+        click(&mut rt, "composer-1-from-trigger");
+        assert!(asked(&rt), "{closing}");
+        close(&mut rt);
+        assert!(!asked(&rt), "{closing}");
+        type_text(&mut rt, "Lunch");
+        assert_eq!(only(&rt).draft.subject, "Lunch", "typed on in Subject after {closing}");
+    }
+
+    // Who came to it by Tab stays on it.
+    let mut rt = writing_new();
+    rt.update(|host, _| _ = added(host, 9, true));
+    rt.update(|_, tx| tx.focus("composer-1-from-trigger", true));
+    settle(&mut rt);
+    press_space(&mut rt);
+    assert!(asked(&rt));
+    press(&mut rt, Key::Escape);
+    assert_eq!(holding_keys(&mut rt).as_deref(), Some("composer-1-from-trigger"));
 }

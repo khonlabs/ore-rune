@@ -11,7 +11,14 @@ use super::{Demo, VERSION, next_minor, phase};
 use crate::testing::{demo, settle, told, window};
 
 fn snapshot(state: View, progress: Option<Progress>) -> Snapshot {
-    Snapshot { state, progress, staging: None, version: VERSION.to_owned(), channel: "stable".to_owned() }
+    Snapshot {
+        state,
+        progress,
+        staging: None,
+        version: VERSION.to_owned(),
+        channel: "stable".to_owned(),
+        quiet_until: None,
+    }
 }
 
 #[test]
