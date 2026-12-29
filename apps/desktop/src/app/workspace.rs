@@ -25,6 +25,17 @@ mod kept;
 
 pub(crate) use kept::KeptWorkspace;
 
+/// What the close key, ⌘W, closes as the window stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Closes {
+    /// The tab that shows; the last one starts over on every Inbox, so that the window keeps it.
+    Tab,
+    /// Nothing: the last tab is on every Inbox already.
+    Nothing,
+    /// The window, which shows no tabs.
+    Window,
+}
+
 impl App {
     /// What the window's keys, its menus and the sidebar are about: the calendar while the person
     /// is in it, or it is all there is beside what goes with either, and the mail otherwise.
@@ -187,7 +198,7 @@ impl App {
         other
     }
 
-    /// Closes `tab`, unless it is the only one.
+    /// Closes `tab`; the only one starts over on every Inbox instead, nothing chosen.
     pub(crate) fn close_tab(&mut self, tab: TabId) {
         if let Some(place) = self.workspace.close_tab(tab) {
             self.arrive(place);
@@ -216,13 +227,34 @@ impl App {
         }
     }
 
-    /// Closes the tab that shows, as ⌘W does in a browser, and the window with the last one.
-    pub(crate) fn close_current(&mut self, tx: &mut Tx) {
-        if self.has_panes() && self.workspace.tabs().len() > 1 {
-            self.close_tab(self.workspace.tab().id);
+    /// What ⌘W closes now. With tabs it never closes the window: pressed once too often, it would
+    /// take Ore with it.
+    pub(crate) fn closes(&self) -> Closes {
+        if !self.has_tabs() || !self.has_panes() {
+            Closes::Window
+        } else if self.workspace.tabs().len() == 1 && self.is_at_start() {
+            Closes::Nothing
         } else {
-            tx.close_window();
+            Closes::Tab
         }
+    }
+
+    /// Whether the tab that shows is as a new one opens: on the list of every Inbox alone, searched
+    /// for nothing. A message chosen in it would have its page there too.
+    fn is_at_start(&self) -> bool {
+        self.workspace.tab().panes().map(|pane| pane.shows).eq([Shows::List])
+            && self.scope == Scope::AllInboxes
+            && message_list::searched(self).is_empty()
+    }
+
+    /// Closes what ⌘W does ([`App::closes`]). False when that is nothing.
+    pub(crate) fn close_current(&mut self, tx: &mut Tx) -> bool {
+        match self.closes() {
+            Closes::Tab => self.close_tab(self.workspace.tab().id),
+            Closes::Nothing => return false,
+            Closes::Window => tx.close_window(),
+        }
+        true
     }
 }
 

@@ -397,6 +397,14 @@ fn panes_joined_and_apart() -> Recording {
     played.run.rec
 }
 
+/// The last tab closed on a message, by its key: the window stays, on every Inbox.
+fn last_tab_closed() -> Recording {
+    let mut played = Played::at("reading");
+    played.act("⌘W", |rt| rt.key(KeyEvent { key: Key::Text("w".to_owned()), mods: command() }));
+    played.play(REST);
+    played.run.rec
+}
+
 fn sidebar_put_away_and_back() -> Recording {
     let mut played = Played::at("browsing");
     for _ in 0..2 {
@@ -477,6 +485,7 @@ fn what_the_person_does_in_the_window_moves_as_one_glide() {
         played("browsing", &["message-4", "message-5"]),
         played("browsing", &["scope-flagged"]),
         on_pane("reading", Shows::Page, "close", ""),
+        ("reading: close the last tab".into(), Box::new(last_tab_closed)),
         on_pane("reading", Shows::List, "minimize", "pill"),
         on_pane("assistant", Shows::Chat, "close", ""),
         on_pane("reading-joined", Shows::List, "minimize", "pill"),

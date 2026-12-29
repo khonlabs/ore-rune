@@ -1,5 +1,6 @@
 //! The tabs a window has open and the panes in each. A tab always shows something: it opens on the
-//! mail's list, and when its last pane closes it is on that again.
+//! mail's list, and when its last pane closes it is on that again. So does a window always have a tab:
+//! the only one, closed, is on the list again.
 //!
 //! The page has something to show only while a message is chosen, so it comes and goes with what is
 //! ([`Workspace::follow`]): with none, its pane is [`Stand::Idle`] and the list lies over its place
@@ -346,16 +347,28 @@ impl Workspace {
         }
     }
 
-    /// Closes tab `id`, unless it is the only one. Where it was the one that showed, the one after
-    /// it shows in its place, else the one before: where the person left the mail of that one.
+    /// Closes tab `id`. Where it was the one that showed, the one after it shows in its place, else
+    /// the one before: where the person left the mail of that one. The window keeps the only one,
+    /// which starts over as a tab opens.
     pub fn close_tab(&mut self, id: TabId) -> Option<Place> {
-        let at = self.tabs.iter().position(|tab| tab.id == id).filter(|_| self.tabs.len() > 1)?;
+        let at = self.tabs.iter().position(|tab| tab.id == id)?;
+        if self.tabs.len() == 1 {
+            self.start_over();
+            return Some(Place::default());
+        }
         self.tabs.remove(at);
         if id != self.shown {
             return None;
         }
         self.show(self.tabs[at.min(self.tabs.len() - 1)].id);
         Some(self.tab().left.clone())
+    }
+
+    /// Has the tab that shows be as a tab opens: on the mail's list alone. The next message chosen
+    /// opens beside it as wide as the page was.
+    fn start_over(&mut self) {
+        self.tab_mut().panes.retain(|pane| matches!(pane.shows, Shows::List | Shows::Page));
+        self.follow(&Selection::None);
     }
 
     /// Opens the strip's context menu at `at`, where the person pressed.
