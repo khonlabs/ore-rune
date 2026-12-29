@@ -116,6 +116,7 @@ pub(crate) use updates::{data_dir, quit_for_update, this_copy, warm_if_asked};
 use wake::Wake;
 use web_pages::WebPages;
 use welcome::Mark;
+pub(crate) use workspace::Closes;
 
 use crate::shell::MenuBar;
 

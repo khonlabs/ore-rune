@@ -237,13 +237,48 @@ fn closing_the_tab_that_shows_shows_the_one_after_it_else_before() {
 }
 
 #[test]
-fn the_only_tab_never_closes() {
-    let mut workspace = Workspace::default();
+fn the_only_tab_closed_starts_over_on_the_list_and_stays() {
+    let mut workspace = beside_the_list();
     workspace.open(Shows::Chat);
+    workspace.open(Shows::Calendar);
     let only = workspace.tab().id;
 
-    assert_eq!(workspace.close_tab(only), None);
-    assert_eq!((workspace.tab().id, shows(&workspace).len()), (only, 2), "as it was");
+    assert_eq!(workspace.close_tab(only), Some(Place::default()));
+    assert_eq!((workspace.tabs().len(), workspace.tab().id), (1, only));
+    assert_eq!((shows(&workspace), focused(&workspace)), (vec![Shows::List], Shows::List));
+}
+
+#[test]
+fn the_only_tab_closed_shows_the_list_whatever_it_had() {
+    let list_minimized = {
+        let mut workspace = beside_the_list();
+        workspace.minimize(workspace.tab().pane_showing(Shows::List).expect("the list"));
+        workspace
+    };
+    let alone = |shows| {
+        let mut workspace = Workspace::default();
+        workspace.open_tab(&[shows], reading(1), Place::default());
+        workspace.close_others();
+        workspace
+    };
+    for mut workspace in [list_minimized, alone(Shows::Page), alone(Shows::Calendar), alone(Shows::Chat)] {
+        workspace.close_tab(workspace.tab().id);
+        assert_eq!((shows(&workspace), focused(&workspace)), (vec![Shows::List], Shows::List));
+        workspace.follow(&reading(2).selection);
+        assert_eq!(shows(&workspace), [Shows::List, Shows::Page], "a message opens beside it");
+    }
+}
+
+#[test]
+fn the_only_tab_closed_keeps_the_width_the_person_gave_the_page() {
+    let mut workspace = beside_the_list();
+    let [list, page] = [Shows::List, Shows::Page].map(|shows| workspace.tab().pane_showing(shows).expect("open"));
+    workspace.share(&[(list, 0.3), (page, 0.7)]);
+    let before: Vec<f32> = workspace.tab().panes().map(|pane| pane.share).collect();
+
+    workspace.close_tab(workspace.tab().id);
+    workspace.follow(&reading(2).selection);
+    assert_eq!(workspace.tab().panes().map(|pane| pane.share).collect::<Vec<_>>(), before);
 }
 
 #[test]

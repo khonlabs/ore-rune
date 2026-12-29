@@ -23,7 +23,7 @@ sources:
   Bigger/Smaller Text/Actual Size หรือ Zoom In/Zoom Out/Actual Size ของชั่วโมง, เส้นคั่น, Next Tab, Previous Tab), แล้วครึ่งเมล: Mailbox (Get All New Mail) +
   Message (Send และของ reader); ครึ่งปฏิทิน: Calendar (Go to Today, Go to Date…, ─, Previous/Next ตาม view เช่น "Next Week",
   ─, Refresh Calendars) + Event (Open Event, Edit Event, Duplicate Event, Join, Email Guests…, คำตอบ, ย้าย 15 นาที / หนึ่งวัน, Delete) + Message ที่มีแค่ Send เพราะ composer ลอยอยู่เหนือทั้งสองครึ่ง (Swift เป็น
-  หน้าต่างของมันเอง); File มี New Tab และ Close Tab (Close Window เมื่อเหลือแท็บเดียว);
+  หน้าต่างของมันเอง); File มี New Tab และ Close Tab (จางเมื่อ[ไม่มีอะไรเหลือให้ปิด](workspace.md); Close Window เมื่อหน้าต่างไม่มีแท็บ);
   Window เป็นของระบบ; รายการ `Does { Window | Reader | Calendar | Composer }` สั่งผ่าน `menus::run`;
   ระหว่าง `keys::asking` เปิดเฉพาะของ sidebar เหมือนคีย์
 - **`MenuBar`** — `App::poll` ให้ `menus::follow` คำนวณ bar ทุกครั้งที่มี handle (รายการอ่านแทบทุก state ของ app จึงไม่มี revision ไหนบอกว่าไม่ต้อง)

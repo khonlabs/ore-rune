@@ -13,10 +13,11 @@
 //! a, n, r, u, s or t checks every row, none, the read, unread, flagged or unflagged ones. g and *
 //! wait for the key after them ([`Lead`]). Then, while the mail shows, the reader's, on the chosen
 //! messages: e archives, ⌫ moves to Trash, r or ⌥⌘R replies, ; opens up the whole conversation (see
-//! [`reader::on_key`]). ⌘T opens a tab, ⌘W closes the one that shows, and ⌃Tab and ⌃⇧Tab go from
-//! tab to tab, where the window works in tabs; without them ⌘W closes the window. ⇧⌘B shows and
-//! hides the sidebar whatever else is going on. ⌘J shows and hides the assistant beside the mail;
-//! pressed in a composer it is the composer's, which writes with AI there.
+//! [`reader::on_key`]). ⌘T opens a tab, ⌘W closes the one that shows, the last one starting over on
+//! the Inboxes, and ⌃Tab and ⌃⇧Tab go from tab to tab, where the window works in tabs; without
+//! them ⌘W closes the window. ⇧⌘B shows and hides the sidebar whatever else is going on. ⌘J shows
+//! and hides the assistant beside the mail; pressed in a composer it is the composer's, which writes
+//! with AI there.
 //!
 //! These are the keys Ore comes with: each table is read through the person's own ([`Keymap`]),
 //! which they change in Settings. Single keys act only while the person keeps them on and nothing
@@ -40,7 +41,7 @@ use rune::{Chord, ChordKey, ChordMod, KeyEvent, Tx};
 
 use super::room;
 use crate::App;
-use crate::app::{Half, Mail};
+use crate::app::{Closes, Half, Mail};
 
 /// What the window's own keys do, and the items of the menu bar that have none: Check for
 /// Updates…
@@ -56,7 +57,7 @@ pub(crate) enum Action {
     ShowMail,
     ShowCalendar,
     NewTab,
-    /// Closes the tab that shows, and the window with the last one.
+    /// Closes the tab that shows, or the window where it has none ([`Closes`]).
     Close,
     NextTab,
     PreviousTab,
@@ -135,7 +136,7 @@ const WINDOW: [Binding<Action>; 6] = [
     Binding::new("window.shortcuts", Action::Shortcuts, Keys::single('?')),
 ];
 
-/// ⌘W: closes the tab that shows, or the window.
+/// ⌘W: closes the tab that shows, or the window where it has none.
 const CLOSE: Binding<Action> = Binding::new("tabs.close", Action::Close, Keys::chords(&[command('w')]));
 
 /// The window's keys for its tabs, in the order Settings lists them: a browser's.
@@ -445,8 +446,11 @@ pub(super) fn offer(s: &App, action: Action) -> Offer<Action> {
             let title = if s.shows_pane(Shows::Chat) { "Hide Assistant" } else { "Show Assistant" };
             (title, s.half() == Half::Mail && s.mail == Mail::Open && assistant::offered(s))
         }
-        Action::Close if s.has_panes() && s.workspace.tabs().len() > 1 => (action.title(), true),
-        Action::Close => ("Close Window", true),
+        Action::Close => match s.closes() {
+            Closes::Tab => (action.title(), true),
+            Closes::Nothing => (action.title(), false),
+            Closes::Window => ("Close Window", true),
+        },
         Action::NewTab => (action.title(), s.has_panes() && s.has_tabs()),
         Action::NextTab | Action::PreviousTab => (action.title(), s.has_panes() && s.workspace.tabs().len() > 1),
         Action::NewMessage => (action.title(), !s.store.accounts().is_empty()),
@@ -533,10 +537,7 @@ pub(super) fn run(s: &mut App, action: Action, tx: &mut Tx) -> bool {
         }
         Action::Assistant => s.mail == Mail::Open && assistant::toggle(s),
         Action::NewTab if s.has_panes() => s.new_tab(),
-        Action::Close => {
-            s.close_current(tx);
-            true
-        }
+        Action::Close => s.close_current(tx),
         Action::NextTab if s.has_panes() => s.step_tab(1),
         Action::PreviousTab if s.has_panes() => s.step_tab(-1),
         Action::Settings => {

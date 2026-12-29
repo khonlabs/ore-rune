@@ -71,9 +71,6 @@ fn a_tab_closed_takes_the_person_back_to_where_the_one_beside_it_was() {
     app.close_tab(app.workspace.tab().id);
     assert_eq!(app.workspace.tabs().len(), 1);
     assert_eq!((app.scope, app.selection.open()), (PERSONAL, Some(read)));
-
-    app.close_tab(app.workspace.tab().id);
-    assert_eq!(app.selection.open(), Some(read), "the only tab stays as it is");
 }
 
 #[test]
@@ -199,6 +196,59 @@ fn the_close_key_closes_the_tab_that_shows_with_all_its_panes() {
     settle(&mut rt, &woken);
     assert_eq!(rt.state.workspace.tabs().len(), 1);
     assert_eq!((open_panes(&rt.state), rt.state.selection.open()), (vec![Shows::List, Shows::Page], Some(read)));
+}
+
+#[test]
+fn the_close_key_never_closes_the_last_tab_nor_the_window_with_it() {
+    let (app, _) = reading(PERSONAL);
+    let (mut rt, woken) = window(app);
+    rt.update(|app, _| {
+        app.open_pane(Shows::Calendar);
+        message_list::search_for(app, "reader");
+        app.new_tab();
+        app.open_scope(WORK);
+    });
+    settle(&mut rt, &woken);
+    let close = |rt: &mut rune::Runtime<App>| {
+        press(rt, Key::Text("w".to_owned()), command());
+        settle(rt, &woken);
+    };
+    close(&mut rt);
+    let last = rt.state.workspace.tab().id;
+    assert_eq!(rt.state.workspace.tabs().len(), 1);
+    assert_eq!(rt.state.closes(), Closes::Tab, "there is yet where the person was to let go of");
+
+    // Once more takes them to every Inbox, and as often as they press it after that, there they stay.
+    for _ in 0..3 {
+        close(&mut rt);
+        assert_eq!((rt.state.workspace.tabs().len(), rt.state.workspace.tab().id), (1, last));
+        assert_eq!((open_panes(&rt.state), rt.state.half()), (vec![Shows::List], Half::Mail));
+        assert_eq!((rt.state.scope, &rt.state.selection), (Scope::AllInboxes, &Selection::None));
+        assert_eq!(message_list::searched(&rt.state), "");
+        assert_eq!(rt.state.closes(), Closes::Nothing);
+        assert_eq!(rt.shell_request, None, "the window stays");
+    }
+}
+
+#[test]
+fn the_last_tab_on_the_calendar_alone_closes_to_the_mail() {
+    let mut app = demo();
+    app.show_half(Half::Calendar);
+    app.workspace.close_others();
+    assert_eq!((open_panes(&app), app.closes()), (vec![Shows::Calendar], Closes::Tab));
+    app.close_tab(app.workspace.tab().id);
+    assert_eq!((open_panes(&app), app.half(), app.closes()), (vec![Shows::List], Half::Mail, Closes::Nothing));
+}
+
+#[test]
+fn without_tabs_the_close_key_is_the_windows() {
+    let (mut app, read) = reading(PERSONAL);
+    app.make_choice(Choice::WindowTabs(false));
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    press(&mut rt, Key::Text("w".to_owned()), command());
+    assert_eq!(rt.shell_request, Some(rune::Shell::Close));
+    assert_eq!(rt.state.selection.open(), Some(read), "where the person was is kept for next time");
 }
 
 #[test]
