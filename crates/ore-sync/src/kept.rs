@@ -44,19 +44,33 @@ pub trait Kept: Sized + 'static {
     /// worker goes on from here with a full pass ([`State::restarted`]).
     fn lost_worker(&mut self, store: &mut Self::Store, why: ServerError, now: Timestamp);
 
-    /// When it next has something to do on its own: a full pass or requests come due, a pause ends.
-    /// None while only a job's result or the person moves it on.
+    /// When it next looks at what changed on its own between full passes, `None` when it doesn't: a
+    /// server that says what changes, or that is asked beside it, needs no looks.
+    fn next_look(&self) -> Option<Timestamp> {
+        None
+    }
+
+    /// Looks at what changed at `now`, a look having come due ([`Self::next_look`]). The job for the
+    /// worker, when one starts.
+    fn look(&mut self, _store: &mut Self::Store, _now: Timestamp) -> Option<Self::Job> {
+        None
+    }
+
+    /// When it next has something to do on its own: a full pass, a look or requests come due, a pause
+    /// ends. None while only a job's result or the person moves it on.
     fn next_wake(&self, store: &Self::Store) -> Option<Timestamp> {
         let due = if self.state().heeds_due() { self.requests_due(store) } else { None };
-        self.state().next_tick().into_iter().chain(due).min()
+        self.state().next_tick().into_iter().chain(due).chain(self.next_look()).min()
     }
 
     /// The clock reached `now`: requests come due are handed over, a full pass come due starts, a
-    /// pause ends. The job for the worker, when one starts.
+    /// pause ends, a look come due is taken. The job for the worker, when one starts.
     fn wake(&mut self, store: &mut Self::Store, now: Timestamp) -> Option<Self::Job> {
         // A job started for requests due leaves a pass under way, which a tick starts no other in.
         let job = if self.is_due(store, now) { self.handle(store, Event::Due, now) } else { None };
-        job.or_else(|| self.handle(store, Event::Tick, now))
+        let job = job.or_else(|| self.handle(store, Event::Tick, now));
+        let looks = job.is_none() && self.next_look().is_some_and(|next| next <= now);
+        if looks { self.look(store, now) } else { job }
     }
 
     /// Whether `store` has requests due at `now` that the state machine is to hear of.

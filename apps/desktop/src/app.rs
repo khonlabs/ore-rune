@@ -116,6 +116,7 @@ pub(crate) use updates::{data_dir, quit_for_update, this_copy, warm_if_asked};
 use wake::Wake;
 use web_pages::WebPages;
 use welcome::Mark;
+pub(crate) use workspace::Closes;
 
 use crate::shell::MenuBar;
 
@@ -481,19 +482,17 @@ impl App {
     /// accounts' servers hear of what changed here, and Ore of what changed there, as the person
     /// comes and goes ([`App::attend`]). Back, Ore looks again at what may have changed behind its
     /// back: the time zone (the poll after this moves the dates and the calendar on with it), what
-    /// the system lets it notify, which app opens email links, the accent the person chose, and the
-    /// calendars while they show.
+    /// the system lets it notify, which app opens email links, and the accent the person chose. The
+    /// calendars, while they show, are followed closely ([`App::follow_calendar_services`]).
     pub(crate) fn focus(&mut self, focused: bool, _: &mut Tx) {
         self.focused = focused;
         self.attend(focused);
+        self.follow_calendar_services(format::now());
         if focused {
             self.notifications.returned();
             format::reread_zone();
             self.returned_to_mail_app();
             self.ask_accent();
-            if self.shows_calendar() {
-                self.look_at_calendars();
-            }
         }
     }
 

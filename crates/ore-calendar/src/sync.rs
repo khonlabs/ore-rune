@@ -5,8 +5,11 @@
 //! A full pass reads the calendar list, then each calendar's events, a page a job, in the order the
 //! list gives. A calendar not read before is first read for the weeks around today, and the rest of
 //! it once every such calendar of the pass has been: a new account's calendars all show soon
-//! ([`EventRead`]). A full pass comes, too, when the person looks at their calendars and the last is
-//! over [`LOOKED_AFTER`] old ([`Ask::Look`]).
+//! ([`EventRead`]).
+//!
+//! No calendar service tells Ore what changes, so while the person looks at their calendars it is
+//! asked every few moments ([`Ask::Look`]): the list and each calendar as in a full pass, but in a
+//! pass between two of those, which nobody is shown while it goes well.
 //!
 //! A calendar not shown that was never read waits until the person shows it ([`Ask::Shown`]).
 //! Events are kept in step from [`HORIZON`] back on. When the person goes further back, the
@@ -22,7 +25,7 @@
 //! [`Finding`].
 
 use jiff::{SignedDuration, Timestamp};
-use ore_core::sync::{self, Job, Pass, Task};
+use ore_core::sync::{self, Job, Last, Pass, Task};
 
 use crate::busy::BusyQuery;
 use crate::calendar::CalendarId;
@@ -38,8 +41,8 @@ pub use past::Past;
 pub use read::{EventRead, Page};
 pub use search::{Search, Searched};
 
-/// How old the last full pass may be when the person looks at their calendars before another
-/// starts ([`Ask::Look`]).
+/// How long after a full pass that failed the person looking at their calendars starts another
+/// ([`Ask::Look`]).
 pub const LOOKED_AFTER: SignedDuration = SignedDuration::from_mins(1);
 
 /// How far back from now a calendar's events are kept in step: older ones are read when the
@@ -62,8 +65,9 @@ pub type Effect = sync::Effect<CalendarTask>;
 /// What may be asked of an account's calendar syncing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ask {
-    /// The person looks at their calendars: a full pass, when the last ended over
-    /// [`LOOKED_AFTER`] ago.
+    /// The person looks at their calendars: what changed is read now, in a pass between full ones,
+    /// unless one that lists the calendars is under way. When the last full pass failed, it is
+    /// another of those that is wanted, once that is [`LOOKED_AFTER`] ago.
     Look,
     /// Mail brought an invitation the account's calendars don't show yet: a full pass now, as
     /// when the person asks, but a paused account waits out its pause and a signed-out one asks
@@ -193,11 +197,16 @@ impl Task for CalendarTask {
 
     fn plan(ask: Ask, pass: &mut Pass<Self>, under_way: Option<&Job<Self>>, now: Timestamp) {
         match ask {
-            Ask::Look => {
-                if pass.last().is_some_and(|last| last.is_older_than(LOOKED_AFTER, now)) {
-                    pass.check_all(under_way);
+            Ask::Look => match pass.last() {
+                Some(Last::Synced { .. }) => {
+                    let mut jobs = under_way.into_iter().chain(&pass.plan);
+                    if !jobs.any(|job| matches!(job, Job::List { .. })) {
+                        pass.plan.push_back(Job::List { hurry: false });
+                    }
                 }
-            }
+                Some(last) if last.is_older_than(LOOKED_AFTER, now) => pass.check_all(under_way),
+                Some(_) | None => {}
+            },
             Ask::Invited => pass.check_all(under_way),
             Ask::Shown(calendars) => {
                 for calendar in calendars.into_iter().rev() {

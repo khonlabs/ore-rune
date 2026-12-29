@@ -130,10 +130,10 @@ impl App {
         if std::mem::replace(&mut self.calendar.showing, shows) == shows {
             return;
         }
+        self.follow_calendar_services(format::now());
         if shows {
             format::reread_zone();
             self.calendar.keep_time();
-            self.look_at_calendars();
         } else {
             self.calendar.half.dismiss();
             // What couldn't be read of the past is asked for again when the calendar shows.

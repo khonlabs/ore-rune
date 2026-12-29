@@ -14,6 +14,8 @@ static TASKS: Service = Service {
     reaches: "tasks",
     allows: "keep this account’s tasks",
     budget: Budget { units: 100, window: Duration::from_secs(60) },
+    host: "https://tasks.googleapis.com",
+    batch: "/batch/tasks/v1",
 };
 
 fn google(api: &Arc<Scripted>) -> Google {

@@ -7,7 +7,7 @@ use ore_core::{MessageId, Scope, fixture};
 use ore_feature_calendar::Kind;
 use ore_feature_composer::{self as composer, Field};
 use ore_feature_reader::{self as reader, Act};
-use ore_feature_settings::Page;
+use ore_feature_settings::{Choice, Page};
 use ore_ui::format;
 use ore_ui::keys::Keys;
 use rune::{Key, Mods, Runtime};
@@ -89,8 +89,7 @@ fn the_bar_is_laid_out_as_a_mac_mail_apps() {
     assert_eq!(names, [None, Some("File"), Some("Edit"), Some("View"), Some("Mailbox"), Some("Message")]);
     let laid_out: Vec<Vec<String>> = menus.iter().map(lines).collect();
     assert_eq!(laid_out[0], ["—", "Settings…"], "after About Ore");
-    let file =
-        ["New Message", "New Tab", "—", "Attach Files…", "Discard Draft", "—", "Close Window", "—", "Print All…"];
+    let file = ["New Message", "New Tab", "—", "Attach Files…", "Discard Draft", "—", "Close Tab", "—", "Print All…"];
     assert_eq!(laid_out[1], file);
     assert_eq!(laid_out[2], ["—", "Search", "Go to Field › To, Cc, Bcc, Subject"]);
     assert_eq!(menus[2].after, Some("selectAll:"), "after the system's Select All");
@@ -175,10 +174,19 @@ fn an_item_is_on_only_while_it_would_do_something() {
         assert!(!on(&rt, title), "nothing chosen, no composer: {title}");
     }
     assert!(!on(&rt, "Get All New Mail"), "the demo's accounts are kept here alone");
+    assert!(!on(&rt, "Close Tab"), "the last tab stays, and is as it opened");
 
     let (rt, _woken, _) = reading_inbox();
     assert!(on(&rt, "Reply") && on(&rt, "Archive") && on(&rt, "Mark as Unread"));
     assert!(!on(&rt, "Mark as Read"), "opened, it is read");
+    assert!(on(&rt, "Close Tab"), "it takes the last tab back to every Inbox");
+}
+
+#[test]
+fn where_there_are_no_tabs_the_window_is_what_closes() {
+    let (mut rt, _woken, _) = reading_inbox();
+    rt.update(|app, _| app.make_choice(Choice::WindowTabs(false)));
+    assert!(on(&rt, "Close Window"));
 }
 
 #[test]

@@ -2,9 +2,9 @@
 //!
 //! Someone who comes back to Ore looks for what they did elsewhere: mail read on their phone, or
 //! archived on Gmail's page. So each server that has to be asked is asked at once, and closely from
-//! then on ([`Pace`]), and one that was out of reach is tried again. Someone who turns from Ore may
-//! look elsewhere for what they did here, and isn't about to take it back: what they changed or
-//! wrote goes to its server at once, its hold ended ([`MailStore::end_hold`]), but for a draft with
+//! then on ([`Pace`]), and one that was out of reach is tried again, a calendar service too. Someone
+//! who turns from Ore may look elsewhere for what they did here, and isn't about to take it back:
+//! what they changed or wrote goes to its server at once, its hold ended ([`MailStore::end_hold`]), but for a draft with
 //! large files, which goes once its composer closes, and for a change to a calendar, whose guests
 //! are told of it by email: its hold runs out, a few seconds later. Closing Ore, all of it goes
 //! before Ore does, or it would wait until Ore opens again, maybe days later, mail read here staying
@@ -19,8 +19,8 @@
 use std::time::{Duration, Instant};
 
 use ore_calendar::CalendarStore;
-use ore_core::sync::mail::{Event, State};
-use ore_core::{AccountId, MailStore, Timestamp};
+use ore_core::sync::Event;
+use ore_core::{MailStore, Timestamp};
 use ore_sync::{Kept, Pace, Syncing};
 use ore_ui::format;
 
@@ -34,15 +34,17 @@ const CLOSE_WAIT: Duration = Duration::from_secs(3);
 
 impl Syncs {
     /// The person came to Ore's window at `now` (`here`), or turned from it.
-    fn attend(&mut self, store: &mut MailStore, here: bool, now: Timestamp) {
+    pub(super) fn attend(&mut self, store: &mut MailStore, calendars: &mut CalendarStore, here: bool, now: Timestamp) {
         self.pace = if here { Pace::CLOSE } else { Pace::EASY };
         self.watchers.set_pace(self.pace);
-        let paused = self.mail.kept().filter(|(_, syncing)| matches!(syncing.state(), State::Paused { .. }));
-        let paused: Vec<AccountId> = paused.map(|(account, _)| account).collect();
-        if here && !paused.is_empty() {
+        let (mail, dated) = (self.mail.paused(), self.calendars.lines.paused());
+        if here && !(mail.is_empty() && dated.is_empty()) {
             self.servers.let_go();
-            for account in paused {
+            for account in mail {
                 self.mail.tell(store, account, Event::Reconnect, now);
+            }
+            for account in dated {
+                self.calendars.lines.tell(calendars, account, Event::Reconnect, now);
             }
         }
     }
@@ -87,7 +89,7 @@ impl App {
         if !here {
             self.store.end_hold(now);
         }
-        self.syncs.attend(&mut self.store, here, now);
+        self.syncs.attend(&mut self.store, &mut self.calendars, here, now);
     }
 
     /// Ore is closing: what changed here goes to its servers now, and closing waits a little for

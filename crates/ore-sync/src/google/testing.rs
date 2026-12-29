@@ -5,7 +5,8 @@ use std::sync::{Arc, Mutex};
 
 use jiff::Timestamp;
 use ore_core::{Secret, ServerError};
-use ore_net::{FetchError, Http, Request, Response};
+use ore_mime::part;
+use ore_net::{FetchError, Http, Method, Request, Response};
 use ore_oauth::{AccessTokens, Clock, Keep};
 
 use super::client;
@@ -86,6 +87,41 @@ pub(crate) fn refusing(status: u16, reason: &str, message: &str) -> Response {
     let why = serde_json::json!({ "domain": "global", "reason": reason, "message": message });
     let error = serde_json::json!({ "code": status, "message": message, "errors": [why] });
     answer(status, &serde_json::json!({ "error": error }).to_string())
+}
+
+/// What one of Google's APIs answers a batch, `body` of `content_type`: each part a request,
+/// answered by a part holding what `answer` gives for its method, its path with its query, the type
+/// of what it carries and that.
+pub(crate) fn batched(
+    content_type: &str,
+    body: &[u8],
+    mut answer: impl FnMut(Method, &str, Option<&str>, &[u8]) -> Response,
+) -> Response {
+    let entity = [b"Content-Type: ", content_type.as_bytes(), b"\r\n\r\n", body].concat();
+    let mut answers = String::new();
+    for asked in &part::parse(&entity).children {
+        let text = String::from_utf8_lossy(&asked.body).into_owned();
+        let (head, inner_body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+        let mut lines = head.lines();
+        let mut request_line = lines.next().unwrap_or_default().split_whitespace();
+        let method = match request_line.next() {
+            Some("POST") => Method::Post,
+            Some("DELETE") => Method::Delete,
+            _ => Method::Get,
+        };
+        let path = request_line.next().unwrap_or_default();
+        let inner_type = lines.find_map(|line| line.strip_prefix("Content-Type: "));
+        let Response { status, body, .. } = answer(method, path, inner_type, inner_body.as_bytes());
+        answers += &format!(
+            "--batch_fake\r\nContent-Type: application/http\r\nContent-ID: <response-{}>\r\n\r\n\
+             HTTP/1.1 {status} Answer\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{}\r\n",
+            asked.content_id().unwrap_or_default(),
+            String::from_utf8_lossy(&body)
+        );
+    }
+    answers += "--batch_fake--\r\n";
+    let content_type = Some("multipart/mixed; boundary=batch_fake".to_owned());
+    Response { status: 200, content_type, retry_after: None, body: answers.into_bytes() }
 }
 
 /// The access token `request` carries.

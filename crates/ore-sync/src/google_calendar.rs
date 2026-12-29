@@ -5,7 +5,8 @@
 //! the token the last read ended with ([`api`]). Each calendar's events are read a page at a time:
 //! series whole, with the instances changed or cancelled on their own beside them, which is how the
 //! calendar keeps them ([`mapping`]). A read of what changed lists what was deleted too, and one
-//! whose token has run out says so, for the calendar to be read whole again. One shared for its free
+//! whose token has run out says so, for the calendar to be read whole again. The first pages of many
+//! calendars are read in one request ([`batch`](crate::google::batch)). One shared for its free
 //! and busy times alone is read only so far ahead ([`free_busy`]). Changes made here are
 //! carried out one call at a time ([`performing`]), each written as only what it changes
 //! ([`body`]). A calendar added by its id is put on the list shown; one already there is shown
@@ -22,6 +23,7 @@ pub(crate) mod testing;
 
 use std::sync::Arc;
 
+use jiff::Timestamp;
 use ore_calendar::busy::{BusyQuery, BusyTimes};
 use ore_calendar::request::Answer;
 use ore_calendar::store::{CalendarList, Call};
@@ -32,7 +34,7 @@ use ore_net::Http;
 use ore_oauth::AccessTokens;
 
 use crate::Timer;
-use crate::calendar::{CalendarSession, CallError, EventsRead, Next};
+use crate::calendar::{CalendarSession, CallError, EventsRead, Next, Reading};
 use api::{Api, BUSY_PER_QUERY, Events, Reply};
 use free_busy::Asking;
 use mapping::Mapped;
@@ -124,42 +126,36 @@ impl CalendarSession for GoogleCalendarSession {
     }
 
     fn events(&mut self, calendar: &Calendar, read: &EventRead, page: Option<&str>) -> Result<EventsRead, ServerError> {
-        let (asked, until) = match free_busy::asking(calendar, read, page.is_none(), self.api.now()) {
-            Asking::Of(asked) => (asked, None),
-            Asking::Until { read, until } => (read, Some(until)),
-            Asking::Whole => return Ok(EventsRead::Expired),
-        };
-        let listed = match self.api.events(&calendar.remote, &asked, page)? {
-            Events::Page(listed) => listed,
-            Events::Expired => return Ok(EventsRead::Expired),
-            Events::Missing => {
-                return Err(ServerError::Refused(format!(
-                    "Google Calendar no longer has the calendar “{}”.",
-                    calendar.title()
-                )));
-            }
-        };
-        let (mut events, mut removed) = (Vec::new(), Vec::new());
-        for event in listed.items {
-            match mapping::event(calendar.id, event)? {
-                Mapped::Event(event) => events.push(*event),
-                Mapped::Removed(id) => removed.push(id),
+        match free_busy::asking(calendar, read, page.is_none(), self.api.now()) {
+            Asking::Whole => Ok(EventsRead::Expired),
+            Asking::Of(asked) => page_of(calendar, read, None, self.api.events(&calendar.remote, &asked, page)?),
+            Asking::Until { read: asked, until } => {
+                page_of(calendar, read, Some(until), self.api.events(&calendar.remote, &asked, page)?)
             }
         }
-        let next = match (listed.next_page_token, read) {
-            (Some(next), _) => Next::Page(next),
-            (None, EventRead::Between(_) | EventRead::Past(_) | EventRead::Matching(_)) => Next::End { token: None },
-            (None, EventRead::Since(_) | EventRead::Changes(_)) => match (until, listed.next_sync_token) {
-                (Some(until), token) => Next::End { token: Some(free_busy::next_from(until, token)) },
-                (None, Some(token)) => Next::End { token: Some(token) },
-                (None, None) => {
-                    return Err(ServerError::Garbled(
-                        "Google Calendar ended a read without saying where the next one starts.".to_owned(),
-                    ));
-                }
-            },
-        };
-        Ok(EventsRead::Page { events, removed, next })
+    }
+
+    fn events_of(&mut self, reads: &[Reading]) -> Result<Vec<Result<EventsRead, ServerError>>, ServerError> {
+        let now = self.api.now();
+        // What to ask of each calendar, and how far it goes; none when nothing is to be asked of it.
+        let asking: Vec<Option<(EventRead, Option<Timestamp>)>> = reads
+            .iter()
+            .map(|Reading { calendar, read }| match free_busy::asking(calendar, read, true, now) {
+                Asking::Whole => None,
+                Asking::Of(asked) => Some((asked, None)),
+                Asking::Until { read, until } => Some((read, Some(until))),
+            })
+            .collect();
+        let asked = reads.iter().zip(&asking).filter_map(|(reading, asked)| {
+            let (asked, _) = asked.as_ref()?;
+            Some((reading.calendar.remote.as_str(), asked))
+        });
+        let mut answers = self.api.events_of(&asked.collect::<Vec<_>>())?.into_iter();
+        let answered = reads.iter().zip(asking).map(|(Reading { calendar, read }, asked)| match asked {
+            None => Ok(EventsRead::Expired),
+            Some((_, until)) => page_of(calendar, read, until, answers.next().ok_or_else(unanswered)??),
+        });
+        Ok(answered.collect())
     }
 
     fn subscribe(&mut self, remote: &str) -> Result<Calendar, ServerError> {
@@ -187,6 +183,48 @@ impl CalendarSession for GoogleCalendarSession {
         }
         Ok(times)
     }
+}
+
+/// What Google Calendar `listed` for a page of `calendar`'s events by `read`, which goes no further
+/// than `until`, when there is an `until`.
+fn page_of(
+    calendar: &Calendar,
+    read: &EventRead,
+    until: Option<Timestamp>,
+    listed: Events,
+) -> Result<EventsRead, ServerError> {
+    let listed = match listed {
+        Events::Page(listed) => listed,
+        Events::Expired => return Ok(EventsRead::Expired),
+        Events::Missing => {
+            return Err(ServerError::Refused(format!(
+                "Google Calendar no longer has the calendar “{}”.",
+                calendar.title()
+            )));
+        }
+    };
+    let (mut events, mut removed) = (Vec::new(), Vec::new());
+    for event in listed.items {
+        match mapping::event(calendar.id, event)? {
+            Mapped::Event(event) => events.push(*event),
+            Mapped::Removed(id) => removed.push(id),
+        }
+    }
+    let next = match (listed.next_page_token, read) {
+        (Some(next), _) => Next::Page(next),
+        (None, EventRead::Between(_) | EventRead::Past(_) | EventRead::Matching(_)) => Next::End { token: None },
+        (None, EventRead::Since(_) | EventRead::Changes(_)) => match (until, listed.next_sync_token) {
+            (Some(until), token) => Next::End { token: Some(free_busy::next_from(until, token)) },
+            (None, Some(token)) => Next::End { token: Some(token) },
+            (None, None) => return Err(unanswered()),
+        },
+    };
+    Ok(EventsRead::Page { events, removed, next })
+}
+
+/// Why a read that Google Calendar ended without all of its answer failed.
+fn unanswered() -> ServerError {
+    ServerError::Garbled("Google Calendar ended a read without saying where the next one starts.".to_owned())
 }
 
 /// Why a calendar asked for by its id can't be added: Google Calendar has none the account may see

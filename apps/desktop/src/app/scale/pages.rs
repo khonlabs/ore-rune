@@ -7,12 +7,12 @@ use ore_core::{Address, Answer, Attachments, Body, Category, Flags, MessageId, N
 use ore_feature_composer::{self as composer, Command, Field};
 use ore_feature_reader as reader;
 use ore_feature_sidebar::SidebarHost as _;
-use rune::{Key, Runtime};
+use rune::Runtime;
 
 use super::{once, times};
 use crate::app::App;
 use crate::shell;
-use crate::testing::{command, press, settle, type_key, window};
+use crate::testing::{settle, type_key, window};
 
 /// How many messages the long conversation holds.
 const LONG: usize = 60;
@@ -69,7 +69,7 @@ fn write(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>) {
     rt.update(|app, tx| _ = composer::run(app, Command::GoTo(Field::Body), tx));
     settle(rt, woken);
     times(rt, "type a letter in it", |rt, nth| type_key(rt, char::from(b'a' + (nth % 26) as u8)));
-    press(rt, Key::Text("w".to_owned()), command());
+    rt.update(|app, _| composer::leave_all(app));
     settle(rt, woken);
 }
 

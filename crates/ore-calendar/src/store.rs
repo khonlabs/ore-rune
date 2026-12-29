@@ -57,6 +57,14 @@ pub struct CalendarAccount {
     pub list_token: Option<String>,
 }
 
+impl CalendarAccount {
+    /// Whether what is shown of it differs from `other`: all but where its list is read from next.
+    fn is_shown_unlike(&self, other: &Self) -> bool {
+        let Self { palette, settings, unsupported, list_token: _ } = self;
+        (palette, settings, unsupported) != (&other.palette, &other.settings, &other.unsupported)
+    }
+}
+
 /// A calendar as its service lists it, and how far its events have been read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listed {
@@ -259,15 +267,18 @@ impl CalendarStore {
     }
 
     /// Changes what the store keeps of `account`. Kept as it was (the same palette, settings or
-    /// list token a pass reads again), there is nothing to keep on disk or show anew.
+    /// list token a pass reads again), there is nothing to keep on disk or show anew; nor to show when
+    /// only where its list is read from next moved on.
     fn change_account(&mut self, account: AccountId, change: impl FnOnce(&mut CalendarAccount)) {
         let kept = self.accounts.entry(account).or_default();
         let before = kept.clone();
         change(kept);
-        if *kept != before {
-            self.journal.accounts.insert(account);
-            self.revision += 1;
+        if *kept == before {
+            return;
         }
+        let is_shown_anew = before.is_shown_unlike(kept);
+        self.journal.accounts.insert(account);
+        self.revision += u64::from(is_shown_anew);
     }
 
     /// Shows the families `changed` again: their services' copies with every change on its way

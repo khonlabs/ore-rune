@@ -1,6 +1,7 @@
 ---
 sources:
   - crates/ore-sync/src/google_calendar.rs
+  - crates/ore-sync/src/google/batch.rs
 ---
 
 # Google Calendar (`ore_sync::google_calendar`)
@@ -22,6 +23,10 @@ account ที่ sign in ก่อนมี scope เหล่านี้ ห�
 
 quota คือ [600 หน่วยต่อนาทีต่อ account](https://developers.google.com/workspace/calendar/api/guides/quotas): patch
 [3 หน่วย](https://developers.google.com/workspace/calendar/api/v3/reference/events/patch) ที่เหลืออย่างละ 1.
+
+หน้าแรกของหลายปฏิทินอ่านรวมกันผ่าน [batch](https://developers.google.com/workspace/calendar/api/guides/batch) (`/batch/calendar/v3`, ทีละ 20:
+[batch ของ Google](../sync/gmail-api.md)). batch ลดรอบไปกลับ ไม่ลด quota: *n* คำถามนับเป็น *n*. ขณะผู้ใช้ดูปฏิทิน account ที่แสดง 40 ปฏิทินใช้ราว 164
+หน่วยต่อนาที (รายชื่อ + ปฏิทินละ 1 ทุก 15 วินาที); มากกว่าราว 150 ปฏิทินชนเพดาน แล้วช้าลงเองที่ `Budget` แทนที่จะถูกปฏิเสธ.
 
 ## คำตอบที่แปลความ (`api`)
 
