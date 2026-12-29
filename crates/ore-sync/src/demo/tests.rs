@@ -73,6 +73,7 @@ fn read(cursor: &str, known: &[&str]) -> SyncState {
             cursor: Some(SyncCursor::new(cursor)),
             reached_end: true,
             new_since: Some(Timestamp::UNIX_EPOCH),
+            read_to: None,
         },
         known: session::known(known.iter().map(|remote| reference(remote))),
         ..SyncState::default()

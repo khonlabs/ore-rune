@@ -340,7 +340,8 @@ impl Threads {
     ) {
         // What came before this has what was done before it done already.
         self.follow_mail(store);
-        let older: HashSet<AccountId> = store.older_mail(Scope::AllMail).into_iter().map(|(of, _)| of).collect();
+        let older: HashSet<AccountId> =
+            store.older_mail(Scope::AllMail).into_iter().map(|behind| behind.account).collect();
         let starts = did.is_none_or(|(action, ..)| action.needs_every_message());
         let mut lookups = self.by_conversation(store);
         for &message in messages {

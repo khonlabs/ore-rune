@@ -127,6 +127,12 @@ impl Provider {
         matches!(self, Self::Microsoft(_))
     }
 
+    /// Whether the account's server, read whole, lists the mail under any one of its labels apart, as
+    /// Gmail's API does: the Inbox is read back by itself, not with all that was archived meanwhile.
+    pub fn reads_labels_back(&self) -> bool {
+        matches!(self, Self::Gmail)
+    }
+
     /// Whether a draft written over elsewhere keeps its name on the account's server, as Outlook's
     /// do, so that only what it says tells. Any other server names each save of a draft anew.
     pub fn changes_drafts_in_place(&self) -> bool {

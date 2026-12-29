@@ -57,7 +57,7 @@
 - [สิ่งที่ยังต้องถาม Gmail จริง](sync/gmail-unknowns.md) — ที่เอกสารของ Google ไม่บอก Ore ถือว่าอย่างไร และตรวจได้อย่างไร
 - [Sync ในหน้าต่าง](sync/in-the-app.md) — worker และ timer ใน app, provider ต่อ account, watch, demo และเครื่องหมายใน sidebar
 - [ดาวน์โหลดเมลทั้งฉบับ](sync/downloads.md) — ใครได้ก่อน, ฉบับยาวถูกแซงได้, อ่านใหม่, ดึงล่วงหน้า และเมลที่มาเองเมื่อกลับมา online
-- [เมลเก่า: Load Older](sync/older-mail.md) — อ่านย้อนทีละ batch เมื่อ list ใกล้ท้าย
+- [เมลเก่า: Load Older](sync/older-mail.md) — list ที่ไม่มีท้าย: ขอตามวันที่ล่วงหน้า, อ่าน Gmail ทีละ label, ที่ว่างของแถวที่จะมา
 - [ค้นบน server](sync/server-search.md) — ค้นข้าม account ทีละ part, frontier และการแปล query ของแต่ละ provider
 - [Conversation ที่เหลือจาก server](sync/rest-of-conversation.md) — เปิด conversation แล้วถาม server ครั้งเดียวว่ามีฉบับอื่นไหม
 - [เมลใหม่](sync/new-mail.md) — เมลไหนควรแจ้งเตือน, สรุปเป็นชุด, ปุ่มใน notification และการขออนุญาต

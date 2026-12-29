@@ -313,6 +313,7 @@ fn progress(tx: &Transaction<'_>, account: AccountId, read: &SyncScope, progress
         &[
             ("cursor", &progress.cursor.as_ref().map(|cursor| cursor.as_str())),
             ("reached_end", &progress.reached_end),
+            ("read_to", &progress.read_to.map(micros)),
             ("new_since", &progress.new_since.map(micros)),
         ],
     )

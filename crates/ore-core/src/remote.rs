@@ -12,8 +12,8 @@ use jiff::Timestamp;
 
 use crate::store::same_message_id;
 use crate::{
-    Address, Attachments, Category, Change, Discarded, DraftId, Flags, MailboxId, MailboxRole, MessageId, Placement,
-    ServerError, new_mail,
+    AccountId, Address, Attachments, Category, Change, Discarded, DraftId, Flags, MailboxId, MailboxRole, MessageId,
+    Placement, ServerError, new_mail,
 };
 
 macro_rules! name {
@@ -125,11 +125,35 @@ pub struct Progress {
     pub cursor: Option<SyncCursor>,
     /// Whether reading back in time found the oldest message: there is nothing older to load.
     pub reached_end: bool,
+    /// Since when all the scope's mail is here, reading back in time having come that far. None before
+    /// a batch says, as under a cursor an Ore that didn't note it left.
+    pub read_to: Option<Timestamp>,
     /// Since when what comes to the scope is new to it: when the newest mail others sent it, as Ore
     /// first read it up to the present, was received. What the change sets after bring came since.
     /// None through its first read, which reads what was already there, and again once a reset
     /// forgets how far it was read.
     pub new_since: Option<Timestamp>,
+}
+
+/// A scope whose server may keep mail older than Ore has read of it
+/// ([`MailStore::older_mail`](crate::MailStore::older_mail)): what is asked for as the person nears
+/// where what is here stops being all there is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Behind {
+    pub account: AccountId,
+    pub scope: SyncScope,
+    /// Since when all its mail is here ([`Progress::read_to`]): older mail may lack some.
+    pub read_to: Option<Timestamp>,
+}
+
+impl Behind {
+    /// Whether mail that came at `wanted` or since may be missing yet; for none, any older mail at all.
+    pub fn is_short_of(&self, wanted: Option<Timestamp>) -> bool {
+        match (self.read_to, wanted) {
+            (Some(read_to), Some(wanted)) => read_to > wanted,
+            _ => true,
+        }
+    }
 }
 
 impl Progress {
@@ -444,6 +468,16 @@ impl ChangeSet {
     /// A change set for `scope` that reads it back in time and changes nothing yet.
     pub fn older(scope: SyncScope) -> Self {
         Self { reading: Reading::Back, ..Self::new(scope) }
+    }
+
+    /// How far back in time the batch it lists says its scope has been read: when the middle one of its
+    /// messages came. Servers list the newest first, but now and then an old message among them (one
+    /// filed anew in an IMAP folder, or that Gmail lists out of its place), which says nothing of the
+    /// mail between: whatever a few of them say, the middle one says how far the list has come.
+    pub(crate) fn listed_to(&self) -> Option<Timestamp> {
+        let mut received: Vec<Timestamp> = self.upserts.iter().map(|header| header.received).collect();
+        received.sort_unstable();
+        received.get(received.len() / 2).copied()
     }
 
     /// Whether the server has more to say since: the scope is read on again from where this leaves

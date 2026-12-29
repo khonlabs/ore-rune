@@ -18,7 +18,12 @@ fn named(ids: &[&String]) -> Vec<RemoteRef> {
 /// How far `folder` was read, up to the present and back to what came at `back`.
 fn read_back_to(state: &mut SyncState, folder: &str, back: i64) {
     let json = format!(r#"graph1:{{"back":{back},"phase":{{"Rounds":{{"link":"https://graph.microsoft.com/d"}}}}}}"#);
-    let progress = Progress { cursor: Some(SyncCursor::new(json)), reached_end: false, new_since: Some(at(back)) };
+    let progress = Progress {
+        cursor: Some(SyncCursor::new(json)),
+        reached_end: false,
+        new_since: Some(at(back)),
+        ..Progress::default()
+    };
     state.mailboxes.insert(RemoteMailboxId::new(folder), progress);
 }
 

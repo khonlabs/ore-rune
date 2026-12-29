@@ -37,9 +37,9 @@ use jiff::Timestamp;
 
 use crate::message::ids;
 use crate::{
-    AccountId, Applied, Category, Change, ChangeSet, Deletion, DraftVersion, Flags, Header, Likeness, MailStore,
-    Mailbox, MailboxId, MailboxRole, Message, MessageId, NewMessage, Progress, Reading, Refile, RemoteMailboxId,
-    RemoteRef, Scope, ServerCopy, StoreError, SyncCursor, SyncScope, SyncState, Wording,
+    AccountId, Applied, Behind, Category, Change, ChangeSet, Deletion, DraftVersion, Flags, Header, Likeness,
+    MailStore, Mailbox, MailboxId, MailboxRole, Message, MessageId, NewMessage, Progress, Reading, Refile,
+    RemoteMailboxId, RemoteRef, Scope, ServerCopy, StoreError, SyncScope, SyncState, Wording,
 };
 
 use super::sought::Found as Again;
@@ -75,6 +75,8 @@ impl MailStore {
                 }));
                 None
             }
+            // What an account read whole holds under a label is known by its names in the account.
+            SyncScope::Mailbox(_) if self.is_label(account, scope) => None,
             SyncScope::Mailbox(remote) => match self.mailbox_named(account, remote) {
                 Some(mailbox) => Some(mailbox.id),
                 None => return SyncState { progress, ..SyncState::default() },
@@ -94,16 +96,59 @@ impl MailStore {
         SyncState { progress, known, let_go: self.let_go(account), stand_ins, drafts, sought, mailboxes }
     }
 
-    /// The scopes whose servers may keep mail older than any `scope` shows of them: read at least
-    /// once, and not yet back to their oldest message. Flagged has none: its mail is filed anywhere,
-    /// and reading every mailbox back for the few flagged would bring in all the rest.
-    pub fn older_mail(&self, scope: Scope) -> Vec<(AccountId, SyncScope)> {
+    /// The scopes whose servers may keep mail older than any `scope` shows of them, each with how far
+    /// back it is here: read at least once, and not yet back to their oldest message. Flagged has none:
+    /// its mail is filed anywhere, and reading every mailbox back for the few flagged would bring in all
+    /// the rest.
+    ///
+    /// An account read whole whose server lists each label by itself
+    /// ([`Provider::reads_labels_back`](crate::Provider::reads_labels_back)) is read back by the one
+    /// mailbox `scope` shows of it: its Inbox may be one message in ten of what it holds.
+    pub fn older_mail(&self, scope: Scope) -> Vec<Behind> {
         self.servers
             .every_progress()
             .filter(|(_, progress)| progress.cursor.is_some() && !progress.reached_end)
-            .filter(|((account, read), _)| self.shows_read(scope, *account, read))
-            .map(|(key, _)| key.clone())
+            .filter(|((account, read), _)| !self.is_label(*account, read) && self.shows_read(scope, *account, read))
+            .filter_map(|((account, read), progress)| self.behind(scope, *account, read, progress))
             .collect()
+    }
+
+    /// What `scope` lacks of `account`'s `read`, which was read as far as `progress` says. None once the
+    /// one mailbox it shows of it was read back to its oldest message by itself.
+    fn behind(&self, scope: Scope, account: AccountId, read: &SyncScope, progress: &Progress) -> Option<Behind> {
+        let whole = || Behind { account, scope: read.clone(), read_to: progress.read_to };
+        let label = match read {
+            SyncScope::Account => self.label_shown(scope, account),
+            SyncScope::Mailbox(_) => None,
+        };
+        let Some(label) = label.map(SyncScope::Mailbox) else { return Some(whole()) };
+        let apart = self.servers.progress(account, &label);
+        if apart.is_some_and(|apart| apart.reached_end) {
+            return None;
+        }
+        // Read back by whichever way went further.
+        let read_to = apart.and_then(|apart| apart.read_to).into_iter().chain(progress.read_to).min();
+        Some(Behind { account, scope: label, read_to })
+    }
+
+    /// The one label of `account`'s that `scope` shows, where its server lists what is under each.
+    fn label_shown(&self, scope: Scope, account: AccountId) -> Option<RemoteMailboxId> {
+        if !self.account(account)?.provider.reads_labels_back() {
+            return None;
+        }
+        let shown = match scope {
+            Scope::AllInboxes | Scope::AllSent => self.mailbox_with_role(account, scope.unified_role()?)?,
+            Scope::Mailbox(id) => self.mailbox(id)?,
+            Scope::AllMail | Scope::Flagged | Scope::Snoozed => return None,
+        };
+        // All Mail is no label, but every message under none of the others too.
+        if shown.role == MailboxRole::AllMail { None } else { shown.remote.clone() }
+    }
+
+    /// Whether `read` is a label of an account read whole, read back by itself.
+    fn is_label(&self, account: AccountId, read: &SyncScope) -> bool {
+        matches!(read, SyncScope::Mailbox(_))
+            && self.account(account).is_some_and(|account| account.provider.reads_labels_back())
     }
 
     /// Whether `scope` shows mail `account`'s server keeps under `read`.
@@ -138,6 +183,7 @@ impl MailStore {
         if self.account(account).is_none() {
             return Err(StoreError::UnknownAccount(account));
         }
+        let read_to = changes.listed_to();
         // Every mailbox named is found first: nothing refuses from here on.
         let Found { scope, upserts, placements, changed } = Names::of(self, account).find(&mut changes)?;
         if changes.reset {
@@ -173,7 +219,8 @@ impl MailStore {
         if changes.cursor.is_some() && changes.reading == (Reading::On { more: false }) {
             self.relieve_stand_ins(account, &changes.scope);
         }
-        self.advance(account, changes.scope, scope, changes.cursor, changes.reached_end, changes.reading);
+        let stand = Progress { cursor: changes.cursor, reached_end: changes.reached_end, read_to, new_since: None };
+        self.advance(account, changes.scope, scope, stand, changes.reading);
         applied.inserted.retain(|id| self.messages.contains_key(id));
         applied.arrived.retain(|id| self.messages.contains_key(id));
         Ok(applied)
@@ -525,25 +572,28 @@ impl MailStore {
         self.journal.progress.extend(forgotten);
     }
 
-    /// Notes how far `scope`, `mailbox` where it is one, has now been read.
+    /// Notes how far `scope`, `mailbox` where it is one, has now been read: a change set read it as
+    /// `reading` says, up to `stand`'s cursor and back to its `read_to`.
     fn advance(
         &mut self,
         account: AccountId,
         scope: SyncScope,
         mailbox: Option<MailboxId>,
-        cursor: Option<SyncCursor>,
-        reached_end: bool,
+        stand: Progress,
         reading: Reading,
     ) {
         let was = self.servers.progress(account, &scope).cloned().unwrap_or_default();
-        let reached_end = was.reached_end || reached_end;
-        let now = match cursor {
+        let reached_end = was.reached_end || stand.reached_end;
+        // Once read up to the present, reading on lists what came since, and says nothing of old mail.
+        let lists_back = reading == Reading::Back || !was.has_caught_up();
+        let read_to = was.read_to.into_iter().chain(stand.read_to.filter(|_| lists_back)).min();
+        let now = match stand.cursor {
             // Read on: up to the present once the server has nothing more to say. Read back: as far
             // toward the present as before.
             Some(cursor) => {
                 let has_caught_up = reading == (Reading::On { more: false });
                 let new_since = was.new_since.or_else(|| has_caught_up.then(|| self.newest_in(account, mailbox)));
-                Progress { cursor: Some(cursor), reached_end, new_since }
+                Progress { cursor: Some(cursor), reached_end, read_to, new_since }
             }
             // Where it was: a read-back, or nothing changed.
             None => Progress { reached_end, ..was.clone() },

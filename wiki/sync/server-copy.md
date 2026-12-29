@@ -77,17 +77,17 @@ sources:
   - `flags`/`placements` ของชื่อที่ไม่อยู่ที่นี่ข้ามไป (มาทั้งฉบับทีหลัง); `vanished` ชนะทุก field
   - cursor `None` = คงเดิม (ทั้ง progress: ไม่มีอะไรเปลี่ยน); `reached_end` พบแล้วพบตลอดจน reset; มี cursor และ
     `Reading::On { more: false }` ครั้งแรก → `new_since` (คงอยู่จน reset);
-    `Reading::Back` ย้ายแค่ cursor (ฉบับเก่าสุดที่อ่านถึง) และ `reached_end` — `new_since` คงเดิม, ไม่ reset
+    `Reading::Back` ย้ายแค่ cursor (ฉบับเก่าสุดที่อ่านถึง), `reached_end` และ `read_to` — `new_since` คงเดิม, ไม่ reset
   - คืน `Applied { inserted, arrived }` — `inserted`: เมลที่เข้ามาทั้งฉบับตามลำดับที่ server ให้ ทั้งที่ใหม่สำหรับ Ore และที่แทนฉบับ
     ชื่อเดิม (ไม่นับที่มาแล้วหายในชุดเดียวกัน) สำหรับดึง body ล่วงหน้า; `arrived`: ฉบับที่ใหม่สำหรับ Ore เมื่อ change set อ่าน*ต่อ*จาก scope ที่
     `has_caught_up` อยู่แล้วและไม่ reset และ `came` ไม่บอกว่าอยู่มาก่อน — ฉบับที่ Ore ได้มาข้าง ๆ sync (`servers.beside`: เปิด conversation,
     ค้น) มาถึงเมื่อ sync บอกว่ามันมา ครั้งเดียว; ฉบับที่ [`Lacking`](in-doubt.md) sync ไม่เคยบอกและจะไม่บอกอีก จึงมาถึงตอนที่ถูกอ่านด้วยชื่อ (แม้การค้นนำมาก่อน) เมื่อ server
     ได้รับมันหลัง `new_since` (`Progress::is_new`) — ฉบับเก่าที่ติดดาวหรือที่ตกหล่นจากการอ่านครั้งแรกไม่มาถึง; การอ่านครั้งแรก (แม้ถูกตัดกลางคันแล้วอ่านต่อ pass หลัง), reset และการอ่านย้อน
     (`Reading::Back`, อยู่บน server มาตลอด) จึงไม่มีเมลมาถึง: สิ่งที่อาจเป็น new mail (`ore_core::new_mail`)
-- **`older_mail(scope)`** — `(account, SyncScope)` ที่ list ของ `scope` แสดงซึ่ง server ยังมีเมลเก่ากว่าที่นี่ (มี cursor และยังไม่
-  `reached_end`): Flagged ไม่มี (flag อยู่บนเมลที่อ่านมาแล้ว); All Inboxes/All Sent: mailbox ที่ role ตรง หรือ scope ทั้ง account;
+- **`older_mail(scope)`** — ที่ list ของ `scope` แสดงซึ่ง server ยังมีเมลเก่ากว่าที่นี่ (มี cursor และยังไม่ `reached_end`) พร้อมว่าที่นี่ครบตั้งแต่เมื่อไร
+  ([ใช้อย่างไร](older-mail.md)): Flagged ไม่มี (flag อยู่บนเมลที่อ่านมาแล้ว); All Inboxes/All Sent: mailbox ที่ role ตรง หรือ scope ทั้ง account;
   All Mail: ทุก scope ยกเว้น Trash/Junk; mailbox หนึ่ง: scope ของมัน หรือ scope ทั้ง account (mailbox role All Mail ไม่นับ
-  Trash/Junk, role Flagged ไม่มี)
+  Trash/Junk, role Flagged ไม่มี). scope ทั้ง account ของ Gmail กลายเป็น label เดียวที่ list แสดง
 - **`ServerCopy { reference, mailboxes, flags, wording, version }`** — สิ่งที่ server บอกล่าสุด (`reference` ว่าง = [ยังไม่รู้ชื่อ](names.md)) เก็บข้างเมล (`Servers`, เหมือน draft) ไม่อยู่ใน
   `Message` ที่ UI อ่าน; เมลแสดง = copy ⊕ สิ่งที่ยังขอ server อยู่ ([สิ่งที่ขอ server](requests.md)) — เปลี่ยนแค่ copy ไม่ขยับ `revision`
 - **`sync_state(account, scope)`** — `SyncState { progress, known, let_go, stand_ins, drafts, sought, mailboxes }`: known = ชื่อเมลของทั้ง account หรือที่ server

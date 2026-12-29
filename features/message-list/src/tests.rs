@@ -1,9 +1,10 @@
 use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
 use ore_core::search::{BodyIndex, BodyTexts, Field, excerpt};
 use ore_core::server_search::{self, ServerHits};
 use ore_core::{
-    Action, MailIntent, MailStore, MessageId, NewMessage, Scope, Selection, ServerError, fixture, selection,
+    Action, MailIntent, MailStore, MessageId, NewMessage, Scope, Selection, ServerError, Timestamp, fixture, selection,
 };
 use ore_ui::{Contrast, PaneStyle, Theme};
 use rune::{Cx, Env, Image, ImageCache, Key, KeyEvent, Mods, PhysicalInput, Runtime};
@@ -34,7 +35,11 @@ pub(crate) struct Host {
     pub(crate) acts: Vec<(MessageId, RowAct)>,
     /// How the open scope's older mail stands on its servers.
     older: OlderMail,
-    /// Each time the list asked for older mail, whether it asked again after a failure.
+    /// Whether its servers are reading some of it.
+    reading: bool,
+    /// Since when all of the open scope's mail is here, while its servers hold more.
+    read_to: Option<Timestamp>,
+    /// Each time the list asked for older mail: whether the person asked again after a failure.
     loads: Vec<bool>,
     /// Whether an account is kept in step with a server, for a search to ask.
     pub(crate) can_search: bool,
@@ -121,9 +126,23 @@ impl MessageListHost for Host {
         self.older.clone()
     }
 
-    fn load_older(&mut self, again: bool) {
-        self.loads.push(again);
-        self.older = OlderMail::Loading;
+    fn load_older(&mut self, back_to: Option<Timestamp>) -> bool {
+        let short = match (self.read_to, back_to) {
+            (Some(read_to), Some(back_to)) => read_to > back_to,
+            _ => true,
+        };
+        if self.older != OlderMail::Coming || self.reading || !short {
+            return false;
+        }
+        self.loads.push(false);
+        self.reading = true;
+        true
+    }
+
+    fn retry_older(&mut self) {
+        self.loads.push(true);
+        self.older = OlderMail::Coming;
+        self.reading = true;
     }
 
     fn can_search_servers(&self) -> bool {
@@ -198,6 +217,8 @@ pub(crate) fn host(scope: Scope) -> Host {
         conversations: false,
         acts: Vec::new(),
         older: OlderMail::None,
+        reading: false,
+        read_to: None,
         loads: Vec::new(),
         can_search: false,
         servers: None,
@@ -769,24 +790,48 @@ pub(crate) fn rect(rt: &Runtime<Host>, key: &str) -> [f32; 4] {
 fn older(rt: &mut Runtime<Host>, stands: OlderMail) {
     rt.update(|s, _| {
         s.older = stands;
+        s.reading = false;
         refresh(s, 0.0);
     });
     rt.frame(1.0 / 60.0);
 }
 
-#[test]
-fn older_mail_is_asked_for_once_the_end_of_the_list_shows_and_loads_under_the_last_row() {
-    let mut rt = window(Scope::AllInboxes);
-    assert!(!has(&rt, "message-older"), "no older mail, no footer");
+/// `count` more messages in the work account's Inbox, all older than the rest, a minute apart.
+fn many_older(rt: &mut Runtime<Host>, count: usize) {
+    rt.update(|s, _| {
+        for n in 0..count {
+            let new = NewMessage {
+                account: fixture::WORK,
+                mailboxes: vec![fixture::WORK_INBOX],
+                subject: format!("Older {n}"),
+                received: minutes(n),
+                ..NewMessage::default()
+            };
+            s.store.ingest(new).unwrap();
+        }
+    });
+}
 
-    older(&mut rt, OlderMail::Waiting);
+/// When the older message `n` of [`many_older`] came: midway through a month, so that a few older still
+/// come under its header too.
+fn minutes(n: usize) -> Timestamp {
+    "1970-01-15T00:00:00Z".parse::<Timestamp>().unwrap() + Duration::from_secs(60 * u64::try_from(n).unwrap())
+}
+
+#[test]
+fn older_mail_is_asked_for_once_the_end_of_the_list_is_near_and_its_places_follow_the_last_row() {
+    let mut rt = window(Scope::AllInboxes);
+    assert!(!has(&rt, "message-older"), "no older mail, no places for it");
+
+    older(&mut rt, OlderMail::Coming);
     assert_eq!(rt.state.loads, [false], "every row on screen: the end shows");
     let last = *rows(&rt.state).last().unwrap();
     assert!(rect(&rt, "message-older")[1] > rect(&rt, &row::key(last))[1], "under the last row");
+    let height = rect(&rt, "message-older")[3];
+    assert!((height - row_height(rt.state.density())).abs() < 0.5, "as tall as the row to come: {height}");
 
-    older(&mut rt, OlderMail::Loading);
-    assert_eq!(rt.state.loads, [false], "asked once while it loads");
-    assert!(has(&rt, "message-older"));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.loads, [false], "asked once while it is read");
 
     older(&mut rt, OlderMail::None);
     assert!(!has(&rt, "message-older"), "each server gave all it holds");
@@ -798,21 +843,61 @@ fn older_mail_is_asked_for_once_the_end_of_the_list_shows_and_loads_under_the_la
 #[test]
 fn rows_that_came_since_the_end_was_seen_put_it_out_of_reach() {
     let mut rt = window(Scope::AllInboxes);
+    many_older(&mut rt, 2 * older::LEAD);
+    rt.update(|s, _| s.read_to = Some(minutes(0)));
+    older(&mut rt, OlderMail::Coming);
+    assert!(rt.state.loads.is_empty(), "the end is far below");
+    assert_eq!(rt.state.list.visible.start, 0, "the rows on screen are the newest, at the top");
+}
+
+/// One account of several was read back less far than the rest: what it lacks lies among the rows.
+#[test]
+fn mail_missing_among_the_rows_is_asked_for_before_the_person_comes_to_it() {
+    let mut rt = window(Scope::AllInboxes);
+    many_older(&mut rt, 3 * older::LEAD);
+    rt.update(|s, _| s.read_to = Some(minutes(older::LEAD)));
+    older(&mut rt, OlderMail::Coming);
+    assert!(rt.state.loads.is_empty(), "all of the first two hundred rows are here");
+
+    rt.update(|s, tx| {
+        let row = row::key(rows(s)[older::LEAD + 20]);
+        tx.scroll_into_view(row);
+    });
+    rt.frame(1.0);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.loads, [false], "though the end is a hundred rows and more away");
+}
+
+/// Scrolled past the last row faster than the server answers, then the answer comes.
+#[test]
+fn mail_that_comes_takes_the_places_on_screen_and_moves_nothing() {
+    let mut rt = window(Scope::AllInboxes);
+    many_older(&mut rt, 60);
+    older(&mut rt, OlderMail::Coming);
+    for past in ["message-older", "message-older-20"] {
+        rt.update(|_, tx| tx.scroll_into_view(past));
+        rt.frame(1.0);
+        rt.frame(1.0 / 60.0);
+    }
+    let place = rect(&rt, "message-older-15");
+    let count = rows(&rt.state).len();
+
+    // Older than every row there is, the last of them comes where the place was.
     rt.update(|s, _| {
-        for n in 0..2 * AHEAD {
+        for n in 0..50 {
             let new = NewMessage {
                 account: fixture::WORK,
                 mailboxes: vec![fixture::WORK_INBOX],
-                subject: format!("Older {n}"),
-                received: ore_core::Timestamp::from_second(i64::try_from(n).unwrap()).unwrap(),
+                subject: format!("Oldest {n}"),
+                received: minutes(0) - Duration::from_secs(n + 1),
                 ..NewMessage::default()
             };
             s.store.ingest(new).unwrap();
         }
     });
-    older(&mut rt, OlderMail::Waiting);
-    assert!(rt.state.loads.is_empty(), "the end is two screens away and more");
-    assert_eq!(rt.state.list.visible.start, 0, "the rows on screen are the newest, at the top");
+    older(&mut rt, OlderMail::Coming);
+    let came = rect(&rt, &row::key(rows(&rt.state)[count + 15]));
+    assert_eq!(came, place, "the sixteenth row to come lies where its place did");
 }
 
 #[test]
@@ -835,12 +920,12 @@ fn a_search_asks_for_no_older_mail_and_shows_none_loading() {
     let mut rt = window(Scope::AllInboxes);
     rt.update(|s, _| search_for(s, "invoice"));
     rt.update(|s, _| s.answer_finds());
-    older(&mut rt, OlderMail::Waiting);
+    older(&mut rt, OlderMail::Coming);
     assert!(rt.state.loads.is_empty());
     assert!(!has(&rt, "message-older"));
 
     rt.update(|s, _| end_search(s));
-    older(&mut rt, OlderMail::Waiting);
+    older(&mut rt, OlderMail::Coming);
     assert_eq!(rt.state.loads, [false], "the scope again, its end in view");
 }
 
@@ -850,7 +935,7 @@ fn an_empty_list_whose_servers_hold_older_mail_waits_on_it_instead_of_saying_it_
     assert!(rows(&rt.state).is_empty());
     assert!(texts(&rt).iter().any(|t| t.ends_with("is empty")));
 
-    older(&mut rt, OlderMail::Waiting);
+    older(&mut rt, OlderMail::Coming);
     assert_eq!(rt.state.loads, [false], "asked at once");
     assert!(has(&rt, "message-older"));
     assert!(!texts(&rt).iter().any(|t| t.ends_with("is empty")), "it isn't: its mail is on its way");
@@ -869,7 +954,7 @@ fn rows_from_the_last_few_days_say_yesterday_and_the_weekday() {
     let tomorrow = format::day_end(format::now());
     rt.update(|s, _| {
         for (subject, hours_before) in [("Noon yesterday", 36), ("Three days back", 84)] {
-            let received = ore_core::Timestamp::from_second(tomorrow.as_second() - hours_before * 3_600).unwrap();
+            let received = Timestamp::from_second(tomorrow.as_second() - hours_before * 3_600).unwrap();
             let new = NewMessage {
                 account: fixture::WORK,
                 mailboxes: vec![fixture::WORK_INBOX],
@@ -898,7 +983,7 @@ fn the_rows_dates_count_from_a_new_day_once_the_last_one_ends() {
     assert!(!refresh(&mut host, 1.0), "the same day shows the same");
 
     // As though the day it counted from had ended.
-    host.list.dates_until = Some(ore_core::Timestamp::from_second(until.as_second() - 86_400).unwrap());
+    host.list.dates_until = Some(Timestamp::from_second(until.as_second() - 86_400).unwrap());
     assert!(refresh(&mut host, 2.0), "the rows show differently");
     assert_eq!(host.list.dates_until, Some(until));
 }

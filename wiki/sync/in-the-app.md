@@ -38,10 +38,8 @@ sources:
     ตัวใหม่อ่านก่อน ส่ง request ทีหลัง: การเปลี่ยนที่ทำ worker หยุดทุกครั้งจึงไม่กันเมลใหม่
   - สิ่งที่ต้องบอกผู้ใช้เรื่อง worker จดไว้ใน `Lines` แล้วปลุกหน้าต่าง; `poll` เป็นที่เดียวที่บอก
   - `is_settled` รอจนไม่มี account ไหนอยู่ระหว่าง pass หรือมีเมลกำลังดาวน์โหลด
-  - เมลเก่า (`app/sync/older`) — `MessageListHost::older_mail()` รวมของทุก account ที่ Ore sync อยู่ซึ่ง server มีเมลเก่าของ
-    scope ที่เปิด (`store.older_mail(scope)`): กำลังอ่านถ้ามีที่อ่านอยู่, รอ (`Waiting`) ถ้ามีที่ยังไม่ได้ขอ (server อื่นยังให้ได้ต่อ
-    แม้ที่หนึ่งล้ม), ล้มถ้าที่ขอแล้วอ่านไม่ได้, `None` ถ้าไม่มี server ไหนมี; `load_older(again)` ขอทุก server ที่ยังไม่ได้อ่านอยู่
-    (`again` = ผู้ใช้กด Try Again: ขอที่ล้มด้วย ผ่าน `retry_older`); เปลี่ยน scope (`open_scope`) → `forget_failed_older`
+  - เมลเก่า (`app/sync/older`) — รวมของทุก account ที่ Ore sync อยู่ซึ่ง server ยังมีเมลเก่าของ scope ที่เปิด: กำลังมาตราบที่มีสัก account อ่านอยู่หรือยังไม่ได้ขอ
+    (server อื่นยังให้ได้ต่อแม้ที่หนึ่งล้ม), ล้มเมื่อเหลือแต่ที่ล้ม. ขอทีละ account ตามว่าเมลของมันครบถึงวันไหน ([เมลเก่า](older-mail.md)); เปลี่ยน scope (`open_scope`) → `forget_failed_older`
   - `SidebarHost::sync_status(account)` ← `Syncs::status` (worker หยุดเป็น `Failed`; server ที่ไปไม่ถึงไม่มีสถานะ)
   - worker ทุกชนิด (`app/serving`) เริ่มด้วย `stream(name, session, wake, work)` (งานหนึ่งส่งผลกี่ชิ้นก็ได้
     แต่ละชิ้นปลุกหน้าต่าง, `Waking` ตอนจบ) ได้ `Worker` ที่หน้าต่างส่งงาน (`hand`) และรับผล (`take`) โดยรู้ว่ามันหยุดไปหรือยัง (`Stopped`), generic ตาม session ที่ถือ (server เมลหรือ service ปฏิทิน); sync และดาวน์โหลดใช้

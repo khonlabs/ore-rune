@@ -370,8 +370,12 @@ impl MessageListHost for App {
         App::older_mail(self)
     }
 
-    fn load_older(&mut self, again: bool) {
-        App::load_older(self, again);
+    fn load_older(&mut self, back_to: Option<ore_core::Timestamp>) -> bool {
+        App::load_older(self, back_to)
+    }
+
+    fn retry_older(&mut self) {
+        App::retry_older(self);
     }
 
     fn can_search_servers(&self) -> bool {

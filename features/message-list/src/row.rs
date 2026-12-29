@@ -133,7 +133,7 @@ struct Look {
 }
 
 /// How large a row's face is: as tall as its three lines in full, as a line's height in compact.
-fn face_size(density: Density) -> f32 {
+pub(crate) fn face_size(density: Density) -> f32 {
     match density {
         Density::Full => face::SIZE,
         Density::Compact => face::SMALL,

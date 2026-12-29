@@ -27,9 +27,9 @@
 //! hits join the results as they come, and further pages are asked for as the end of the results
 //! comes near ([`MessageListHost::more_results`]).
 //!
-//! Under the last row, older mail than the list shows is asked for from the servers that hold it
-//! as the end of the list comes near ([`MessageListHost::load_older`]), and shows loading or why it
-//! couldn't be had ([`OlderMail`]).
+//! The list has no end while the servers hold older mail: it is asked for well before the person
+//! scrolls to where some may be missing ([`MessageListHost::load_older`]), and the places it comes to
+//! follow the last row, or why it couldn't be had ([`OlderMail`]).
 //!
 //! Over the rows, newer mail than the top that comes on its own while the person reads further
 //! down is brought to them as they chose ([`came`], [`MessageListHost::newer_mail`]): a button at
@@ -44,6 +44,7 @@
 
 mod carrying;
 mod checking;
+mod empty;
 mod excerpts;
 mod field;
 mod hover;
@@ -69,12 +70,12 @@ use ore_core::search::BodyHits;
 use ore_core::selection::{Event as Choice, Rows};
 use ore_core::server_search;
 use ore_core::{
-    Action, Category, Gathering, MailStore, MailboxRole, Message, MessageId, Scope, SearchQuery, Selection, TabCounts,
-    Tabs, Timestamp,
+    Action, Category, Gathering, MailStore, Message, MessageId, Scope, SearchQuery, Selection, TabCounts, Tabs,
+    Timestamp,
 };
 use ore_ui::format::Period;
 use ore_ui::keys::Paging;
-use ore_ui::{Scheme, format, space, widgets};
+use ore_ui::{Scheme, format, space};
 use rune::{El, GrowthSpec, Image, PointerPress, ScrollSpec, Selector, TextEdit, Tx, col};
 
 pub use checking::{Pick, check, move_on, open, pick};
@@ -100,8 +101,8 @@ pub fn row_height(density: Density) -> f32 {
     }
 }
 
-/// How many rows short of the end more is asked for (older mail, a search's next pages), so that
-/// it comes before the person reaches the end: about two screens of rows.
+/// How many rows short of the end of a search's results their next pages are asked for: about two
+/// screens of them.
 const AHEAD: usize = 25;
 
 /// What the list needs from the app that embeds it.
@@ -137,9 +138,12 @@ pub trait MessageListHost: 'static {
     /// Whether the open scope's servers hold older mail than the store does, and how asking for it
     /// stands.
     fn older_mail(&self) -> OlderMail;
-    /// Asks the open scope's servers for a batch of the older mail they hold: `again` when the
-    /// person asks after it failed.
-    fn load_older(&mut self, again: bool);
+    /// Asks each of the open scope's servers for a batch of the older mail it holds, whose mail here may
+    /// lack some that came at `back_to` or since (any at all, for none), and that isn't reading some
+    /// already nor failed to. Whether it asked any.
+    fn load_older(&mut self, back_to: Option<Timestamp>) -> bool;
+    /// Asks again those of them that couldn't give theirs: the person asked.
+    fn retry_older(&mut self);
     /// Whether any account is kept in step with a server, for a search to ask.
     fn can_search_servers(&self) -> bool;
     /// The search on the servers the list last asked for, and how it stands; none before, or once
@@ -455,7 +459,7 @@ pub fn count<H: MessageListHost>(host: &H) -> String {
 fn listing<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
     let ids = rows(host);
     if ids.is_empty() {
-        return empty(host, scheme);
+        return empty::view(host, scheme);
     }
 
     // The row in view: the open message, or the end of the run ⇧ last drew.
@@ -465,10 +469,12 @@ fn listing<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
     let row_scheme = Rc::new(scheme.clone());
     let now = format::now();
     let laid_out = lines(host);
-    // While the servers hold older mail, or have something to say of a search, a footer row
-    // follows the last message's.
-    let count = laid_out.len() + usize::from(older::has_footer(host) || servers::has_footer(host));
-    let footer_key = if host.message_list().search.shown().is_some() { servers::FOOTER } else { older::FOOTER };
+    // While the servers hold older mail, the places it comes to follow the last message's row; or a
+    // footer row, while they have something to say of a search.
+    let last = laid_out.len();
+    let is_search = host.message_list().search.shown().is_some();
+    let older = older::Foot::of(host);
+    let count = last + if is_search { usize::from(servers::has_footer(host)) } else { older.rows() };
     let density = host.density();
     let rows_el = col()
         .key("message-rows")
@@ -483,23 +489,23 @@ fn listing<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
             move |host: &H, i| match lines(host).get(i) {
                 Some(Line::Header(period)) => Cow::Owned(lines::key(period)),
                 Some(Line::Row(place)) => Cow::Owned(row::key(rows(host)[place])),
-                None => Cow::Borrowed(footer_key),
+                None if is_search => Cow::Borrowed(servers::FOOTER),
+                None => older.key(i - last),
             },
             move |host: &H, i| match lines(host).get(i) {
                 Some(Line::Header(period)) => lines::header(period, &row_scheme.kit),
                 Some(Line::Row(place)) => row::build(host, rows(host)[place], &row_scheme, now),
-                None if host.message_list().search.shown().is_some() => servers::footer(host, &row_scheme),
-                None => older::footer(host, &row_scheme),
+                None if is_search => servers::footer(host, &row_scheme),
+                None => older::footer(host, i - last, &row_scheme),
             },
         )
-        // Every header and message's row is as tall as it is known to be before it is built:
-        // another density takes the rows out of view to their new height at once, the footer
-        // measured.
-        .virtual_row_heights(|host: &H, i| {
-            lines(host).get(i).map(|line| match line {
-                Line::Header(_) => HEADER_HEIGHT,
-                Line::Row(_) => row_height(host.density()),
-            })
+        // Every header, message's row and place for one is as tall as it is known to be before it is
+        // built: another density takes the rows out of view to their new height at once, what the
+        // servers say measured.
+        .virtual_row_heights(move |host: &H, i| match lines(host).get(i) {
+            Some(Line::Header(_)) => Some(HEADER_HEIGHT),
+            Some(Line::Row(_)) => Some(row_height(host.density())),
+            None => (!is_search && older == older::Foot::Places).then(|| row_height(host.density())),
         })
         .virtual_row_heights_version(density)
         .virtual_sticky_headers(laid_out.headers().to_vec())
@@ -616,8 +622,8 @@ pub fn excerpts_cut<H: MessageListHost>(host: &mut H, request: ExcerptRequest, c
 
 /// Finds a search's words in bodies again when the store's text changed since they were found;
 /// asks the servers for what the field holds once typing has paused by `now`, the window's clock,
-/// and for more as the end of the list shows or comes near: older mail some server holds, or a
-/// search's next pages. For after each change is passed on to whatever finds them. True when it
+/// for a search's next pages as the end of its results comes near, and for the older mail that may
+/// be missing among the rows on screen and well past them. For after each change is passed on to whatever finds them. True when it
 /// asked a server, which may have failed at once.
 pub fn refresh<H: MessageListHost>(host: &mut H, now: f64) -> bool {
     let text_revision = host.store().text_revision();
@@ -669,9 +675,9 @@ fn seen<H: MessageListHost>(host: &mut H, visible: Range<usize>) {
     list.seen_in = Some(shown);
 }
 
-/// Whether the list shows its end or comes near it: it is empty, or the rows last seen on screen,
-/// in what it shows now, are near the end of the rows it holds now. Rows that came since count:
-/// what was near the end of a few rows isn't near the end of the many a pass then brought.
+/// Whether a search's results show their end or come near it: there are none, or the rows last seen on
+/// screen, in what the list shows now, are near the end of those it holds now, any that came since
+/// among them.
 fn near_end<H: MessageListHost>(host: &H) -> bool {
     let message_list = host.message_list();
     let count = rows(host).len();
@@ -730,56 +736,6 @@ fn ask_excerpts<H: MessageListHost>(host: &mut H) {
     let on_screen = on_screen(host);
     if let Some(request) = host.message_list_mut().excerpts.ask(&marks.body, text, on_screen) {
         host.cut_excerpts(request);
-    }
-}
-
-/// What a list with no rows says: that the search found nothing, or, in place of what the open
-/// scope or the tab shown says, the older mail its servers hold.
-fn empty<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
-    let (k, store, scope) = (&scheme.kit, host.store(), host.scope());
-    let says = if let Some(found) = host.message_list().search.shown() {
-        servers::empty(host, scheme, no_results_detail(host, &found.query))
-    } else if let Some(older) = older::empty(host, scheme) {
-        return older;
-    } else if let Some((category, _)) = tabs::filter(host) {
-        widgets::empty_state(k, &format!("{} is empty", category.title()), category.detail())
-    } else {
-        widgets::empty_state(k, &format!("{} is empty", store.title(scope)), empty_detail(store, scope))
-    };
-    says.key("message-list-empty")
-}
-
-/// What an empty scope says comes here.
-fn empty_detail(store: &MailStore, scope: Scope) -> &'static str {
-    let role = match scope {
-        Scope::Flagged => return "Flag a message to keep it here.",
-        Scope::Snoozed => return "Snooze a message to set it aside until later.",
-        Scope::AllInboxes => MailboxRole::Inbox,
-        Scope::AllSent => MailboxRole::Sent,
-        Scope::AllMail => MailboxRole::AllMail,
-        Scope::Mailbox(id) => store.mailbox(id).map_or(MailboxRole::Custom, |m| m.role),
-    };
-    match role {
-        MailboxRole::Inbox => "New mail arrives here.",
-        MailboxRole::Flagged => "Flag a message to keep it here.",
-        MailboxRole::Drafts => "Messages you save to finish later appear here.",
-        MailboxRole::Sent => "Mail you send appears here.",
-        MailboxRole::Archive => "Mail you archive appears here.",
-        MailboxRole::AllMail => "Every message you keep appears here.",
-        MailboxRole::Junk => "Mail that looks like junk lands here.",
-        MailboxRole::Trash => "Mail you move to Trash appears here.",
-        MailboxRole::Important | MailboxRole::Custom => "Messages filed here appear in this list.",
-    }
-}
-
-/// What a search that finds nothing says: where it looked, when that was less than All Mail.
-fn no_results_detail<H: MessageListHost>(host: &H, query: &SearchQuery) -> String {
-    let list = host.message_list();
-    let scope = host.scope();
-    if query.location.is_none() && list.area(scope) != Scope::AllMail {
-        format!("Nothing in {} matches. Try searching All Mail.", host.store().title(scope))
-    } else {
-        "Nothing matches your search.".to_owned()
     }
 }
 

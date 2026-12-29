@@ -573,6 +573,9 @@ const ALL: &[Scene] = &[
         scene_demo_account(s, Some(ServerError::Unavailable("The server can’t be reached.".to_owned())), Here::All);
         scene_demo_reading(s, MailboxRole::Archive, "Welcome aboard!");
     }),
+    // Its older mail on its way: the places of its rows under the newest (settled, it has come).
+    ("older-mail-coming", listing::older_mail_coming),
+    ("older-mail-coming-compact", listing::older_mail_coming_compact),
     // Its server out of reach before its older mail was read: why under the newest, and Try Again.
     ("older-mail", |s: &mut App| {
         scene_demo_account(s, Some(ServerError::Unavailable("The server can’t be reached.".to_owned())), Here::Newest);
@@ -757,7 +760,7 @@ fn scene_demo_account_on(s: &mut App, server: &DemoServer, failure: Option<Serve
         }
         let older = s.store.older_mail(Scope::AllMail).into_iter().next();
         match (here, older) {
-            (Here::All, Some((_, read))) => job = syncing.load_older(&mut s.store, read, now),
+            (Here::All, Some(behind)) => job = syncing.load_older(&mut s.store, behind.scope, now),
             (Here::All, None) | (Here::Newest, _) => break,
         }
     }

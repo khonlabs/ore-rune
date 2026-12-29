@@ -284,11 +284,13 @@ fn drafts(connection: &Connection) -> Result<Vec<(MessageId, Draft)>, Error> {
 
 /// How far each scope of each account's server has been read.
 fn progress(connection: &Connection) -> Result<Vec<(AccountId, SyncScope, Progress)>, Error> {
-    let progress = "SELECT account, scope, cursor, reached_end, new_since FROM sync_progress ORDER BY account, scope";
+    let progress = "SELECT account, scope, cursor, reached_end, new_since, read_to
+                    FROM sync_progress ORDER BY account, scope";
     rows::read(connection, progress, |row| {
         let cursor = row.get::<_, Option<String>>(2)?.map(SyncCursor::new);
         let new_since = row.get::<_, Option<i64>>(4)?.map(timestamp).transpose()?;
-        let read = Progress { cursor, reached_end: row.get(3)?, new_since };
+        let read_to = row.get::<_, Option<i64>>(5)?.map(timestamp).transpose()?;
+        let read = Progress { cursor, reached_end: row.get(3)?, read_to, new_since };
         Ok((AccountId(id(row.get(0)?)?), scope_of(rows::text(row, 1)?)?, read))
     })
 }

@@ -133,7 +133,8 @@ impl Kept for Syncing {
     }
 
     /// A full pass getting to its end after the server was out of reach, the account's mail waiting to
-    /// be tried again is due at once.
+    /// be tried again is due at once, and the older mail it couldn't give then can be asked for afresh:
+    /// no one is to press for what a lost network alone held back.
     fn finished(&mut self, store: &mut MailStore, done: Done, now: Timestamp) -> Turn<Self> {
         let mut news = News::default();
         let mut more_may_come = true;
@@ -185,6 +186,7 @@ impl Kept for Syncing {
         }
         if lost && !self.state.lost_server() {
             store.hurry_outbox(self.account, now);
+            self.older.retain(|_, older| !matches!(older, Older::Failed(why) if why.stops_all()));
         }
         self.settle_older(failure.as_ref());
         Came { inserted: news.inserted, arrived: news.arrived } = self.tell(store, more_may_come, now);

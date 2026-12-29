@@ -33,8 +33,7 @@ fn a_session_reads_the_whole_account_by_its_labels() {
 
     let inbox = SyncScope::Mailbox(RemoteMailboxId::new("INBOX"));
     let refused = Err(ServerError::Refused("Gmail is read as a whole account.".to_owned()));
-    assert_eq!(session.sync(&inbox, &SyncState::default()), refused);
-    assert_eq!(session.older(&inbox, &SyncState::default()), refused);
+    assert_eq!(session.sync(&inbox, &SyncState::default()), refused, "a label is only read back by itself");
 }
 
 #[test]

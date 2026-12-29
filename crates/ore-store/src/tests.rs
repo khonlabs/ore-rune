@@ -78,6 +78,7 @@ const UNDO: &[&str] = &[
     "ALTER TABLE outbox DROP COLUMN untold_since; \
      ALTER TABLE outbox DROP COLUMN maybe_sent_as; ALTER TABLE outbox DROP COLUMN left_out; \
      ALTER TABLE draft DROP COLUMN maybe_sent_as; ALTER TABLE draft DROP COLUMN left_out;",
+    "ALTER TABLE sync_progress DROP COLUMN read_to;",
 ];
 
 /// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step
@@ -1127,6 +1128,7 @@ fn what_a_server_no_longer_holds_leaves_nothing_behind() {
     let account = Progress {
         cursor: Some(SyncCursor::new("A")),
         reached_end: true,
+        read_to: Some(header("1", "INBOX").received),
         new_since: Some(header("1", "INBOX").received),
     };
     assert_eq!(loaded.progress, vec![(HOME, SyncScope::Account, account)], "the folder is read no more");

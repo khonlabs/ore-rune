@@ -254,3 +254,7 @@ CREATE TABLE sought (
     PRIMARY KEY (message, mailbox)
 ) STRICT, WITHOUT ROWID;
 ";
+
+/// Since when all of each scope's mail is here (ore_core's `Progress::read_to`). NULL of all read
+/// before: the next batch of older mail read says.
+pub(super) const V42: &str = "ALTER TABLE sync_progress ADD COLUMN read_to INTEGER;";
