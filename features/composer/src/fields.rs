@@ -11,7 +11,7 @@ use rune::{
 };
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Select, SelectOption, State, TextAreaMetrics, TextInput};
 
-use crate::asking::{InMenu, has_open, stop_asking, toggle};
+use crate::asking::{Asking, InMenu, ask, stop_asking};
 use crate::dock::ComposerId;
 use crate::files::Place;
 use crate::writing::{Field, Writing};
@@ -394,9 +394,9 @@ fn from<H: ComposerHost>(host: &H, id: ComposerId, writing: &Writing, k: &Kit, l
     let select = Select::options(id.key("from"), &options)
         .current(current.as_deref())
         .label("From")
-        .open(has_open(host, id, InMenu::From))
-        .on_toggle(move |host: &mut H| toggle(host, id, InMenu::From))
-        .on_close(move |host: &mut H| stop_asking(host, id))
+        .open(from_open(host, id).is_some())
+        .on_toggle_tx(move |host: &mut H, tx: &mut Tx| toggle_from(host, id, tx.text_focused()))
+        .on_close(move |host: &mut H| close_from(host, id))
         .on_choose(move |host: &mut H, chosen: &str, tx: &mut Tx| choose_from(host, id, chosen, tx.clock()))
         .build(k, layer);
     let says = unavailable.then(|| {
@@ -425,8 +425,36 @@ fn chosen<'a>(accounts: &'a [Account], chosen: &'a str) -> Option<(&'a Account, 
     Some((accounts.iter().find(|a| a.id == account)?, email))
 }
 
-fn choose_from<H: ComposerHost>(host: &mut H, id: ComposerId, choice: &str, now: f64) {
+/// Whether the person was typing as they opened composer `id`'s From menu, while it is open.
+fn from_open<H: ComposerHost>(host: &H, id: ComposerId) -> Option<bool> {
+    match host.dock().composer(id)?.questions.asked() {
+        Some(Asking::InMenu(InMenu::From { typing })) => Some(*typing),
+        _ => None,
+    }
+}
+
+/// Opens composer `id`'s From menu, the person `typing` in it or not, or closes it.
+fn toggle_from<H: ComposerHost>(host: &mut H, id: ComposerId, typing: bool) {
+    if from_open(host, id).is_some() {
+        close_from(host, id);
+    } else {
+        ask(host, id, Asking::InMenu(InMenu::From { typing }));
+    }
+}
+
+/// Closes composer `id`'s From menu. Who was typing as they opened it types on where they were, as after
+/// any other menu of the composer's: Rune leaves the keyboard on what opened a list of choices, where
+/// words go nowhere. Who came to it by Tab stays on it.
+fn close_from<H: ComposerHost>(host: &mut H, id: ComposerId) {
+    let typing = from_open(host, id) == Some(true);
     stop_asking(host, id);
+    if typing && let Some(writing) = host.dock_mut().writing_mut(id) {
+        writing.refocus();
+    }
+}
+
+fn choose_from<H: ComposerHost>(host: &mut H, id: ComposerId, choice: &str, now: f64) {
+    close_from(host, id);
     let Some((account, email)) = chosen(host.store().accounts(), choice).map(|(a, e)| (a.clone(), e.to_owned())) else {
         return;
     };
