@@ -15,7 +15,8 @@ use std::num::NonZeroU32;
 use std::str::FromStr;
 
 use aws_lc_rs::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
-use aws_lc_rs::{pbkdf2, rand};
+use aws_lc_rs::pbkdf2;
+use aws_lc_rs::rand::{self, SystemRandom};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ore_core::Secret;
@@ -44,10 +45,8 @@ pub struct Sealed {
 impl Sealed {
     /// `text`, sealed with `code`: each time differently.
     pub fn new(text: &str, code: &Secret) -> Self {
-        let (mut salt, mut nonce) = ([0; SALT_LEN], [0; NONCE_LEN]);
+        let (salt, nonce) = (random::<SALT_LEN>(), random::<NONCE_LEN>());
         let mut encrypted = text.as_bytes().to_vec();
-        #[expect(clippy::expect_used, reason = "every platform Ore is built on gives random bytes")]
-        [&mut salt[..], &mut nonce[..]].into_iter().try_for_each(rand::fill).expect("the system gives random bytes");
         #[expect(clippy::expect_used, reason = "only text of many gigabytes is too long to encrypt")]
         key(code, &salt)
             .seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::from(VERSION), &mut encrypted)
@@ -66,6 +65,12 @@ impl Sealed {
         opened.truncate(len);
         String::from_utf8(opened).ok().map(Secret::new)
     }
+}
+
+/// Bytes nobody can foretell.
+fn random<const N: usize>() -> [u8; N] {
+    #[expect(clippy::expect_used, reason = "every platform Ore is built on gives random bytes")]
+    rand::generate(&SystemRandom::new()).expect("the system gives random bytes").expose()
 }
 
 /// The key `code` is stretched into with `salt`.
