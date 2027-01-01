@@ -1,21 +1,29 @@
 //! What Ore takes with large pages and letters: to open, scroll and point at a shop's page and a
-//! long conversation, and to type in an answer to them.
+//! long conversation, to type in an answer to them, and to take in the pictures of a page.
 
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
 
-use ore_core::{Address, Answer, Attachments, Body, Category, Flags, MessageId, NewMessage, Prefill, Scope, fixture};
+use ore_core::document::{RemoteContent, SourceId};
+use ore_core::{
+    Address, Answer, Attachments, Body, Category, Flags, InlineImage, MessageId, NewMessage, Prefill, Scope, fixture,
+};
 use ore_feature_composer::{self as composer, Command, Field};
-use ore_feature_reader as reader;
+use ore_feature_reader::{self as reader, Picture};
 use ore_feature_sidebar::SidebarHost as _;
 use rune::Runtime;
 
-use super::{once, times};
+use super::{measured, now, once, tell, times};
 use crate::app::App;
+use crate::app::fake_web::FakeWeb;
 use crate::shell;
-use crate::testing::{settle, type_key, window};
+use crate::testing::{demo_window, photograph, settle, type_key, window};
 
 /// How many messages the long conversation holds.
 const LONG: usize = 60;
+
+/// How many products the shop's page shows.
+const PRODUCTS: usize = 60;
 
 /// What a page's words are made of.
 const WORDS: &str = "budget review launch notes contract photos receipt design weekly travel invoice update question \
@@ -28,7 +36,7 @@ fn scale_of_pages() {
     settle(&mut rt, &woken);
     let (rt, woken) = (&mut rt, &woken);
 
-    let page = shop(60);
+    let page = shop(PRODUCTS);
     println!("a shop's page of {} KB", page.len() / 1024);
     let page = arrived(&mut rt.state, "shop", page);
     let letters: Vec<MessageId> = (0..LONG).map(|_| arrived(&mut rt.state, "long", letter())).collect();
@@ -64,6 +72,68 @@ fn scale_of_pages() {
     write(rt, woken);
 }
 
+#[test]
+#[ignore = "it measures, and checks nothing"]
+fn scale_of_pictures() {
+    // Made for a dense display, as shops make them, no two alike.
+    let sold = (0..PRODUCTS).map(|nth| (format!("https://shop.example/{nth}.png"), photograph(1200 + nth as u32, 860)));
+    let (mut rt, woken) = demo_window(Arc::new(FakeWeb::holding(sold)));
+    rt.state.choices.remote_content = RemoteContent::Load;
+    settle(&mut rt, &woken);
+    let (rt, woken) = (&mut rt, &woken);
+
+    let page = arrived(&mut rt.state, "shop", shop(PRODUCTS));
+    // As a phone takes them, each in a part of the message.
+    let taken = (0..6).map(|nth| InlineImage {
+        content_id: format!("{nth}@phone"),
+        mime_type: "image/png".to_owned(),
+        data: photograph(4032, 3024 + nth).into(),
+    });
+    let html = (0..6).map(|nth| format!("<p>{}</p><img src=\"cid:{nth}@phone\">", words(12))).collect();
+    let album = arrived_with(&mut rt.state, "album", html, taken.collect());
+    rt.update(|app, _| app.select_scope(Scope::Mailbox(fixture::PERSONAL_INBOX)));
+    settle(rt, woken);
+    for (name, message) in [("the shop's pictures", page), ("a phone's photographs", album)] {
+        rt.update(|app, _| app.open_message(message));
+        let took = frames(rt, woken);
+        println!(
+            "{name}: {} frames until all are here, {:.0} MB of pixels kept",
+            took.len(),
+            pixels(&rt.state, message)
+        );
+        tell("one of the frames", &took);
+        tell("all of them", &[took.iter().sum()]);
+        times(rt, "scroll it", |rt, nth| {
+            rt.wheel(1000.0, 500.0, if nth % 12 < 6 { -900.0 } else { 900.0 });
+            rt.frame(1.0 / 60.0);
+        });
+    }
+}
+
+/// Draws a frame each time something the window asked for comes, until all of it is here: how long each took.
+fn frames(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>) -> Vec<Duration> {
+    let mut took = Vec::new();
+    loop {
+        let started = now();
+        measured(rt, took.len(), &mut |rt, _| _ = rt.frame(1.0 / 60.0));
+        took.push(now() - started);
+        if rt.state.is_settled() {
+            return took;
+        }
+        woken.recv_timeout(Duration::from_secs(30)).expect("finished work wakes the window");
+    }
+}
+
+/// How many MB of pixels are kept for the pictures of `message`: all there are with no screen to hold them.
+fn pixels(app: &App, message: MessageId) -> f64 {
+    let pictures = app.bodies.reading(message).document().map_or(0, |document| document.sources().len());
+    let kept = (0..pictures as u32).map(|nth| match app.bodies.picture(message, SourceId(nth)) {
+        Picture::Loaded(image) => image.decoded_bytes(),
+        Picture::Pending | Picture::Unavailable => 0,
+    });
+    kept.sum::<usize>() as f64 / 1e6
+}
+
 /// Types in the letter being written, then puts it away.
 fn write(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>) {
     rt.update(|app, tx| _ = composer::run(app, Command::GoTo(Field::Body), tx));
@@ -75,6 +145,11 @@ fn write(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>) {
 
 /// A message about `subject` saying `html`, as it comes in the personal Inbox.
 fn arrived(app: &mut App, subject: &str, html: String) -> MessageId {
+    arrived_with(app, subject, html, Vec::new())
+}
+
+/// As [`arrived`], carrying `images`.
+fn arrived_with(app: &mut App, subject: &str, html: String, images: Vec<InlineImage>) -> MessageId {
     let new = NewMessage {
         account: fixture::PERSONAL,
         mailboxes: vec![fixture::PERSONAL_INBOX],
@@ -97,7 +172,7 @@ fn arrived(app: &mut App, subject: &str, html: String) -> MessageId {
         category: Category::Primary,
     };
     let message = app.store.ingest(new).unwrap();
-    let body = Body { html: Some(html), text: None, ..Body::text(words(200)) };
+    let body = Body { html: Some(html), text: None, images, ..Body::text(words(200)) };
     app.store.set_body(message, body).unwrap();
     message
 }

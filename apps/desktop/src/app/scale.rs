@@ -1,6 +1,7 @@
 //! What Ore takes with a great deal to show, a frame at a time and with nothing drawn on a screen: years
-//! of mail ([`mail`]), large pages and letters ([`pages`]), and a full calendar ([`calendar`]). Each prints
-//! what it measured and checks nothing, so it runs only when asked for, at the speed of a release:
+//! of mail ([`mail`]), large pages, letters and pictures ([`pages`]), and a full calendar ([`calendar`]).
+//! Each prints what it measured and checks nothing, so it runs only when asked for, at the speed of a
+//! release:
 //!
 //! `cargo test --profile release-quick -p ore-desktop scale -- --ignored --nocapture --test-threads 1`
 
