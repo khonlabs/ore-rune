@@ -37,8 +37,9 @@ pub const KEPT: Duration = Duration::from_secs(90);
 /// [`TAKING_IN`].
 const LIGHT: usize = 256 * 1024;
 
-/// The most bytes of an answer that are read, unless a request takes more ([`Request::takes`]): many
-/// times the longest page an API lists, and no more than a computer has to spare for one gone wrong.
+/// The most bytes of an answer that are read, unpacked where it comes compressed, unless a request takes
+/// more ([`Request::takes`]): many times the longest page an API lists, and no more than a computer has to
+/// spare for one gone wrong.
 pub const ANSWER: u64 = 32 * 1024 * 1024;
 
 /// The most of an answer handed over at once while it is listened to.
@@ -175,18 +176,18 @@ pub trait Http: Send + Sync {
 
 impl Http for Web {
     fn send(&self, request: &Request) -> Result<Response, FetchError> {
-        read(self.ask(request, Redirects::Followed)?, request.takes)
+        read(self.ask(request, Taken::Whole)?, request.takes)
     }
 
     fn upload(&self, request: &Request) -> Result<Progress, FetchError> {
-        let answer = self.ask(request, Redirects::Heard)?;
+        let answer = self.ask(request, Taken::AsAnUploads)?;
         let place = said(&answer, http::header::LOCATION).map(str::to_owned);
         let taken = said(&answer, http::header::RANGE).and_then(end);
         Ok(Progress { response: read(answer, request.takes)?, place, taken })
     }
 
     fn listen(&self, request: &Request, hear: &mut dyn FnMut(&[u8]) -> bool) -> Result<u16, FetchError> {
-        let mut response = self.ask(request, Redirects::Followed)?;
+        let mut response = self.ask(request, Taken::AsItComes)?;
         let status = response.status().as_u16();
         hand_over(response.body_mut().with_config().limit(request.takes).reader(), hear)?;
         Ok(status)
@@ -266,8 +267,8 @@ fn hand_over(mut answer: impl Read, hear: &mut dyn FnMut(&[u8]) -> bool) -> Resu
 }
 
 impl Web {
-    /// Makes `request`: the service's answer, its body not yet read.
-    fn ask(&self, request: &Request, redirects: Redirects) -> Result<http::Response<Body>, FetchError> {
+    /// Makes `request`, whose answer is to be `taken` so: the service's answer, its body not yet read.
+    fn ask(&self, request: &Request, taken: Taken) -> Result<http::Response<Body>, FetchError> {
         let method = match request.method {
             Method::Get => http::Method::GET,
             Method::Post => http::Method::POST,
@@ -286,21 +287,25 @@ impl Web {
         }
         let built = builder.body(&request.body[..]).map_err(|err| FetchError::Unreachable(err.to_string()))?;
         let asked = agent.configure_request(built).timeout_per_read(Some(request.quiet));
-        let asked = match redirects {
-            Redirects::Followed => asked,
-            Redirects::Heard => asked.max_redirects(0),
+        let asked = match taken {
+            Taken::Whole => asked,
+            Taken::AsAnUploads => asked.max_redirects(0),
+            Taken::AsItComes => asked.accept_encoding("identity"),
         };
         Ok(agent.run(asked.build())?)
     }
 }
 
-/// What a redirect in answer to a request comes to.
+/// How the answer to a request is taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Redirects {
-    /// The request goes where it says.
-    Followed,
-    /// It is the answer.
-    Heard,
+enum Taken {
+    /// Whole, compressed on its way where the service can, from wherever a redirect says.
+    Whole,
+    /// As [`Whole`](Self::Whole), but that a redirect is the answer itself.
+    AsAnUploads,
+    /// A piece at a time as it comes: never compressed, for which a service may hold a piece back until
+    /// there is more.
+    AsItComes,
 }
 
 /// Which agent a request goes through.

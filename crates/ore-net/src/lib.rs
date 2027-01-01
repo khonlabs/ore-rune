@@ -55,6 +55,10 @@ const BUFFER: usize = 32 * 1024;
 /// version to the people who sent the picture.
 const USER_AGENT: &str = "Mozilla/5.0";
 
+/// [`USER_AGENT`], for a service: Google compresses an answer only for who says here too that it takes one
+/// (<https://developers.google.com/workspace/gmail/api/guides/performance#gzip>).
+const TAKES_GZIP: &str = "Mozilla/5.0 (gzip)";
+
 /// The formats Ore draws, so a server that has several sends one of these.
 const ACCEPT_PICTURES: &str = "image/webp,image/png,image/jpeg,image/gif,image/svg+xml,image/*;q=0.8";
 
@@ -99,7 +103,10 @@ impl Agents {
         let pictures = base().timeout_global(Some(TIMEOUT)).build();
         // An API's refusal is an answer to read, not a failure: its body says why. How long it may
         // keep quiet each request says.
-        let service = || base().timeout_per_write(Some(STUCK)).http_status_as_error(false).max_idle_age(KEPT);
+        let service = || {
+            let asking = base().user_agent(TAKES_GZIP).max_idle_age(KEPT);
+            asking.timeout_per_write(Some(STUCK)).http_status_as_error(false)
+        };
         let api = service().build();
         // Plain http, so only to this computer: no redirect may take it elsewhere, and no proxy
         // may carry it.

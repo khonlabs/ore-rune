@@ -9,7 +9,7 @@ publish.workspace = true
 [dependencies]
 # The system's own certificate checks (trust store, revocation, enterprise roots), as a browser's. The
 # cryptography is given it in code: with ureq's `rustls` feature comes a list of roots of its own.
-ureq = { workspace = true, features = ["rustls-no-provider", "platform-verifier"] }
+ureq = { workspace = true, features = ["gzip", "rustls-no-provider", "platform-verifier"] }
 # Mail servers' connections, checked the same way.
 rustls.workspace = true
 rustls-platform-verifier.workspace = true

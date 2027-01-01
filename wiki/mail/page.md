@@ -95,6 +95,9 @@ server และ `Content-Length` บอก server เองว่าที่�
 - **connection ใช้ซ้ำ** — account ที่ไม่มีอะไรใหม่ถาม API ทุก 15–45 s ([`Pace`](../sync/account-sync.md)) จึงเก็บ connection ไว้ `KEPT` (90 s; ของ ureq เองคือ 15 s
   ซึ่งหมดก่อนคำถามถัดไปเสมอ: ต่อและ handshake ใหม่ทุกคำถาม). เมื่อต้องต่อใหม่ config ของ TLS ที่อ่าน certificate ของระบบเป็นอันเดียวของ agent และจำ session กับ server ไว้
   (`as_the_agents`: ureq สร้าง config ใหม่ทุก connection ให้ request ที่ตั้งค่าของตัวเอง ซึ่งของ Ore ตั้งทุกอัน). `Http::let_go` ทิ้งที่เก็บไว้ (agent ใหม่). connection ที่เก็บไว้ถือ buffer 32 KB สี่อัน ไม่ใช่ 128 KB
+- **คำตอบมาแบบ gzip** — JSON ของ API ย่อได้หลายเท่า ureq คลายให้ระหว่างอ่าน และเพดานของ request นับสิ่งที่คลายแล้ว. Google ย่อให้ต่อเมื่อ User-Agent
+  [มีคำว่า gzip ด้วย](https://developers.google.com/workspace/gmail/api/guides/performance#gzip) (`TAKES_GZIP`; ของรูปไม่มี). คำตอบที่ฟังขณะมา (`Http::listen`: ของ model) ขอแบบไม่ย่อ
+  (`Taken::AsItComes`): server ที่ย่ออาจรอให้มีมากพอก่อนส่ง
 - **server ที่ตอบก่อนได้ request ครบ** (413 ของไฟล์ที่ใหญ่เกิน) — ureq เขียน body จนจบก่อนอ่าน และเขียนไม่ออก = ล้มทั้งคำขอ คำตอบที่มาถึงแล้วจึงหาย.
   `Lasting` อยู่ *ใต้* TLS (rustls ส่งของค้างก่อนอ่านเสมอ เขียนไม่ออกจึงอ่านไม่ได้): เขียน request ไม่ออกแล้วกลืนที่เหลือ อ่านคำตอบที่มาถึงก่อนขาด
   ไม่มี → `NotAsked`; TLS เขียนเองระหว่างอ่านคำตอบได้ (KeyUpdate) ล้มตอนนั้นไม่นับ เพราะ request ออกครบแล้ว (`Going`) — นับผิดคือเมลไปสองฉบับ. `Listening` อยู่ *เหนือ* TLS: ฟังทุกครั้งที่ส่งไปเป็นสองเท่าของครั้งก่อน เริ่มที่ 1 MB (Windows ฟังทีละ 0.5 s จึงฟังน้อยครั้ง) ถูกปฏิเสธ

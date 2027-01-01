@@ -63,7 +63,7 @@ Gmail อ่านเป็น scope เดียว (`SyncScope::Account`) ร�
 
 ## ทั้ง account เป็นอย่างไร (`surveying`)
 
-id ของทุกเมล แล้ว id ใต้ label ที่บอกอะไร (place, flag, หมวด) ทีละ label (`messages::under`: `messages.list` + `labelIds`, 500 ต่อหน้า, 5 unit) ประกอบเป็น label ของแต่ละฉบับ → `Survey`; `lacking` = ที่ไม่มีที่นี่ซึ่งใหม่กว่า
+id ของทุกเมล แล้ว id ใต้ label ที่บอกอะไร (place, flag, หมวด) ทีละ label (`messages::under`: `messages.list` + `labelIds`, 500 ต่อหน้า, 5 unit; ที่ใดที่ใช้แค่ id ขอแค่ id ด้วย `list_ids`: หน้าเต็มเหลือราว 4 KB หลัง gzip จาก 41) ประกอบเป็น label ของแต่ละฉบับ → `Survey`; `lacking` = ที่ไม่มีที่นี่ซึ่งใหม่กว่า
 ที่อ่านย้อนถึง (`after:`) หรือติดดาว, ว่างขณะ cursor ยังมีที่เหลือให้ list. ไม่อ่านเมลสักฉบับ: 10,000 ฉบับใช้ไม่กี่ร้อย unit
 
 ข้อความที่มี label `CHAT` (แชตเก่าของ Google) ไม่ใช่เมล: ที่ใดที่ list id ล้วน ขอรายการของ label นั้นมาตัดออก (`messages::chats`) และฉบับที่บรรยายมาแล้วมี label นั้นนับเป็นไม่มี (`Listed::missing`)
