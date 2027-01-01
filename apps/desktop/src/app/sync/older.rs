@@ -17,7 +17,7 @@ impl Syncs {
     /// to date whose servers hold some: on its way while any of it is being read, or is yet to be asked
     /// for, so that what the other servers give still comes; failed while what was asked for couldn't
     /// be read; none when no server holds any.
-    fn older_mail(&self, store: &MailStore, scope: Scope) -> OlderMail {
+    pub(super) fn older_mail(&self, store: &MailStore, scope: Scope) -> OlderMail {
         let mut stands = OlderMail::None;
         for behind in store.older_mail(scope) {
             let Some(syncing) = self.mail.get(behind.account) else { continue };
@@ -37,7 +37,13 @@ impl Syncs {
     /// Each account is asked by how far back its own mail goes: in All Inboxes, one that gets a hundred
     /// messages a day was read a few days back when one that gets one was read a year, and without the
     /// first's the days between would show as if it had none.
-    fn load_older(&mut self, store: &mut MailStore, scope: Scope, back_to: Option<Timestamp>, now: Timestamp) -> bool {
+    pub(super) fn load_older(
+        &mut self,
+        store: &mut MailStore,
+        scope: Scope,
+        back_to: Option<Timestamp>,
+        now: Timestamp,
+    ) -> bool {
         let short: Vec<Behind> = store.older_mail(scope).into_iter().filter(|b| b.is_short_of(back_to)).collect();
         let mut asked = false;
         for Behind { account, scope, .. } in short {

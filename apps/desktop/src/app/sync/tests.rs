@@ -38,7 +38,7 @@ use crate::testing::{click, command, demo, press, rows, settle, shift_command, s
 pub(super) const SYNCED: AccountId = AccountId(3);
 
 /// A server for the account kept up to date, whose every job panics as a bug in a session would.
-struct Broken;
+pub(super) struct Broken;
 
 impl Servers for Broken {
     fn session(&mut self, account: &Account) -> Option<Box<dyn Session>> {
@@ -110,12 +110,12 @@ impl Session for Panics {
     }
 }
 
-fn name(remote: &str) -> RemoteMailboxId {
+pub(super) fn name(remote: &str) -> RemoteMailboxId {
     RemoteMailboxId::new(remote)
 }
 
 /// A message the server calls `remote`, unread in its Inbox, which came `minutes` in.
-fn header(remote: &str, minutes: i64) -> Header {
+pub(super) fn header(remote: &str, minutes: i64) -> Header {
     Header {
         reference: RemoteRef::new(remote),
         mailboxes: vec![name("INBOX")],
