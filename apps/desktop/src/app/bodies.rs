@@ -533,8 +533,7 @@ impl Stage {
 impl App {
     /// Reads the bodies the reader shows and loads their pictures, and reads those the
     /// assistant's requests wait for, a few at a time until none that came is left unread; then
-    /// the pages the composers enclose, their pictures on the web loaded where the person loads
-    /// them unasked; and the pictures set in what the composers write.
+    /// the pages the composers enclose; and the pictures set in what the composers write.
     pub(crate) fn refresh_bodies(&mut self) -> bool {
         let shown = reader::shown(self);
         let from_web: HashSet<MessageId> =
@@ -550,10 +549,23 @@ impl App {
                 break;
             }
         }
-        let from_web = self.choices.remote_content.loads_unasked(false);
+        let enclosing = self.dock.enclosures().map(|(composer, _)| composer);
+        let from_web: HashSet<ComposerId> =
+            enclosing.filter(|&composer| self.loads_enclosed_from_web(composer)).collect();
         changed
-            | self.bodies.refresh_enclosed(self.dock.enclosures(), from_web)
+            | self.bodies.refresh_enclosed(self.dock.enclosures(), |composer| from_web.contains(&composer))
             | self.bodies.refresh_drafted(self.dock.pictures())
+    }
+
+    /// Whether the pictures on the web load in the page composer `composer` encloses: as they do where
+    /// the person reads the message it answers, so answering or forwarding one never tells its sender
+    /// what reading it didn't. A draft gone on with names no message, and loads them as one read outside
+    /// Junk does.
+    pub(crate) fn loads_enclosed_from_web(&self, composer: ComposerId) -> bool {
+        match self.dock.answered(composer) {
+            Some(message) => reader::loads_remote_images(self, message),
+            None => self.choices.remote_content.loads_unasked(false),
+        }
     }
 }
 

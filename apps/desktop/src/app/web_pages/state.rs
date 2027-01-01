@@ -51,8 +51,8 @@ pub(crate) enum Event<V> {
     Said(PageEvent),
     /// The person reads at this scale now.
     Scaled(f32),
-    /// Its pictures on the web load now, as they didn't before.
-    WebLoads,
+    /// Its pictures on the web load now, as they didn't before, or no longer do.
+    WebTurned,
     /// It couldn't be made safe, or its web view failed at what it was asked, or ended.
     Failed,
 }
@@ -167,8 +167,8 @@ pub(crate) fn step<V>(state: &mut State<V>, event: Event<V>) -> Vec<Effect> {
         Event::Opened { view, scale } => opened(state, view, scale),
         Event::Said(event) => said(state, event),
         Event::Scaled(scale) => scaled(state, scale),
-        // One not open yet asks for them as it opens.
-        Event::WebLoads => match state.look().filter(|_| state.opened().is_some()) {
+        // One not open yet asks for what loads as it opens.
+        Event::WebTurned => match state.look().filter(|_| state.opened().is_some()) {
             Some(look) => made_again(state, look),
             None => Vec::new(),
         },

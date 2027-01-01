@@ -134,9 +134,11 @@ pub trait ComposerHost: 'static {
     /// written in, for the composer to show as it was written: `None` while it is being read,
     /// and where it has no HTML, which shows as its text.
     fn enclosed_page(&self, composer: ComposerId) -> Option<&Document>;
-    /// How far picture `source` of composer `composer`'s enclosed page has come: one on the web
-    /// the host won't fetch for it is [`Picture::Unavailable`].
+    /// How far picture `source` of composer `composer`'s enclosed page has come.
     fn enclosed_picture(&self, composer: ComposerId, source: SourceId) -> Picture<'_>;
+    /// Whether the pictures on the web of composer `composer`'s enclosed page load; until they do,
+    /// their words stand for them.
+    fn loads_enclosed_from_web(&self, composer: ComposerId) -> bool;
     /// How far the picture `content_id` the person set in composer `composer`'s message has come
     /// ([`Dock::pictures`]): decoded, it shows among the words; until then, its name does.
     fn picture(&self, composer: ComposerId, content_id: &str) -> Picture<'_>;
