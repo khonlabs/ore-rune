@@ -288,6 +288,10 @@ impl SettingsHost for App {
         calendar::settings_page(self, k, layer)
     }
 
+    fn close_calendar_settings(&mut self) {
+        self.calendar.half.close_settings();
+    }
+
     fn ai_setup(&self) -> &ore_ai::Setup {
         self.assistant.setup()
     }

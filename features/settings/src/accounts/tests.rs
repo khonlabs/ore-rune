@@ -6,7 +6,7 @@ use ore_core::{
 use rune::{Key, KeyEvent, KeyPlatform, Mods, Runtime};
 
 use crate::account::{access, lost};
-use crate::tests::{Host, element, opened, pick, settle, shown};
+use crate::tests::{Host, element, opened, pick, reach, settle, shown, window_of};
 use crate::{Removal, SettingsHost};
 
 /// Settings open on Accounts.
@@ -80,6 +80,20 @@ fn the_accounts_are_listed_as_the_sidebar_lists_them_and_each_opens_its_page() {
     tab_to(&mut rt, "settings-account-1");
     press(&mut rt, Key::Text(" ".to_owned()), Mods::default());
     assert_eq!(rt.state.settings.opened_account(), Some(PERSONAL), "Space opens the row in focus");
+}
+
+#[test]
+fn an_accounts_page_opens_at_its_top_however_far_down_the_list_was() {
+    let mut rt = window_of((900.0, 320.0));
+    rt.click("settings-button");
+    settle(&mut rt);
+    pick(&mut rt, "Accounts");
+    let before = top(&rt, "settings-account-1");
+    reach(&mut rt, "Add…", |e| e.key.as_deref() == Some("settings-add-account"));
+    assert!(top(&rt, "settings-account-1") < before, "the list is scrolled down");
+    click(&mut rt, "settings-account-2");
+    let page = top(&rt, "settings-page-accounts-2");
+    assert!(top(&rt, "settings-account-back") >= page, "the way back shows at the top of its page");
 }
 
 #[test]

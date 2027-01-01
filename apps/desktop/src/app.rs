@@ -519,12 +519,10 @@ impl App {
         }
     }
 
-    /// Closes Settings, once what it has written is kept, and what its Calendar page has open:
-    /// Settings covers the window, and what comes forward (a composer, a notification's message, an
-    /// alert's event) mustn't sit behind it.
+    /// Closes Settings, once what it has written is kept: it covers the window, and what comes forward
+    /// (a composer, a notification's message, an alert's event) mustn't sit behind it.
     pub(crate) fn close_settings(&mut self) {
         ore_feature_settings::close(self);
-        self.calendar.half.close_settings();
     }
 
     /// Sets how large the person reads what messages say, and keeps it for the next launch. False

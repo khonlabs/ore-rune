@@ -10,7 +10,7 @@ use ore_core::{Account, AccountId};
 use crate::accounts::Accounts;
 use crate::ai::AiPage;
 use crate::shortcuts::{self, Changing};
-use crate::{SettingsHost, account, accounts, ai, general};
+use crate::{SettingsHost, account, accounts, ai, general, mail};
 
 /// The panel's size, in points: room for a setting's words beside its control. The window's
 /// margin caps its height.
@@ -23,6 +23,7 @@ pub enum Page {
     #[default]
     General,
     Accounts,
+    Mail,
     /// The calendar's choices, as the host's calendar lays them out
     /// ([`SettingsHost::calendar_settings`]).
     Calendar,
@@ -33,12 +34,13 @@ pub enum Page {
 
 impl Page {
     /// Every page, in the order of the panel's tabs.
-    const ALL: [Self; 5] = [Self::General, Self::Accounts, Self::Calendar, Self::Ai, Self::Shortcuts];
+    const ALL: [Self; 6] = [Self::General, Self::Accounts, Self::Mail, Self::Calendar, Self::Ai, Self::Shortcuts];
 
     fn title(self) -> &'static str {
         match self {
             Self::General => "General",
             Self::Accounts => "Accounts",
+            Self::Mail => "Mail",
             Self::Calendar => "Calendar",
             Self::Ai => "AI",
             Self::Shortcuts => "Shortcuts",
@@ -50,6 +52,7 @@ impl Page {
         match self {
             Self::General => "general",
             Self::Accounts => "accounts",
+            Self::Mail => "mail",
             Self::Calendar => "calendar",
             Self::Ai => "ai",
             Self::Shortcuts => "shortcuts",
@@ -225,10 +228,12 @@ pub fn close<H: SettingsHost>(host: &mut H) {
     host.settings_mut().close();
 }
 
-/// Keeps what the page shown has written and not yet kept, before the person goes on from it.
+/// Keeps what the page shown has written and not yet kept, and closes what the calendar's has open,
+/// before the person goes on from it.
 fn leave_page<H: SettingsHost>(host: &mut H) {
     account::keep_aliases(host);
     ai::keep_written(host);
+    host.close_calendar_settings();
 }
 
 /// Shows `page`, while the panel is open, keeping first what the page before it has written.
@@ -249,6 +254,13 @@ pub fn open_at<H: SettingsHost>(host: &mut H, spot: Spot, tx: &mut Tx) {
     tx.scroll_into_view(spot.key());
 }
 
+/// The key of what scrolls while `page` shows: one of its own for each page, and for each account's, so
+/// that each opens at its top.
+fn scrolled(settings: &Settings, page: Page) -> String {
+    let account = settings.opened_account().map(|id| format!("-{}", id.0)).unwrap_or_default();
+    format!("settings-page-{}{account}", page.name())
+}
+
 /// The panel, while open: its tabs above the page they show, which scrolls when it is taller than
 /// the window allows; each page opens at its top. Escape, the close button or a click outside
 /// close it.
@@ -257,7 +269,7 @@ pub fn overlay<H: SettingsHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) 
     let k = &scheme.kit;
     let titles = Page::ALL.map(Page::title);
     let shown = Page::ALL.iter().position(|&each| each == page);
-    // Five pages in interface type always fit the panel, whose width is fixed and narrower than the
+    // Six pages in interface type always fit the panel, whose width is fixed and narrower than the
     // window's least: they never scroll, and keep the groove's edge, which scrolling clips.
     let tabs = SegmentedControl::new(&titles, shown)
         .label("Settings pages")
@@ -276,6 +288,7 @@ pub fn overlay<H: SettingsHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) 
     let content = match page {
         Page::General => general::view(host, k),
         Page::Accounts => accounts::view(host, k),
+        Page::Mail => mail::view(host, k),
         Page::Calendar => host.calendar_settings(k, &mut over_page),
         Page::Ai => ai::view(host, k, &mut over_page),
         Page::Shortcuts => shortcuts::view(host, k),
@@ -288,7 +301,7 @@ pub fn overlay<H: SettingsHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) 
         .child(row().w_full().px(widgets::dialog_inset(k)).child(tabs))
         .child(
             col()
-                .key(format!("settings-page-{}", page.name()))
+                .key(scrolled(host.settings(), page))
                 .w_full()
                 .grow(1.0)
                 .shrink()
@@ -307,6 +320,6 @@ pub fn overlay<H: SettingsHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) 
     match page {
         Page::Accounts => accounts::overlay(host, k, layer),
         Page::Shortcuts => shortcuts::overlay(host, k, layer),
-        Page::General | Page::Calendar | Page::Ai => {}
+        Page::General | Page::Mail | Page::Calendar | Page::Ai => {}
     }
 }

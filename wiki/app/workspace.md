@@ -49,7 +49,7 @@ sources:
   แถบบนไม่มี strip, เมนู bar ไม่มี New Tab / Next Tab / Previous Tab, เมนูของแถวไม่มี Open in New Tab
   (`ReaderHost::has_tabs`) และ Shortcuts ไม่มีกลุ่ม Tabs
 - **เมนูของ strip** — คลิกขวาที่ไหนก็ได้บน strip (แท็บหรือที่ว่างถัดจากแท็บ): New Tab และ Turn Off Tabs… ซึ่งไม่ปิดเอง
-  แต่เปิด Settings › General ที่สวิตช์ Tabs (`WorkspaceHost::show_tabs_setting` → `settings::open_at(Spot::WindowTabs)`) ให้ผู้ใช้ปิดเอง
+  แต่เปิด Settings › General ที่สวิตช์ Window tabs (`WorkspaceHost::show_tabs_setting` → `settings::open_at(Spot::WindowTabs)`) ให้ผู้ใช้ปิดเอง
   จะได้รู้ว่าเปิดกลับมาได้ที่ไหน; แถวนั้นมีเส้นขอบ `border_focus` (`ore_ui::settings::marked`) และเลื่อนมาให้เห็น
   (`Tx::scroll_into_view`) จนผู้ใช้ออกจากหน้านั้น
 - **กรอบ (`frame`)** — pane เดียวในแท็บวางบนหน้าต่างเลยแบบหน้าใน browser (`Fit::alone`) เว้น list ที่อยู่ในกรอบของมันเสมอ เพราะข้อความจะเปิดข้าง ๆ

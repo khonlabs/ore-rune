@@ -1,14 +1,14 @@
 //! Settings: a panel over the window, opened with the gear at the foot of the sidebar or with ⌘,
 //! ([`OPEN`]), or by the window at one of its settings, marked there ([`open_at`]). Its pages are
-//! General, where the person makes the [`Choices`] that hold for the whole app (how Ore looks,
-//! whether the window works in tabs, whether pictures on the web load unasked, whether Ore tells of new
-//! mail, how long a message sent can be taken back) and, where the host's system tells, sees which
-//! app opens email links ([`MailApp`]) and whether the system shows Ore's notifications
+//! General, where the person makes those of the [`Choices`] that hold for the whole app (how Ore looks,
+//! whether the window works in tabs, what Ore tells of beyond it) and, where the host's system tells,
+//! sees which app opens email links ([`MailApp`]) and whether the system shows Ore's notifications
 //! ([`NotificationAccess`]), and, where the copy keeps itself current, which Ore it is and its
 //! updates ([`Updates`]), which also put a button at the foot of the sidebar while a newer Ore
 //! waits for the person ([`update_button`]); Accounts, which adds an account, puts the accounts in
 //! the sidebar's order and opens each to sign it in again, name it, say how its mail goes out
-//! and remove it; Calendar, where the host's calendar lays out its own choices
+//! and remove it; Mail, with the rest of the [`Choices`], of how mail is listed, read and sent;
+//! Calendar, where the host's calendar lays out its own choices
 //! ([`SettingsHost::calendar_settings`]); AI, which sets the assistant up with a provider, the
 //! person's own key for it and its model ([`AiPage`]); and Shortcuts, which turns single keys off or on,
 //! lists every key, as the host's features read them ([`SettingsHost::shortcuts`]), and changes each
@@ -23,6 +23,7 @@ mod ai;
 mod choices;
 mod filters;
 mod general;
+mod mail;
 mod mail_app;
 mod notifications;
 mod panel;
@@ -120,6 +121,8 @@ pub trait SettingsHost: 'static {
     /// The Calendar page, as the calendar lays out its own choices; what it lays over the page,
     /// as an open menu, goes in `layer`.
     fn calendar_settings(&self, k: &Kit, layer: &mut Vec<El>) -> El;
+    /// Closes what the Calendar page has open over it, as the person leaves it.
+    fn close_calendar_settings(&mut self);
     /// What the person set up for the assistant.
     fn ai_setup(&self) -> &ore_ai::Setup;
     /// Takes in `change` to the assistant's setup, and keeps it for the next launch. True when it

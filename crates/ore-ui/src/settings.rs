@@ -11,7 +11,7 @@ pub fn section(k: &Kit, title: &str, rows: Vec<El>) -> El {
     let mut lines = col().w_full();
     for (at, setting) in rows.into_iter().enumerate() {
         if at > 0 {
-            lines = lines.child(hairline(k));
+            lines = lines.child(hairline(k).key(format!("line-{at}")));
         }
         lines = lines.child(setting);
     }
@@ -20,6 +20,7 @@ pub fn section(k: &Kit, title: &str, rows: Vec<El>) -> El {
         .gap(space::SM)
         .child(text(title).font(k.ty.small_medium).color(k.c.text_muted).px(space::MD))
         .child(card(k, lines))
+        .key(format!("section-{title}"))
 }
 
 /// The card a group of settings lies in.
@@ -81,7 +82,8 @@ pub fn caption(k: &Kit, words: impl Into<String>, warns: bool) -> El {
 }
 
 /// A setting with a [`caption`] of its own under its name, as a warning, or more than words there;
-/// one with nothing to change for now has no control.
+/// one with nothing to change for now has no control. It goes by its name among the others of its
+/// card, so one that comes or goes leaves the rest as they are.
 pub fn setting_with_detail(k: &Kit, name: &str, detail: El, control: impl Into<Option<El>>) -> El {
     row()
         .w_full()
@@ -98,6 +100,7 @@ pub fn setting_with_detail(k: &Kit, name: &str, detail: El, control: impl Into<O
                 .child(detail),
         )
         .children(control.into())
+        .key(format!("setting-{name}"))
 }
 
 /// How thick the outline of a setting the person was sent to is: as a row a menu acts on.

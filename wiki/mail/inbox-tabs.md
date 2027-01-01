@@ -24,7 +24,7 @@ sources:
   `Provider::has_categories`); `tab_of(id, tabs)` พับหมวดที่ปิดอยู่เข้า
   Primary; `in_tab`, `unread_in_tabs(scope, tabs, conversations)` → `TabCounts` (นับ conversation เมื่อรวม conversation)
 - **เปิดแท็บไหน (`Tabs`)** — bitset ของหมวดนอก Primary (`Tabs::DEFAULT` = Promotions + Social + Updates, Forums ปิด);
-  Primary มีเองเมื่อเปิดอย่างน้อยหนึ่ง; ไม่เปิดเลย → ไม่มีแถบ; Settings › General › Inbox Tabs สวิตช์ต่อหมวด
+  Primary มีเองเมื่อเปิดอย่างน้อยหนึ่ง; ไม่เปิดเลย → ไม่มีแถบ; Settings › Mail › Inbox Tabs สวิตช์ต่อหมวด
   (`Choice::InboxTabs`, `inbox.tabs` = list ของ `Category::name`)
 - **แถบ (`message-list/tabs`)** — แสดงเหนือ list เฉพาะ scope ที่เป็น inbox (All Inboxes หรือ mailbox `MailboxRole::Inbox`) และ
   ไม่ใช่ผลค้นหา; `MessageList::tab: Option<Category>` (None = All) เป็นของทุก inbox, เริ่มที่ All ทุกครั้งที่เปิด Ore;

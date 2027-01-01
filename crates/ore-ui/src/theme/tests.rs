@@ -103,6 +103,17 @@ fn a_control_that_is_on_is_in_ink_so_that_ember_says_only_what_is_worth_noticing
 }
 
 #[test]
+fn a_switch_that_is_off_is_seen_and_never_as_bright_as_one_that_is_on() {
+    for theme in [Theme::ore(), Theme::new(Accent::Chosen(SystemAccent::new(srgb(0x953D96), srgb(0xA550A7))))] {
+        let light = theme.scheme(false, Contrast::Standard, PaneStyle::Separate).kit.c;
+        assert_eq!(light.knob, Color::WHITE, "over a fill far lighter than ink");
+        let dark = theme.scheme(true, Contrast::Standard, PaneStyle::Separate).kit.c;
+        assert_eq!(dark.knob, dark.text_muted, "white would be as bright as the fill of one that is on");
+        assert_ne!(dark.knob, dark.layer_04, "and it stands out from its own fill");
+    }
+}
+
+#[test]
 fn an_accent_the_person_chose_takes_embers_place_in_either_appearance() {
     let (light, dark) = (srgb(0x953D96), srgb(0xA550A7));
     let chosen = Accent::Chosen(SystemAccent::new(light, dark));

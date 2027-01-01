@@ -1,19 +1,13 @@
 use std::collections::HashMap;
-use std::time::Duration;
 
-use ore_core::chat::{ChatOrder, ConversationView};
-use ore_core::density::Density;
-use ore_core::document::RemoteContent;
-use ore_core::newer::Reveal;
-use ore_core::renderer::Renderer;
-use ore_core::{AccountEdit, AccountId, Category, MailStore, Platform, Tabs, fixture};
+use ore_core::{AccountEdit, AccountId, MailStore, Platform, fixture};
 use ore_ui::keys::{Keymap, Reads, ShortcutGroup};
 use ore_ui::{Contrast, PaneStyle, Theme};
 use rune::{Cx, El, ElementInfo, Env, Key, KeyEvent, Mods, Runtime, Tx, row, text};
 use rune_kit::Kit;
 
 use super::*;
-use crate::general::AppIcon;
+use crate::general::badge_detail;
 
 pub(crate) struct Host {
     theme: Theme,
@@ -48,6 +42,8 @@ pub(crate) struct Host {
     /// How many times the person asked to look for a newer Ore, and to take the one on offer.
     pub(crate) checks: usize,
     pub(crate) installs: usize,
+    /// How many times what the calendar's page has open was to close.
+    pub(crate) calendar_closed: usize,
     pub(crate) ai: ore_ai::Setup,
     /// The keys sent to the credential store, in turn, by provider: none for one forgotten.
     pub(crate) keys: Vec<(ore_ai::Provider, Option<String>)>,
@@ -188,6 +184,10 @@ impl SettingsHost for Host {
         text("The calendar's choices").key("calendar-settings")
     }
 
+    fn close_calendar_settings(&mut self) {
+        self.calendar_closed += 1;
+    }
+
     fn ai_setup(&self) -> &ore_ai::Setup {
         &self.ai
     }
@@ -261,7 +261,7 @@ pub(crate) fn window() -> Runtime<Host> {
 }
 
 /// A window `size` across, Settings closed.
-fn window_of(size: (f32, f32)) -> Runtime<Host> {
+pub(crate) fn window_of(size: (f32, f32)) -> Runtime<Host> {
     let host = Host {
         theme: Theme::ore(),
         settings: Settings::default(),
@@ -282,6 +282,7 @@ fn window_of(size: (f32, f32)) -> Runtime<Host> {
         updates: None,
         checks: 0,
         installs: 0,
+        calendar_closed: 0,
         ai: ore_ai::Setup::default(),
         keys: Vec::new(),
         asked: 0,
@@ -412,48 +413,13 @@ fn the_panes_are_set_apart_or_joined_as_chosen() {
 }
 
 #[test]
-fn the_message_list_shows_rows_in_full_or_compact_as_chosen() {
-    let mut rt = opened();
-    assert_eq!(rt.state.choices.list_density, Density::Full);
-    pick(&mut rt, "Compact");
-    assert_eq!(rt.state.made, [Choice::ListDensity(Density::Compact)]);
-    assert_eq!(rt.state.choices.list_density, Density::Compact);
-    pick(&mut rt, "Full");
-    assert_eq!(rt.state.choices.list_density, Density::Full);
-}
-
-#[test]
-fn what_shows_designed_mail_is_chosen_where_the_system_has_a_web_view() {
-    let mut rt = opened();
-    assert!(rt.find("settings-renderer").is_none(), "nothing to choose between");
-    rt.update(|host, _| host.has_web_view = true);
-    settle(&mut rt);
-    assert_eq!(rt.state.choices.renderer, Renderer::Ore);
-    pick(&mut rt, "Web View");
-    pick(&mut rt, "Automatic");
-    assert_eq!(rt.state.made, [Choice::Renderer(Renderer::WebView), Choice::Renderer(Renderer::Automatic)]);
-    assert_eq!(rt.state.choices.renderer, Renderer::Automatic);
-}
-
-#[test]
-fn the_switch_loads_pictures_on_the_web_unasked_and_again_on_request() {
-    let mut rt = opened();
-    rt.click("settings-remote-content");
-    settle(&mut rt);
-    assert_eq!(rt.state.choices.remote_content, RemoteContent::Load);
-    rt.click("settings-remote-content");
-    settle(&mut rt);
-    assert_eq!(rt.state.made, [Choice::RemoteContent(RemoteContent::Load), Choice::RemoteContent(RemoteContent::Ask)],);
-}
-
-#[test]
 fn the_unread_count_on_the_icon_is_offered_where_the_platform_shows_one() {
-    assert_eq!(AppIcon::on(Platform::Mac).map(|icon| icon.place), Some("Dock"));
-    assert_eq!(AppIcon::on(Platform::Windows).map(|icon| icon.place), Some("Taskbar"));
-    assert_eq!(AppIcon::on(Platform::Linux), None, "nothing shows a count on an app's icon there");
+    assert!(badge_detail(Platform::Mac).is_some_and(|detail| detail.contains("Dock icon")));
+    assert!(badge_detail(Platform::Windows).is_some_and(|detail| detail.contains("taskbar button")));
+    assert_eq!(badge_detail(Platform::Linux), None, "nothing shows a count on an app's icon there");
 
     let mut rt = opened();
-    match AppIcon::on(Platform::current()) {
+    match badge_detail(Platform::current()) {
         Some(_) => {
             press(&mut rt, "settings-unread-badge");
             assert_eq!(rt.state.made, [Choice::UnreadBadge(false)]);
@@ -461,24 +427,6 @@ fn the_unread_count_on_the_icon_is_offered_where_the_platform_shows_one() {
         }
         None => assert!(rt.find("settings-unread-badge").is_none()),
     }
-}
-
-#[test]
-fn conversations_read_as_threads_or_as_chats_newest_first_or_last() {
-    let mut rt = opened();
-    pick(&mut rt, "Chat");
-    assert_eq!(rt.state.choices.conversation_view, ConversationView::Chat);
-    press(&mut rt, "settings-chat-newest-first");
-    assert_eq!(rt.state.choices.chat_order, ChatOrder::OldestFirst);
-    pick(&mut rt, "Thread");
-    assert_eq!(
-        rt.state.made,
-        [
-            Choice::ConversationView(ConversationView::Chat),
-            Choice::ChatOrder(ChatOrder::OldestFirst),
-            Choice::ConversationView(ConversationView::Thread),
-        ]
-    );
 }
 
 #[test]
@@ -523,39 +471,6 @@ fn tabs_are_turned_off_in_general_where_the_window_sends_the_person_scrolled_to(
 }
 
 #[test]
-fn new_mail_above_the_list_brings_a_button_or_scrolls_up_to_it() {
-    let mut rt = opened();
-    assert_eq!(rt.state.choices.newer_mail, Reveal::Button);
-    pick_of(&mut rt, "settings-newer-mail", "Scroll Up");
-    assert_eq!(rt.state.choices.newer_mail, Reveal::Scroll);
-    pick_of(&mut rt, "settings-newer-mail", "Show Button");
-    assert_eq!(rt.state.made, [Choice::NewerMail(Reveal::Scroll), Choice::NewerMail(Reveal::Button)]);
-}
-
-#[test]
-fn each_category_but_primary_has_a_tab_to_turn_on_or_off() {
-    let mut rt = opened();
-    assert!(rt.find("settings-inbox-tab-primary").is_none(), "Primary shows while any tab is on");
-    press(&mut rt, "settings-inbox-tab-forums");
-    press(&mut rt, "settings-inbox-tab-promotions");
-    let tabs = Tabs::DEFAULT.with(Category::Forums, true).with(Category::Promotions, false);
-    assert_eq!(rt.state.choices.inbox_tabs, tabs);
-    for category in [Category::Social, Category::Updates, Category::Forums] {
-        press(&mut rt, &format!("settings-inbox-tab-{}", category.name()));
-    }
-    assert_eq!(rt.state.choices.inbox_tabs, Tabs::NONE, "all off, the Inbox is one list");
-}
-
-#[test]
-fn the_hold_to_take_a_message_back_is_off_or_up_to_thirty_seconds() {
-    let mut rt = opened();
-    pick_of(&mut rt, "settings-undo-send", "Off");
-    assert_eq!(rt.state.choices.undo_send, Duration::ZERO);
-    pick_of(&mut rt, "settings-undo-send", "30 s");
-    assert_eq!(rt.state.made, [Choice::UndoSend(Duration::ZERO), Choice::UndoSend(Duration::from_secs(30))]);
-}
-
-#[test]
 fn the_calendar_page_is_the_hosts_with_what_it_lays_over_the_panel_on_top() {
     let mut rt = opened();
     pick(&mut rt, "Calendar");
@@ -570,4 +485,5 @@ fn the_calendar_page_is_the_hosts_with_what_it_lays_over_the_panel_on_top() {
 
     pick(&mut rt, "General");
     assert!(!shown(&rt, "calendar-settings-over"), "only while its page is shown");
+    assert!(rt.state.calendar_closed > 0, "and closed as the person leaves it");
 }

@@ -213,6 +213,12 @@ const ALL: &[Scene] = &[
         s.notify_through(Arc::new(MemoryNotifier::allowing(Permission::Denied)));
         s.settings.open();
     }),
+    // Settings on Mail: how the list shows, the Inbox's tabs, how mail reads and how it is sent.
+    ("settings-mail", |s: &mut App| {
+        scene_reading(s, fixture::WORK_INBOX);
+        s.settings.open();
+        s.settings.show(Page::Mail);
+    }),
     // Settings on Calendar: how weeks and days are laid out, a second zone, declined events.
     ("settings-calendar", |s: &mut App| {
         scene_reading(s, fixture::WORK_INBOX);
