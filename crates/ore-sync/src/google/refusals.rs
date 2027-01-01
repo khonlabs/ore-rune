@@ -13,10 +13,12 @@ const THROTTLED: [&str; 4] = ["rateLimitExceeded", "userRateLimitExceeded", "dai
 /// Why Google turns down a request the person didn't allow Ore when they signed in.
 const NOT_ALLOWED: [&str; 2] = ["insufficientPermissions", "ACCESS_TOKEN_SCOPE_INSUFFICIENT"];
 
-/// Why Google turns down all a client asks of an account, whatever it is: the account's
-/// administrator lets no such app in, or the client isn't one of the API's. Signing in again
-/// changes neither, so the account waits, as for a service that is down, and says why.
-const SHUT_OUT: [&str; 3] = ["domainPolicy", "accessNotConfigured", "SERVICE_DISABLED"];
+/// Why Google turns down all a client asks of an account, whatever it is, for what the account's
+/// administrator decided: no such app is let in.
+const BARRED: [&str; 1] = ["domainPolicy"];
+
+/// The same, for what whoever made the client has yet to do: the API is off in its project.
+const SWITCHED_OFF: [&str; 2] = ["accessNotConfigured", "SERVICE_DISABLED"];
 
 /// Why Google gives a request up over another at the same thing at once, which it may not meet
 /// again.
@@ -67,6 +69,16 @@ pub(crate) fn is_not_allowed(body: &[u8]) -> bool {
     reasons(body).is_some_and(|said| said.has_any(&NOT_ALLOWED))
 }
 
+/// Why an API lets a client at no account, whatever it asks. Signing in again changes neither, so the
+/// account waits, as for a service that is down, and says why.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShutOut {
+    /// The account's administrator lets no such app in.
+    Barred,
+    /// The API is off in the client's Google Cloud project.
+    SwitchedOff,
+}
+
 /// How Google says why it turned a request down (Google's JSON error format).
 #[derive(Deserialize)]
 struct Refusal {
@@ -99,9 +111,15 @@ impl Said {
         self.errors.iter().chain(&self.details).any(|given| reasons.contains(&given.reason.as_str()))
     }
 
-    /// Whether it shuts Ore out of the account, whatever it asks.
-    pub fn shuts_out(&self) -> bool {
-        self.has_any(&SHUT_OUT)
+    /// What shuts Ore out of the account, whatever it asks, if it does.
+    pub fn shut_out(&self) -> Option<ShutOut> {
+        if self.has_any(&BARRED) {
+            Some(ShutOut::Barred)
+        } else if self.has_any(&SWITCHED_OFF) {
+            Some(ShutOut::SwitchedOff)
+        } else {
+            None
+        }
     }
 
     /// Whether the request met another at the same thing, and may not the next time.

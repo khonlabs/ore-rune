@@ -45,7 +45,7 @@ fn identity(email: &str, name: Option<&str>) -> Identity {
 fn ore_signs_in_to_microsoft_as_a_public_client_that_can_stay_signed_in() {
     let client = client("ore-client".to_owned());
     assert!(client.authorize.starts_with("https://login.microsoftonline.com/common/"));
-    assert_eq!((client.secret, client.revoke), (None, None));
+    assert_eq!(client.secret, None);
     assert!(client.scopes.iter().any(|scope| scope == "offline_access"), "or no refresh token comes");
     assert!(["Mail.ReadWrite", "Mail.Send"].iter().all(|scope| client.scopes.iter().any(|s| s == scope)));
 }

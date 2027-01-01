@@ -20,6 +20,9 @@ pub(crate) enum Refusal {
     ConsentMissing,
     /// Ore isn't let in to the account, whatever the person themselves allows.
     ShutOut,
+    /// The service doesn't take the client Ore asks as: it was deleted, or its secret changed. The
+    /// person may sign in through another.
+    ClientGone,
     /// The service is too busy, or failed on its own.
     Busy,
     /// The service made nothing of how Ore asked, whoever signs in.
@@ -42,6 +45,7 @@ impl Refusal {
             ("invalid_grant", Some(beside)) if WANTED_ON_THE_PAGE.contains(&beside) => Self::StepWanted,
             ("invalid_grant", _) => Self::Ended,
             ("unauthorized_client" | "access_denied" | "admin_policy_enforced", _) => Self::ShutOut,
+            ("invalid_client" | "deleted_client", _) => Self::ClientGone,
             ("temporarily_unavailable" | "server_error", _) => Self::Busy,
             _ => Self::Misasked,
         }
@@ -57,6 +61,11 @@ impl Refusal {
             Self::ShutOut => {
                 format!("{service} doesn’t let Ore in to this account: your organization may have to allow it.")
             }
+            Self::ClientGone => {
+                format!(
+                    "{service} no longer takes the client Ore signs in with: it was deleted, or its secret changed."
+                )
+            }
             Self::Busy => format!("{service} can’t sign you in right now."),
             Self::Misasked => format!("{service} didn’t take the way Ore asked to sign in."),
         }
@@ -68,7 +77,7 @@ impl Refusal {
     pub(crate) fn stops(self, service: &str) -> ServerError {
         let why = self.told(service);
         match self {
-            Self::Ended | Self::StepWanted | Self::ConsentMissing => ServerError::SignInRefused(why),
+            Self::Ended | Self::StepWanted | Self::ConsentMissing | Self::ClientGone => ServerError::SignInRefused(why),
             Self::ShutOut | Self::Busy | Self::Misasked => ServerError::Unavailable(why),
         }
     }

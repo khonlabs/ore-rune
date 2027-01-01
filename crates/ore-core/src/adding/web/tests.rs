@@ -52,30 +52,48 @@ fn only_the_accounts_own_sign_in_renews_it() {
 #[test]
 fn a_sign_in_that_renews_takes_no_other_account_than_its_own_and_one_that_adds_takes_any() {
     let account = signed_in(AccountId(9), Provider::Gmail, "nok@gmail.com", None);
-    let renew = WebSignIn::Renew(Renewal::of(&account).unwrap());
+    let renew = WebSignIn::Renew(Renewal::of(&account).unwrap(), None);
     assert_eq!(renew.service(), Service::Google);
     assert_eq!(renew.mismatch("nok@gmail.com"), None);
     assert!(renew.mismatch("ploy@gmail.com").is_some());
-    let add = WebSignIn::Add(Service::Google);
+    let add = WebSignIn::Add(Access::FounderGoogle(Secret::new("open sesame")));
     assert_eq!((add.service(), add.mismatch("ploy@gmail.com")), (Service::Google, None));
 }
 
 #[test]
 fn gmail_is_offered_first_and_is_where_adding_an_account_starts() {
     assert_eq!(Offer::ALL.map(Offer::name), ["Gmail", "iCloud Mail", "Outlook", "Other Mail Server"]);
-    assert_eq!(Offer::default(), Offer::Web(Service::Google));
-    assert_eq!(Offer::default().instead(), Some(Offer::Password(Kind::Gmail)), "or with an app password");
+    assert_eq!(Offer::default(), Offer::ALL[0]);
+    assert_eq!(Offer::default(), Offer::Password(Kind::Gmail), "with an app password, unless they say otherwise");
     assert_eq!(Kind::ALL.map(Kind::name), ["Gmail", "iCloud Mail", "Other Mail Server"]);
 }
 
 #[test]
-fn gmail_is_added_on_googles_page_or_with_an_app_password_and_nothing_else_two_ways() {
-    let (page, password) = (Offer::Web(Service::Google), Offer::Password(Kind::Gmail));
-    assert_eq!((page.instead(), password.instead()), (Some(password), Some(page)));
-    assert_eq!(page.name(), password.name());
-    for one_way in [Offer::Password(Kind::Icloud), Offer::Web(Service::Microsoft), Offer::Password(Kind::Imap)] {
-        assert_eq!(one_way.instead(), None, "{}", one_way.name());
+fn gmail_is_added_three_ways_and_everything_else_one() {
+    let ways = [Offer::Password(Kind::Gmail), Offer::Web(Via::OwnGoogle), Offer::Web(Via::FounderGoogle)];
+    for way in ways {
+        assert_eq!((way.ways(), way.name()), (&ways[..], "Gmail"));
+    }
+    for one_way in [Offer::Password(Kind::Icloud), Offer::Web(Via::Microsoft), Offer::Password(Kind::Imap)] {
+        assert_eq!(one_way.ways(), [one_way], "{}", one_way.name());
     }
     let servers = crate::fixture::servers();
     assert_eq!(Service::of(&Provider::GmailImap(servers)), None, "signs in with a password, not on Google's page");
+}
+
+#[test]
+fn an_account_signs_in_again_through_another_client_only_where_the_person_can_give_one() {
+    for via in Via::to_give(Service::Google) {
+        assert_eq!(via.service(), Service::Google);
+    }
+    assert!(Via::to_give(Service::Microsoft).is_empty(), "Ore's own, for everyone");
+    let client = GoogleClient { id: "1-a".to_owned(), secret: Secret::new("shh"), project: None };
+    assert_eq!(Access::OwnGoogle(client.clone()).via(), Via::OwnGoogle);
+    assert!(!format!("{client:?}").contains("shh"), "its secret never shows");
+}
+
+#[test]
+fn the_founders_code_is_taken_without_the_space_it_was_copied_with() {
+    assert_eq!(founder_code("  Open-Sesame\n"), Ok(Secret::new("Open-Sesame")));
+    assert_eq!(founder_code(" ").unwrap_err().field, Field::FounderCode);
 }

@@ -19,7 +19,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use ore_core::ServerError;
+use ore_core::{Secret, ServerError};
 use ore_mime::builder::Built;
 use ore_net::{Http, Method, Progress, Request, Response};
 use ore_oauth::AccessTokens;
@@ -28,9 +28,10 @@ use serde::de::DeserializeOwned;
 
 use crate::SendError;
 use crate::google::batch::Item;
-use crate::google::{self, Google, Service};
+use crate::google::{self, Google, Service, ShutOut, reasons};
 pub(super) use crate::google::{asked_again, query};
 use crate::quota::{Budget, Timer, Units};
+use crate::web::bearer;
 
 /// Gmail, as what goes wrong asking it is told, and what Ore spends of the quota Gmail gives each
 /// account: 6,000 units a minute.
@@ -94,6 +95,16 @@ pub(super) const NOWHERE: &str = "Gmail has nowhere to take the message.";
 /// What Gmail answered one request of a batch: what it has there, none when it has nothing, or why
 /// it failed on that one alone.
 pub(super) type Answered = Result<Option<Vec<u8>>, ServerError>;
+
+/// What shuts Ore out of the mail of whoever let it in with `access`, asked of Gmail right then, before
+/// an account is added that could never be read: who makes a client of their own easily forgets to turn
+/// the API on for it. None when Gmail lets Ore in, or can't say for now.
+pub fn shut_out(http: &dyn Http, access: &Secret) -> Option<ShutOut> {
+    let path = format!("/profile{}", query(&[("fields", "historyId")]));
+    let request = Request::get(format!("{HOST}{MAILBOX}{path}")).header("Authorization", bearer(access));
+    let answer = http.send(&request).ok().filter(|answer| answer.status == 403)?;
+    reasons(&answer.body)?.shut_out()
+}
 
 /// The way to an account's mailbox on Gmail. Each clone asks with the same access token, and
 /// spends from the same allowance of the account's quota.

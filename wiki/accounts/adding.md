@@ -8,7 +8,7 @@ sources:
 
 # เพิ่ม account และ sign in ใหม่ (`ore_core::adding`, `ore_sync::sign_in`, `features/accounts`, `app/signing_in`)
 
-เกี่ยวข้อง: [Accounts](accounts.md), [Sign in ผ่านเว็บ](web-sign-in.md), [รหัสผ่าน](passwords.md)
+เกี่ยวข้อง: [Accounts](accounts.md), [Sign in ผ่านเว็บ](web-sign-in.md), [client ที่ Google](google-clients.md), [รหัสผ่าน](passwords.md)
 
 ไม่มีอะไรถูกเก็บจนกว่าการ sign in จะถูกรับ: sign in ก่อน แล้วจึงเก็บรหัส (หรือ refresh token) และเพิ่ม account
 
@@ -28,30 +28,31 @@ sources:
   `Folders`, ชื่อจาก service ไม่มีก็ใช้ชื่อหน้า `@`); `Directory::of_tenant(tenant)` = `Personal` เฉพาะ tenant ที่ account
   ส่วนตัวของ Microsoft ใช้ร่วมกัน, tenant อื่นหรือไม่รู้ → `Organization`; `already_in(store, email)` = account
   ที่มีอยู่แล้ว (รู้ได้หลัง sign in เท่านั้น เพราะ service เป็นคนบอกว่าใคร); `Renewal { service, account, email }` + `mismatch`
-  (sign in เป็น account อื่น → ประโยคบอกให้ใช้ account ของมันเอง); `WebSignIn::Add(Service) | Renew(Renewal)` (`service`,
-  `mismatch`); `Offer::Password(Kind) | Web(Service)`, `Offer::ALL` = iCloud
-  Mail, Gmail, Outlook, Other Mail Server; `Offer::instead` = อีกทางเพิ่มเมลเดียวกัน (Gmail บนหน้า Google ↔ app password)
+  (sign in เป็น account อื่น → ประโยคบอกให้ใช้ account ของมันเอง). หน้าของ service ให้ Ore เข้าในฐานะ client หนึ่ง: `Via::Microsoft | OwnGoogle | FounderGoogle`
+  บอกว่าของใคร, `Access` = `Via` พร้อมสิ่งที่ผู้ใช้ให้ (ไฟล์ของ client, Secret Code); `WebSignIn::Add(Access) | Renew(Renewal, Option<Access>)`: ต่ออายุโดยไม่ให้อะไร =
+  ผ่าน client เดิมของ account. `Offer::Password(Kind) | Web(Via)`, `Offer::ALL` = Gmail, iCloud Mail, Outlook, Other Mail Server (เมลละหนึ่ง); `Offer::ways` = ทุกทางที่เพิ่มเมลเดียวกัน
+  (Gmail: App Password, OAuth JSON, Founder Google) เริ่มที่ App Password เพราะไม่ต้องเตรียมอะไรนอกจาก account. `Failure { why, remedy }` = ประโยคที่บอก และหน้าที่ไปแก้เมื่อมี
 - **sign in (`ore_sync::sign_in`)** — IMAP ก่อนแล้ว SMTP, แต่ละ server ลองทีละ username: ถูกปฏิเสธ → username ถัดไป,
   อย่างอื่น (ไปไม่ถึง, คำตอบที่ไม่เข้าใจ) → จบเลยเพราะ username อื่นไม่ช่วย; connection ที่ sign in แล้ว LOGOUT/QUIT อย่างสุภาพ
   — worker ของ account ต่อเอง
-- **sheet (`features/accounts`)** — `Sheet { state: Closed | Open(Box<Form>) }`; `Form` ถือ `purpose` (`Add(Offer)` |
-  `Renew { account, trial }` | `SignInAgain(Renewal)`), ช่องที่กรอก และ `phase` (`Entering(Option<Said>)` | `SigningIn` |
-  `InBrowser(Browser)`, `Browser` = `Opening` | `Opened(page)` | `Unopened { page, why }`); `step(&mut Sheet, Event) ->
-  Effect`: `Add`/`Renew`/`Pick`/`Instead`/`Secure`/`Edited`/`Submitted`/`PageOpened`/`Cancel`/`SignedIn` → `None` |
-  `SignIn(Attempt)` | `StopSigningIn`; `Attempt::Password { trial, password, renewing }` | `Web(WebSignIn)`. Gmail และ
-  Outlook ไม่ถามอะไร: ปุ่ม Sign In with Google…/Microsoft… → `InBrowser(Opening)`, browser เปิดหน้าแล้ว → ลิงก์ Open
-  Google’s/Microsoft’s Page Again, เปิดไม่ได้ →
-  callout บอกเหตุผล + ลิงก์ให้เปิดเอง; ระหว่างรอ ตัวเลือกชนิดอื่นถูกปิด; `offers(host)` ตัด service ที่ host sign in ไม่ได้
-  (`AccountsHost::signs_in_on`) ออกจากทั้ง sheet และ welcome แต่ให้ทางอื่นของมันแทนถ้ามี (Gmail → app password); segment ของ
-  Gmail เป็นทางใดทางหนึ่ง (เลือก segment ซ้ำคงทางที่เลือกไว้), ลิงก์ Use an App Password Instead / Sign In with Google Instead
-  (`Event::Instead`) สลับโดยเก็บสิ่งที่พิมพ์ไว้. หน้าตา (`sheet.rs`): body ทุกแบบเปิดด้วย guide — mark บน tile
-  (`ore_ui::widgets::glyph_tile` ตัวเดียวกับของ welcome; `KEY` รหัส, `LOCK` หน้าของ service, `MAIL` server อื่น) ข้างหัวเรื่อง
-  (วิธี sign in หรือ address ของ account ที่ต่ออายุ) + คำอธิบาย + ลิงก์ที่ช่วย (Create an App(-Specific) Password…, Open …’s
-  Page Again); ต้นแถวปุ่มเป็นสิ่งที่รอระหว่างรอ ไม่งั้นลิงก์ Instead (ถ้ามี); body เลื่อนได้ (`body_scrollable`) ปุ่มอยู่กับที่
-  เพราะ form ของ server อื่นสูงกว่าหน้าต่างเล็กสุด. Sign In/Save หรือ Return อ่าน form (`Form::read` ผ่าน `adding::read`) ก่อน step: ไม่ผ่าน →
-  `Said::Field(problem)` ใต้ช่องนั้น, ผ่าน → `SigningIn` (ช่องรอ, Cancel = เลิกรอ); server ไม่รับ → `Said::Servers(why)` เหนือปุ่ม;
-  แก้ช่องใดก็ล้างสิ่งที่บอกไว้; account ที่ถูกลบระหว่าง sheet ถามรหัส → sheet ปิด (`refresh`). label อยู่คอลัมน์ข้างช่อง
-  (`LABEL_WIDTH` พอสำหรับ "App-Specific Password"), รหัสใน secure field กลายเป็น `Secret` เมื่อส่ง
+- **sheet (`features/accounts`)** — `Sheet { Closed | Open(Box<Form>) }`; `Form` ถือ `purpose` (`Add(Offer)` |
+  `Renew { account, trial }` | `SignInAgain { renewal, through }`), ช่องที่กรอก, `client` (`ClientFile`) และ `phase` (`Entering(Option<Said>)` | `SigningIn` |
+  `InBrowser(Browser)`, `Browser` = `Opening` | `Opened(page)` | `Unopened { page, why }`); `step(&mut Sheet, Event) -> Effect`
+  - **เลือกทาง** — แถว Sign In With ใต้ชนิดของ account เมื่อเมลนั้นมีมากกว่าหนึ่งทาง; สลับทางเก็บสิ่งที่พิมพ์ไว้ (`PickWay`), กด segment ของ Gmail ซ้ำคงทางที่เลือกไว้ (`Pick`).
+    ทางที่ host sign in ไม่ได้ (`AccountsHost::signs_in_via`) ไม่แสดงทั้งใน sheet และ welcome
+  - **OAuth JSON** — ผู้ใช้เลือกไฟล์ใน dialog ของระบบ, Ore อ่านบน worker (`Effect::ReadClient` → `ClientRead`): `ClientFile` = `None` | `Reading(path)` | `Read(client)` |
+    `Unread(why)`; คำตอบของไฟล์ที่ไม่ใช่ตัวที่เลือกล่าสุดถูกทิ้ง. แสดงชื่อ project และ client id ให้รู้ว่าเป็นตัวไหน ไม่แสดง secret
+  - **Founder Google** — Secret Code ใน secure field; code ผิดรู้เมื่อเปิดผนึกบน worker ไม่ใช่ใน sheet
+  - **Sign In Required** ของ account Google ถามก่อนว่า client เดิมยังเก็บไว้ไหม (`Again::Looking`, `Effect::FindClient` → `ClientKept`): เก็บไว้ → Same as Before เป็นตัวเลือกแรกที่ไม่ต้องให้อะไร,
+    ไม่ → ให้ client ใหม่ตั้งแต่แรก. Outlook มี client เดียวจึงไม่มีอะไรให้เลือก
+  - **ระหว่างอยู่บนหน้าของ service** — browser เปิดหน้าแล้ว → ลิงก์ Open …’s Page Again แทนลิงก์ช่วย, เปิดไม่ได้ → callout บอกเหตุผล + ลิงก์ให้เปิดเอง; ตัวเลือกอื่นถูกปิดระหว่างรอ
+  - **หน้าตา** (`sheet.rs`, `sheet/page.rs`) — body ทุกแบบมี guide: mark บน tile
+    (`ore_ui::widgets::glyph_tile` ตัวเดียวกับของ welcome; `KEY` รหัส, `LOCK` หน้าของ service, `MAIL` server อื่น) ข้างหัวเรื่อง
+    (วิธี sign in หรือ address ของ account ที่ต่ออายุ) + คำอธิบาย + ลิงก์ที่ช่วย; ต้นแถวปุ่มเป็นสิ่งที่รอ; body เลื่อนได้ (`body_scrollable`) ปุ่มอยู่กับที่
+    เพราะ form ของ server อื่นสูงกว่าหน้าต่างเล็กสุด. label อยู่คอลัมน์ข้างช่อง (`LABEL_WIDTH` พอสำหรับ "App-Specific Password") และ sheet กว้างพอให้ชื่อทางทั้งสามไม่ถูกตัด
+  - Sign In/Save หรือ Return อ่าน form (`Form::read` ผ่าน `adding::read`) ก่อน step: ไม่ผ่าน →
+    `Said::Field(problem)` ใต้ช่องนั้น, ผ่าน → รอ (Cancel = เลิกรอ); ไม่สำเร็จ → `Said::Servers(failure)` เหนือปุ่ม พร้อมลิงก์ไปหน้าที่แก้ได้เมื่อมี;
+    แก้ช่องใดก็ล้างสิ่งที่บอกไว้; account ที่ถูกลบระหว่าง sheet ถามรหัส → sheet ปิด (`refresh`). รหัสใน secure field กลายเป็น `Secret` เมื่อส่ง
 - **ทางเข้า** — หน้า welcome (`accounts::welcome`) แทนทั้งหน้าต่างเมื่อเมลเปิดแล้วไม่มี account: ปุ่มต่อ `Offer`;
   ปุ่ม Add Account (ไอคอน `ADD_ACCOUNT`) ที่ footer ของ sidebar ข้าง Settings; Settings › Accounts มีการ์ด Add Account ใต้
   รายการ (`SettingsHost::add_account`); Reconnect… (ป้ายเดียวทุกจุด ไม่ว่าจะเปิด Password Required หรือ Sign In
@@ -62,18 +63,18 @@ sources:
 - **app (`app/signing_in`)** — `SignIns`: ทุก `Attempt` ได้ worker ของตัวเอง (`rune::task::spawn("ore-sign-in")`) ที่ sign in
   ผ่าน `Outside.sign_in: Arc<dyn SignIn>` (`Network` = `ore_sync::sign_in` กับ `Credentials::given`; `Nowhere` ใน demo,
   scene และ test ที่ไม่แตะ server ของใคร) แล้ว `Keychain::write` เมื่อ server รับ; ผลกลับทาง channel + `Wake` พร้อม ticket;
-  `awaited` = ticket ที่ sheet รอ (Cancel ล้างมัน), `out` = ผลที่ยังไม่มา (`is_settled` รอจนครบ). `take_signed_in` ใน `poll`:
+  `awaited` = ticket ที่ sheet รอ (Cancel ล้างมัน), `out` = ผลที่ยังไม่มา (`is_idle` รอจนครบ). `take_signed_in` ใน `poll`:
   - account ใหม่ที่ sheet รอ → `MailStore::add_account` (ไปลง disk ทาง `take_changes` ตามปกติ) แล้ว `Syncs::follow` เริ่ม
     worker ของมันใน poll ถัดไป; เพิ่มไม่ได้ → ลืมรหัสแล้วบอกบน sheet
   - account ใหม่ที่ถูก Cancel แต่ server รับไปแล้ว → `Keys::forget` (connection ที่ทำไปแล้วยกเลิกกลางทางไม่ได้)
   - รหัสใหม่ของ account ที่มีอยู่ → `account_signed_in` (`Event::SignedIn` ให้ทั้งเมลและปฏิทิน: ลองทันที
     ด้วยรหัสที่เพิ่งเก็บ เพราะ `Credentials` อ่าน keychain ทุก connection; worker ที่หยุดไปเริ่มใหม่) — แม้ Cancel ไปแล้ว รหัสที่ server รับคือรหัสที่ผู้ใช้ให้
   - ไม่ผ่าน → ประโยคจาก `why_not` (หรือเก็บรหัสไม่ได้) ไปที่ sheet เฉพาะเมื่อ sheet รอผลนั้น
-- **app บนหน้าของ service (`app/signing_in/web`)** — `Outside.on_web: Arc<dyn OnWeb>`: `offers(service)` และ
-  `sign_in(web, ready)` ที่ block บน worker — ส่ง `Page { address, stop }` ให้ `ready` ก่อนรอผู้ใช้; `Browser` ใช้
-  `ore_oauth::SignIn` (`Purpose` ตาม `WebSignIn`: เพิ่มให้เลือก account, ต่ออายุเสนอ account ของมันเอง) กับ client ของ service ใน `Clients` (`ORE_GOOGLE_CLIENT_ID` + `ORE_GOOGLE_CLIENT_SECRET` ถ้า Google ให้,
-  `ORE_MICROSOFT_CLIENT_ID`) ตอนเริ่ม หรือตอน build (ไม่มี → ไม่ offer service นั้น) แล้วถามว่าใคร sign in: Google ตาม ID
-  token, Microsoft ตาม `graph::who` ที่ถามซ้ำเองหลัง 1, 2, 4 และ 8 s ขณะที่ยังตอบไม่ได้ชั่วคราว (`Unavailable`, `RateLimited`): ตอนนั้น
+- **app บนหน้าของ service (`app/signing_in/web`)** — `Outside.on_web: Arc<dyn OnWeb>`: `offers(via)` และ
+  `sign_in(web, ready)` ที่ block บน worker — ส่ง `Page { address, stop }` ให้ `ready` ก่อนรอผู้ใช้; `Browser` หา client ที่จะเข้าก่อน (`Through`: ของ Ore ที่ Microsoft, ที่ผู้ใช้ให้,
+  ที่ Secret Code เปิดได้ หรือที่เก็บไว้กับ account) แล้วใช้ `ore_oauth::SignIn` (`Purpose` ตาม `WebSignIn`: เพิ่มให้เลือก account, ต่ออายุเสนอ account ของมันเอง). ของ Ore ที่ Microsoft คือ
+  `ORE_MICROSOFT_CLIENT_ID` ตอนเริ่ม หรือตอน build (ไม่มี → ไม่ offer). จากนั้นถามว่าใคร sign in: Google ตาม ID
+  token แล้วถาม Gmail ว่าให้ client นี้เข้าไหมก่อนเก็บอะไร ([client ที่ Google](google-clients.md)), Microsoft ตาม `graph::who` ที่ถามซ้ำเองหลัง 1, 2, 4 และ 8 s ขณะที่ยังตอบไม่ได้ชั่วคราว (`Unavailable`, `RateLimited`): ตอนนั้น
   ผู้ใช้ทำส่วนของตัวเองเสร็จแล้วและ code แลกได้ครั้งเดียว ถ้าเลิกตั้งแต่ครั้งแรกต้องผ่านทั้งหน้าใหม่; `Nowhere` (demo, scene) offer แต่ sign in แล้วบอกว่า run นี้ไม่ไปถึง service. worker ส่ง
   `Report::Page` แล้ว `Report::Signed`; หน้าของ ticket ที่ sheet รอ → `tx.open_url_then` แล้ว `accounts::page_opened`
   (callback เช็ก ticket อีกครั้ง), `Stop` เก็บไว้ให้ Cancel; หน้าของ sign in ที่ถูก Cancel แล้ว → หยุดทันที. การหยุดต่อไปยัง

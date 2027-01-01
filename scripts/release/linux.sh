@@ -9,8 +9,8 @@
 # It isn't signed itself: the updater takes a download only when the feed, signed with Khon Labs' update
 # key, names its length and SHA-256.
 #
-# The OAuth clients built into Ore, as for macos.sh: ORE_MICROSOFT_CLIENT_ID, ORE_GOOGLE_CLIENT_ID and
-# ORE_GOOGLE_CLIENT_SECRET.
+# The OAuth clients built into Ore, as for macos.sh: ORE_MICROSOFT_CLIENT_ID; and ORE_GOOGLE_CLIENT_ID
+# with ORE_GOOGLE_CLIENT_SECRET, sealed with ORE_FOUNDER_CODE.
 #
 # The AppImage carries the third-party notices of what is built into ore (scripts/release/notices.sh),
 # in usr/share/doc/ore/ThirdPartyNotices.txt; a licence notices.sh doesn't accept stops the release

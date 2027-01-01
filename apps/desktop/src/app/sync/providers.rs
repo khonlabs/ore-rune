@@ -1,7 +1,8 @@
 //! What reaches each account's server, by its provider: a demo account's in Ore's memory
 //! ([`super::demo`]), an iCloud, Gmail or other IMAP account's over the network, signed in to with
 //! the password kept for it in the system's credential store, and a Gmail or Outlook account's
-//! through Google's or Microsoft's API, with the refresh token kept for it there. A Google account's
+//! through Google's or Microsoft's API, with the refresh token kept for it there, as the client it was
+//! given to: for a Google account the one kept with it, for an Outlook account Ore's own. A Google account's
 //! requests keep to the quota each of Google's APIs gives it, waiting on the worker that asks
 //! ([`WorkerTimer`]). And what ends Ore's access to an account at its provider, where Ore can end it
 //! itself, once the person removes the account and asks for that too ([`Servers::revoker`]).
@@ -11,12 +12,13 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ore_core::{Account, AccountId, Provider, Revocation, Secret, ServerError};
+use ore_core::{Account, AccountId, Provider, Secret, ServerError};
 use ore_keychain::Keychain;
 use ore_net::Http;
-use ore_oauth::{AccessTokens, Client};
+use ore_oauth::{AccessTokens, Client, Keep};
 use ore_sync::demo::{DemoCalendar, DemoServer};
 use ore_sync::gmail::GmailAccount;
+use ore_sync::google::{self, GoogleGrant};
 use ore_sync::google_calendar::GoogleCalendarAccount;
 use ore_sync::graph::GraphAccount;
 use ore_sync::imap::{
@@ -27,7 +29,6 @@ use ore_sync::{CalendarSession, Credentials, RefreshToken, Session, Timer, Trans
 use ore_ui::format;
 
 use super::demo;
-use crate::app::outside::Clients;
 
 /// Ends Ore's access to an account at its provider, handed the secret kept for it: one call to the
 /// provider, made off the window's thread.
@@ -52,7 +53,7 @@ pub(crate) trait Servers {
     fn calendar(&mut self, account: &Account) -> Option<Box<dyn CalendarSession>>;
 
     /// What ends Ore's access to `account` at its provider, where Ore can end it itself
-    /// ([`Revocation::OnRequest`]). Making it does no work. None for any other account, and in a
+    /// ([`ore_core::Revocation::OnRequest`]). Making it does no work. None for any other account, and in a
     /// run that reaches no provider.
     fn revoker(&self, account: &Account) -> Option<Revoker>;
 
@@ -72,13 +73,8 @@ pub(crate) struct Providers {
     /// The calendar service each demo account keeps its calendars in step with, from its first
     /// calendar session on.
     demo_calendars: BTreeMap<AccountId, DemoCalendar>,
-    /// Where each account over the network keeps what signs it in: its password, or its refresh
-    /// token. None in a run that reaches no such account.
-    keychain: Option<Arc<dyn Keychain>>,
-    /// Google's API, when this copy of Ore is a client there.
-    google: Option<WebService>,
-    /// Microsoft's, when this copy of Ore is a client there.
-    microsoft: Option<WebService>,
+    /// What reaches the accounts over the network. None in a run that reaches no such account.
+    network: Option<Network>,
     /// Each Google account, from its first session on.
     google_accounts: BTreeMap<AccountId, GoogleAccount>,
     /// Each Outlook account, from its first session on, as each Gmail account.
@@ -87,19 +83,20 @@ pub(crate) struct Providers {
     way: Way,
 }
 
-/// A service whose API Ore reaches as a client there, signed in to with a refresh token.
-struct WebService {
-    /// The client Ore is at the service.
-    client: Client,
-    /// What its requests go through.
+/// What reaches the accounts over the network.
+struct Network {
+    /// Where each account keeps what signs it in: its password, or its refresh token.
+    keychain: Arc<dyn Keychain>,
+    /// What the requests to the services' APIs go through.
     http: Arc<dyn Http>,
+    /// The client Ore is at Microsoft, when this copy is one there.
+    microsoft: Option<Client>,
 }
 
-impl WebService {
-    /// The access tokens of `account`, traded for the refresh token `keychain` keeps for it.
-    fn tokens(&self, keychain: Arc<dyn Keychain>, account: AccountId) -> Arc<AccessTokens> {
-        let refresh = RefreshToken::new(keychain, account);
-        Arc::new(AccessTokens::new(self.client.clone(), self.http.clone(), refresh, Arc::new(format::now)))
+impl Network {
+    /// The access tokens of an account, traded for what `keep` keeps for it.
+    fn tokens(&self, keep: impl Keep + 'static) -> Arc<AccessTokens> {
+        Arc::new(AccessTokens::new(self.http.clone(), keep, Arc::new(format::now)))
     }
 }
 
@@ -135,19 +132,9 @@ impl Timer for WorkerTimer {
 
 impl Providers {
     /// Providers that reach every server Ore can, each account's signed in to with what `keychain`
-    /// keeps for it, the services this copy is a client of (`clients`) through `http`.
-    pub(crate) fn reaching(keychain: Arc<dyn Keychain>, clients: Clients, http: Arc<dyn Http>) -> Self {
-        let service = |client: Option<Client>| client.map(|client| WebService { client, http: http.clone() });
-        Self {
-            demo: BTreeMap::new(),
-            demo_calendars: BTreeMap::new(),
-            keychain: Some(keychain),
-            google: service(clients.google),
-            microsoft: service(clients.microsoft),
-            google_accounts: BTreeMap::new(),
-            outlook: BTreeMap::new(),
-            way: Way::default(),
-        }
+    /// keeps for it, the services' APIs through `http`, Microsoft's where this copy is a client there.
+    pub(crate) fn reaching(keychain: Arc<dyn Keychain>, microsoft: Option<Client>, http: Arc<dyn Http>) -> Self {
+        Self { network: Some(Network { keychain, http, microsoft }), ..Self::default() }
     }
 
     /// These providers, `server` being the demo `account`'s.
@@ -162,44 +149,35 @@ impl Providers {
         match &account.provider {
             Provider::Demo => Some(Reached::Demo(self.demo.entry(account.id).or_insert_with(|| demo::server(account)))),
             Provider::Icloud(servers) | Provider::Imap(servers) => {
-                let keychain = self.keychain.clone()?;
+                let keychain = self.network.as_ref()?.keychain.clone();
                 Some(Reached::Imap(MailServers::new(servers, keychain, account.id, &self.way)))
             }
             Provider::GmailImap(servers) => {
-                let keychain = self.keychain.clone()?;
+                let keychain = self.network.as_ref()?.keychain.clone();
                 Some(Reached::GmailImap(MailServers::new(servers, keychain, account.id, &self.way)))
             }
             Provider::Gmail => Some(Reached::Gmail(&self.google(account)?.gmail)),
             Provider::Microsoft(_) => {
-                let (keychain, microsoft) = (self.keychain.clone()?, self.microsoft.as_ref()?);
+                let network = self.network.as_ref()?;
+                let microsoft = network.microsoft.clone()?;
                 let outlook = self.outlook.entry(account.id).or_insert_with(|| {
-                    let tokens = microsoft.tokens(keychain, account.id);
-                    GraphAccount::new(microsoft.http.clone(), tokens, Arc::new(WorkerTimer::start()))
+                    let tokens = network.tokens(RefreshToken::new(microsoft, network.keychain.clone(), account.id));
+                    GraphAccount::new(network.http.clone(), tokens, Arc::new(WorkerTimer::start()))
                 });
                 Some(Reached::Outlook(outlook))
             }
         }
     }
 
-    /// The service a Gmail or Outlook account is reached through, when this copy of Ore is a client
-    /// there; none for any other account.
-    fn service(&self, provider: &Provider) -> Option<&WebService> {
-        match provider {
-            Provider::Gmail => self.google.as_ref(),
-            Provider::Microsoft(_) => self.microsoft.as_ref(),
-            Provider::Demo | Provider::Icloud(_) | Provider::Imap(_) | Provider::GmailImap(_) => None,
-        }
-    }
-
     /// `account`, a Google account, the same one from the first time it is asked for: None in a run
-    /// that reaches no such account, or when this copy of Ore isn't a client at Google.
+    /// that reaches no such account.
     fn google(&mut self, account: &Account) -> Option<&GoogleAccount> {
-        let (keychain, google) = (self.keychain.clone()?, self.google.as_ref()?);
+        let network = self.network.as_ref()?;
         let reached = self.google_accounts.entry(account.id).or_insert_with(|| {
-            let tokens = google.tokens(keychain, account.id);
+            let tokens = network.tokens(GoogleGrant::new(network.keychain.clone(), account.id));
             let timer: Arc<dyn Timer> = Arc::new(WorkerTimer::start());
-            let gmail = GmailAccount::new(google.http.clone(), tokens.clone(), timer.clone(), account.email.clone());
-            let calendar = GoogleCalendarAccount::new(google.http.clone(), tokens, timer);
+            let gmail = GmailAccount::new(network.http.clone(), tokens.clone(), timer.clone(), account.email.clone());
+            let calendar = GoogleCalendarAccount::new(network.http.clone(), tokens, timer);
             GoogleAccount { gmail, calendar }
         });
         Some(reached)
@@ -286,18 +264,24 @@ impl Servers for Providers {
     }
 
     fn revoker(&self, account: &Account) -> Option<Revoker> {
-        if account.provider.revocation() != Revocation::OnRequest {
-            return None;
+        match account.provider {
+            Provider::Gmail => {
+                let http = self.network.as_ref()?.http.clone();
+                Some(Box::new(move |secret: &Secret| google::revoke(&*http, secret)))
+            }
+            // Microsoft ends a grant on the person's own page alone, and a password is no grant of Ore's.
+            Provider::Microsoft(_)
+            | Provider::Demo
+            | Provider::Icloud(_)
+            | Provider::Imap(_)
+            | Provider::GmailImap(_) => None,
         }
-        let service = self.service(&account.provider)?;
-        let (client, http) = (service.client.clone(), service.http.clone());
-        Some(Box::new(move |secret: &Secret| ore_oauth::revoke(&*http, &client, secret)))
     }
 
     fn let_go(&self) {
         self.way.reopened();
-        for service in self.google.iter().chain(&self.microsoft) {
-            service.http.let_go();
+        if let Some(network) = &self.network {
+            network.http.let_go();
         }
     }
 }

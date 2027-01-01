@@ -1,5 +1,5 @@
 //! Google Calendar, through its API: the calendar session of a Google account, which people sign
-//! in to with the client Ore is at Google ([`crate::google::client`]), as they do to Gmail.
+//! in to on Google's page ([`crate::google::client`]), as they do to Gmail.
 //!
 //! The account's calendar list is read whole the first time, and then what changed in it since, by
 //! the token the last read ended with ([`api`]). Each calendar's events are read a page at a time:

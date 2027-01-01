@@ -1,5 +1,6 @@
 //! The access tokens an account's requests carry: one held in memory while it lasts, and a new one
-//! traded for the account's refresh token when it is about to run out or a service turns it down.
+//! traded for the account's refresh token, by the client it was handed to ([`Grant`]), when it is about
+//! to run out or a service turns it down.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -12,16 +13,25 @@ use crate::{Client, tokens};
 /// What tells the time: the app's clock, or a test's.
 pub type Clock = Arc<dyn Fn() -> Timestamp + Send + Sync>;
 
-/// Where an account's refresh token is kept: the system's credential store.
-pub trait Keep: Send + Sync {
-    /// The refresh token kept now. One changed there (the person signed in again) is the one the
-    /// next trade uses.
-    fn read(&self) -> Result<Secret, ServerError>;
+/// What an account stays signed in by: the refresh token its service handed out, and the client it was
+/// handed to, which alone may trade it (RFC 6749 §6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Grant {
+    pub client: Client,
+    pub refresh: Secret,
+}
 
-    /// Keeps `new`, which the service handed out in place of `old`, as one step among whatever else
-    /// changes what is kept: where another is kept by then (the person signed in again while `old`
-    /// was traded), or none (the account was removed), it stays so, and false says so.
-    fn replace(&self, old: &Secret, new: &Secret) -> Result<bool, ServerError>;
+/// Where an account's grant is kept: the system's credential store.
+pub trait Keep: Send + Sync {
+    /// The grant kept now. One changed there (the person signed in again, perhaps through another
+    /// client) is the one the next trade uses.
+    fn read(&self) -> Result<Grant, ServerError>;
+
+    /// Keeps `new`, which the service handed out in place of the refresh token of `old`, as one step
+    /// among whatever else changes what is kept: where another is kept by then (the person signed in
+    /// again while `old` was traded), or none (the account was removed), it stays so, and false says
+    /// so.
+    fn replace(&self, old: &Grant, new: &Secret) -> Result<bool, ServerError>;
 }
 
 /// How long before it runs out an access token is traded for a new one: time for a request that
@@ -40,7 +50,6 @@ const REFUSAL_STANDS: SignedDuration = SignedDuration::from_secs(5);
 /// whatever asks the account's services (its worker, its sending): one trade at a time, which the
 /// others wait for and share.
 pub struct AccessTokens {
-    client: Client,
     http: Arc<dyn Http>,
     keep: Box<dyn Keep>,
     clock: Clock,
@@ -51,35 +60,35 @@ pub struct AccessTokens {
 struct Held {
     /// The access token handed out.
     current: Option<Current>,
-    /// The refresh token the service last turned down.
+    /// The grant the service last turned down.
     refused: Option<Refused>,
 }
 
-/// An access token handed out, with when it runs out and the refresh token it was traded for.
+/// An access token handed out, with when it runs out and the grant it was traded for.
 struct Current {
     access: Secret,
     expires: Timestamp,
-    from: Secret,
+    from: Grant,
 }
 
-/// A refresh token the service turned down: why, and when it said so.
+/// A grant the service turned down: why, and when it said so.
 struct Refused {
-    refresh: Secret,
+    grant: Grant,
     why: ServerError,
     at: Timestamp,
 }
 
 impl Refused {
-    /// Whether it answers for `refresh` at `now` too. A clock set back since says nothing of how
+    /// Whether it answers for `grant` at `now` too. A clock set back since says nothing of how
     /// long ago it was.
-    fn stands(&self, refresh: &Secret, now: Timestamp) -> bool {
-        self.refresh == *refresh && (self.at..self.at + REFUSAL_STANDS).contains(&now)
+    fn stands(&self, grant: &Grant, now: Timestamp) -> bool {
+        self.grant == *grant && (self.at..self.at + REFUSAL_STANDS).contains(&now)
     }
 }
 
 impl AccessTokens {
-    pub fn new(client: Client, http: Arc<dyn Http>, keep: impl Keep + 'static, clock: Clock) -> Self {
-        Self { client, http, keep: Box::new(keep), clock, held: Mutex::default() }
+    pub fn new(http: Arc<dyn Http>, keep: impl Keep + 'static, clock: Clock) -> Self {
+        Self { http, keep: Box::new(keep), clock, held: Mutex::default() }
     }
 
     /// What time it is, by the clock tokens run out by.
@@ -88,7 +97,7 @@ impl AccessTokens {
     }
 
     /// An access token for a request now: the one held while it lasts, or one traded for the
-    /// refresh token kept. Whatever keeps one from being had stops everything asked for the account
+    /// grant kept. Whatever keeps one from being had stops everything asked for the account
     /// ([`ServerError::stops_all`]), never the one request alone: that says nothing of what was asked.
     pub fn token(&self) -> Result<Secret, ServerError> {
         self.held_or_traded().map_err(|error| match error {
@@ -106,22 +115,22 @@ impl AccessTokens {
             return Ok(current.access.clone());
         }
         held.current = None;
-        let refresh = self.keep.read()?;
-        if let Some(refused) = held.refused.as_ref().filter(|refused| refused.stands(&refresh, now)) {
+        let grant = self.keep.read()?;
+        if let Some(refused) = held.refused.as_ref().filter(|refused| refused.stands(&grant, now)) {
             return Err(refused.why.clone());
         }
-        match tokens::refresh(&*self.http, &self.client, &refresh) {
+        match tokens::refresh(&*self.http, &grant.client, &grant.refresh) {
             Ok(tokens) => {
-                let from = match tokens.refresh.filter(|new| *new != refresh) {
-                    None => Some(refresh),
-                    Some(new) => match self.keep.replace(&refresh, &new) {
-                        Ok(true) => Some(new),
+                let from = match tokens.refresh.filter(|new| *new != grant.refresh) {
+                    None => Some(grant),
+                    Some(new) => match self.keep.replace(&grant, &new) {
+                        Ok(true) => Some(Grant { refresh: new, ..grant }),
                         // What was traded is no longer what is kept: the token is good for this
                         // request, and the next goes by what is kept then.
                         Ok(false) => None,
                         // A service that hands out a new refresh token keeps the old one good for a
                         // while: one that couldn't be kept now is handed out again by a later trade.
-                        Err(_) => Some(refresh),
+                        Err(_) => Some(grant),
                     },
                 };
                 held.refused = None;
@@ -132,7 +141,7 @@ impl AccessTokens {
             }
             Err(error) => {
                 if matches!(error, ServerError::SignInRefused(_)) {
-                    held.refused = Some(Refused { refresh, why: error.clone(), at: self.now() });
+                    held.refused = Some(Refused { grant, why: error.clone(), at: self.now() });
                 }
                 Err(error)
             }
@@ -150,7 +159,7 @@ impl AccessTokens {
 
     /// A service turned `token` down as not letting Ore do what it asked: whether the person has
     /// signed in again since it was traded for, perhaps allowing more. `token` is let go then, and
-    /// the next request trades the refresh token kept now; otherwise the refusal stands. A token
+    /// the next request trades the grant kept now; otherwise the refusal stands. A token
     /// already let go was too, so the next request carries another.
     pub fn renewed_since(&self, token: &Secret) -> bool {
         let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);

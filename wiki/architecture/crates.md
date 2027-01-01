@@ -58,6 +58,7 @@ domain ล้วน ไม่มี UI หรือ I/O; feature ใช้ได
 - `ore-imap`, `ore-smtp`, `ore-net` — protocol และ connection ([คุยกับ mail server](../accounts/connections.md))
 - `ore-oauth` — sign in ผ่านเว็บ ([Sign in ผ่านเว็บ](../accounts/web-sign-in.md))
 - `ore-keychain` — secret ในที่เก็บของระบบ ([รหัสผ่าน](../accounts/passwords.md))
+- `ore-seal` — ข้อความที่แอปมีติดตัวแต่เปิดได้ด้วย code เท่านั้น ([client ที่ Google](../accounts/google-clients.md))
 - `ore-update` — updater ([อัปเดต Ore](../app/updates.md))
 - `ore-webview` — หน้าเมลใน web view ของระบบ ([หน้าเมลใน web view](../mail/web-view.md))
 

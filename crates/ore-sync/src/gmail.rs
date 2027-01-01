@@ -1,5 +1,5 @@
 //! Gmail, through Google's API: the session, transport and watch of an account kept there, which
-//! people sign in to with the client Ore is at Google ([`crate::google::client`]).
+//! people sign in to on Google's page ([`crate::google::client`]).
 //!
 //! The account is read whole, as one scope: Gmail numbers every change it keeps a history of, and
 //! the cursor holds how far Ore has read it ([`reading`], [`history`], [`cursor`]). Each label is a mailbox, and a message
@@ -44,6 +44,7 @@ use ore_oauth::AccessTokens;
 
 use crate::{Answered, Prepared, ReadyMessage, Session, Settled, Sought, Timer, Transport, Unfinished};
 use api::Api;
+pub use api::shut_out;
 use cursor::Cursor;
 use labels::Labels;
 pub use watching::GmailWatch;

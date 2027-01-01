@@ -13,8 +13,8 @@
 # Neither is signed yet: Windows warns before the installer runs. The updater takes a download only
 # when the feed, signed with Khon Labs' update key, names its length and SHA-256.
 #
-# The OAuth clients built into Ore, as for macos.sh: ORE_MICROSOFT_CLIENT_ID, ORE_GOOGLE_CLIENT_ID and
-# ORE_GOOGLE_CLIENT_SECRET.
+# The OAuth clients built into Ore, as for macos.sh: ORE_MICROSOFT_CLIENT_ID; and ORE_GOOGLE_CLIENT_ID
+# with ORE_GOOGLE_CLIENT_SECRET, sealed with ORE_FOUNDER_CODE.
 #
 # The zip carries the third-party notices of what is built into ore.exe (scripts/release/notices.sh),
 # the installer's own among them, and they land beside it as ThirdPartyNotices.txt; a licence notices.sh

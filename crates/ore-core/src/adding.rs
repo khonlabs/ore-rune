@@ -9,12 +9,14 @@
 //! server the whole address, so each is tried both ways, its usual form first. Gmail's take the
 //! whole address.
 //!
-//! An account of a service that signs people in on its own page asks for nothing: the service says
-//! who signed in ([`web`]). What Add Account offers is either ([`Offer`]).
+//! An account of a service that signs people in on its own page asks for no address and no password:
+//! the service says who signed in ([`web`]). What Add Account offers is either ([`Offer`]).
 
 mod web;
 
-pub use web::{Offer, Renewal, Service, WebSignIn, already_in, signed_in};
+pub use web::{
+    Access, Failure, GoogleClient, Offer, Remedy, Renewal, Service, Via, WebSignIn, already_in, founder_code, signed_in,
+};
 
 use std::net::IpAddr;
 
@@ -32,8 +34,8 @@ const ICLOUD_DOMAINS: [&str; 3] = ["icloud.com", "me.com", "mac.com"];
 /// Which kind of account that signs in to its servers with a password is added.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
-    /// Gmail and Google Workspace, where Ore can't sign in on Google's page or the person would
-    /// rather not: its servers are known, and Ore signs in with an app password.
+    /// Gmail and Google Workspace, without Google's page: its servers are known, and Ore signs in
+    /// with an app password.
     Gmail,
     /// iCloud Mail: its servers are known, and Ore signs in with an app-specific password.
     Icloud,
@@ -137,6 +139,8 @@ pub enum Field {
     Host(Protocol),
     Port(Protocol),
     Username(Protocol),
+    /// The code to the Google client of Ore's founder.
+    FounderCode,
 }
 
 /// What signing in to an account tries: its address and the name it sends under, and each of its

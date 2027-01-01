@@ -82,18 +82,18 @@ pub fn refresh(http: &dyn Http, client: &Client, refresh: &Secret) -> Result<Tok
     ask(http, client, &pairs)
 }
 
-/// Ends the grant behind `token`, where the service can. Google ends every token of the grant
-/// with it, the account's other copies of Ore included. One already ended is ended.
-pub fn revoke(http: &dyn Http, client: &Client, token: &Secret) -> Result<(), ServerError> {
-    let Some(endpoint) = &client.revoke else { return Ok(()) };
+/// Ends the grant behind `token` at `endpoint`, where `service` ends grants: every token of the
+/// grant ends with it, at Google those of the account's other copies of Ore included. Whom the token
+/// was handed to isn't asked. One already ended is ended.
+pub fn revoke(http: &dyn Http, service: &str, endpoint: &str, token: &Secret) -> Result<(), ServerError> {
     // In the body, never the address, so the token stays out of every log along the way.
     let body = form::encode(&[("token", token.expose())]);
     let request = Request::post(endpoint).body("application/x-www-form-urlencoded", body);
-    let response = http.send(&request).map_err(|error| unreachable(client.service, &error))?;
+    let response = http.send(&request).map_err(|error| unreachable(service, &error))?;
     match response.status {
         // 400: already ended, or never was.
         200..=299 | 400 => Ok(()),
-        status => Err(refusal(client.service, status, None)),
+        status => Err(refusal(service, status, None)),
     }
 }
 
@@ -102,7 +102,7 @@ fn ask(http: &dyn Http, client: &Client, pairs: &[(&str, &str)]) -> Result<Token
     let mut pairs = pairs.to_vec();
     pairs.push(("client_id", &client.id));
     if let Some(secret) = &client.secret {
-        pairs.push(("client_secret", secret));
+        pairs.push(("client_secret", secret.expose()));
     }
     let request = Request::post(&client.token)
         .header("Accept", "application/json")

@@ -15,6 +15,7 @@ members = [
     "crates/ore-net",
     "crates/ore-oauth",
     "crates/ore-page",
+    "crates/ore-seal",
     "crates/ore-store",
     "crates/ore-sync",
     "crates/ore-ui",
@@ -52,6 +53,7 @@ ore-mime = { path = "crates/ore-mime" }
 ore-net = { path = "crates/ore-net" }
 ore-oauth = { path = "crates/ore-oauth" }
 ore-page = { path = "crates/ore-page" }
+ore-seal = { path = "crates/ore-seal" }
 ore-store = { path = "crates/ore-store" }
 ore-sync = { path = "crates/ore-sync" }
 ore-ui = { path = "crates/ore-ui" }
@@ -114,6 +116,8 @@ rune-notify = { git = "https://github.com/anomalyco/rune", rev = "a0fe85fd88fafa
 rune-update = { git = "https://github.com/anomalyco/rune", rev = "a0fe85fd88fafac697e5b502072a240e8b04ac69" }
 
 # Shared external crates.
+# What rustls encrypts with, for what Ore seals itself (crates/ore-seal): one library of it ships.
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
 base64 = "0.22"
 encoding_rs = "0.8"
 foldhash = "0.2"

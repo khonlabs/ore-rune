@@ -12,14 +12,14 @@ sources:
   server แบบนั้นไม่ได้ → account นั้นอยู่ที่นี่อย่างเดียว: `unreached`), `Servers::transport(account)` ให้ transport ที่ยังไม่
   ต่อจนเมลแรก (`None` = ยังส่งจาก account แบบนั้นไม่ได้); `Providers` ตาม `Account::provider`: demo → `DemoServer` ใน memory
   (อันเดียวกันตั้งแต่ครั้งแรกที่ขอ), iCloud/IMAP → `ImapSession` + `ImapTransport` (`SmtpServer` + `ImapServer`) ที่ sign in ด้วย
-  `Credentials` ของ account จาก keychain ตัวเดียวกับ `Keys` (`Providers::reaching(keychain, clients, http)`, จาก
+  `Credentials` ของ account จาก keychain ตัวเดียวกับ `Keys` (`Providers::reaching(keychain, microsoft, http)`, จาก
   `Outside::own`), Gmail ด้วย app password → `GmailImapSession` + `GmailImapTransport` ด้วย `Credentials` แบบเดียวกัน, Gmail → `GmailAccount` ต่อ account (อันเดียวกันตั้งแต่ครั้งแรกที่ขอ: session ของ worker, ของ download,
-  transport และ watch ใช้ `AccessTokens` ชุดเดียว ที่แลกด้วย `RefreshToken` ใน keychain และนาฬิกา `format::now`) เมื่อ copy นี้
-  เป็น client ของ Google, Outlook → `GraphAccount` ต่อ account แบบเดียวกันเมื่อเป็น client ของ Microsoft (ไม่มี client → `None`);
+  transport และ watch ใช้ `AccessTokens` ชุดเดียว ที่แลกด้วย `GoogleGrant` ใน keychain — token พร้อม client ของ account นั้นเอง
+  ([client ที่ Google](../accounts/google-clients.md)) — และนาฬิกา `format::now`), Outlook → `GraphAccount` ต่อ account แบบเดียวกันด้วย `RefreshToken`
+  เมื่อ copy นี้เป็น client ของ Microsoft (ไม่เป็น → `None`);
   `Outside::memory` (demo, scene, test) ไปถึงแค่ demo
   (`Providers::default()`); `Servers::revoker(account)` = วิธีขอ service เลิกให้สิทธิ์ Ore (`Revoker`: รับ secret ของ
-  account แล้วเรียก service) เฉพาะ account ที่ `Provider::revocation()` เป็น `OnRequest` (Gmail) และ copy นี้เป็น client ของ
-  service นั้น (`ore_oauth::revoke` ที่ endpoint `revoke` ของ `Client`), อย่างอื่น `None`; ทุก poll `Syncs` ตาม account ใน store (account ใหม่ได้
+  account แล้วเรียก service) เฉพาะ account ที่ `Provider::revocation()` เป็น `OnRequest` (Gmail: `google::revoke`), อย่างอื่น `None`; ทุก poll `Syncs` ตาม account ใน store (account ใหม่ได้
   `Syncing` + worker ของมันเอง บน `rune::task::serve`, account ที่ถูกลบปล่อย channel → worker จบหลัง job ที่ทำอยู่) แล้วรับ `Done`
   เข้า `finished` ส่ง job ถัดไป และ `wake` ตามนาฬิกา; ปลุกหน้าต่างครั้งเดียวที่ `next_wake` ที่เร็วสุด
   - Get Mail (⌘R หรือ ⇧⌘N, เมนู Mailbox, ปุ่ม ⟳ บน toolbar ถัด New Message) → `Refresh` ทุก account; ปุ่มดับเมื่อไม่มี server ให้ถาม

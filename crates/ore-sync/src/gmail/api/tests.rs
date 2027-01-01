@@ -4,7 +4,7 @@ use serde_json::json;
 
 use super::*;
 use crate::google::batch;
-use crate::google::testing::{Scripted, answer, authorization, tokens};
+use crate::google::testing::{Scripted, answer, authorization, refusing, tokens};
 use crate::quota::TRIES;
 use crate::quota::testing::Stopwatch;
 
@@ -30,6 +30,27 @@ fn what_gmail_has_nothing_of_is_answered_with_nothing() {
     assert!(!api.delete("/drafts/gone", cost::DELETE_DRAFT).unwrap());
     assert!(api.delete("/drafts/there", cost::DELETE_DRAFT).unwrap());
     assert_eq!(google.asked()[2].method, Method::Delete);
+}
+
+#[test]
+fn a_client_gmail_lets_at_no_mail_is_told_before_an_account_is_added() {
+    let disabled = r#"{"error":{"code":403,"message":"Gmail API has not been used in project 1 before or it is disabled.",
+        "errors":[{"reason":"accessNotConfigured"}],"status":"PERMISSION_DENIED",
+        "details":[{"reason":"SERVICE_DISABLED"}]}}"#;
+    let google = Scripted::answering(vec![
+        answer(403, disabled),
+        refusing(403, "domainPolicy", "The domain administrators have disabled Gmail apps."),
+        answer(200, r#"{"historyId":"7"}"#),
+        answer(503, "{}"),
+        refusing(403, "rateLimitExceeded", "Slow down."),
+    ]);
+    let told = || shut_out(&*google, &Secret::new("ya29.a"));
+    assert_eq!(told(), Some(ShutOut::SwitchedOff));
+    assert_eq!(told(), Some(ShutOut::Barred));
+    for what in ["let in", "down", "too fast", "out of reach"] {
+        assert_eq!(told(), None, "{what}");
+    }
+    assert_eq!(authorization(&google.asked()[0]), Some("Bearer ya29.a"));
 }
 
 #[test]

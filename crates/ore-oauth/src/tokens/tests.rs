@@ -19,7 +19,7 @@ fn a_code_is_traded_with_its_proof_for_tokens_that_say_who_signed_in() {
     let server = Server::answering(vec![answer(200, &json)]);
     let pkce = Pkce::from_verifier(Secret::new("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"));
     let authorization = Authorization::with(&client(), "http://127.0.0.1:5000", Purpose::Add, "s".to_owned(), pkce);
-    let secretive = Client { secret: Some("not-really".to_owned()), ..client() };
+    let secretive = Client { secret: Some(Secret::new("not-really")), ..client() };
 
     let tokens = exchange(&server, &secretive, &authorization, "4/0Ab").unwrap();
     assert_eq!(tokens.access, Secret::new("ya29.a"));
@@ -104,13 +104,12 @@ fn a_refusal_is_told_by_its_kind_in_ores_own_words() {
 #[test]
 fn only_the_token_servers_own_word_says_anything_of_the_account() {
     assert!(matches!(refused(401, "{}"), ServerError::SignInRefused(_)));
-    // The client Ore is there was turned down, whoever signed in.
-    for status in [400, 401] {
-        let turned_down = refused(status, r#"{"error":"invalid_client","error_description":"Unauthorized"}"#);
-        assert_eq!(
-            turned_down,
-            ServerError::Unavailable("Microsoft didn’t take the way Ore asked to sign in.".to_owned())
-        );
+    // The client was turned down, whoever signed in: a person's own, deleted at Google, say, which only
+    // signing in through another puts right.
+    for (status, error) in [(400, "invalid_client"), (401, "invalid_client"), (401, "deleted_client")] {
+        let turned_down = refused(status, &format!(r#"{{"error":"{error}","error_description":"Unauthorized"}}"#));
+        let why = "Microsoft no longer takes the client Ore signs in with: it was deleted, or its secret changed.";
+        assert_eq!(turned_down, ServerError::SignInRefused(why.to_owned()));
     }
     // Nothing of the server's: a proxy's, or a network's that wants signing in to.
     for (status, said) in [(200, "<html>Sign in</html>"), (401, "<html>"), (403, ""), (408, ""), (404, "{}")] {
@@ -167,16 +166,13 @@ fn an_id_token_names_the_directory_the_account_is_kept_in_where_it_says() {
 #[test]
 fn ending_a_grant_sends_the_token_in_the_body_and_takes_one_already_ended_as_ended() {
     let server = Server::answering(vec![answer(200, ""), answer(400, r#"{"error":"invalid_token"}"#), answer(503, "")]);
-    assert_eq!(revoke(&server, &client(), &Secret::new("1//0g")), Ok(()));
-    assert_eq!(revoke(&server, &client(), &Secret::new("1//0g")), Ok(()));
-    assert!(matches!(revoke(&server, &client(), &Secret::new("1//0g")), Err(ServerError::Unavailable(_))));
+    let end = || revoke(&server, "Example", "https://accounts.example/revoke", &Secret::new("1//0g"));
+    assert_eq!(end(), Ok(()));
+    assert_eq!(end(), Ok(()));
+    assert!(matches!(end(), Err(ServerError::Unavailable(_))));
     let asked = server.asked();
     assert_eq!(
         (asked[0].url.as_str(), asked[0].body.as_slice()),
         ("https://accounts.example/revoke", &b"token=1%2F%2F0g"[..])
     );
-
-    let without = Client { revoke: None, ..client() };
-    assert_eq!(revoke(&server, &without, &Secret::new("1//0g")), Ok(()), "nothing to end it at");
-    assert_eq!(server.asked().len(), 3);
 }

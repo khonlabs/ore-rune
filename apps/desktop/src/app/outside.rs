@@ -8,18 +8,18 @@
 //! provider, draws its logos itself, keeps Ore's own accent and, but for the demo and the scenes, opens
 //! no web view.
 //!
-//! The clients Ore is at Google and Microsoft are configuration, not code: `ORE_GOOGLE_CLIENT_ID`
-//! and, for a client Google gave a secret, `ORE_GOOGLE_CLIENT_SECRET`; `ORE_MICROSOFT_CLIENT_ID`;
-//! each as Ore starts, else as it was built. A copy given none at a service doesn't offer it, and
-//! keeps any account it has there here alone.
+//! The clients Ore comes with are configuration, not code: `ORE_MICROSOFT_CLIENT_ID`, Ore's own at
+//! Microsoft; and `ORE_FOUNDER_CLIENT`, its founder's at Google, sealed so that only their code opens it
+//! (`ore_seal`); each as Ore starts, else as it was built. A copy given neither offers neither, and
+//! keeps any Outlook account it has here alone. Google takes the person's own client in any copy.
 
 use std::sync::Arc;
 
 use ore_ai::Language;
-use ore_core::adding::Service;
 use ore_keychain::{Keychain, MemoryKeychain, SystemKeychain, Vault};
 use ore_net::{Fetch, Http, Web};
 use ore_oauth::Client;
+use ore_seal::Sealed;
 use rune::prefs::Prefs;
 
 use super::accent::{self, AccentSetting};
@@ -69,10 +69,10 @@ impl Outside {
         let clients = Clients::configured();
         Self {
             prefs: Prefs::open(APP_ID),
-            servers: Box::new(Providers::reaching(keychain.clone(), clients.clone(), web.clone())),
-            keychain,
+            servers: Box::new(Providers::reaching(keychain.clone(), clients.microsoft.clone(), web.clone())),
             sign_in: Arc::new(Network),
-            on_web: Arc::new(Browser::new(clients, web.clone(), Arc::new(WorkerTimer::start()))),
+            on_web: Arc::new(Browser::new(clients, keychain.clone(), web.clone(), Arc::new(WorkerTimer::start()))),
+            keychain,
             logos: Arc::new(WebLogos::new(web.clone())),
             web: web.clone(),
             folders,
@@ -111,30 +111,24 @@ impl Outside {
     }
 }
 
-/// The clients this copy of Ore is at the services people sign in to; none at one it wasn't given.
+/// The clients this copy of Ore came with at the services people sign in to; none it wasn't given.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Clients {
-    pub(crate) google: Option<Client>,
+    /// Ore's own at Microsoft.
     pub(crate) microsoft: Option<Client>,
+    /// Its founder's at Google: the file Google gave for it, which the founder's code opens.
+    pub(crate) founder: Option<Sealed>,
 }
 
 impl Clients {
-    /// As this copy was configured: see the module's description.
+    /// As this copy was configured: see the module's description. A founder's client that reads as
+    /// none sealed opens with no code, so it is as good as not given.
     fn configured() -> Self {
-        let google = configured("ORE_GOOGLE_CLIENT_ID", option_env!("ORE_GOOGLE_CLIENT_ID")).map(|id| {
-            let secret = configured("ORE_GOOGLE_CLIENT_SECRET", option_env!("ORE_GOOGLE_CLIENT_SECRET"));
-            ore_sync::google::client(id, secret)
-        });
-        let microsoft =
-            configured("ORE_MICROSOFT_CLIENT_ID", option_env!("ORE_MICROSOFT_CLIENT_ID")).map(ore_sync::graph::client);
-        Self { google, microsoft }
-    }
-
-    /// The client Ore is at `service`; none when this copy was given none.
-    pub(crate) fn of(&self, service: Service) -> Option<&Client> {
-        match service {
-            Service::Google => self.google.as_ref(),
-            Service::Microsoft => self.microsoft.as_ref(),
+        let microsoft = configured("ORE_MICROSOFT_CLIENT_ID", option_env!("ORE_MICROSOFT_CLIENT_ID"));
+        let founder = configured("ORE_FOUNDER_CLIENT", option_env!("ORE_FOUNDER_CLIENT"));
+        Self {
+            microsoft: microsoft.map(ore_sync::graph::client),
+            founder: founder.and_then(|sealed| sealed.parse().ok()),
         }
     }
 }

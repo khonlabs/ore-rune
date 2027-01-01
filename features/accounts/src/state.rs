@@ -1,10 +1,14 @@
 //! The sheet that adds an account or renews its sign-in, as one state machine: closed, or open on
 //! a form the person fills in, which waits while Ore signs in with what they entered, or while the
-//! person signs in on their service's page in their browser. [`step`] moves it on and returns what
-//! the host is to do.
+//! person signs in on their service's page in their browser. The file of a Google client they chose
+//! has a state of its own on it ([`ClientFile`]), as Ore reads it while they go on. [`step`] moves the
+//! sheet on and returns what the host is to do.
+
+use std::path::PathBuf;
 
 use ore_core::adding::{
-    self, Entered, EnteredServer, Field, Kind, Offer, Problem, Reconnection, Renewal, Service, Trial, WebSignIn,
+    self, Access, Entered, EnteredServer, Failure, Field, GoogleClient, Kind, Offer, Problem, Reconnection, Renewal,
+    Service, Trial, Via, WebSignIn,
 };
 use ore_core::{Account, AccountId, MailStore, Protocol, Secret, Security};
 use rune::TextEdit;
@@ -34,7 +38,7 @@ impl Sheet {
     pub fn renewing(&self) -> Option<AccountId> {
         match &self.form()?.purpose {
             Purpose::Renew { account, .. } => Some(*account),
-            Purpose::SignInAgain(renewal) => Some(renewal.account),
+            Purpose::SignInAgain { renewal, .. } => Some(renewal.account),
             Purpose::Add(_) => None,
         }
     }
@@ -55,8 +59,53 @@ pub enum Purpose {
     Add(Offer),
     /// Giving `account` its password again: what signing in tries is known from it.
     Renew { account: AccountId, trial: Box<Trial> },
-    /// Signing an account in again on its service's page.
-    SignInAgain(Renewal),
+    /// Signing an account in again on its service's page, `through` which client.
+    SignInAgain { renewal: Renewal, through: Again },
+}
+
+/// Which client an account signs in again through, on its service's page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Again {
+    /// Ore looks whether it kept the one the account signed in through before.
+    Looking,
+    /// That one.
+    Before,
+    /// One the person gives, `via` its page. The one before is there to go back to when it was `kept`.
+    Given { via: Via, kept: bool },
+}
+
+impl Again {
+    /// What the person picks among for an account on `service`: the client before, where it was kept,
+    /// which is none of those they give; and each they may give. Nothing, until Ore knows.
+    pub fn choices(self, service: Service) -> Vec<Option<Via>> {
+        let kept = match self {
+            Self::Looking => return Vec::new(),
+            Self::Before => true,
+            Self::Given { kept, .. } => kept,
+        };
+        kept.then_some(None).into_iter().chain(Via::to_give(service).iter().copied().map(Some)).collect()
+    }
+
+    /// The choice it is ([`Again::choices`]).
+    pub fn choice(self) -> Option<Via> {
+        match self {
+            Self::Looking | Self::Before => None,
+            Self::Given { via, .. } => Some(via),
+        }
+    }
+}
+
+/// The file of the person's own Google client, which Google gives them to download.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ClientFile {
+    /// None was chosen.
+    None,
+    /// Ore reads the one at this path.
+    Reading(PathBuf),
+    /// It is this client's.
+    Read(GoogleClient),
+    /// It is no client's, or couldn't be read: what to tell the person.
+    Unread(String),
 }
 
 /// The form: what it is for, what the person entered, and where it stands.
@@ -68,6 +117,8 @@ pub struct Form {
     password: TextEdit,
     imap: ServerFields,
     smtp: ServerFields,
+    founder_code: TextEdit,
+    client: ClientFile,
     phase: Phase,
 }
 
@@ -129,8 +180,8 @@ impl Phase {
 pub enum Said {
     /// A field to put right, before any server was asked.
     Field(Problem),
-    /// What signing in came to, in a sentence or two.
-    Servers(String),
+    /// What signing in came to.
+    Servers(Failure),
 }
 
 impl Form {
@@ -143,6 +194,8 @@ impl Form {
             password: TextEdit::default().secure(),
             imap: ServerFields::new(blank.imap.security),
             smtp: ServerFields::new(blank.smtp.security),
+            founder_code: TextEdit::default().secure(),
+            client: ClientFile::None,
             phase: Phase::Entering(None),
         }
     }
@@ -155,7 +208,7 @@ impl Form {
     pub fn offer(&self) -> Option<Offer> {
         match &self.purpose {
             Purpose::Add(offer) => Some(*offer),
-            Purpose::Renew { .. } | Purpose::SignInAgain(_) => None,
+            Purpose::Renew { .. } | Purpose::SignInAgain { .. } => None,
         }
     }
 
@@ -164,17 +217,32 @@ impl Form {
         match &self.purpose {
             Purpose::Add(Offer::Password(kind)) => Some(*kind),
             Purpose::Renew { trial, .. } => Some(trial.kind),
-            Purpose::Add(Offer::Web(_)) | Purpose::SignInAgain(_) => None,
+            Purpose::Add(Offer::Web(_)) | Purpose::SignInAgain { .. } => None,
         }
     }
 
     /// The service whose page the person signs in on, for an account that does.
     pub fn service(&self) -> Option<Service> {
         match &self.purpose {
-            Purpose::Add(Offer::Web(service)) => Some(*service),
-            Purpose::SignInAgain(renewal) => Some(renewal.service),
+            Purpose::Add(Offer::Web(via)) => Some(via.service()),
+            Purpose::SignInAgain { renewal, .. } => Some(renewal.service),
             Purpose::Add(Offer::Password(_)) | Purpose::Renew { .. } => None,
         }
+    }
+
+    /// The client the person gives Ore to sign in through on the service's page, when they give one.
+    fn given(&self) -> Option<Via> {
+        match &self.purpose {
+            Purpose::Add(Offer::Web(via)) | Purpose::SignInAgain { through: Again::Given { via, .. }, .. } => {
+                Some(*via)
+            }
+            _ => None,
+        }
+    }
+
+    /// The file of the person's own Google client.
+    pub fn client(&self) -> &ClientFile {
+        &self.client
     }
 
     pub fn phase(&self) -> &Phase {
@@ -190,9 +258,9 @@ impl Form {
     }
 
     /// What signing in last came to, when its servers turned it down or couldn't be reached.
-    pub fn servers_said(&self) -> Option<&str> {
+    pub fn servers_said(&self) -> Option<&Failure> {
         match &self.phase {
-            Phase::Entering(Some(Said::Servers(why))) => Some(why),
+            Phase::Entering(Some(Said::Servers(failure))) => Some(failure),
             _ => None,
         }
     }
@@ -205,6 +273,7 @@ impl Form {
             Field::Host(protocol) => &self.server(protocol).host,
             Field::Port(protocol) => &self.server(protocol).port,
             Field::Username(protocol) => &self.server(protocol).username,
+            Field::FounderCode => &self.founder_code,
         }
     }
 
@@ -216,6 +285,7 @@ impl Form {
             Field::Host(protocol) => &mut self.server_mut(protocol).host,
             Field::Port(protocol) => &mut self.server_mut(protocol).port,
             Field::Username(protocol) => &mut self.server_mut(protocol).username,
+            Field::FounderCode => &mut self.founder_code,
         }
     }
 
@@ -240,22 +310,32 @@ impl Form {
 
     /// Whether Ore can try what was entered: it waits for the person, and every field a sign-in
     /// can't do without has something in it. What they hold is read once the person tries. A
-    /// sign-in on a service's page asks for nothing.
+    /// sign-in on a service's page asks for no more than the client the person gives for it.
     pub fn can_submit(&self) -> bool {
         if self.phase.is_waiting() {
             return false;
         }
-        let Some(kind) = self.kind() else { return true };
-        if kind.password(&self.password.text).is_empty() {
-            return false;
-        }
         let filled = |edit: &TextEdit| !edit.text.trim().is_empty();
+        let password = |kind: Kind| !kind.password(&self.password.text).is_empty();
         match &self.purpose {
-            Purpose::Add(Offer::Password(Kind::Icloud | Kind::Gmail)) => self.email.text.contains('@'),
-            Purpose::Add(Offer::Password(Kind::Imap)) => {
-                self.email.text.contains('@') && filled(&self.imap.host) && filled(&self.smtp.host)
+            Purpose::Add(Offer::Password(kind @ (Kind::Icloud | Kind::Gmail))) => {
+                password(*kind) && self.email.text.contains('@')
             }
-            Purpose::Renew { .. } | Purpose::Add(Offer::Web(_)) | Purpose::SignInAgain(_) => true,
+            Purpose::Add(Offer::Password(Kind::Imap)) => {
+                password(Kind::Imap)
+                    && self.email.text.contains('@')
+                    && filled(&self.imap.host)
+                    && filled(&self.smtp.host)
+            }
+            Purpose::Renew { trial, .. } => password(trial.kind),
+            Purpose::Add(Offer::Web(via)) | Purpose::SignInAgain { through: Again::Given { via, .. }, .. } => match via
+            {
+                Via::Microsoft => true,
+                Via::OwnGoogle => matches!(self.client, ClientFile::Read(_)),
+                Via::FounderGoogle => filled(&self.founder_code),
+            },
+            Purpose::SignInAgain { through: Again::Before, .. } => true,
+            Purpose::SignInAgain { through: Again::Looking, .. } => false,
         }
     }
 
@@ -268,9 +348,9 @@ impl Form {
         }
     }
 
-    /// What signing in with what the person entered tries, or the field to put right. `store`
-    /// holds the accounts Ore has, which a new one mustn't repeat.
-    pub fn read(&self, store: &MailStore) -> Result<Attempt, Problem> {
+    /// What signing in with what the person entered tries, or what to put right. `store` holds the
+    /// accounts Ore has, which a new one mustn't repeat.
+    pub fn read(&self, store: &MailStore) -> Result<Attempt, Said> {
         match &self.purpose {
             Purpose::Add(Offer::Password(kind)) => {
                 let entered = Entered {
@@ -281,16 +361,31 @@ impl Form {
                     imap: self.imap.entered(),
                     smtp: self.smtp.entered(),
                 };
-                let trial = adding::read(&entered, store)?;
-                let password = adding::password(*kind, entered.password.expose())?;
+                let trial = adding::read(&entered, store).map_err(Said::Field)?;
+                let password = adding::password(*kind, entered.password.expose()).map_err(Said::Field)?;
                 Ok(Attempt::Password { trial: Box::new(trial), password, renewing: None })
             }
             Purpose::Renew { account, trial } => {
-                let password = adding::password(trial.kind, &self.password.text)?;
+                let password = adding::password(trial.kind, &self.password.text).map_err(Said::Field)?;
                 Ok(Attempt::Password { trial: trial.clone(), password, renewing: Some(*account) })
             }
-            Purpose::Add(Offer::Web(service)) => Ok(Attempt::Web(WebSignIn::Add(*service))),
-            Purpose::SignInAgain(renewal) => Ok(Attempt::Web(WebSignIn::Renew(renewal.clone()))),
+            Purpose::Add(Offer::Web(via)) => Ok(Attempt::Web(WebSignIn::Add(self.access(*via)?))),
+            Purpose::SignInAgain { renewal, .. } => {
+                let given = self.given().map(|via| self.access(via)).transpose()?;
+                Ok(Attempt::Web(WebSignIn::Renew(renewal.clone(), given)))
+            }
+        }
+    }
+
+    /// What the person gave to sign in `via` its page, or what to put right.
+    fn access(&self, via: Via) -> Result<Access, Said> {
+        match (via, &self.client) {
+            (Via::Microsoft, _) => Ok(Access::Microsoft),
+            (Via::OwnGoogle, ClientFile::Read(client)) => Ok(Access::OwnGoogle(client.clone())),
+            (Via::OwnGoogle, _) => Err(Said::Servers("Choose your client’s JSON file first.".to_owned().into())),
+            (Via::FounderGoogle, _) => {
+                adding::founder_code(&self.founder_code.text).map(Access::FounderGoogle).map_err(Said::Field)
+            }
         }
     }
 }
@@ -312,24 +407,33 @@ pub enum Event<'a> {
     Add(Offer),
     /// Reconnect…: the sheet opens on what `account` signs in with.
     Renew(&'a Account),
-    /// Another kind of account was picked, while one is added. Picking the mail added already,
-    /// the other way ([`Offer::instead`]), keeps the way the person chose.
+    /// Another kind of account was picked, while one is added. Picking the mail added already keeps
+    /// the way the person chose to add it ([`Offer::ways`]).
     Pick(Offer),
-    /// The other way to add the same mail was chosen, while one is added: Gmail with an app
-    /// password rather than on Google's page, or the other way round.
-    Instead,
+    /// Another way to add the same mail was picked, while one is added: Gmail on Google's page rather
+    /// than with an app password, say.
+    PickWay(Offer),
+    /// Whether Ore kept the client `account` signed in through before.
+    ClientKept { account: AccountId, kept: bool },
+    /// Which client to sign in again through was picked: one the person gives, or none for the one
+    /// before.
+    PickAgain(Option<Via>),
+    /// The person chose the file of their own Google client.
+    ChoseClient(PathBuf),
+    /// What the `file` they chose reads as, or what to tell them.
+    ClientRead { file: PathBuf, read: Result<GoogleClient, String> },
     /// Another way of making a server's connections private was picked.
     Secure(Protocol, Security),
     /// The person changed what a field holds.
     Edited,
     /// Sign In or Save, or Return in a field: what the fields read as ([`Form::read`]).
-    Submitted(Result<Box<Attempt>, Problem>),
+    Submitted(Result<Box<Attempt>, Said>),
     /// The browser was asked to open the service's page at `page`: it did, or why it didn't.
     PageOpened { page: String, opened: Result<(), String> },
     /// Cancel, Escape, or the close button.
     Cancel,
     /// The sign-in under way ended: it was taken, or what to tell the person.
-    SignedIn(Result<(), String>),
+    SignedIn(Result<(), Failure>),
 }
 
 /// What a step asks of the host.
@@ -340,6 +444,11 @@ pub enum Effect {
     /// Sign in as `attempt` says, and answer with [`Event::SignedIn`]; for a sign-in on a
     /// service's page, with [`Event::PageOpened`] first.
     SignIn(Box<Attempt>),
+    /// Look whether Ore kept the client this account signed in through before, and answer with
+    /// [`Event::ClientKept`].
+    FindClient(AccountId),
+    /// Read the file of the person's own Google client, and answer with [`Event::ClientRead`].
+    ReadClient(PathBuf),
     /// Stop waiting for the sign-in under way: what it comes to changes nothing on the sheet.
     StopSigningIn,
 }
@@ -360,7 +469,7 @@ pub fn step(sheet: &mut Sheet, event: Event<'_>) -> Effect {
         (Sheet::Open(form), Event::SignedIn(signed_in)) if form.phase.is_waiting() => {
             match signed_in {
                 Ok(()) => *sheet = Sheet::Closed,
-                Err(why) => form.phase = Phase::Entering(Some(Said::Servers(why))),
+                Err(failure) => form.phase = Phase::Entering(Some(Said::Servers(failure))),
             }
             Effect::None
         }
@@ -373,23 +482,41 @@ pub fn step(sheet: &mut Sheet, event: Event<'_>) -> Effect {
             }
             Effect::None
         }
+        // Whatever else the person went on to meanwhile.
+        (Sheet::Open(form), Event::ClientRead { file, read }) => {
+            if form.client == ClientFile::Reading(file) {
+                form.client = match read {
+                    Ok(client) => ClientFile::Read(client),
+                    Err(why) => ClientFile::Unread(why),
+                };
+            }
+            Effect::None
+        }
         (Sheet::Open(form), event) if !form.phase.is_waiting() => enter(form, event),
         _ => Effect::None,
     }
 }
 
-/// What signing `account` in again asks for: its password, or a sign-in on its service's page.
-/// None for an account that signs in with neither.
+/// What signing `account` in again asks for: its password, or a sign-in on its service's page,
+/// through the client it signed in through before where there is no other, and otherwise once Ore
+/// knows whether it kept that. None for an account that signs in with neither.
 fn renewal(account: &Account) -> Option<Purpose> {
     Some(match Reconnection::of(account)? {
         Reconnection::Password(trial) => Purpose::Renew { account: account.id, trial },
-        Reconnection::Web(renewal) => Purpose::SignInAgain(renewal),
+        Reconnection::Web(renewal) => {
+            let through = if Via::to_give(renewal.service).is_empty() { Again::Before } else { Again::Looking };
+            Purpose::SignInAgain { renewal, through }
+        }
     })
 }
 
 fn open(sheet: &mut Sheet, purpose: Purpose) -> Effect {
+    let effect = match &purpose {
+        Purpose::SignInAgain { renewal, through: Again::Looking } => Effect::FindClient(renewal.account),
+        _ => Effect::None,
+    };
     *sheet = Sheet::Open(Box::new(Form::new(purpose)));
-    Effect::None
+    effect
 }
 
 /// Moves on a form the person is filling in.
@@ -397,18 +524,45 @@ fn enter(form: &mut Form, event: Event<'_>) -> Effect {
     match event {
         Event::Pick(offer) => {
             if let Purpose::Add(added) = form.purpose
-                && added != offer
-                && added.instead() != Some(offer)
+                && !added.ways().contains(&offer)
             {
                 form.purpose = Purpose::Add(offer);
                 form.phase = Phase::Entering(None);
             }
         }
-        Event::Instead => {
-            if let Some(other) = form.offer().and_then(Offer::instead) {
-                form.purpose = Purpose::Add(other);
+        Event::PickWay(way) => {
+            if let Purpose::Add(added) = form.purpose
+                && added != way
+                && added.ways().contains(&way)
+            {
+                form.purpose = Purpose::Add(way);
                 form.phase = Phase::Entering(None);
             }
+        }
+        Event::ClientKept { account, kept } => {
+            if let Purpose::SignInAgain { renewal, through: through @ Again::Looking } = &mut form.purpose
+                && renewal.account == account
+            {
+                *through = match Via::to_give(renewal.service) {
+                    [first, ..] if !kept => Again::Given { via: *first, kept },
+                    _ => Again::Before,
+                };
+            }
+        }
+        Event::PickAgain(picked) => {
+            if let Purpose::SignInAgain { renewal, through } = &mut form.purpose
+                && picked != through.choice()
+                && through.choices(renewal.service).contains(&picked)
+            {
+                let kept = through.choices(renewal.service).contains(&None);
+                *through = picked.map_or(Again::Before, |via| Again::Given { via, kept });
+                form.phase = Phase::Entering(None);
+            }
+        }
+        Event::ChoseClient(file) => {
+            form.client = ClientFile::Reading(file.clone());
+            form.phase = Phase::Entering(None);
+            return Effect::ReadClient(file);
         }
         Event::Secure(protocol, security) => {
             form.server_mut(protocol).security = security;
@@ -423,7 +577,7 @@ fn enter(form: &mut Form, event: Event<'_>) -> Effect {
                 };
                 return Effect::SignIn(attempt);
             }
-            Err(problem) => form.phase = Phase::Entering(Some(Said::Field(problem))),
+            Err(said) => form.phase = Phase::Entering(Some(said)),
         },
         _ => {}
     }

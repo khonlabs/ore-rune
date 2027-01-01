@@ -6,25 +6,38 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use ore_core::adding::{Kind, Offer, Renewal};
-use ore_core::{AccountId, Directory, MailStore, Organization, Provider, Secret, fixture};
-use ore_feature_accounts::Purpose;
-use ore_keychain::Keychain;
+use ore_core::adding::{Offer, Renewal};
+use ore_core::{AccountId, MailStore, Organization, fixture};
+use ore_feature_accounts::{self as accounts, ClientFile};
+use ore_keychain::MemoryKeychain;
 use ore_net::{FetchError, Request, Response};
-use ore_oauth::SignedIn;
+use ore_seal::Sealed;
 use rune::Runtime;
 
-use super::super::tests::{Watched, click, said, shown};
+use super::super::tests::{Watched, click, said, shown, type_into};
 use super::*;
 use crate::app::fake_web::FakeWeb;
 use crate::app::{App, Mail, Outside, Source};
-use crate::testing::{settle, window};
+use crate::testing::{settle, shows, tap_choice, window};
 
 /// The page Google's sign-in waits on, as the test plays it.
 const PAGE: &str = "https://accounts.example/sign-in";
 
 /// How the person comes back from the page; none once the sign-in was stopped.
-type Back = Option<Result<SignedIn, String>>;
+type Back = Option<Result<Entered, Failure>>;
+
+/// The code to the founder's client.
+const CODE: &str = "open sesame";
+
+/// The file Google gives for the client `id`.
+fn file(id: &str) -> String {
+    format!(r#"{{"installed":{{"client_id":"{id}","client_secret":"shh","project_id":"mail"}}}}"#)
+}
+
+/// The client `id`, as its file says it.
+fn registered(id: &str) -> GoogleClient {
+    google::read_client(file(id).as_bytes()).unwrap()
+}
 
 /// Google's page as the test has the person use it: ready at once, and the person comes back
 /// from it once the test says how, unless the sign-in is stopped first.
@@ -50,11 +63,11 @@ impl Google {
 }
 
 impl OnWeb for Google {
-    fn offers(&self, _: Service) -> bool {
+    fn offers(&self, _: Via) -> bool {
         true
     }
 
-    fn sign_in(&self, web: &WebSignIn, ready: &mut dyn FnMut(Page)) -> Result<SignedIn, String> {
+    fn sign_in(&self, web: &WebSignIn, ready: &mut dyn FnMut(Page)) -> Result<Entered, Failure> {
         self.asked.lock().expect("never poisoned").push(web.clone());
         let stopped = self.stopped.clone();
         ready(Page {
@@ -65,7 +78,7 @@ impl OnWeb for Google {
         });
         match self.back.lock().expect("one sign-in at a time").recv() {
             Ok(Some(came)) => came,
-            Ok(None) | Err(_) => Err("Stopped.".to_owned()),
+            Ok(None) | Err(_) => Err("Stopped.".to_owned().into()),
         }
     }
 }
@@ -79,10 +92,10 @@ impl Http for Offline {
     }
 }
 
-/// Signed in on a service's page as `email`, named `name` there.
+/// Signed in on Google's page as `email`, named `name` there.
 fn as_person(email: &str, name: Option<&str>) -> Back {
-    let refresh = Secret::new(format!("refresh-for-{email}"));
-    Some(Ok(SignedIn { email: email.to_owned(), name: name.map(str::to_owned), tenant: None, refresh }))
+    let keep = Secret::new(format!("kept-for-{email}"));
+    Some(Ok(Entered { provider: Provider::Gmail, email: email.to_owned(), name: name.map(str::to_owned), keep }))
 }
 
 /// Ore on `store` in a window, signing in on pages through `on_web` and keeping what signs its
@@ -107,11 +120,39 @@ fn until_page(rt: &mut Runtime<App>, woken: &Receiver<()>) {
     panic!("the sheet never pointed to the page");
 }
 
-/// From the welcome, signs in to Gmail, until the browser opened Google's page.
+/// Adds a Gmail account on Google's page, through the founder's client, until the browser opened it.
 fn sign_in_to_gmail(rt: &mut Runtime<App>, woken: &Receiver<()>) {
-    click(rt, "welcome-add-gmail");
+    rt.update(|app, _| accounts::add(app, Offer::Web(Via::FounderGoogle)));
+    rt.frame(1.0 / 60.0);
+    type_into(rt, "account-sheet-founder-code", CODE);
     click(rt, "account-sheet-submit");
     until_page(rt, woken);
+}
+
+#[test]
+fn the_persons_own_client_is_read_from_the_file_they_choose_and_signs_in() {
+    let folder = tempfile::tempdir().unwrap();
+    let (notes, chosen) = (folder.path().join("notes.json"), folder.path().join("client_secret.json"));
+    std::fs::write(&notes, "[]").unwrap();
+    std::fs::write(&chosen, file("1-own")).unwrap();
+    let (google, _back) = Google::new();
+    let (mut rt, woken) = ore(MailStore::new(), google.clone(), Arc::new(Watched::default()));
+    click(&mut rt, "welcome-add-gmail");
+    tap_choice(&mut rt, "OAuth JSON");
+    for (file, says) in [
+        (folder.path().join("gone.json"), "Ore couldn’t read the file: "),
+        (notes, "This isn’t an OAuth client’s JSON file"),
+        (chosen, "1-own"),
+    ] {
+        click(&mut rt, "account-sheet-client-file");
+        rt.resolve_file_dialog(Some(file)).unwrap();
+        settle(&mut rt, &woken);
+        assert!(shows(&rt, says), "{says}");
+    }
+
+    click(&mut rt, "account-sheet-submit");
+    until_page(&mut rt, &woken);
+    assert_eq!(google.asked(), [WebSignIn::Add(Access::OwnGoogle(registered("1-own")))]);
 }
 
 #[test]
@@ -122,39 +163,15 @@ fn a_gmail_account_signed_in_on_googles_page_is_added_with_what_signs_it_in_kept
     sign_in_to_gmail(&mut rt, &woken);
     assert_eq!(rt.take_url_requests(), [PAGE], "the person's browser opens the page");
     assert!(shown(&rt, "account-sheet-open-page"), "and the sheet opens it again");
-    assert_eq!(google.asked(), [WebSignIn::Add(Service::Google)]);
+    assert_eq!(google.asked(), [WebSignIn::Add(Access::FounderGoogle(Secret::new(CODE)))]);
 
     back.send(as_person("ploy@gmail.com", Some("Ploy Siri"))).unwrap();
     settle(&mut rt, &woken);
     let [account] = rt.state.store.accounts() else { panic!("one account: {:?}", rt.state.store.accounts()) };
     assert_eq!((account.email.as_str(), account.display_name.as_str()), ("ploy@gmail.com", "Ploy Siri"));
     assert_eq!((&account.provider, account.organization), (&Provider::Gmail, Organization::Labels));
-    assert_eq!(keychain.read(account.id).unwrap(), Some(Secret::new("refresh-for-ploy@gmail.com")));
+    assert_eq!(keychain.read(account.id).unwrap(), Some(Secret::new("kept-for-ploy@gmail.com")));
     assert!(!rt.state.account_sheet.is_open() && !shown(&rt, "welcome"));
-}
-
-#[test]
-fn an_outlook_account_is_kept_in_the_directory_its_sign_in_named() {
-    for (tenant, directory) in [
-        (Some("9188040d-6c67-4c5b-b112-36a304b66dad"), Directory::Personal),
-        (Some("72f988bf-86f1-41af-91ab-2d7cd011db47"), Directory::Organization),
-    ] {
-        let (microsoft, back) = Google::new();
-        let (mut rt, woken) = ore(MailStore::new(), microsoft, Arc::new(Watched::default()));
-        click(&mut rt, "welcome-add-outlook");
-        click(&mut rt, "account-sheet-submit");
-        until_page(&mut rt, &woken);
-        let signed = SignedIn {
-            email: "nok@chaiyo.example".to_owned(),
-            name: None,
-            tenant: tenant.map(str::to_owned),
-            refresh: Secret::new("refresh"),
-        };
-        back.send(Some(Ok(signed))).unwrap();
-        settle(&mut rt, &woken);
-        let [account] = rt.state.store.accounts() else { panic!("one account: {:?}", rt.state.store.accounts()) };
-        assert_eq!((&account.provider, account.organization), (&Provider::Microsoft(directory), Organization::Folders));
-    }
 }
 
 #[test]
@@ -162,10 +179,7 @@ fn an_account_ore_has_already_isnt_added_again_and_what_was_kept_for_it_is_forgo
     let keychain = Arc::new(Watched::default());
     let (google, back) = Google::new();
     let (mut rt, woken) = ore(fixture::demo(), google, keychain.clone());
-    rt.update(|app, _| ore_feature_accounts::add(app, ore_core::adding::Offer::Web(Service::Google)));
-    rt.frame(1.0 / 60.0);
-    click(&mut rt, "account-sheet-submit");
-    until_page(&mut rt, &woken);
+    sign_in_to_gmail(&mut rt, &woken);
 
     back.send(as_person("Nok@ore.example", None)).unwrap();
     settle(&mut rt, &woken);
@@ -183,7 +197,7 @@ fn a_sign_in_google_turned_down_is_said_on_the_sheet_and_nothing_is_kept() {
     let (google, back) = Google::new();
     let (mut rt, woken) = ore(MailStore::new(), google, keychain.clone());
     sign_in_to_gmail(&mut rt, &woken);
-    back.send(Some(Err("You didn’t let Ore into your mail.".to_owned()))).unwrap();
+    back.send(Some(Err("You didn’t let Ore into your mail.".to_owned().into()))).unwrap();
     settle(&mut rt, &woken);
     assert_eq!(said(&rt).as_deref(), Some("You didn’t let Ore into your mail."));
     assert!(rt.state.store.accounts().is_empty() && keychain.written().is_empty());
@@ -208,36 +222,71 @@ fn cancel_stops_waiting_for_the_person_on_googles_page() {
 #[test]
 fn sign_in_required_signs_the_account_in_again_with_its_own_sign_in_only() {
     let keychain = Arc::new(Watched::default());
+    keychain.write(fixture::WORK, &google::keep(&registered("1-own"), &Secret::new("ended"))).unwrap();
     let (google, back) = Google::new();
     let (mut rt, woken) = ore(fixture::demo(), google.clone(), keychain.clone());
     let again = |rt: &mut Runtime<App>| {
-        rt.update(|app, _| ore_feature_accounts::renew(app, fixture::WORK));
-        rt.frame(1.0 / 60.0);
+        rt.update(|app, _| accounts::renew(app, fixture::WORK));
+        settle(rt, &woken);
         click(rt, "account-sheet-submit");
         until_page(rt, &woken);
     };
 
     again(&mut rt);
     let work = Renewal::of(fixture::demo().account(fixture::WORK).unwrap()).unwrap();
-    assert_eq!(google.asked(), [WebSignIn::Renew(work)], "for the account's own");
+    assert_eq!(google.asked(), [WebSignIn::Renew(work, None)], "through the client kept with it");
     back.send(as_person("ploy@gmail.com", None)).unwrap();
     settle(&mut rt, &woken);
     let why = "You signed in to Google as ploy@gmail.com. Sign in as nok@ore.example to keep its mail in step.";
     assert_eq!(said(&rt).as_deref(), Some(why));
-    assert!(keychain.written().is_empty(), "another account's sign-in isn't this one's");
+    assert_eq!(keychain.written(), [fixture::WORK], "another account's sign-in isn't this one's");
 
     click(&mut rt, "account-sheet-cancel");
     again(&mut rt);
     back.send(as_person("nok@ore.example", None)).unwrap();
     settle(&mut rt, &woken);
-    assert_eq!(keychain.read(fixture::WORK).unwrap(), Some(Secret::new("refresh-for-nok@ore.example")));
+    assert_eq!(keychain.read(fixture::WORK).unwrap(), Some(Secret::new("kept-for-nok@ore.example")));
     assert!(!rt.state.account_sheet.is_open());
+}
+
+#[test]
+fn an_account_whose_client_ore_doesnt_keep_signs_in_again_through_one_the_person_gives() {
+    // What a sign-in kept before each account had a client of its own.
+    let keychain = Arc::new(Watched::default());
+    keychain.write(fixture::WORK, &Secret::new("1//refresh")).unwrap();
+    let (google, _back) = Google::new();
+    let (mut rt, woken) = ore(fixture::demo(), google.clone(), keychain);
+    rt.update(|app, _| accounts::renew(app, fixture::WORK));
+    settle(&mut rt, &woken);
+    tap_choice(&mut rt, "Founder Google");
+    type_into(&mut rt, "account-sheet-founder-code", CODE);
+    click(&mut rt, "account-sheet-submit");
+    until_page(&mut rt, &woken);
+    let work = Renewal::of(fixture::demo().account(fixture::WORK).unwrap()).unwrap();
+    assert_eq!(google.asked(), [WebSignIn::Renew(work, Some(Access::FounderGoogle(Secret::new(CODE))))]);
+}
+
+#[test]
+fn a_file_read_for_a_sheet_closed_meanwhile_is_let_go() {
+    let (google, _back) = Google::new();
+    let (mut rt, woken) = ore(MailStore::new(), google, Arc::new(Watched::default()));
+    click(&mut rt, "welcome-add-gmail");
+    tap_choice(&mut rt, "OAuth JSON");
+    click(&mut rt, "account-sheet-client-file");
+    rt.resolve_file_dialog(Some("/gone.json".into())).unwrap();
+    click(&mut rt, "account-sheet-cancel");
+    click(&mut rt, "welcome-add-gmail");
+    settle(&mut rt, &woken);
+    let client = rt.state.account_sheet.form().map(|form| form.client().clone());
+    assert_eq!(client, Some(ClientFile::None));
 }
 
 #[test]
 fn a_run_that_reaches_no_service_offers_gmail_and_says_so_on_signing_in() {
     let (mut rt, woken) = ore(MailStore::new(), Arc::new(Nowhere), Arc::new(Watched::default()));
-    click(&mut rt, "welcome-add-gmail");
+    rt.update(|app, _| accounts::add(app, Offer::Web(Via::FounderGoogle)));
+    rt.frame(1.0 / 60.0);
+    type_into(&mut rt, "account-sheet-founder-code", CODE);
     click(&mut rt, "account-sheet-submit");
     settle(&mut rt, &woken);
     let why = "This run of Ore doesn’t reach Google: its accounts last as long as it does.";
@@ -245,45 +294,76 @@ fn a_run_that_reaches_no_service_offers_gmail_and_says_so_on_signing_in() {
     assert!(rt.take_url_requests().is_empty(), "no page to open");
 }
 
+/// The services' pages as a copy that came with `clients` opens them, accounts kept in `keychain`.
+fn browser(clients: Clients, keychain: Arc<dyn Keychain>) -> Browser {
+    Browser::new(clients, keychain, Arc::new(Offline), Arc::new(Waits::default()))
+}
+
+/// The page `browser` opens for `web`, its sign-in stopped there; or why it opens none.
+fn page(browser: &Browser, web: &WebSignIn) -> Result<String, String> {
+    let mut address = None;
+    let ended = browser.sign_in(web, &mut |page| {
+        address = Some(page.address);
+        (page.stop)();
+    });
+    let why = ended.unwrap_err().why;
+    address.inspect(|_| assert_eq!(why, "The sign-in was cancelled.")).ok_or(why)
+}
+
 #[test]
-fn a_copy_given_no_client_at_a_service_doesnt_offer_its_page_and_offers_gmail_with_an_app_password() {
-    let browser = Browser::new(Clients::default(), Arc::new(Offline), Arc::new(Waits::default()));
-    assert!(!browser.offers(Service::Google) && !browser.offers(Service::Microsoft));
-    let refused = browser.sign_in(&WebSignIn::Add(Service::Microsoft), &mut |_| panic!("no page"));
+fn a_copy_that_came_with_no_client_offers_gmail_through_the_persons_own_alone() {
+    let browser = browser(Clients::default(), Arc::new(MemoryKeychain::new()));
+    let offered = [Via::Microsoft, Via::OwnGoogle, Via::FounderGoogle].map(|via| browser.offers(via));
+    assert_eq!(offered, [false, true, false]);
+    let refused = page(&browser, &WebSignIn::Add(Access::Microsoft));
     assert_eq!(refused, Err("This copy of Ore wasn’t given a way to sign in to Microsoft.".to_owned()));
+    let refused = page(&browser, &WebSignIn::Add(Access::FounderGoogle(Secret::new(CODE))));
+    assert_eq!(refused, Err("This copy of Ore came without its founder’s Google client.".to_owned()));
 
     let (mut rt, _) = ore(MailStore::new(), Arc::new(browser), Arc::new(Watched::default()));
-    rt.frame(1.0 / 60.0);
     assert!(!shown(&rt, "welcome-add-outlook"));
-    assert!(shown(&rt, "welcome-add-icloud") && shown(&rt, "welcome-add-gmail"));
     click(&mut rt, "welcome-add-gmail");
-    let adding = rt.state.account_sheet.form().map(|form| form.purpose().clone());
-    assert_eq!(adding, Some(Purpose::Add(Offer::Password(Kind::Gmail))), "Gmail, with an app password");
+    assert!(shows(&rt, "App Password") && shows(&rt, "OAuth JSON") && !shows(&rt, "Founder Google"));
 }
 
 #[test]
 fn an_account_added_is_chosen_on_its_services_page_and_one_renewed_is_offered_there() {
-    let clients = Clients {
-        google: Some(ore_sync::google::client("ore".to_owned(), None)),
-        microsoft: Some(ore_sync::graph::client("ore".to_owned())),
-    };
-    let browser = Browser::new(clients, Arc::new(Offline), Arc::new(Waits::default()));
-    let page = |web: &WebSignIn| {
-        let mut address = String::new();
-        let stopped = browser.sign_in(web, &mut |page| {
-            address = page.address;
-            (page.stop)();
-        });
-        assert_eq!(stopped, Err("The sign-in was cancelled.".to_owned()));
-        address
-    };
-    for service in [Service::Google, Service::Microsoft] {
-        let added = page(&WebSignIn::Add(service));
+    let keychain = Arc::new(MemoryKeychain::new());
+    keychain.write(AccountId(9), &google::keep(&registered("1-kept"), &Secret::new("refresh"))).unwrap();
+    let microsoft = Some(ore_sync::graph::client("ore".to_owned()));
+    let browser = browser(Clients { microsoft, founder: None }, keychain);
+    for (access, id) in [(Access::Microsoft, "ore"), (Access::OwnGoogle(registered("1-own")), "1-own")] {
+        let service = access.via().service();
+        let added = page(&browser, &WebSignIn::Add(access)).unwrap();
         assert!(added.contains("&prompt=select_account") && !added.contains("login_hint"), "{added}");
+        assert!(added.contains(&format!("client_id={id}&")), "{added}");
         let renewal = Renewal { service, account: AccountId(9), email: "nok@ore.example".to_owned() };
-        let renewed = page(&WebSignIn::Renew(renewal));
+        let renewed = page(&browser, &WebSignIn::Renew(renewal, None)).unwrap();
         assert!(renewed.contains("&login_hint=nok%40ore.example") && !renewed.contains("prompt"), "{renewed}");
+        let before = if service == Service::Google { "1-kept" } else { "ore" };
+        assert!(renewed.contains(&format!("client_id={before}&")), "{renewed}");
     }
+}
+
+#[test]
+fn an_account_signs_in_again_through_the_client_given_or_says_it_has_none() {
+    let browser = browser(Clients::default(), Arc::new(MemoryKeychain::new()));
+    let renewal = Renewal { service: Service::Google, account: AccountId(9), email: "nok@ore.example".to_owned() };
+    let why = "Ore no longer has the client this account signed in through. Choose another.";
+    assert_eq!(page(&browser, &WebSignIn::Renew(renewal.clone(), None)), Err(why.to_owned()));
+    let given = page(&browser, &WebSignIn::Renew(renewal, Some(Access::OwnGoogle(registered("1-own")))));
+    assert!(given.unwrap().contains("client_id=1-own&"));
+}
+
+#[test]
+fn only_the_founders_code_opens_their_client() {
+    let founder = Some(Sealed::new(&file("1-founder"), &Secret::new(CODE)));
+    let browser = browser(Clients { microsoft: None, founder }, Arc::new(MemoryKeychain::new()));
+    assert!(browser.offers(Via::FounderGoogle));
+    let opened = |code: &str| page(&browser, &WebSignIn::Add(Access::FounderGoogle(Secret::new(code))));
+    assert!(opened(CODE).unwrap().contains("client_id=1-founder&"));
+    let refused = opened("open sesam");
+    assert_eq!(refused, Err("That isn’t the secret code. Check it with whoever gave it to you.".to_owned()));
 }
 
 /// Microsoft as a sign-in meets it: a token server that trades any code, and Graph answering who
@@ -339,28 +419,65 @@ impl Timer for Waits {
     }
 }
 
-/// What a sign-in to `service` with `/me` answering from `microsoft` came to, asking who let Ore in,
-/// and how long it waited.
-fn told(service: Service, microsoft: &Microsoft) -> (Result<SignedIn, String>, Vec<Duration>) {
+/// Ore's client at Microsoft.
+fn microsoft() -> Through {
+    Through::Microsoft(ore_sync::graph::client("ore".to_owned()))
+}
+
+/// What a sign-in `through` a client comes to, asking who let Ore in, and whether into their mail, of
+/// `http`; and how long it waited.
+fn told(through: &Through, http: &dyn Http) -> (Result<Entered, Failure>, Vec<Duration>) {
     let waits = Waits::default();
-    let named = |email: &str| Identity { email: Some(email.to_owned()), name: None };
     let granted = Granted {
         refresh: Secret::new("refresh"),
         access: Secret::new("access"),
-        identity: named("nok@chaiyo.onmicrosoft.com"),
+        identity: Identity { email: Some("nok@chaiyo.onmicrosoft.com".to_owned()), name: None },
         tenant: Some("72f988bf-86f1-41af-91ab-2d7cd011db47".to_owned()),
     };
-    (signed_in(service, microsoft, &waits, granted), waits.0.into_inner().unwrap())
+    (entered(through, http, &waits, granted), waits.0.into_inner().unwrap())
+}
+
+/// Gmail, which answers whatever it is asked with a status and what it says.
+struct Gmail(u16, &'static str);
+
+impl Http for Gmail {
+    fn send(&self, request: &Request) -> Result<Response, FetchError> {
+        assert!(request.url.starts_with("https://gmail.googleapis.com/gmail/v1/users/me/profile"), "{}", request.url);
+        let body = self.1.into();
+        Ok(Response { status: self.0, content_type: Some("application/json".to_owned()), retry_after: None, body })
+    }
 }
 
 #[test]
 fn who_signed_in_is_googles_id_token_or_graphs_word_on_a_microsoft_account() {
-    let google = told(Service::Google, &Microsoft::answering([])).0.unwrap();
-    assert_eq!(google.email, "nok@chaiyo.onmicrosoft.com", "Google isn't asked again");
-    let microsoft = told(Service::Microsoft, &Microsoft::answering([NOK])).0.unwrap();
-    assert_eq!((microsoft.email.as_str(), microsoft.name.as_deref()), ("nok@chaiyo.example", Some("Nok")));
-    assert_eq!(microsoft.refresh, Secret::new("refresh"));
-    assert_eq!(microsoft.tenant.as_deref(), Some("72f988bf-86f1-41af-91ab-2d7cd011db47"), "Graph doesn't say it");
+    let through = Through::Google(registered("1-own"));
+    let google = told(&through, &Gmail(200, r#"{"historyId":"7"}"#)).0.unwrap();
+    let keep = google::keep(&registered("1-own"), &Secret::new("refresh"));
+    let email = "nok@chaiyo.onmicrosoft.com".to_owned();
+    assert_eq!(google, Entered { provider: Provider::Gmail, email, name: None, keep }, "kept with its client");
+
+    let graph = Microsoft::answering([NOK]);
+    let entered = told(&microsoft(), &*graph).0.unwrap();
+    assert_eq!((entered.email.as_str(), entered.name.as_deref()), ("nok@chaiyo.example", Some("Nok")));
+    assert_eq!(entered.keep, Secret::new("refresh"));
+    assert_eq!(entered.provider, Provider::Microsoft(Directory::Organization), "the directory its tenant is");
+}
+
+#[test]
+fn a_client_gmail_shuts_out_adds_no_account_and_says_where_to_put_it_right() {
+    let through = Through::Google(registered("123-own"));
+    let off = Gmail(403, r#"{"error":{"message":"Off.","errors":[{"reason":"accessNotConfigured"}]}}"#);
+    let Failure { why, remedy } = told(&through, &off).0.unwrap_err();
+    assert!(why.contains("the Gmail API is off"), "{why}");
+    let page = "https://console.cloud.google.com/apis/library/gmail.googleapis.com?project=123";
+    assert_eq!(remedy.map(|remedy| remedy.page).as_deref(), Some(page), "in the client's own project");
+
+    let barred = Gmail(403, r#"{"error":{"message":"No.","errors":[{"reason":"domainPolicy"}]}}"#);
+    let Failure { why, remedy } = told(&through, &barred).0.unwrap_err();
+    assert!(why.starts_with("The administrator of nok@chaiyo.onmicrosoft.com") && why.contains("123-own"), "{why}");
+    assert_eq!(remedy, None, "theirs to put right");
+
+    assert!(told(&through, &Offline).0.is_ok(), "an account Gmail can't say of for now is added");
 }
 
 /// The person's browser, sent back to Ore from `page` with a code.
@@ -376,10 +493,11 @@ fn come_back(page: &str) {
 fn a_sign_in_done_on_the_page_outlives_a_moment_without_the_service() {
     let microsoft = Microsoft::answering([BUSY, (429, ""), NOK]);
     let waits = Arc::new(Waits::default());
-    let clients = Clients { google: None, microsoft: Some(ore_sync::graph::client("ore".to_owned())) };
-    let browser = Browser::new(clients, microsoft.clone(), waits.clone());
+    let clients = Clients { microsoft: Some(ore_sync::graph::client("ore".to_owned())), founder: None };
+    let keychain = Arc::new(MemoryKeychain::new());
+    let browser = Browser::new(clients, keychain, microsoft.clone(), waits.clone());
     let mut person = None;
-    let signed = browser.sign_in(&WebSignIn::Add(Service::Microsoft), &mut |page| {
+    let signed = browser.sign_in(&WebSignIn::Add(Access::Microsoft), &mut |page| {
         person = Some(thread::spawn(move || come_back(&page.address)));
     });
     person.expect("the page was ready").join().unwrap();
@@ -390,14 +508,14 @@ fn a_sign_in_done_on_the_page_outlives_a_moment_without_the_service() {
 
 #[test]
 fn who_signed_in_is_asked_again_a_few_times_and_only_while_that_may_help() {
-    let microsoft = Microsoft::answering([BUSY; 6]);
-    let (signed, waits) = told(Service::Microsoft, &microsoft);
-    assert_eq!(signed, Err("Outlook isn’t answering right now (503).".to_owned()));
-    assert_eq!((waits, microsoft.left()), (ASKED_AGAIN_AFTER.to_vec(), 1));
+    let graph = Microsoft::answering([BUSY; 6]);
+    let (signed, waits) = told(&microsoft(), &*graph);
+    assert_eq!(signed, Err("Outlook isn’t answering right now (503).".to_owned().into()));
+    assert_eq!((waits, graph.left()), (ASKED_AGAIN_AFTER.to_vec(), 1));
 
     let denied = (403, r#"{"error":{"code":"ErrorAccessDenied","message":"Access is denied."}}"#);
-    let microsoft = Microsoft::answering([denied, NOK]);
-    let (signed, waits) = told(Service::Microsoft, &microsoft);
+    let graph = Microsoft::answering([denied, NOK]);
+    let (signed, waits) = told(&microsoft(), &*graph);
     assert!(signed.is_err() && waits.is_empty(), "{signed:?}");
-    assert_eq!(microsoft.left(), 1, "asked once");
+    assert_eq!(graph.left(), 1, "asked once");
 }

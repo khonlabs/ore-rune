@@ -7,7 +7,7 @@ sources:
 # รหัสผ่าน (`ore-keychain`, `app/keys`)
 
 รหัสผ่านของ account (app-specific password ของ iCloud, รหัสผ่าน IMAP, refresh token ของ account ที่ sign in บนหน้าของ
-service) อยู่ในที่เก็บของระบบเท่านั้น
+service ซึ่งของ Google อยู่กับ [client ที่ได้มันมา](google-clients.md)) อยู่ในที่เก็บของระบบเท่านั้น
 ไม่เคยลงไฟล์ของ Ore: keychain ของ login (macOS), Credential Manager (Windows), Secret Service (Linux: GNOME Keyring,
 KWallet) ผ่าน keyring-core กับ store ของแต่ละ platform
 

@@ -2,6 +2,7 @@ use serde_json::json;
 
 use super::*;
 use crate::google::client;
+use crate::google::testing::registered;
 
 const MESSAGES: &str = "https://gmail.googleapis.com/gmail/v1/users/me/messages";
 
@@ -83,7 +84,7 @@ fn an_answer_with_none_of_the_fields_asked_for_holds_nothing() {
 
 #[test]
 fn ore_asks_the_person_to_let_it_do_all_it_does() {
-    let allowed = client(String::new(), None).scopes;
+    let allowed = client(&registered("")).scopes;
     for method in &API.methods {
         assert!(method.scopes.iter().any(|scope| allowed.contains(scope)), "{} isn't", method.id);
     }
