@@ -2,15 +2,13 @@
 //! the outbox: columns of a row for what it says, and rows of their own for its pictures. Its files are
 //! the filed message's own, or the outbox's.
 
-use std::sync::Arc;
-
 use ore_core::{AccountId, Draft, DraftId, InlineImage, OutgoingAttachment, Signature};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, Row, Transaction, params};
 
 use crate::codec::{id, items, list};
 use crate::load::{place, places};
-use crate::rows::{self, Cell, put, put_list, remove};
+use crate::rows::{self, Bytes, Cell, put, put_list, remove};
 use crate::{Error, enclosures, formattings, left_out};
 
 /// Whose drafts: those filed in Drafts, or those sent and not yet gone.
@@ -120,8 +118,8 @@ pub(crate) fn load(connection: &Connection, holder: Holder) -> Result<Vec<(i64, 
     let places = places(drafts.iter().map(|(key, _)| *key));
     rows::each(connection, holder.files(), |row| {
         let place = place(&places, row.get(0)?, "a file")?;
-        if let Some(data) = row.get::<_, Option<Vec<u8>>>(3)? {
-            let file = OutgoingAttachment { name: row.get(1)?, mime_type: row.get(2)?, data: Arc::from(data) };
+        if let Some(Bytes(data)) = row.get(3)? {
+            let file = OutgoingAttachment { name: row.get(1)?, mime_type: row.get(2)?, data };
             drafts[place].1.files.push(file);
         }
         Ok(())
@@ -254,5 +252,6 @@ fn pictures(table: &str) -> String {
 
 /// The picture in a row that [`pictures`] found.
 fn picture(row: &Row<'_>) -> Result<InlineImage, Error> {
-    Ok(InlineImage { content_id: row.get(1)?, mime_type: row.get(2)?, data: Arc::from(row.get::<_, Vec<u8>>(3)?) })
+    let Bytes(data) = row.get(3)?;
+    Ok(InlineImage { content_id: row.get(1)?, mime_type: row.get(2)?, data })
 }

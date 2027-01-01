@@ -4,7 +4,6 @@
 
 use std::collections::HashMap;
 use std::hash::Hash;
-use std::io::{self, Write};
 use std::sync::Arc;
 
 use ore_core::{
@@ -12,6 +11,7 @@ use ore_core::{
     MessageId, NewMessage, Progress, RemoteMailboxId, RemoteRef, Saved, SavedMessage, SenderAlias, Server, ServerCopy,
     Servers, SyncCursor, SyncScope, Wording,
 };
+use rusqlite::blob::Blob;
 use rusqlite::fallible_streaming_iterator::FallibleStreamingIterator;
 use rusqlite::{Connection, MAIN_DB, OptionalExtension, Row, Rows, params};
 
@@ -284,22 +284,14 @@ fn progress(connection: &Connection) -> Result<Vec<(AccountId, SyncScope, Progre
     })
 }
 
-/// Copies the bytes of `message`'s file `part` to `to`, a little at a time; `false` when they
+/// The bytes of `message`'s file `part`, to read from where they lie in the database; `None` when they
 /// aren't saved.
-pub(crate) fn file(
-    connection: &Connection,
-    message: MessageId,
-    part: &str,
-    to: &mut impl Write,
-) -> Result<bool, Error> {
+pub(crate) fn file<'c>(connection: &'c Connection, message: MessageId, part: &str) -> Result<Option<Blob<'c>>, Error> {
     let row: Option<i64> = connection
         .prepare_cached("SELECT rowid FROM file WHERE message = ?1 AND part = ?2")?
         .query_row(params![key(message.0)?, part], |row| row.get(0))
         .optional()?;
-    let Some(row) = row else { return Ok(false) };
-    let mut data = connection.blob_open(MAIN_DB, "file", "data", row, true)?;
-    io::copy(&mut data, to).map_err(Error::Output)?;
-    Ok(true)
+    Ok(row.map(|row| connection.blob_open(MAIN_DB, "file", "data", row, true)).transpose()?)
 }
 
 pub(crate) fn without_bodies(connection: &Connection, messages: &[MessageId]) -> Result<Vec<MessageId>, Error> {

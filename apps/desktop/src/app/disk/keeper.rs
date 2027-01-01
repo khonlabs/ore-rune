@@ -314,8 +314,7 @@ impl Keeper {
             return Ok(Some(Arc::clone(data)));
         }
         let Some(database) = &self.database else { return Ok(None) };
-        let mut data = Vec::new();
-        Ok(database.write_file(message, part, &mut data)?.then(|| data.into()))
+        database.file(message, part)
     }
 
     /// The bodies holding what `search` looks for. Without a database there are none.

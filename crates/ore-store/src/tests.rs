@@ -337,10 +337,12 @@ fn it_says_which_messages_have_no_body_saved_in_the_order_asked() {
     assert_eq!(db.without_bodies(&[]).unwrap(), []);
 }
 
-/// The bytes of `message`'s file `part`, as the database writes them out.
+/// The bytes of `message`'s file `part`, as the database writes them out, which are those it gives.
 fn written(db: &Database, message: MessageId, part: &str) -> Option<Vec<u8>> {
     let mut out = Vec::new();
-    db.write_file(message, part, &mut out).unwrap().then_some(out)
+    let written = db.write_file(message, part, &mut out).unwrap().then_some(out);
+    assert_eq!(db.file(message, part).unwrap().as_deref(), written.as_deref());
+    written
 }
 
 #[test]

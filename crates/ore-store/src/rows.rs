@@ -6,8 +6,9 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::sync::Arc;
 
-use rusqlite::types::{ToSqlOutput, ValueRef};
+use rusqlite::types::{FromSql, FromSqlResult, ToSqlOutput, ValueRef};
 use rusqlite::{CachedStatement, Connection, Row, Rows, ToSql, Transaction, params_from_iter};
 
 use crate::Error;
@@ -238,6 +239,16 @@ pub(crate) fn each(
 /// What a column of text holds in `row`, as it stands there.
 pub(crate) fn text<'r>(row: &'r Row<'_>, column: usize) -> Result<&'r str, Error> {
     Ok(row.get_ref(column)?.as_str().map_err(rusqlite::Error::from)?)
+}
+
+/// What a column of bytes holds, copied once into what shares them: read as a `Vec`, they would be copied
+/// again from that.
+pub(crate) struct Bytes(pub Arc<[u8]>);
+
+impl FromSql for Bytes {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        value.as_blob().map(|bytes| Self(bytes.into()))
+    }
 }
 
 /// The names of `cells`' columns.

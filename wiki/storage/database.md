@@ -31,8 +31,9 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
     - และถูก parse ครั้งเดียวตลอดที่ไฟล์เปิดอยู่: cache ของ rusqlite ต้องใหญ่กว่าจำนวน statement ที่มี (`STATEMENTS`; default 16 น้อยกว่าที่เมลฉบับเดียวใช้) และเปิด
       `ENABLE_QPSG` ไม่อย่างนั้น SQLite ที่ build แบบ `STAT4` parse ใหม่ทุกครั้งที่ค่าใน `WHERE` เปลี่ยน
   - ไฟล์แนบ: ตาราง `file` (message, part → BLOB) เป็นที่เดียวที่ bytes อยู่ ไม่ว่ามากับเมลทั้งฉบับ (ore-mime
-    `Content::files`) หรือ provider ดึงทีละ part ภายหลัง; `write_file(id, part, &mut impl Write)` อ่านด้วย incremental
-    blob I/O ทีละช่วง ไฟล์ใหญ่จึงไม่เคยอยู่ใน memory ทั้งก้อน; ลบเมล → ไฟล์ไปด้วย (`ON DELETE CASCADE`)
+    `Content::files`) หรือ provider ดึงทีละ part ภายหลัง; อ่านออกด้วย incremental blob I/O
+    ทั้งสองทาง: `write_file` เขียนออกทีละช่วง ไฟล์ใหญ่จึงไม่เคยอยู่ใน memory ทั้งก้อน, `file` (ไฟล์ที่ไปกับ draft หรือที่หน้าจอแสดง)
+    อ่านลง `Arc` ที่มันจะอยู่เลย memory จึงไม่เคยถือมันสองชุด; ลบเมล → ไฟล์ไปด้วย (`ON DELETE CASCADE`)
   - แต่ละตารางเก็บอะไรและทำไม: [schema ของไฟล์เมล](schema.md)
   - `scrub()` (ไม่ใช้ `VACUUM`: มันต้องการที่ว่างเท่าไฟล์และถือ write ไว้นาน) — ร่องรอยที่ `secure_delete` ไม่ถึง: FTS5 `optimize` ของ `search_words` และ `search_thai` (index เก็บคำของแถวที่ลบ
     ไว้จนรวม segment) แล้ว `wal_checkpoint(TRUNCATE)` (WAL เก็บภาพของ page ก่อนลบ); มีโปรแกรมอื่นอ่านไฟล์อยู่ (checkpoint ไม่ครบ)
