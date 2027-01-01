@@ -74,7 +74,7 @@ sources:
     (`let_go`) → `Off { after: synced_at }` เริ่มใหม่หลัง full pass *ถัดไป* (`synced_at` ที่เป็นอันอื่น ไม่ใช่ที่มากกว่า: นาฬิกาอาจถูกตั้งถอย) — server ที่ตัด watch ซ้ำ ๆ ถูกลองครั้งละ pass ไม่วน; `Unsupported` / ไม่มี watch → `Never`
   - `Watching` drop (account ถูกลบ, worker หยุด, หยุดพัก) → `WatchHandle::stop` วางสายทันที; watch ที่ถูกหยุดไม่บอกอะไรอีก (channel ปิดแล้ว);
     watch ไม่นับใน `is_settled` (มันรอเสมอ) — test ที่ต้องการข่าวรอด้วย `until(...)`, test ที่ต้องไม่มีข่าวใช้ `DemoServer::silent()`
-- **ผู้ใช้มา หันไป และปิด (`app/sync/leaving`)** — `App::focus` → `attend(here)`: กลับมา → ทุก watch เป็น `Pace::CLOSE` (ถามทันที:
+- **ผู้ใช้มา หันไป และปิด (`app/sync/leaving`)** — `App::focus` → `attend(here)`: กลับมา → ทุก watch เป็น `Pace::CLOSE` (ถามทันที ของ IMAP ภายใน 15 s:
   สิ่งที่เพิ่งทำบนมือถือหรือหน้า Gmail เห็นที่นี่เลย) และเมลหรือปฏิทินของ account ที่หยุดพักได้ `Reconnect`; หันไป → `Pace::EASY` และ `end_hold`:
   สิ่งที่เปลี่ยนและ draft ที่เขียนไปถึง server เลย เพราะผู้ใช้อาจไปดูมันที่อื่น (draft ที่มีไฟล์ใหญ่รอจนปิด composer: [Drafts](../writing/drafts.md)).
   การเปลี่ยนในปฏิทินไม่ถูกเร่งตอนหันไป: hold ของมันกันเมลถึงแขก และหมดเองในไม่กี่วินาที

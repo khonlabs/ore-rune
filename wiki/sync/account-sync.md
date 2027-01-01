@@ -80,9 +80,9 @@ state machine กับ store; worker ของ account ทำงานที่
     วางสายสิ่งนั้น *หลัง* ปล่อย lock ของตัวเอง (hang-up ที่ต้องรอ lock ของ watch จึงไม่ deadlock กับ watch ที่กำลังดู `is_stopped`) — watch จบทันทีไม่ต้องรอ server พูดครั้งหน้า;
     หยุดก่อนลงทะเบียน → วางสายทันทีที่ลงทะเบียน
   - server ที่ไม่เคยบอกเอง (Gmail, Outlook) ถูกถามด้วย `ask_on(handle, news, look)`: รอบน `Condvar` ของ handle ตาม `Pace`
-    (`CLOSE` 15 s ขณะผู้ใช้อยู่ที่ Ore, `EASY` 45 s ขณะไม่อยู่; `set_pace` ที่ถี่ขึ้นถามทันที; watch ของ IMAP อ่าน `pace()` ใหม่ทุกครั้งที่รอ); ถามไม่ถึง (`Unavailable`) → ปล่อยผ่าน
+    (`CLOSE` 15 s ขณะผู้ใช้อยู่ที่ Ore, `EASY` 45 s ขณะไม่อยู่; `set_pace` ที่ถี่ขึ้นถามทันที); ถามไม่ถึง (`Unavailable`) → ปล่อยผ่าน
     แล้วถามใหม่ตามรอบ, ความล้มเหลวอื่น → `Failed`. watch ที่รอ server อยู่ด้วยถามระหว่างรอด้วย `left(waited)` (อีกนานเท่าไร)
-    และ `ask()` (ถามแล้ว) ตาม `Pace` เดียวกัน (Gmail ผ่าน IMAP)
+    และ `ask()` (ถามแล้ว) ตาม `Pace` เดียวกัน: [ของ IMAP](imap-watching.md) เห็น `set_pace` ที่ถี่ขึ้นภายใน 15 s
 - **`demo::DemoServer`** — mail server ใน memory: อ่านเป็น scope เดียว (ทั้ง account), ทุกการเปลี่ยนได้ version ถัดไป,
   cursor = version ที่อ่านถึง; ส่งเมลที่เปลี่ยนหลัง cursor ทีละ batch (เปลี่ยนก่อนมาก่อน), `vanished` จาก `known` เมื่ออ่านถึงท้าย,
   cursor ที่ server ไม่เคยให้ → reset (ไม่บอก vanished: ลืมของเดิมอยู่แล้ว). `window(n)` = server ที่อ่านครั้งแรก list แค่ n ฉบับใหม่สุด

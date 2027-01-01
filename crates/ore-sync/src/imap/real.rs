@@ -5,8 +5,9 @@ pub(super) mod awkward;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc;
-use std::time::Duration;
+use std::sync::{Arc, mpsc};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use ore_core::server_search::SearchArea;
 use ore_core::{Attachments, Flags, Header, MailboxRole, RemoteMailboxId, RemoteRef, Security, Server, SyncScope};
@@ -19,13 +20,36 @@ use super::outline::flags;
 use super::searching::tests::{asking, listed, search};
 use super::testing::{Held, keeping, named, note, scope};
 use super::{Dial, ImapServer, ImapSession, ImapWatch};
-use crate::{Pace, Session, Unwatched, Watch, WatchHandle};
+use crate::{Pace, Session, Timer, Unwatched, Watch, WatchHandle};
 
 /// A server on this computer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Real {
     Dovecot,
     Cyrus,
+}
+
+/// How long ago this was, by this computer's clock.
+struct Since(Instant);
+
+impl Since {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "it waits on servers in real time, which Rune's clock isn't here for"
+    )]
+    fn now() -> Self {
+        Self(Instant::now())
+    }
+}
+
+impl Timer for Since {
+    fn elapsed(&self) -> Duration {
+        self.0.elapsed()
+    }
+
+    fn wait(&self, how_long: Duration) {
+        thread::sleep(how_long);
+    }
 }
 
 /// An account on one, that no other test uses now.
@@ -254,7 +278,7 @@ fn a_mailbox_another_device_changes_while_it_is_read_ends_as_the_server_has_it()
         let mut session = account.session();
         let mut held = [("INBOX", Held::default()), (other.as_str(), Held::default())];
         let mut passes = 0;
-        std::thread::scope(|threads| {
+        thread::scope(|threads| {
             let storm = threads.spawn(|| storm(&mut account.device(), &other, 1_500));
             // Two more once it is over: what changed in the last pass is read for sure in the next.
             let mut left = 2;
@@ -291,9 +315,10 @@ fn what_another_device_does_is_heard_of_as_it_does_it() {
         let mut device = account.device();
         let handle = WatchHandle::new(Pace::every(Duration::from_secs(1)));
         let (told, heard) = mpsc::channel();
-        std::thread::scope(|threads| {
+        thread::scope(|threads| {
             let watch = threads.spawn(|| {
-                ImapWatch::new(account.dial()).watch(&handle, &mut |scope| told.send(scope).expect("someone hears it"))
+                let mut watch = ImapWatch::new(account.dial(), Arc::new(Since::now()));
+                watch.watch(&handle, &mut |scope| told.send(scope).expect("someone hears it"))
             });
             // What a change is told of in, however often each of them.
             let tells = |mailboxes: &[&str]| {

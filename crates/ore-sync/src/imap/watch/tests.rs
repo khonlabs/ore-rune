@@ -2,13 +2,13 @@ use std::time::Duration;
 
 use ore_core::{ServerError, SyncScope};
 
-use super::ImapWatch;
+use super::{ImapWatch, RENEW, TURNS};
 use crate::imap::testing::{Idle, PASSWORD, TestDial, TestServer, keeping, note, scope};
 use crate::{Pace, Unwatched, Watch, WatchHandle};
 
 /// A watch of `server`'s Inbox, signed in with the account's password.
 fn watching(server: &TestServer) -> ImapWatch<TestDial> {
-    ImapWatch::new(server.dial(keeping(Some(PASSWORD))))
+    ImapWatch::new(server.dial(keeping(Some(PASSWORD))), server.timer())
 }
 
 /// What a watch of `server` heard until it ended, its start first, and why it ended.
@@ -132,9 +132,23 @@ fn a_busy_inbox_doesnt_put_off_the_look_at_the_others() {
             server.deliver("Sent", &note(9), &[]);
         }
         heard.push(scope);
+        server.timer().pass(Duration::from_secs(1));
     });
     let inbox = || scope("INBOX");
     assert_eq!(heard[..6], [inbox(), inbox(), inbox(), inbox(), inbox(), scope("Sent")]);
+}
+
+#[test]
+fn a_quiet_watch_wakes_only_to_look_at_whether_it_is_wanted_sooner() {
+    let server = TestServer::new().offering("LIST-STATUS");
+    server.while_idle([Idle::Quiet]);
+    watch(&server);
+    assert_eq!(server.timer().waits(), [Pace::CLOSE.wait(); 6], "between two looks, {TURNS} turns apart at ease");
+
+    let server = TestServer::new();
+    server.while_idle([Idle::Quiet]);
+    watch(&server);
+    assert_eq!(server.timer().waits(), [RENEW], "it only listens");
 }
 
 #[test]
@@ -218,7 +232,7 @@ fn a_server_that_doesnt_say_when_mail_comes_is_asked_how_its_mailboxes_stand() {
 #[test]
 fn a_password_turned_down_fails_the_watch() {
     let server = TestServer::new();
-    let mut watch = ImapWatch::new(server.dial(keeping(Some("a wrong password"))));
+    let mut watch = ImapWatch::new(server.dial(keeping(Some("a wrong password"))), server.timer());
     let ended = watch.watch(&WatchHandle::new(Pace::EASY), &mut |_| {});
     assert!(matches!(ended, Unwatched::Failed(ServerError::SignInRefused(_))), "{ended:?}");
 }

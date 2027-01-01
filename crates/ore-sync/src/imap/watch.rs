@@ -12,6 +12,7 @@
 //! is watched in a way of its own ([`GmailImapWatch`](super::GmailImapWatch)).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use ore_core::{MailboxRole, RemoteMailboxId, ServerError, SyncScope};
@@ -22,14 +23,15 @@ use super::failure::failure;
 use super::folders::{self, Naming};
 use super::link::Dial;
 use crate::session::mailbox_scopes;
-use crate::{Unwatched, Watch, WatchHandle};
+use crate::{Pace, Timer, Unwatched, Watch, WatchHandle};
 
 /// How long a quiet wait lasts before it is renewed: well inside the 30 minutes a server waits on
 /// a client that says nothing, and short enough for the routers that forget a quiet connection.
 const RENEW: Duration = Duration::from_secs(9 * 60);
 /// How long a watch that asks as well as waits lets pass before it looks at whether it is wanted
-/// sooner than it was: soon enough that a person coming back to Ore finds it asking as they look.
-pub(super) const STRETCH: Duration = Duration::from_secs(1);
+/// sooner than it was, which nothing can tell it while it listens to its server: a person coming back
+/// to Ore is told of what changed meanwhile as soon as one who never left.
+pub(super) const STRETCH: Duration = Pace::CLOSE.wait();
 /// How many times as long as another watch waits between questions one of folders does: what comes to
 /// the Inbox it is told of.
 const TURNS: u32 = 2;
@@ -37,12 +39,13 @@ const TURNS: u32 = 2;
 /// A watch of an IMAP account's folders, reached through `D`.
 pub struct ImapWatch<D: Dial> {
     dial: D,
+    timer: Arc<dyn Timer>,
 }
 
 impl<D: Dial> ImapWatch<D> {
-    /// A watch that connects once it starts.
-    pub fn new(dial: D) -> Self {
-        Self { dial }
+    /// A watch that connects once it starts, and knows by `timer` how long ago it asked.
+    pub fn new(dial: D, timer: Arc<dyn Timer>) -> Self {
+        Self { dial, timer }
     }
 }
 
@@ -53,7 +56,7 @@ where
     fn watch(&mut self, handle: &WatchHandle, news: &mut dyn FnMut(SyncScope)) -> Unwatched {
         watch_on(&mut self.dial, handle, |client| {
             if client.offers("IDLE") {
-                follow(client, handle, news)?
+                follow(client, handle, &*self.timer, news)?
             } else {
                 ask(client, handle, news)?
             }
@@ -90,6 +93,7 @@ where
 fn follow<S: Private + Wait>(
     client: &mut Client<S>,
     handle: &WatchHandle,
+    timer: &dyn Timer,
     news: &mut dyn FnMut(SyncScope),
 ) -> Result<(), ServerError> {
     let (inbox, mut others) = folders(client)?;
@@ -97,16 +101,15 @@ fn follow<S: Private + Wait>(
     client.examine(inbox.as_str().as_bytes()).map_err(failure)?;
     let scope = SyncScope::Mailbox(inbox);
     news(scope.clone());
-    // Since the others were last looked at: an Inbox that keeps having news doesn't put it off.
-    let mut waited = Duration::ZERO;
-    let left = |waited: Duration| handle.left(waited / TURNS).map(|left| left.saturating_mul(TURNS));
+    // When the others were last looked at: an Inbox that keeps having news doesn't put the next look off.
+    let mut looked_at = timer.elapsed();
+    let left = |looked_at: Duration| {
+        let waited = timer.elapsed().saturating_sub(looked_at);
+        handle.left(waited / TURNS).map(|left| left.saturating_mul(TURNS))
+    };
     while !handle.is_stopped() {
         let heard = if others.at_once {
-            client.idle_while(|| {
-                let stretch = left(waited)?.min(STRETCH);
-                waited += stretch;
-                Some(stretch)
-            })
+            client.idle_while(|| left(looked_at).map(|left| left.min(STRETCH)))
         } else {
             client.idle(RENEW)
         };
@@ -115,9 +118,9 @@ fn follow<S: Private + Wait>(
             news(scope.clone());
         }
         let went = heard.iter().any(|data| matches!(data, Data::Expunge(_) | Data::Vanished(_)));
-        let is_due = others.at_once && left(waited).is_none();
+        let is_due = others.at_once && left(looked_at).is_none();
         if (went || is_due) && handle.ask() {
-            waited = Duration::ZERO;
+            looked_at = timer.elapsed();
             let looked = others.look(client)?;
             looked.changed.into_iter().for_each(&mut *news);
             if looked.meanwhile.iter().any(is_news) {

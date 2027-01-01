@@ -16,7 +16,7 @@ const QUIET: Duration = Duration::from_millis(50);
 
 /// A watch of `server`, signed in with the account's password.
 fn watching(server: &TestServer) -> GmailImapWatch<TestDial> {
-    GmailImapWatch::new(server.dial(keeping(Some(PASSWORD))))
+    GmailImapWatch::new(server.dial(keeping(Some(PASSWORD))), server.timer())
 }
 
 /// How often a watch of `server` told of the account until it ended, its start among them, and why
@@ -67,6 +67,16 @@ fn what_gmail_told_of_is_told_of_once_more_as_the_watch_asks() {
     let server = TestServer::gmail();
     server.while_idle([Idle::Deliver { mailbox: ALL_MAIL, source: note(1) }, Idle::Quiet, Idle::Quiet]);
     assert_eq!(watch(&server).0, 3);
+}
+
+#[test]
+fn a_quiet_watch_wakes_only_to_ask_or_to_look_at_whether_it_is_wanted_sooner() {
+    for (pace, wakes) in [(Pace::CLOSE, 1), (Pace::EASY, 3)] {
+        let server = TestServer::gmail();
+        server.while_idle([Idle::Quiet]);
+        watching(&server).watch(&WatchHandle::new(pace), &mut |_| {});
+        assert_eq!(server.timer().waits(), vec![Pace::CLOSE.wait(); wakes], "{pace:?}");
+    }
 }
 
 #[test]

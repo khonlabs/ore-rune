@@ -1,7 +1,8 @@
 //! A connection in memory to a [`TestServer`](super::TestServer): what the client writes is read
 //! as commands once whole, literals and all, and the server's answers wait to be read. While the
-//! client waits (IDLE) with nothing to read, a read waits in vain, as one past its time limit does.
+//! client waits (IDLE) with nothing to read, a read waits in vain up to its time limit, which passes at once.
 
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,6 +13,8 @@ use ore_imap::Private;
 use ore_net::stream::{self, Hang, Wait};
 
 use super::{HangUp, State, TurnDown, commands, manner};
+use crate::Timer;
+use crate::quota::testing::Stopwatch;
 
 /// The longest line of a command the server reads, its literals aside: what RFC 7162 §4 has every
 /// server read, and many read no more than.
@@ -29,6 +32,9 @@ pub(crate) struct Connection {
     pub(super) idling: Option<String>,
     /// Hung up, by the server or from another thread.
     closed: Arc<AtomicBool>,
+    /// How long a read waits, and what it passes that time on.
+    limit: Cell<Duration>,
+    timer: Arc<Stopwatch>,
 }
 
 /// One part of a command.
@@ -53,11 +59,12 @@ impl Token {
 }
 
 impl Connection {
-    pub(super) fn new(state: Arc<Mutex<State>>) -> Self {
+    pub(super) fn new(state: Arc<Mutex<State>>, timer: Arc<Stopwatch>) -> Self {
         let capabilities = state.lock().unwrap_or_else(PoisonError::into_inner).capabilities.join(" ");
         let greeting = format!("* OK [CAPABILITY {capabilities}] Test server ready\r\n");
         let answers = greeting.into_bytes().into();
-        Self { state, sent: Vec::new(), answers, selected: None, idling: None, closed: Arc::default() }
+        let limit = Cell::new(stream::TIMEOUT);
+        Self { state, sent: Vec::new(), answers, selected: None, idling: None, closed: Arc::default(), limit, timer }
     }
 
     /// Answers each whole command sent so far.
@@ -145,6 +152,7 @@ impl Read for Connection {
             return Ok(0);
         }
         if self.answers.is_empty() && self.idling.is_some() {
+            self.timer.wait(self.limit.get());
             return Err(io::ErrorKind::WouldBlock.into());
         }
         self.answers.read(buf)
@@ -169,7 +177,8 @@ impl Write for Connection {
 impl Private for Connection {}
 
 impl Wait for Connection {
-    fn wait_up_to(&self, _: Option<Duration>) -> io::Result<()> {
+    fn wait_up_to(&self, limit: Option<Duration>) -> io::Result<()> {
+        self.limit.set(limit.unwrap_or(stream::TIMEOUT));
         Ok(())
     }
 }

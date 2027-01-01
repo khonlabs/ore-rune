@@ -52,8 +52,8 @@ X-GM-EXT-1 → `Refused` ("isn’t Gmail’s")
   Ore จึงไม่บอกด้วยว่า "ไม่มีสำเนา" (`Upshot::Uncopied` มีแต่ account ที่ server ไม่เก็บเอง). ปิด All Mail = บอกไม่ได้ (`Refused`) ไม่ใช่ "ไม่พบ". ไม่พบยังไม่แปลว่าไม่ไปจนครบหลายครั้ง เพราะ index ของ SEARCH ตามหลัง
 - watch (`watching`, `GmailImapWatch`) — IDLE บน All Mail (เมลที่เข้าและที่ส่ง) ได้ข่าวทันที แต่ที่นั่น Gmail ไม่บอกถึงเมลที่ลง
   Trash/Spam และบางครั้งไม่บอก flag/label ที่เปลี่ยนที่อื่น จึงถามด้วยบน connection เดียวกันตาม `Pace`: STATUS ของ Trash และ Spam
-  แล้ว EXAMINE All Mail ใหม่ (จำนวนเมล, UIDNEXT, HIGHESTMODSEQ) อะไรขยับ = ข่าวของ `SyncScope::Account`; รอทีละช่วง 1 s เพื่อให้
-  `set_pace` ที่ถี่ขึ้นถามได้เลยโดยไม่ต่อใหม่. สิ่งที่ IDLE บอกแล้วเป็นข่าวอีกครั้งตอนถาม (ตั้งใจ: อ่านรอบสองเก็บสิ่งที่ Gmail นับ
+  แล้ว EXAMINE All Mail ใหม่ (จำนวนเมล, UIDNEXT, HIGHESTMODSEQ) อะไรขยับ = ข่าวของ `SyncScope::Account`; รอทีละ
+  [`STRETCH`](imap-watching.md) เพื่อให้ `set_pace` ที่ถี่ขึ้นได้ถามโดยไม่ต่อใหม่. สิ่งที่ IDLE บอกแล้วเป็นข่าวอีกครั้งตอนถาม (ตั้งใจ: อ่านรอบสองเก็บสิ่งที่ Gmail นับ
   ก่อนแสดง); Trash/Spam ที่ปิด Show in IMAP หรือไม่ยอมตอบถูกข้าม, บอกว่าถามถี่ไป (`RateLimited`) = watch จบ รอ full pass ถัดไป
 
 Gmail ใน memory (`TestServer::gmail()`): All Mail/Trash/Spam เก็บเมลพร้อม label, folder ของ label แสดง All Mail ใต้ label นั้น และสิ่งที่
