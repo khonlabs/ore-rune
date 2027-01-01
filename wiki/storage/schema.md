@@ -78,7 +78,8 @@ sources:
   เป็น `microsoft` ซึ่งเป็น tag ที่ Ore ก่อนนี้เขียนให้ทุก Outlook จึงอ่านเป็นของที่ทำงาน, Gmail ที่ sign in ด้วย app password เป็น `gmail-imap`) — iCloud/IMAP/`gmail-imap` ต้องมีครบสองแถว ชนิดอื่นไม่มีเลย, ขาด/เกิน/port
   เกิน u16 → `Corrupt`. รหัสผ่านไม่เคยลงไฟล์นี้. Ore ก่อน V9 เพิ่ม account
   แบบนี้ไม่ได้ V9 จึงแค่สร้างตาราง
-- `address` ไม่มี index ตาม email (V39 เอาออก): การค้นคนทำใน memory ไม่มีใครถามไฟล์ และเมลทุกฉบับต้องเขียนมัน
+- `message`, `filed`, `server_filed` และ `address` ไม่มี index นอกจาก key (V39, V43 เอาออก): เมลของ account, ของ mailbox และของคนหาใน memory ไม่มีใครถามไฟล์
+  และเมลทุกฉบับต้องเขียนมัน. ที่เสียไปคือลบ mailbox หรือ account (SQLite หาแถวที่ห้อยกับมันโดยอ่านตารางครั้งหนึ่ง) ซึ่งนาน ๆ ครั้ง: 6 และ 31 ms ที่ 50,000 ฉบับ
 - logo ของ domain (V11): ตาราง `logo` — ไม่ใช่เมล ไม่ผ่าน `Changes` (ดู [Avatars](../mail/avatars.md))
 - ไฟล์ที่ server ยังไม่ list (V12): `message.unlisted_files` — NULL = list แล้ว (แถว `attachment` คือไฟล์ทั้งหมด),
   0/1 = `Unlisted { files }`; เมลที่ไม่ list แต่มีแถว `attachment` → `Corrupt`. `message.files_read` (V34): 1 = ไฟล์ตามที่เมลเอง
