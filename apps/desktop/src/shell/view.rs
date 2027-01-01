@@ -18,7 +18,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, SegmentedControl};
 use super::room::{self, Room};
 use super::{keys, notices, quitting, unopened};
 use crate::App;
-use crate::app::{Half, Mail};
+use crate::app::{Half, Mail, keep_on_card};
 
 /// How wide the ring round what has the keys' focus is, and how far off its edge it stands: as the
 /// kit's own.
@@ -44,6 +44,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     if !s.dock.is_in_front() {
         cx.no_focus_rescue();
     }
+    keep_on_card(cx.gpu_adapter_info().is_some());
     let dark = s.choices.appearance.is_dark(cx.system_dark());
     let scheme = s.theme.scheme(dark, Contrast::of(cx), s.choices.panes);
     // What Ore draws itself, such as a message's file, shows the keys' focus as the kit's controls
