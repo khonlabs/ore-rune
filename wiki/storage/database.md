@@ -82,7 +82,7 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
 - **ค้นหาใน body** — `MailStore::search` ตรวจ header ใน memory และถาม `BodyIndex` เรื่อง body; ความหมายของ
   "body มีคำนี้" นิยามครั้งเดียวที่ `ore-core` (`Folded` + `Reach`: Prefix/Whole ตามขอบคำ, ไทยหาได้ทุกที่ในคำ) และ
   `BodyTexts` (ใน memory) คือคำตอบอ้างอิง. บน disk `Database::search_bodies(query.body_needles())` → `BodyHits`
-  ต้องตอบเหมือนกันทุกกรณี (test เทียบทุก needle × ทุกเมล):
+  (bit ละเมล เพราะมันอยู่ใน memory ตลอดที่ค้นอยู่ และคำที่พบบ่อยอยู่ในเมลหลายหมื่นฉบับ) ต้องตอบเหมือนกันทุกกรณี (test เทียบทุก needle × ทุกเมล):
   - search text ของเมล = `body.plain` หรือ preview จนกว่า body จะมา; `save` จด id ของเมลที่ preview เปลี่ยน (ไม่มี body),
     body มาหรือถูกลืม หรือตัวเมลถูกลบ แล้วท้าย save อ่าน text ของมันจากตารางมา index ใหม่ (ไม่มีแล้วก็แค่ออกจาก index); v2 migration index เมลที่มีอยู่แล้ว
   - `IndexText::of` (core) ให้ 2 อย่าง: คำที่ fold แล้วคั่นด้วย space → `search_words` (FTS5 contentless,
