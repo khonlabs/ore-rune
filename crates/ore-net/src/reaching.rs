@@ -77,8 +77,27 @@ impl Connecting {
         let proxied = Connector::<()>::connect(&self.proxy, details, None)?;
         let Some(way) = self.direct.connect(details, proxied)? else { return Ok(None) };
         let request = Going::default();
-        let way = self.tls.connect(details, Some(Lasting::new(way, request.clone())))?;
+        let way = self.tls.connect(&as_the_agents(details), Some(Lasting::new(way, request.clone())))?;
         Ok(way.map(|way| Listening::new(way, request).boxed()))
+    }
+}
+
+/// `details`, as of a request with no settings of its own. What one does set, how long its server may keep
+/// quiet, is nothing of TLS's: every connection is made private as the agent has it, from what is made
+/// ready once. For a request's own settings ureq makes it anew each time, the system's certificates read
+/// again and the last session with the server, which the next could go on from, forgotten.
+fn as_the_agents<'a>(details: &ConnectionDetails<'a>) -> ConnectionDetails<'a> {
+    ConnectionDetails {
+        uri: details.uri,
+        addrs: details.addrs.clone(),
+        config: details.config,
+        request_level: false,
+        resolver: details.resolver,
+        now: details.now,
+        timeout: details.timeout,
+        current_time: details.current_time.clone(),
+        run_connector: details.run_connector.clone(),
+        register_shutdown: details.register_shutdown.clone(),
     }
 }
 

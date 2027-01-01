@@ -139,6 +139,8 @@ fn a_connection_is_kept_for_the_next_request_until_it_is_let_go() {
         assert!(web.send(&Request::get(&at)).unwrap().is_success());
     }
     assert_eq!(taken.load(Ordering::SeqCst), 1, "one connection for both");
+    let agents = web.agents();
+    assert!([agents.api, agents.local].iter().all(|agent| agent.config().max_idle_age() == KEPT));
     web.let_go();
     assert!(web.send(&Request::get(&at)).unwrap().is_success());
     assert_eq!(taken.load(Ordering::SeqCst), 2, "another: the first may have died with the way it went");

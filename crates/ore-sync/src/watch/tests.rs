@@ -76,6 +76,11 @@ fn the_hang_up_runs_once_stopping_has_let_go_so_a_watch_may_look_meanwhile() {
 }
 
 #[test]
+fn a_watch_that_asks_goes_on_asking_over_one_connection() {
+    assert!(Pace::CLOSE.wait() < ore_net::KEPT && Pace::EASY.wait() < ore_net::KEPT);
+}
+
+#[test]
 fn a_watch_that_asks_does_so_at_once_when_the_person_comes_back_and_not_as_they_leave() {
     let handle = WatchHandle::new(RARELY);
     let held = handle.clone();

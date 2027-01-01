@@ -6,14 +6,14 @@ use std::net::TcpStream;
 use std::sync::Arc;
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer, ServerName, UnixTime};
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{
-    ClientConfig, ClientConnection, DigitallySignedStruct, Error, ServerConfig, ServerConnection, SignatureScheme,
-    StreamOwned,
+    ClientConfig, ClientConnection, DigitallySignedStruct, Error, ServerConnection, SignatureScheme, StreamOwned,
 };
 
 use super::local;
 use crate::stream::{Plain, Secure, connect, cryptography};
+use crate::testing::private_server;
 
 /// Takes any server for the one it says it is.
 #[derive(Debug)]
@@ -59,15 +59,7 @@ fn secured(serve: impl FnOnce(StreamOwned<ServerConnection, TcpStream>) + Send +
     let port = local(|tcp| {
         // What it says last isn't kept back until what it said before is heard.
         tcp.set_nodelay(true).unwrap();
-        let certificate = CertificateDer::from(&include_bytes!("certificate.der")[..]);
-        let key = PrivatePkcs8KeyDer::from(&include_bytes!("key.der")[..]);
-        let config = ServerConfig::builder_with_provider(cryptography())
-            .with_safe_default_protocol_versions()
-            .unwrap()
-            .with_no_client_auth()
-            .with_single_cert(vec![certificate], key.into())
-            .unwrap();
-        serve(StreamOwned::new(ServerConnection::new(Arc::new(config)).unwrap(), tcp));
+        serve(StreamOwned::new(ServerConnection::new(private_server()).unwrap(), tcp));
     });
     let Plain { tcp, .. } = connect("127.0.0.1", port).unwrap();
     let config = ClientConfig::builder_with_provider(cryptography())

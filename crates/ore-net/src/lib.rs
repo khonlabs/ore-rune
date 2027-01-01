@@ -20,8 +20,10 @@
 mod http;
 mod reaching;
 pub mod stream;
+#[cfg(test)]
+mod testing;
 
-pub use http::{ANSWER, Http, Method, Progress, QUIET, Request, Response, STUCK, TAKING_IN, THINKING, seconds};
+pub use http::{ANSWER, Http, KEPT, Method, Progress, QUIET, Request, Response, STUCK, TAKING_IN, THINKING, seconds};
 
 use std::fmt;
 use std::sync::{PoisonError, RwLock};
@@ -43,6 +45,11 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The most redirects a request follows.
 const MAX_REDIRECTS: u32 = 5;
+
+/// How much of what goes and comes a connection holds at a time, in each of the two buffers it has each way:
+/// room for a TLS record of 16 KB and the start of the next, and for the longest header an answer has. ureq's
+/// own four times as much is held by each connection kept, which mostly has nothing to hold.
+const BUFFER: usize = 32 * 1024;
 
 /// What nearly every browser's user agent starts with: it says nothing about the app or its
 /// version to the people who sent the picture.
@@ -85,12 +92,14 @@ impl Agents {
                 .tls_config(tls.clone())
                 .timeout_connect(Some(CONNECT_TIMEOUT))
                 .max_redirects(MAX_REDIRECTS)
+                .input_buffer_size(BUFFER)
+                .output_buffer_size(BUFFER)
                 .user_agent(USER_AGENT)
         };
         let pictures = base().timeout_global(Some(TIMEOUT)).build();
         // An API's refusal is an answer to read, not a failure: its body says why. How long it may
         // keep quiet each request says.
-        let service = || base().timeout_per_write(Some(STUCK)).http_status_as_error(false);
+        let service = || base().timeout_per_write(Some(STUCK)).http_status_as_error(false).max_idle_age(KEPT);
         let api = service().build();
         // Plain http, so only to this computer: no redirect may take it elsewhere, and no proxy
         // may carry it.

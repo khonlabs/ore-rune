@@ -28,6 +28,11 @@ pub const TAKING_IN: Duration = Duration::from_secs(2 * 60);
 /// [`QUIET`], for a service that thinks before it answers, as a model does.
 pub const THINKING: Duration = Duration::from_secs(5 * 60);
 
+/// The longest a connection to a service is kept for the next request with nothing going over it: longer
+/// than an account with nothing new leaves between two, so that asking it again and again is asking on one
+/// connection.
+pub const KEPT: Duration = Duration::from_secs(90);
+
 /// The most bytes a request sends for the service to take in at once: with more, it is given
 /// [`TAKING_IN`].
 const LIGHT: usize = 256 * 1024;
