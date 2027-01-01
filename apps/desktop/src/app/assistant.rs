@@ -7,8 +7,9 @@
 //! the person takes to unlock it: workers of their own keep and forget keys, list models and ask,
 //! a few at once, each request answered by its id to what asked it. A key is read from the store
 //! for each request, on the worker, and never kept in the window: the setup there holds only
-//! whether one is kept, as the preferences remember it. A provider that finds no key for it says
-//! so, and Settings asks for one again.
+//! whether one is kept, as the preferences remember it, and for a compatible server which one it was
+//! saved for, as it goes to no other. A request that should go with a key and finds none says so, and
+//! Settings asks for one again.
 //!
 //! An answer is heard as the model writes it. The chat beside the mail shows it as it comes
 //! ([`Assistant::written`]) and can leave it off ([`Assistant::stop`]): the worker then lets the
@@ -72,10 +73,27 @@ impl Purpose {
 }
 
 enum Job {
-    Ask { ask: AskId, purpose: Purpose, ready: Ready, task: Box<Task>, coming: Arc<Coming> },
-    List { ask: AskId, provider: Provider, endpoint: Endpoint },
-    Keep { ask: AskId, provider: Provider, key: Secret },
-    Forget { ask: AskId, provider: Provider },
+    Ask {
+        ask: AskId,
+        purpose: Purpose,
+        ready: Ready,
+        task: Box<Task>,
+        coming: Arc<Coming>,
+    },
+    /// List the models `provider` offers at `endpoint`, with the key Ore keeps for it where `keyed`.
+    List {
+        ask: AskId,
+        provider: Provider,
+        endpoint: Endpoint,
+        keyed: bool,
+    },
+    /// Keep `key` for `provider`, or forget the one it has for `None`: `changes` are what that makes of
+    /// the setup once it is done.
+    Key {
+        provider: Provider,
+        key: Option<Secret>,
+        changes: Vec<Change>,
+    },
 }
 
 /// What a worker did.
@@ -83,10 +101,21 @@ enum Job {
 pub(crate) enum Done {
     /// `provider`'s answer to request `ask`.
     Answered { ask: AskId, purpose: Purpose, provider: Provider, answer: Result<String, Failure> },
-    /// The models a provider offers, as request `ask` listed them.
-    Listed { ask: AskId, listed: Result<Vec<String>, Failure> },
-    /// `provider`'s key kept (`kept`) or forgotten, as request `ask`.
-    Keyed { ask: AskId, provider: Provider, kept: bool, done: Result<(), Failure> },
+    /// The models `provider` offers, as request `ask` listed them.
+    Listed { ask: AskId, provider: Provider, listed: Result<Vec<String>, Failure> },
+    /// `provider`'s key kept or forgotten, which makes `changes` to the setup; or why it wasn't.
+    Keyed { provider: Provider, done: Result<Vec<Change>, Failure> },
+}
+
+impl Done {
+    /// The provider whose key was to go with a request, and wasn't in the credential store.
+    fn keyless(&self) -> Option<Provider> {
+        match self {
+            Self::Answered { provider, answer: Err(Failure::NoKey), .. }
+            | Self::Listed { provider, listed: Err(Failure::NoKey), .. } => Some(*provider),
+            _ => None,
+        }
+    }
 }
 
 /// The window's side of the assistant: how it is set up, and its workers.
@@ -180,22 +209,18 @@ impl Assistant {
     /// Lists the models `provider`, at `endpoint`, offers.
     pub(crate) fn list(&mut self, provider: Provider, endpoint: Endpoint) -> AskId {
         let ask = self.next();
-        self.start(Job::List { ask, provider, endpoint });
+        self.start(Job::List { ask, provider, endpoint, keyed: self.setup.has_key(provider) });
         ask
     }
 
-    /// Keeps `key` for `provider`, in place of any kept before.
-    pub(crate) fn keep(&mut self, provider: Provider, key: Secret) -> AskId {
-        let ask = self.next();
-        self.start(Job::Keep { ask, provider, key });
-        ask
+    /// Keeps `key` for `provider`, as it is set up now, in place of any kept before.
+    pub(crate) fn keep(&self, provider: Provider, key: Secret) {
+        self.start(Job::Key { provider, key: Some(key), changes: self.setup.keeping_key(provider) });
     }
 
     /// Forgets `provider`'s key.
-    pub(crate) fn forget(&mut self, provider: Provider) -> AskId {
-        let ask = self.next();
-        self.start(Job::Forget { ask, provider });
-        ask
+    pub(crate) fn forget(&self, provider: Provider) {
+        self.start(Job::Key { provider, key: None, changes: vec![Change::Key(provider, false)] });
     }
 
     /// What the workers did since the last look; nothing more comes of what they answered.
@@ -230,14 +255,14 @@ impl Assistant {
 
 /// What came of `job`, which no worker could start.
 fn unstarted(job: Job) -> Done {
-    let why = || Failure::Unreachable("Ore couldn’t start asking".to_owned());
+    let why = "Ore couldn’t start asking".to_owned();
     match job {
         Job::Ask { ask, purpose, ready, .. } => {
-            Done::Answered { ask, purpose, provider: ready.provider, answer: Err(why()) }
+            Done::Answered { ask, purpose, provider: ready.provider, answer: Err(Failure::Unreachable(why)) }
         }
-        Job::List { ask, .. } => Done::Listed { ask, listed: Err(why()) },
-        Job::Keep { ask, provider, .. } => Done::Keyed { ask, provider, kept: true, done: Err(why()) },
-        Job::Forget { ask, provider } => Done::Keyed { ask, provider, kept: false, done: Err(why()) },
+        Job::List { ask, provider, .. } => Done::Listed { ask, provider, listed: Err(Failure::Unreachable(why)) },
+        Job::Key { provider, key: Some(_), .. } => Done::Keyed { provider, done: Err(Failure::KeyUnsaved(why)) },
+        Job::Key { provider, key: None, .. } => Done::Keyed { provider, done: Err(Failure::KeyUnremoved(why)) },
     }
 }
 
@@ -245,7 +270,7 @@ fn unstarted(job: Job) -> Done {
 fn run(http: &dyn Http, vault: &dyn Vault, wake: &Wake, job: Job) -> Done {
     match job {
         Job::Ask { ask, purpose, ready, task, coming } => {
-            let answer = key(vault, ready.provider).and_then(|key| {
+            let answer = key(vault, ready.provider, ready.keyed).and_then(|key| {
                 let call = ore_ai::ask(&ready, key.as_ref(), &task.prompt());
                 let mut listening = Listening::new(ready.provider);
                 let status = http
@@ -262,30 +287,31 @@ fn run(http: &dyn Http, vault: &dyn Vault, wake: &Wake, job: Job) -> Done {
             });
             Done::Answered { ask, purpose, provider: ready.provider, answer }
         }
-        Job::List { ask, provider, endpoint } => {
-            let listed = key(vault, provider).and_then(|key| {
+        Job::List { ask, provider, endpoint, keyed } => {
+            let listed = key(vault, provider, keyed).and_then(|key| {
                 let (status, body) = send(http, ore_ai::list_models(provider, &endpoint, key.as_ref()))?;
                 ore_ai::models(provider, status, &body)
             });
-            Done::Listed { ask, listed }
+            Done::Listed { ask, provider, listed }
         }
-        Job::Keep { ask, provider, key } => {
-            let done = vault.keep(provider.name(), &key).map_err(unkept);
-            Done::Keyed { ask, provider, kept: true, done }
-        }
-        Job::Forget { ask, provider } => {
-            let done = vault.forget(provider.name()).map_err(unkept);
-            Done::Keyed { ask, provider, kept: false, done }
+        Job::Key { provider, key, changes } => {
+            let done = match key {
+                Some(key) => vault.keep(provider.name(), &key).map_err(|err| Failure::KeyUnsaved(err.to_string())),
+                None => vault.forget(provider.name()).map_err(|err| Failure::KeyUnremoved(err.to_string())),
+            };
+            Done::Keyed { provider, done: done.map(|()| changes) }
         }
     }
 }
 
-/// The key `provider` is asked with: none for a server that takes none, which Ore asks without.
-fn key(vault: &dyn Vault, provider: Provider) -> Result<Option<Secret>, Failure> {
-    match vault.secret(provider.name()).map_err(unkept)? {
-        None if provider.needs_key() => Err(Failure::NoKey),
-        key => Ok(key),
+/// The key `provider` is asked with, where Ore keeps one for it, `keyed`: a server it keeps none for
+/// is asked without, and the store isn't opened.
+fn key(vault: &dyn Vault, provider: Provider, keyed: bool) -> Result<Option<Secret>, Failure> {
+    if !keyed {
+        return Ok(None);
     }
+    let kept = vault.secret(provider.name()).map_err(|err| Failure::KeyUnread(err.to_string()))?;
+    kept.map(Some).ok_or(Failure::NoKey)
 }
 
 /// Makes `call` through `http`: the status it was answered with, and the answer.
@@ -315,10 +341,6 @@ fn unreached(err: FetchError) -> Failure {
     }
 }
 
-fn unkept(err: ore_keychain::Error) -> Failure {
-    Failure::Keychain(err.to_string())
-}
-
 /// Where no provider may be reached: the demo, the scenes and tests.
 pub(crate) struct Offline;
 
@@ -334,6 +356,12 @@ impl App {
     pub(crate) fn change_ai(&mut self, change: Change) -> bool {
         let changed = self.assistant.setup.apply(change.clone());
         if changed {
+            if matches!(change, Change::Endpoint(_)) {
+                // Ahead of the new address, which server the key is for: an earlier Ore didn't keep
+                // that, and the key would read as the new one's.
+                let server = self.assistant.setup.key_server().to_owned();
+                self.preferences.keep(Preference::Ai(Change::KeyServer(server)));
+            }
             self.preferences.keep(Preference::Ai(change));
         }
         changed
@@ -411,29 +439,29 @@ impl App {
 
     /// Hands what came of a request to whoever asked it. True when what the window shows changed.
     fn take_answer(&mut self, done: Done, now: f64) -> bool {
-        match done {
-            Done::Answered { ask, purpose, provider, answer } => {
-                if answer == Err(Failure::NoKey) {
-                    self.change_ai(Change::Key(provider, false));
+        let keyless = done.keyless().is_some_and(|provider| settings::key_missing(self, provider));
+        let changed = match done {
+            Done::Answered { ask, purpose, answer, .. } => match purpose {
+                Purpose::Summary => reader::summarized(self, ask, as_far_as_it_goes(answer)),
+                Purpose::Translation => reader::translated(self, ask, as_far_as_it_goes(answer)),
+                Purpose::Writing => composer::assisted(self, ask, answer, now),
+                Purpose::Chat => chat::answered(self, ask, as_far_as_it_goes(answer)),
+                Purpose::Style => {
+                    settings::style_learned(self, ask, as_far_as_it_goes(answer).map_err(Unlearned::Failed))
                 }
-                match purpose {
-                    Purpose::Summary => reader::summarized(self, ask, as_far_as_it_goes(answer)),
-                    Purpose::Translation => reader::translated(self, ask, as_far_as_it_goes(answer)),
-                    Purpose::Writing => composer::assisted(self, ask, answer, now),
-                    Purpose::Chat => chat::answered(self, ask, as_far_as_it_goes(answer)),
-                    Purpose::Style => {
-                        settings::style_learned(self, ask, as_far_as_it_goes(answer).map_err(Unlearned::Failed))
+            },
+            Done::Listed { ask, listed, .. } => settings::models_listed(self, ask, listed),
+            Done::Keyed { provider, done } => {
+                let kept = done.map(|changes| {
+                    for change in changes {
+                        self.change_ai(change);
                     }
-                }
+                });
+                settings::key_kept(self, provider, kept);
+                true
             }
-            Done::Listed { ask, listed } => settings::models_listed(self, ask, listed),
-            Done::Keyed { ask, provider, kept, done } => {
-                if done.is_ok() {
-                    self.change_ai(Change::Key(provider, kept));
-                }
-                settings::key_kept(self, ask, done)
-            }
-        }
+        };
+        changed | keyless
     }
 
     /// Asks for the models of the provider Settings shows, where it wants them. True when it does: the

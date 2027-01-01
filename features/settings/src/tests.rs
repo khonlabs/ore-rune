@@ -196,14 +196,12 @@ impl SettingsHost for Host {
         self.ai.apply(change)
     }
 
-    fn keep_key(&mut self, provider: ore_ai::Provider, key: ore_core::Secret) -> ore_ai::AskId {
+    fn keep_key(&mut self, provider: ore_ai::Provider, key: ore_core::Secret) {
         self.keys.push((provider, Some(key.expose().to_owned())));
-        self.ask()
     }
 
-    fn forget_key(&mut self, provider: ore_ai::Provider) -> ore_ai::AskId {
+    fn forget_key(&mut self, provider: ore_ai::Provider) {
         self.keys.push((provider, None));
-        self.ask()
     }
 
     fn learn_style(&mut self, id: AccountId) -> ore_ai::AskId {

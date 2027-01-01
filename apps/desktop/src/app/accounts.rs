@@ -1,18 +1,19 @@
 //! The accounts, as the person changes them in Settings: named, put in order, removed. Removing
 //! one takes with it what the window held of it: its composers, the list and the reader on its
 //! mail, its calendars, the changes to its mail kept to take back, its place in the sidebar's
-//! arrangement, its password, and the logos of those who wrote to it: logos aren't kept by
-//! account, so every one goes, and those still shown are asked for afresh. Where the person asked,
-//! Ore's access to the account ends at its provider too ([`super::keys`]). Its mail and calendars
-//! leave the file in one save, which scrubs the file of them ([`super::disk`]); a password that
-//! couldn't be forgotten stays listed, and is forgotten when Ore next opens.
+//! arrangement, how the person writes from it, its password, and the logos of those who wrote to
+//! it: logos aren't kept by account, so every one goes, and those still shown are asked for afresh.
+//! Where the person asked, Ore's access to the account ends at its provider too ([`super::keys`]).
+//! Its mail and calendars leave the file in one save, which scrubs the file of them
+//! ([`super::disk`]); a password that couldn't be forgotten stays listed, and is forgotten when Ore
+//! next opens.
 
 use ore_core::filter::Criteria;
 use ore_core::selection::Cause;
 use ore_core::{Account, AccountEdit, AccountId, Filter, Filtered, MessageId, Scope, StoreError};
 use ore_feature_composer as composer;
 use ore_feature_message_list as message_list;
-use ore_feature_settings::Removal;
+use ore_feature_settings::{self as settings, Removal};
 use ore_ui::format;
 
 use super::App;
@@ -87,6 +88,7 @@ impl App {
         if let Err(err) = self.store.remove_account(id) {
             return self.report(err);
         }
+        settings::forget_style(self, &account);
         // Gone from the file with its mail, in the same save.
         self.calendars.remove_account(id);
         ore_feature_calendar::follow(self);

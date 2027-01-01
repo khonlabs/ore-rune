@@ -8,7 +8,7 @@ sources:
   - features/settings/src/ai.rs
 ---
 
-# ผู้ช่วย AI (`ore-ai`, `reader/summary`, `reader/translation`, `composer/assist`, `features/assistant`, `settings/ai`, `settings/ai/style`, `app/assistant`)
+# ผู้ช่วย AI (`ore-ai`, `reader/summary`, `reader/translation`, `composer/assist`, `features/assistant`, `settings/ai`, `app/assistant`)
 
 เกี่ยวข้อง: [แชตกับผู้ช่วย](assistant-chat.md), [รหัสผ่าน](../accounts/passwords.md)
 
@@ -17,9 +17,17 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
 สิ่งที่ผู้ใช้ขอ ตอนที่ขอ
 
 - **ตั้งค่า (`Setup`, `settings/ai`)** — provider (`None` = Off), model ต่อ provider, address ของ server ที่พูด API ของ OpenAI
-  (`Endpoint::parse`: `https:` หรือ `http:` ไปเครื่องนี้เท่านั้น), และว่ามี key อยู่ใน keychain ไหม (flag เท่านั้น ไม่ใช่ key).
-  เปลี่ยนเป็น `Change` → `Setup::apply` + `Preference::Ai` (prefs: `ai.provider`, `ai.endpoint`, `ai.<provider>.model`,
-  `ai.<provider>.key`). `offer()`: `Off` (ไม่มีปุ่ม AI ที่ไหน), `Unready` (ปุ่มพาไป Settings › AI), `Ready` (ถามได้)
+  (`Endpoint::parse`: `https:` หรือ `http:` ไปเครื่องนี้เท่านั้น), ว่ามี key อยู่ใน keychain ไหม (flag เท่านั้น ไม่ใช่ key) และ key
+  ของ server นั้นเก็บไว้สำหรับ server ไหน. เปลี่ยนเป็น `Change` → `Setup::apply` + `Preference::Ai` (prefs: `ai.provider`,
+  `ai.endpoint`, `ai.compatible.key-server`, `ai.<provider>.model`, `ai.<provider>.key`). `offer()`: `Off` (ไม่มีปุ่ม AI ที่ไหน),
+  `Unready` (ปุ่มพาไป Settings › AI), `Ready` (ถามได้)
+- **หน้า Settings › AI (`AiPage`)** — address และชื่อ model ที่พิมพ์เข้า setup เมื่อออกจากช่อง กด Return หรือออกจากหน้าไม่ว่าทางไหน
+  (`keep_written`: เปลี่ยนหน้า, ปิด Settings, ปิด Ore, เลือก provider อื่น) และค้างอยู่ในช่องต่อ เพราะ Rune บอก blur หนึ่ง frame หลังช่องหายไปแล้ว:
+  ถ้าล้างช่องตอนปิด blur นั้นจะเก็บค่าว่างทับ. key ที่พิมพ์ค้างต่างออกไป คือหายไปกับหน้า. เปลี่ยน provider หรือ address = เริ่มใหม่ (`start_over`):
+  การเรียน style ที่ค้างหยุด เมลที่จะส่งให้เจ้าเดิมจึงไม่ไปถึงเจ้าใหม่ และรายชื่อ model ขอใหม่
+- **รายชื่อ model (`settings/ai/model`)** — ขอใหม่ทุกครั้งที่หน้าเปิด (ปิดหน้า = ทิ้งของเดิม): provider เพิ่มและเลิก model อยู่เรื่อย ๆ และเหตุที่ล้มครั้งก่อนอาจหายแล้ว.
+  ล้มหรือได้รายการว่าง → ช่องพิมพ์ชื่อ model พร้อม **List Again** และประโยคที่บอกทางแก้ตามเหตุ (`unlisted`): เหตุอยู่ที่ key → ให้แก้ key,
+  นอกนั้น → พิมพ์ชื่อเองได้. model ที่เลือกไว้แต่ไม่อยู่ในรายการแล้วยังใช้ต่อ แถวของมันแค่เตือน: บาง server ตอบ model ที่ไม่ได้ลงรายชื่อ
 - **ภาษา (`Language`, `Setup::language`, `App::reads_in`)** — แถว Language ใน Settings › AI (`settings-ai-language`, prefs
   `ai.language`): Automatic (`None`) หรือหนึ่งใน `Language::ALL` (`Language::title`: ชื่อที่เจ้าของภาษาเรียก · ชื่ออังกฤษ).
   ภาษาที่ผู้ใช้อ่าน = `App::reads_in()`: ที่เลือกไว้ → ภาษาของเครื่อง (`Outside::system_language` จาก
@@ -27,16 +35,22 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
   (`ReaderHost::reads_in`, `AssistantHost::reads_in`). สรุปและคำตอบยังตามภาษาของเมลเมื่อเป็น Automatic. `Language::of(text)`
   เดาภาษาของข้อความ: ตัวอักษรเฉพาะภาษา (`Script`) ก่อน, ภาษาที่ใช้อักษรละตินร่วมกันดูจากคำสั้นที่ใช้บ่อย (ต้องเจออย่างน้อย 3
   และมากกว่าภาษารองเท่าตัว ไม่งั้นไม่เดา)
-- **key** — พิมพ์ใน secure field → `SettingsHost::keep_key` → worker `ore-ai` เก็บใน `Vault` (`SystemKeychain` service
-  `com.khonlabs.ore.ai`, ชื่อ = `Provider::name`), flag ตั้งหลัง keychain ยืนยันเท่านั้น; อ่านจาก keychain ทุกครั้งที่ job ถาม
-  (ไม่ถือไว้ใน memory); keychain บอกว่าไม่มี → `Failure::NoKey` แล้ว flag ถูกล้างให้ Settings ขอใหม่. Remove Key ลืมบน worker
-  เดียวกัน
+- **key (`settings/ai/key`)** — พิมพ์ใน secure field → `SettingsHost::keep_key` → worker `ore-ai` เก็บใน `Vault` (`SystemKeychain`
+  service `com.khonlabs.ore.ai`, ชื่อ = `Provider::name`), flag ตั้งหลัง keychain ยืนยันเท่านั้น; อ่านจาก keychain ทุกครั้งที่ job ถาม
+  (ไม่ถือไว้ใน memory) และเฉพาะเมื่อ flag บอกว่ามี (`Ready::keyed`); keychain บอกว่าไม่มี ไม่ว่าตอนถามหรือตอนขอรายชื่อ model →
+  `Failure::NoKey` → `settings::key_missing` ล้าง flag ให้ Settings ขอใหม่. **Remove…** ถามก่อน (Cancel เป็น default) เพราะ provider
+  ส่วนใหญ่ให้เห็น key ครั้งเดียวตอนสร้าง. keychain อาจรอผู้ใช้ปลดล็อกนานเท่าไรก็ได้ และเขาเลือก provider อื่นระหว่างนั้นได้ งานที่ค้างและเหตุที่ล้ม
+  (`KeyWork`) จึงเป็นของ provider นั้น ไม่ใช่ของหน้า
+- **key ของ server ที่ผู้ใช้ตั้งเอง ไปถึง server ที่เก็บไว้ให้เท่านั้น** — `Setup::key_server` = scheme + host + port ตอนที่กด Save
+  (`Endpoint::server`, path ไม่นับ) และ `Setup::has_key` เป็นจริงเฉพาะเมื่อ address ตอนนี้อยู่บน server นั้น. address อื่นจึงถูกถามโดยไม่มี key
+  และหน้าขอ key ใหม่ราวกับไม่เคยมี; กลับมา address เดิมก็เจอ key เดิม. เก็บได้ทีละ server: Save ให้ server ใหม่ทับของเก่า. Ore รุ่นก่อนไม่ได้จด server ไว้:
+  key นั้นเป็นของ address ที่เก็บอยู่คู่กัน (`note_key_server`) และ `App::change_ai` จดลง prefs ก่อน address ใหม่เสมอ ไม่งั้นเปิดครั้งหน้าจะอ่านเป็นของ address ใหม่
 - **request (`wire`)** — `ask(ready, key, prompt) -> Call` / `answer(provider, status, body)`; dialect ต่อ provider: Chat
   Completions (`Authorization: Bearer`), Gemini `generateContent` (`x-goog-api-key`), Claude Messages (`x-api-key` +
   `anthropic-version`); `list_models` / `models` (เฉพาะ model ที่เขียน และที่ API ที่ Ore ใช้รับ:
   OpenAI แสดง[รุ่น pro](https://developers.openai.com/api/docs/models/gpt-5.5-pro.md) และรุ่นที่คุยสดด้วย ทั้งที่ Chat Completions ไม่รับ;
   ใหม่สุดก่อนเมื่อ provider บอก). app แปลง `Call` เป็น `ore_net::Request` ผ่าน `Http` เดียวกับ API อื่น (5 นาที, คำตอบไม่เกิน 96 MiB); `FetchError` / status → `Failure`
-  (`NotSetUp`, `NoKey`, `Keychain`, `KeyRefused`, `NoModel`, `Limited`, `TooLong`, `Busy`, `Declined`, `Empty`, `CutShort`,
+  (`NotSetUp`, `NoKey`, `KeyUnread`, `KeyUnsaved`, `KeyUnremoved`, `KeyRefused`, `NoModel`, `Limited`, `TooLong`, `Busy`, `Declined`, `Empty`, `CutShort`,
   `Refused`, `Unreachable`, `Unanswered`, `Garbled`) เป็นประโยคที่บอกผู้ใช้ได้เลย; `needs_setup()` → ปุ่ม Open Settings.
   `CutShort(text)` = model หยุดเพราะชนเพดานความยาว (`finish_reason: length`, `max_tokens`, `MAX_TOKENS`): สรุป แปล แชต และ style
   ใช้เท่าที่ได้ (`as_far_as_it_goes`) แต่การเขียนแทนข้อความของผู้ใช้ไม่ใช้ เพราะท้ายข้อความของเขาจะหายไปเงียบ ๆ
@@ -97,11 +111,13 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
   (`About::Style`) จน body มา (ไม่มี → preview) → `style::samples` (ข้อความล้วนของส่วนที่เขียนเอง, ฉบับละไม่เกิน
   `MOST_OF_A_SAMPLE`, คั่นด้วย `---`) → `Task::LearnStyle { samples }` (`<emails>`, "Describe the style only") ด้วย
   `Purpose::Style` (Stop ได้เหมือนแชต) → `settings::style_learned(host, ask, Result<String, Unlearned>)` → `style::guide`
-  (ตัด Markdown เหลือบรรทัดล้วน) เก็บแล้วเปิด editor ให้อ่าน. state machine `Learning`: Idle → Working { account, ask } →
+  (ตัด Markdown เหลือบรรทัดล้วน) เก็บแล้วเปิด editor ให้อ่าน เว้นแต่มี guide อื่นเปิดอยู่: ผู้ใช้อาจกำลังพิมพ์ในนั้น. Learn Again ปิด editor
+  ของ account นั้นตอนเริ่ม สิ่งที่เรียนมาจึงไม่ทับคำที่กำลังพิมพ์. state machine `Learning`: Idle → Working { account, ask } →
   Idle (เก็บ guide = `Effect::Keep`) | Failed { account, why } (`Unlearned::TooFew` เมื่อเมลที่พูดอะไรมีไม่ถึง
   `FEWEST_SAMPLES` = 3, หรือ `Failed(Failure)`; Try Again / OK); `step(&mut Learning, Event) -> (Effect, changed)`; เรียนทีละ
   account, Stop → `Effect::Stop(ask)` → `SettingsHost::stop_learning` (เมลที่ยังไม่อ่านถูกปล่อย, connection ปิด), คำตอบที่มาทีหลัง
-  ไม่ตรง `AskId` → ไม่สนใจ. ปุ่ม Learn ปิดอยู่พร้อมเหตุผลเมื่อผู้ช่วยยังไม่ Ready ("Finish setting up the assistant above…") หรือ
+  ไม่ตรง `AskId` → ไม่สนใจ. เปลี่ยน provider หรือ server ก็หยุดเหมือนกัน และลบ account → `settings::forget_style` หยุดและลบ guide ของมัน.
+  ปุ่ม Learn ปิดอยู่พร้อมเหตุผลเมื่อผู้ช่วยยังไม่ Ready ("Finish setting up the assistant above…") หรือ
   account ส่งเมลยังไม่ถึง 3 ฉบับ ("Too little mail sent from this account…"). guide เป็นของผู้ใช้: `writing_area` 8 บรรทัด
   (`Styles::editing`) เก็บทุกครั้งที่พิมพ์, **Remove** ลบ, Learn Again เขียนทับ. ใช้ที่: Write ของ composer และ draft ของแชต
   (`Context::style` / `Question::style` → "write as this guide describes", model อ่านไม่เกิน `MOST_STYLE` = 2,000 ตัวอักษร) และ
@@ -110,8 +126,8 @@ OpenAI (Ollama, LM Studio, vLLM, OpenRouter …). Ore ไม่มี server ก
   คำตอบล้มทันทีแทนการค้าง. `poll_assistant` ส่งคำตอบตาม `Purpose` (`reader::summarized`, `reader::translated`,
   `composer::assisted`, `assistant::answered`, `settings::style_learned`), ขอรายชื่อ model เมื่อหน้า AI ต้องการ (`settings::wants_models`), รับผลของ keep/forget; `is_settled` รอ
   `Assistant::is_idle` (รวมคำถามที่ยังรออ่านเมล). `Outside::own` = `Http` ของ Ore + `SystemKeychain`, `Outside::memory` =
-  `Offline` + `MemoryKeychain`; scene `settings-ai`, `settings-ai-claude`, `settings-ai-style` (เรียน style ของ account Work แล้วเปิด
-  guide; section อยู่ใต้ fold ของหน้า — ดูด้วย `--script` ที่ scroll หน้า), `settings-ai-compatible`, `reading-summary`,
+  `Offline` + `MemoryKeychain`; scene `settings-ai`, `settings-ai-claude`, `settings-ai-style` (เรียน style ของ account Work แล้ว
+  guide ที่เปิดขึ้นเลื่อนเข้ามาให้เห็นเอง), `settings-ai-compatible`, `reading-summary`,
   `reading-summary-message`, `reading-translated`, `compose-assist`, `assistant`, `assistant-chat`, `assistant-adding`,
   `assistant-history` (สองแชตที่เก็บไว้ เมนูประวัติเปิดอยู่), `assistant-taking` (เมลที่ลากมาค้างอยู่เหนือแผง),
   `assistant-files` (ไฟล์หนึ่งเพิ่มแล้ว อีกไฟล์เป็นชิปแนะนำและอยู่ในรายการ `@`) ใช้ provider ของ demo ใน memory

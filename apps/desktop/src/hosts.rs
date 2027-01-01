@@ -296,12 +296,12 @@ impl SettingsHost for App {
         App::change_ai(self, change)
     }
 
-    fn keep_key(&mut self, provider: ore_ai::Provider, key: ore_core::Secret) -> AskId {
-        self.assistant.keep(provider, key)
+    fn keep_key(&mut self, provider: ore_ai::Provider, key: ore_core::Secret) {
+        self.assistant.keep(provider, key);
     }
 
-    fn forget_key(&mut self, provider: ore_ai::Provider) -> AskId {
-        self.assistant.forget(provider)
+    fn forget_key(&mut self, provider: ore_ai::Provider) {
+        self.assistant.forget(provider);
     }
 
     fn learn_style(&mut self, id: AccountId) -> AskId {

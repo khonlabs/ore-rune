@@ -126,8 +126,8 @@ impl Settings {
         }
     }
 
-    /// Closes the panel, remembering its page. What the account page open has written and not yet
-    /// kept goes with it: [`close`] keeps that first.
+    /// Closes the panel, remembering its page. What the page shown has written and not yet kept goes
+    /// with it: [`close`] keeps that first.
     pub fn close(&mut self) {
         if let State::Open { page, .. } = self.state {
             self.state = State::Closed { last: page };
@@ -219,26 +219,31 @@ impl Settings {
     }
 }
 
-/// Closes the panel, remembering its page, once what the account page open has written is kept.
+/// Closes the panel, remembering its page, once what that has written is kept.
 pub fn close<H: SettingsHost>(host: &mut H) {
-    account::keep_aliases(host);
+    leave_page(host);
     host.settings_mut().close();
 }
 
-/// Shows `page`, while the panel is open, keeping first what the account page open has written
-/// when it goes.
+/// Keeps what the page shown has written and not yet kept, before the person goes on from it.
+fn leave_page<H: SettingsHost>(host: &mut H) {
+    account::keep_aliases(host);
+    ai::keep_written(host);
+}
+
+/// Shows `page`, while the panel is open, keeping first what the page before it has written.
 fn show<H: SettingsHost>(host: &mut H, page: Page) {
     if host.settings().page() != Some(page) {
-        account::keep_aliases(host);
+        leave_page(host);
     }
     host.settings_mut().show(page);
 }
 
-/// Opens the panel at `spot`, marked on its page and scrolled to, keeping first what the account
-/// page open has written when that goes.
+/// Opens the panel at `spot`, marked on its page and scrolled to, keeping first what the page
+/// before it has written.
 pub fn open_at<H: SettingsHost>(host: &mut H, spot: Spot, tx: &mut Tx) {
     if host.settings().page().is_some_and(|page| page != spot.page()) {
-        account::keep_aliases(host);
+        leave_page(host);
     }
     host.settings_mut().open_at(spot);
     tx.scroll_into_view(spot.key());

@@ -94,6 +94,8 @@ const SIDEBAR_SHOWN: &str = "sidebar.shown";
 const AI_PROVIDER: &str = "ai.provider";
 /// The address of the OpenAI-compatible server.
 const AI_ENDPOINT: &str = "ai.endpoint";
+/// The server its key was saved for; an earlier Ore kept none, and its key is for the address kept.
+const AI_KEY_SERVER: &str = "ai.compatible.key-server";
 /// The person's own language, by its code; empty for none.
 const AI_LANGUAGE: &str = "ai.language";
 /// How the person writes from each of their addresses: their style guides, by the address.
@@ -220,14 +222,18 @@ fn notify_new_mail(prefs: &Prefs) -> Option<Notify> {
 fn ai_setup(prefs: &Prefs) -> Setup {
     let mut setup = Setup::default();
     setup.apply(Change::Provider(prefs.get::<String>(AI_PROVIDER).and_then(|name| Provider::named(&name))));
+    // Ahead of the keys: one kept with no server named is for this address.
+    if let Some(endpoint) = prefs.get::<String>(AI_ENDPOINT) {
+        setup.apply(Change::Endpoint(endpoint));
+    }
+    if let Some(server) = prefs.get::<String>(AI_KEY_SERVER) {
+        setup.apply(Change::KeyServer(server));
+    }
     for provider in Provider::ALL {
         if let Some(model) = prefs.get::<String>(&ai_model(provider)) {
             setup.apply(Change::Model(provider, model));
         }
         setup.apply(Change::Key(provider, prefs.get(&ai_key(provider)).unwrap_or(false)));
-    }
-    if let Some(endpoint) = prefs.get::<String>(AI_ENDPOINT) {
-        setup.apply(Change::Endpoint(endpoint));
     }
     setup.apply(Change::Language(prefs.get::<String>(AI_LANGUAGE).and_then(|code| Language::coded(&code))));
     read_styles(&mut setup, &prefs.get(AI_STYLES).unwrap_or_default());
@@ -450,6 +456,7 @@ impl Writer {
             Preference::Ai(Change::Model(provider, model)) => vec![entry(&ai_model(provider), &model)],
             Preference::Ai(Change::Key(provider, kept)) => vec![entry(&ai_key(provider), &kept)],
             Preference::Ai(Change::Endpoint(endpoint)) => vec![entry(AI_ENDPOINT, &endpoint)],
+            Preference::Ai(Change::KeyServer(server)) => vec![entry(AI_KEY_SERVER, &server)],
             Preference::Ai(Change::Language(language)) => vec![entry(AI_LANGUAGE, language.map_or("", Language::code))],
             Preference::Ai(style @ Change::Style { .. }) => {
                 // The guides are kept together, so those kept so far take the change in as the

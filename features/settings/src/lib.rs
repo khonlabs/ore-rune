@@ -38,8 +38,10 @@ use ore_ui::{Scheme, icons, widgets};
 use rune::{Chord, ChordKey, ChordMod, El, Tx};
 use rune_kit::Kit;
 
-pub use ai::style::{Unlearned, learn_style, style_learned};
-pub use ai::{AiPage, key_kept, models_listed, wants_models};
+pub use ai::AiPage;
+pub use ai::key::{key_kept, key_missing};
+pub use ai::model::{models_listed, wants_models};
+pub use ai::style::{Unlearned, forget_style, learn_style, style_learned};
 pub use choices::{Appearance, Choice, Choices, UNDO_SEND_CHOICES, undo_send_title};
 pub use mail_app::{Asking, Effect as MailAppEffect, Event as MailAppEvent, Handler, MailApp};
 pub use notifications::NotificationAccess;
@@ -123,12 +125,12 @@ pub trait SettingsHost: 'static {
     /// Takes in `change` to the assistant's setup, and keeps it for the next launch. True when it
     /// changed anything.
     fn change_ai(&mut self, change: ore_ai::Change) -> bool;
-    /// Keeps `key` as `provider`'s in the credential store, off the UI thread, as the request it
-    /// gives back; once kept it changes the setup to say so ([`ore_ai::Change::Key`]) and tells the
-    /// page with [`key_kept`].
-    fn keep_key(&mut self, provider: Provider, key: Secret) -> AskId;
+    /// Keeps `key` as `provider`'s in the credential store, off the UI thread. Once kept, it takes in
+    /// what that changes ([`ore_ai::Setup::keeping_key`], as it was asked) and tells the page with
+    /// [`key_kept`].
+    fn keep_key(&mut self, provider: Provider, key: Secret);
     /// Forgets `provider`'s key, as [`SettingsHost::keep_key`] keeps one.
-    fn forget_key(&mut self, provider: Provider) -> AskId;
+    fn forget_key(&mut self, provider: Provider);
     /// Learns how the person writes from account `id`: reads the newest mail they sent from it,
     /// off the UI thread, then has the provider describe it, as the request it gives back; the
     /// page is told what came of it with [`style_learned`].

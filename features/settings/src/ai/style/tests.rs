@@ -5,7 +5,7 @@ use rune::{Key, KeyEvent, Mods, Runtime};
 use super::*;
 use crate::Page;
 use crate::ai::tests::{redraw, text_of, type_into};
-use crate::tests::{Host, opened, pick, press, shown};
+use crate::tests::{Host, opened, pick, press, settle, shown};
 
 const GUIDE: &str = "- Greets with \"Hi\" and the first name\n- Short sentences, signs off \"Nok\"";
 
@@ -24,6 +24,8 @@ fn set_up() -> Runtime<Host> {
     let mut rt = chosen();
     rt.state.ai.apply(Change::Key(Provider::Claude, true));
     rt.state.ai.apply(Change::Model(Provider::Claude, "claude-x".to_owned()));
+    let setup = rt.state.ai.clone();
+    rt.state.settings.ai_mut().load(&setup);
     assert_eq!(rt.state.ai.offer(), Offer::Ready);
     redraw(&mut rt);
     rt
@@ -87,10 +89,9 @@ fn an_answer_that_says_nothing_or_none_at_all_is_why_no_style_was_learned() {
     step(&mut state, Event::Asked { account: WORK, ask: AskId(2) });
     assert_eq!(step(&mut state, Event::Came(AskId(2), Err(Unlearned::TooFew))), (Effect::None, true));
     assert_eq!(state, Learning::Failed { account: WORK, why: Unlearned::TooFew });
-    assert_eq!(step(&mut state, Event::Stop), (Effect::None, false), "nothing is at work to stop");
-    assert_eq!(step(&mut state, Event::Dismiss), (Effect::None, true));
+    assert_eq!(step(&mut state, Event::Stop), (Effect::None, true), "put aside: no request is at work to stop");
     assert_eq!(state, Learning::Idle);
-    assert_eq!(step(&mut state, Event::Dismiss), (Effect::None, false));
+    assert_eq!(step(&mut state, Event::Stop), (Effect::None, false));
 }
 
 #[test]
@@ -217,4 +218,75 @@ fn closing_settings_puts_the_guide_away_and_keeps_what_was_typed() {
     rt.state.settings.close();
     assert!(rt.state.settings.ai().styles.editing.is_none());
     assert_eq!(kept(&rt, WORK), "- Brief and warm");
+}
+
+/// Keeps `guide` as how the person writes from `account`, and opens it, as Edit does.
+fn edit(rt: &mut Runtime<Host>, account: AccountId, guide: &str) {
+    let address = address(rt, account);
+    rt.state.ai.apply(Change::Style { address, guide: guide.to_owned() });
+    redraw(rt);
+    press(rt, &key(account, "edit"));
+    assert!(shown(rt, &key(account, "guide")));
+}
+
+#[test]
+fn a_style_learned_never_takes_the_place_of_a_guide_being_written() {
+    let mut rt = set_up();
+    press(&mut rt, &key(WORK, "learn"));
+    edit(&mut rt, PERSONAL, "- Warm");
+    type_into(&mut rt, &key(PERSONAL, "guide"), " and sh");
+    assert!(came(&mut rt, AskId(1), Ok(GUIDE.to_owned())));
+    assert_eq!(kept(&rt, WORK), GUIDE, "kept all the same");
+    assert!(!shown(&rt, &key(WORK, "guide")), "for the person to open when they will");
+    rt.key(KeyEvent { key: Key::Text("ort".to_owned()), mods: Mods::default() });
+    settle(&mut rt);
+    assert_eq!(kept(&rt, PERSONAL), "- Warm and short", "the keyboard stays where it was");
+}
+
+#[test]
+fn learning_again_closes_the_accounts_guide_and_opens_the_one_learned() {
+    let mut rt = set_up();
+    edit(&mut rt, WORK, "- Formal");
+    press(&mut rt, &key(WORK, "learn"));
+    assert!(!shown(&rt, &key(WORK, "guide")), "nothing is written in what is about to be replaced");
+    came(&mut rt, AskId(1), Ok(GUIDE.to_owned()));
+    assert_eq!(rt.state.settings.ai().styles.editing(WORK).unwrap().guide.text, GUIDE);
+
+    edit(&mut rt, PERSONAL, "- Warm");
+    learn_style(&mut rt.state, WORK);
+    redraw(&mut rt);
+    assert!(shown(&rt, &key(PERSONAL, "guide")), "another account's stays open");
+}
+
+#[test]
+fn a_guide_opens_in_sight() {
+    let mut rt = set_up();
+    press(&mut rt, &key(WORK, "learn"));
+    came(&mut rt, AskId(1), Ok(GUIDE.to_owned()));
+    let rect = |key: &str| crate::tests::element(&rt, |e| e.key.as_deref() == Some(key)).unwrap().rect;
+    let ([_, top, _, height], [_, y, _, h]) = (rect("settings-page-ai"), rect(&key(WORK, "editor")));
+    assert!(y >= top && y + h <= top + height, "{y} + {h} within {top} + {height}");
+}
+
+#[test]
+fn an_account_removed_takes_its_style_and_the_learning_of_it_along() {
+    let mut rt = set_up();
+    for account in [WORK, PERSONAL] {
+        let address = address(&rt, account);
+        rt.state.ai.apply(Change::Style { address, guide: GUIDE.to_owned() });
+    }
+    learn_style(&mut rt.state, WORK);
+    let account = |rt: &Runtime<Host>, id| rt.state.store.account(id).unwrap().clone();
+
+    let personal = account(&rt, PERSONAL);
+    forget_style(&mut rt.state, &personal);
+    assert_eq!(kept(&rt, PERSONAL), "");
+    assert_eq!(kept(&rt, WORK), GUIDE, "the other's stays");
+    assert!(rt.state.stopped.is_empty(), "and goes on being learned");
+
+    let work = account(&rt, WORK);
+    forget_style(&mut rt.state, &work);
+    assert!(rt.state.ai.styles().is_empty());
+    assert_eq!(rt.state.stopped, [AskId(1)]);
+    assert_eq!(rt.state.settings.ai().styles.learning, Learning::Idle);
 }

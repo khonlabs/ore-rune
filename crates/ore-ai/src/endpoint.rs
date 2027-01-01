@@ -49,6 +49,14 @@ impl Endpoint {
         format!("{}/{}", self.0, path.trim_start_matches('/'))
     }
 
+    /// The server it is on: its scheme, host and port, in small letters. Two addresses with the same
+    /// one are answered by the same server.
+    pub fn server(&self) -> String {
+        // The third slash starts the path: the first two end the scheme.
+        let end = self.0.match_indices('/').nth(2).map_or(self.0.len(), |(at, _)| at);
+        self.0[..end].to_ascii_lowercase()
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }

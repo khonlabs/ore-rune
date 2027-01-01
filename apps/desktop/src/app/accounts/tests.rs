@@ -71,6 +71,27 @@ fn removing_an_account_in_settings_takes_it_and_what_the_window_held_of_it() {
 }
 
 #[test]
+fn a_removed_account_takes_how_the_person_writes_from_it_along() {
+    use ore_ai::{Change, Provider};
+    let (app, _) = reading(Scope::Mailbox(fixture::WORK_INBOX));
+    let (mut rt, _woken) = window(app);
+    let address = |app: &App, id| app.store.account(id).unwrap().email.clone();
+    let (work, personal) = (address(&rt.state, fixture::WORK), address(&rt.state, fixture::PERSONAL));
+    rt.update(|app, _| {
+        for address in [work.clone(), personal.clone()] {
+            app.change_ai(Change::Style { address, guide: "- Brief".to_owned() });
+        }
+        app.change_ai(Change::Provider(Some(Provider::OpenAi)));
+        ore_feature_settings::learn_style(app, fixture::WORK);
+        assert!(!app.assistant.is_idle(), "the mail it sent waits to be read");
+    });
+    rt.update(|app, tx| app.remove_account(fixture::WORK, Removal::Here, tx.clock()));
+    let setup = rt.state.assistant.setup();
+    assert_eq!((setup.style(&work), setup.style(&personal)), ("", "- Brief"));
+    assert!(rt.state.assistant.is_idle(), "nor is it learned any longer");
+}
+
+#[test]
 fn an_address_taken_from_an_account_stays_in_the_composers_going_from_it_which_say_it_cant() {
     let (mut rt, woken) = window(demo());
     let aliases = vec![SenderAlias::new("hello@example.com")];

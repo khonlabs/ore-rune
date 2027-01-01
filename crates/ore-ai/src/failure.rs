@@ -1,9 +1,9 @@
-//! Why a provider gave no answer to use.
+//! Why a provider gave no answer to use, or the credential store wouldn't do as asked with a key.
 
 use std::fmt;
 
-/// Why there is no answer to use. Each says what the provider said, where it said something, and
-/// what the person can do; never the key.
+/// Why there is no answer to use, or a key wasn't saved or removed. Each says what the provider or
+/// the credential store said, where it said something, and what the person can do; never the key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
     /// The assistant isn't ready: no provider is chosen, or the one chosen lacks its key, address
@@ -11,8 +11,12 @@ pub enum Failure {
     NotSetUp,
     /// The provider needs a key, and the credential store keeps none for it.
     NoKey,
-    /// The credential store couldn't be read: locked, say.
-    Keychain(String),
+    /// The credential store wouldn't give the key: locked, say.
+    KeyUnread(String),
+    /// The credential store didn't take the key the person gave.
+    KeyUnsaved(String),
+    /// The credential store didn't forget the key the person removed.
+    KeyUnremoved(String),
     /// The provider didn't take the key: wrong, revoked, or not allowed to do this.
     KeyRefused(String),
     /// The provider has no such model, or the server's address is wrong.
@@ -61,7 +65,9 @@ impl fmt::Display for Failure {
         match self {
             Self::NotSetUp => f.write_str("AI isn’t set up yet. Finish setting it up in Settings."),
             Self::NoKey => f.write_str("There’s no API key for this provider. Add yours in Settings."),
-            Self::Keychain(why) => write!(f, "Ore couldn’t read your API key{}", said(why)),
+            Self::KeyUnread(why) => write!(f, "Ore couldn’t read your API key{}", said(why)),
+            Self::KeyUnsaved(why) => write!(f, "Ore couldn’t save your API key{} Paste it to try again.", said(why)),
+            Self::KeyUnremoved(why) => write!(f, "Ore couldn’t remove your API key{} It’s still there.", said(why)),
             Self::KeyRefused(why) => write!(f, "The provider didn’t accept your API key{}", said(why)),
             Self::NoModel(why) => write!(f, "The provider doesn’t offer that model{}", said(why)),
             Self::Limited(why) => write!(f, "The provider is holding your requests back{}", said(why)),
