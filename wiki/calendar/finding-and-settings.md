@@ -6,6 +6,8 @@ sources:
   - features/calendar/src/sidebar.rs
   - features/calendar/src/go_to.rs
   - features/calendar/src/color_picker.rs
+  - features/calendar/src/settings.rs
+  - features/calendar/src/choices.rs
 ---
 
 # ค้น คีย์ และตั้งค่าของปฏิทิน
@@ -77,6 +79,16 @@ Ore เก็บ event ย้อนหลังหนึ่งปี ที่�
 
 กดชื่อหน้า, g หรือ ⇧⌘T เปิดเดือนใต้ชื่อที่วันที่หน้าสร้างรอบ โดยวันนั้นรับคีย์บอร์ด. เลือกวันแล้วไปวันนั้นใน view เดิม. `GoToDate` เก็บ state ของ picker
 ไว้แม้ปิดแล้ว: picker ได้ยิน blur หลังปิด และต้องหา state เดิมให้คงปิดอยู่.
+
+## Settings › Calendar (`settings`)
+
+หน้านี้เป็นของ feature ปฏิทิน: [Settings](../app/settings.md) แค่ให้ที่วาดผ่าน `SettingsHost::calendar_settings` เพราะ feature ไม่พึ่งกันเอง.
+ค่าเหล่านี้เป็นของเครื่องนี้ ไม่ใช่ของ Google (ต่างจาก Calendar Settings… ข้างล่าง).
+
+- Week starts on › Automatic มาจาก region ของภาษาแรกของระบบที่บอก region ตาม CLDR และหน้านี้บอกว่าได้วันอะไร. ไม่มี region → วันจันทร์
+- Working hours แค่แรเงาชั่วโมงนอกเวลา. ตารางเปิดที่ชั่วโมงที่ผู้ใช้ค้างไว้ก่อนเสมอ แล้วจึงเป็นเวลานี้ หรือเวลาเริ่มงานในสัปดาห์อื่น
+- Second time zone ที่เป็น zone เดียวกับเครื่อง (เช่นเดินทางไปถึง) ไม่เพิ่มคอลัมน์ซ้ำ และหน้านี้บอกไว้
+- เมนูที่เปิดค้างปิดเมื่อออกจากหน้า (`SettingsHost::close_calendar_settings`)
 
 ## Calendar Settings… (`sidebar::calendar_settings`)
 
