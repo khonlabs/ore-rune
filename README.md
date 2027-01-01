@@ -224,23 +224,24 @@ off, told at once of what arrives, and asked as often of all else. Its calendars
 addresses it sends as are written in Ore, as for other servers. `--demo` opens a demo server in memory instead, beside
 the demo's other two accounts.
 
-Add Account, at the foot of the sidebar or in Settings › Accounts, adds iCloud (with an app-specific password), Gmail,
-Outlook or any other mail server. Ore signs in before it keeps anything: a password goes in your system's credential
-store once the server takes it. Outlook asks nothing here: you sign in on Microsoft's page in your browser, and Ore
-keeps the token it is given in the same store.
+Add Account, at the foot of the sidebar or in Settings › Accounts, starts with whose mail it is: Gmail, iCloud (with an
+app-specific password), Outlook, or Yahoo, AOL, Zoho, Fastmail, GMX, Yandex, Mail.ru, QQ, NetEase and Naver, whose
+servers Ore knows, so an address and a password are enough. Any other server is added by its IMAP and SMTP settings.
+Ore signs in before it keeps anything: a password goes in your system's credential store once the server takes it.
+Outlook asks nothing here: you sign in on Microsoft's page in your browser, and Ore keeps the token it is given in the
+same store.
 
-Gmail has three ways in, side by side on the sheet:
+Gmail has two ways in, side by side on the sheet:
 
 - **App Password:** one made for Ore in your Google Account, which needs 2-Step Verification. Google gives none to
   a school's or a workplace's account.
-- **OAuth JSON:** you sign in on Google's page through an OAuth client of your own. Make one of the type Desktop app
+- **Google Sign-In:** you sign in on Google's page through an OAuth client of your own. Make one of the type Desktop app
   in Google Cloud, with the Gmail API and the Google Calendar API on, download its JSON, and choose the file in Ore.
   One made for [personal use](https://support.google.com/cloud/answer/15544987), which only you sign in through,
-  needs no review by Google. A school or workplace may have to allow it first.
-- **Founder Google:** you sign in on Google's page through the client of Ore's founder, with the secret code they
-  gave you.
+  needs no review by Google. A school or workplace may have to allow it first. With an invite code from Ore's
+  founder there is no client to make: **Have an invite code?** signs in through theirs.
 
-A copy of Ore offers Outlook, and Founder Google, only when it is built or started with the client for it:
+A copy of Ore offers Outlook, and takes an invite code, only when it is built or started with the client for it:
 `ORE_MICROSOFT_CLIENT_ID`, and `ORE_FOUNDER_CLIENT`, Google's JSON for the founder's client sealed with the code:
 
 ```sh

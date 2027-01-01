@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use ore_core::adding::{Failure, Field, GoogleClient, Kind, NotSignedIn, Offer, Trial, Via};
+use ore_core::adding::{Failure, Field, GoogleClient, Kind, NotSignedIn, Offer, Preset, Trial, Via};
 use ore_core::{MailStore, Protocol, ServerError, fixture};
 use ore_feature_accounts as accounts;
 use ore_sync::google::{self, ShutOut};
@@ -21,6 +21,11 @@ fn adding(s: &mut App, offer: Offer) {
     accounts::add(s, offer);
 }
 
+pub(super) fn choosing(s: &mut App) {
+    scene_reading(s, fixture::WORK_INBOX);
+    accounts::choose(s);
+}
+
 pub(super) fn icloud(s: &mut App) {
     adding(s, Offer::Password(Kind::Icloud));
     enter(s, &[(Field::Email, "nok@icloud.com"), (Field::Password, "abcd-efgh-ijkl-mnop")]);
@@ -36,6 +41,11 @@ pub(super) fn icloud_refused(s: &mut App) {
     refused(s, "Authentication failed.");
 }
 
+pub(super) fn preset(s: &mut App) {
+    adding(s, Offer::Password(Kind::Preset(Preset::Yahoo)));
+    enter(s, &[(Field::Email, "nok.chaiyo@yahoo.com"), (Field::Password, "abcdefghijklmnop")]);
+}
+
 pub(super) fn other(s: &mut App) {
     scene_reading(s, fixture::WORK_INBOX);
     accounts::add(s, Offer::Password(Kind::Imap));
@@ -43,15 +53,15 @@ pub(super) fn other(s: &mut App) {
         s,
         &[
             (Field::Name, "Nok Chaiyo"),
-            (Field::Email, "nok@fastmail.example"),
+            (Field::Email, "nok@chaiyo.example"),
             (Field::Password, "correct horse battery"),
-            (Field::Host(Protocol::Imap), "imap.fastmail.example"),
-            (Field::Host(Protocol::Smtp), "smtp.fastmail.example"),
+            (Field::Host(Protocol::Imap), "imap.chaiyo.example"),
+            (Field::Host(Protocol::Smtp), "smtp.chaiyo.example"),
         ],
     );
 }
 
-pub(super) fn password_required(s: &mut App) {
+pub(super) fn password_again(s: &mut App) {
     scene_reading(s, fixture::PERSONAL_INBOX);
     accounts::renew(s, fixture::PERSONAL);
     enter(s, &[(Field::Password, "abcd-efgh-ijkl-mnop")]);
@@ -104,15 +114,15 @@ pub(super) fn outlook(s: &mut App) {
     adding(s, Offer::Web(Via::Microsoft));
 }
 
-pub(super) fn sign_in_required(s: &mut App) {
+pub(super) fn page_again(s: &mut App) {
     signing_in_again(s, true);
 }
 
-pub(super) fn client_required(s: &mut App) {
+pub(super) fn client_again(s: &mut App) {
     signing_in_again(s, false);
 }
 
-/// Sign In Required for the work account, whether or not the client it signed in through is `kept`.
+/// Reconnect Account for the work account, whether or not the client it signed in through is `kept`.
 fn signing_in_again(s: &mut App, kept: bool) {
     scene_reading(s, fixture::WORK_INBOX);
     accounts::renew(s, fixture::WORK);

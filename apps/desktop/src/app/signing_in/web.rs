@@ -112,7 +112,7 @@ impl Browser {
     fn founder(&self, code: &Secret) -> Result<Through, String> {
         let sealed =
             self.clients.founder.as_ref().ok_or("This copy of Ore came without its founder’s Google client.")?;
-        let file = sealed.open(code).ok_or("That isn’t the secret code. Check it with whoever gave it to you.")?;
+        let file = sealed.open(code).ok_or("That isn’t a code Ore knows. Check it with whoever gave it to you.")?;
         google::read_client(file.expose().as_bytes()).map(Through::Google)
     }
 

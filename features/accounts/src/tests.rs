@@ -1,4 +1,4 @@
-use ore_core::adding::{Access, Field, Kind, Remedy, Renewal, Service, Trial, WebSignIn};
+use ore_core::adding::{Access, Field, Kind, Preset, Remedy, Renewal, Trial, WebSignIn};
 use ore_core::fixture::{self, PERSONAL, WORK};
 use ore_core::{Protocol, Secret, Security};
 use ore_ui::{Contrast, PaneStyle, Theme};
@@ -153,27 +153,96 @@ fn tried(rt: &Runtime<Host>) -> (&Trial, &Secret, Option<AccountId>) {
     }
 }
 
+/// The ways to add Gmail shown, in turn.
+fn ways_shown(rt: &Runtime<Host>) -> Vec<String> {
+    rt.elements().into_iter().filter(|e| !e.exiting && e.role == "radio").filter_map(|e| e.label).collect()
+}
+
 #[test]
-fn the_welcome_offers_each_kind_of_account_and_opens_its_form() {
+fn the_welcome_goes_on_to_the_form_of_a_kind_or_to_every_provider() {
     let mut rt = window(MailStore::new());
     assert!(shows(&rt, "Welcome to Ore") && shows(&rt, "Add an account to begin."));
-    assert!(shows(&rt, "iCloud Mail") && shows(&rt, "Gmail") && shows(&rt, "Other Mail Server"));
+    assert!(shows(&rt, "iCloud Mail") && shows(&rt, "Gmail") && shows(&rt, "Another Provider"));
     assert!(shown(&rt, "welcome-mark") && shown(&rt, "welcome-foot"));
     assert!(!shown(&rt, "account-sheet"));
 
-    click(&mut rt, "welcome-add-imap");
-    assert_eq!(*form(&rt).purpose(), Purpose::Add(Offer::Password(Kind::Imap)));
-    assert!(shows(&rt, "Add Account") && shows(&rt, "Incoming Mail (IMAP)") && shows(&rt, "Outgoing Mail (SMTP)"));
-    assert!(shown(&rt, "account-sheet-imap-host") && shown(&rt, "account-sheet-smtp-username"));
-    assert!(!shown(&rt, "account-sheet-app-specific-passwords"));
-
-    pick(&mut rt, "iCloud Mail");
-    assert_eq!(form(&rt).kind(), Some(Kind::Icloud));
-    assert!(!shown(&rt, "account-sheet-imap-host"), "iCloud's servers are known");
-    assert!(shows(&rt, "App-Specific Password") && shown(&rt, "account-sheet-app-specific-passwords"));
-
+    click(&mut rt, "welcome-add-icloud");
+    assert_eq!(*form(&rt).purpose(), Purpose::Add(Offer::Password(Kind::Icloud)));
+    assert!(shows(&rt, "Add Account") && shows(&rt, "App-Specific Password"));
+    assert!(
+        shown(&rt, "account-sheet-password-help") && !shown(&rt, "account-sheet-imap-host"),
+        "its servers are known"
+    );
     click(&mut rt, "account-sheet-cancel");
     assert!(!rt.state.sheet.is_open() && !shown(&rt, "account-sheet"));
+
+    click(&mut rt, "welcome-add-other");
+    assert!(matches!(rt.state.sheet, Sheet::Choosing));
+}
+
+#[test]
+fn add_account_shows_every_provider_and_back_returns_to_them() {
+    let mut rt = window(MailStore::new());
+    rt.update(|host, _| choose(host));
+    settle(&mut rt);
+    assert!(shows(&rt, "Add Account") && !shown(&rt, "account-sheet-submit"), "nothing to sign in to yet");
+    for offer in Offer::LEADING.into_iter().chain(Offer::presets()).chain([Offer::OTHER]) {
+        assert!(shown(&rt, &picker::key(offer)) && shows(&rt, offer.name()), "{}", offer.name());
+    }
+    let gmx = Offer::Password(Kind::Preset(Preset::Gmx));
+    let described = label(&rt, &picker::key(gmx));
+    assert_eq!(described.as_deref(), Some("GMX, Addresses at gmx.com, gmx.net and GMX’s other domains"));
+
+    click(&mut rt, &picker::key(Offer::OTHER));
+    assert_eq!(*form(&rt).purpose(), Purpose::Add(Offer::OTHER));
+    assert!(shows(&rt, "Incoming Mail (IMAP)") && shows(&rt, "Outgoing Mail (SMTP)"));
+    assert!(shown(&rt, "account-sheet-imap-host") && shown(&rt, "account-sheet-smtp-username"));
+    assert!(!shown(&rt, "account-sheet-password-help"), "Ore knows nothing of where its password comes from");
+
+    click(&mut rt, "account-sheet-back");
+    assert!(shown(&rt, &picker::key(gmx)) && !shown(&rt, "account-sheet-back"));
+    press(&mut rt, Key::Escape);
+    assert!(!rt.state.sheet.is_open() && !shown(&rt, "account-sheet"));
+}
+
+#[test]
+fn a_provider_is_chosen_from_the_keyboard() {
+    let mut rt = window(MailStore::new());
+    rt.update(|host, _| choose(host));
+    settle(&mut rt);
+    let focused = |rt: &Runtime<Host>| rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
+    let gmail = picker::key(Offer::default());
+    for _ in 0..3 {
+        if focused(&rt).as_ref() == Some(&gmail) {
+            break;
+        }
+        press(&mut rt, Key::Tab);
+    }
+    press(&mut rt, Key::Enter);
+    assert_eq!(*form(&rt).purpose(), Purpose::Add(Offer::default()), "Gmail stands first");
+}
+
+#[test]
+fn a_provider_ore_knows_asks_for_an_address_and_a_password_and_shows_its_servers() {
+    let mut rt = window(MailStore::new());
+    rt.update(|host, _| choose(host));
+    settle(&mut rt);
+    click(&mut rt, &picker::key(Offer::Password(Kind::Preset(Preset::Gmx))));
+    assert!(shown(&rt, "account-sheet-password") && shown(&rt, "account-sheet-password-help"));
+    assert!(shows(&rt, "imap.gmx.com and mail.gmx.com") && !shown(&rt, "account-sheet-imap-host"));
+    type_into(&mut rt, Field::Email, "ploy@gmx.de");
+    assert!(shows(&rt, "imap.gmx.net and mail.gmx.net"), "where it keeps that address");
+    type_into(&mut rt, Field::Password, "correct horse");
+    click(&mut rt, "account-sheet-submit");
+    let (trial, password, _) = tried(&rt);
+    assert_eq!((trial.imap.host(), password.expose()), ("imap.gmx.net", "correct horse"));
+    assert!(!shown(&rt, "account-sheet-back"), "it waits with the sign-in");
+
+    rt.update(|host, _| signed_in(host, Err("GMX turned it down.".to_owned().into())));
+    settle(&mut rt);
+    click(&mut rt, "account-sheet-edit-servers");
+    assert_eq!(form(&rt).field(Field::Host(Protocol::Imap)).text, "imap.gmx.net");
+    assert!(shown(&rt, "account-sheet-smtp-host") && !shown(&rt, "account-sheet-servers-said"));
 }
 
 /// Whether the element keyed `key` lies within the one keyed `within`.
@@ -194,16 +263,14 @@ fn the_welcome_puts_gmail_first_and_lists_every_other_kind_of_account_below_it()
     let mut rt = window(MailStore::new());
     assert!(shows(&rt, "Continue with Gmail") && shows(&rt, "With an app password, or on Google’s own page."));
     assert!(!inside(&rt, "welcome-add-gmail", "welcome-others"), "Gmail stands apart, as the one emphasised");
-    for row in ["welcome-add-icloud", "welcome-add-outlook", "welcome-add-imap"] {
+    for row in ["welcome-add-icloud", "welcome-add-outlook", "welcome-add-other"] {
         assert!(inside(&rt, row, "welcome-others"), "{row} is a row in the list");
     }
     assert_eq!(label(&rt, "welcome-add-outlook").as_deref(), Some("Outlook, Outlook.com and Microsoft 365"));
 
     click(&mut rt, "welcome-add-gmail");
     assert_eq!(*form(&rt).purpose(), Purpose::Add(Offer::Password(Kind::Gmail)));
-    let segments: Vec<String> =
-        rt.elements().into_iter().filter(|e| !e.exiting && e.role == "radio").filter_map(|e| e.label).collect();
-    assert_eq!(segments.first().map(String::as_str), Some("Gmail"), "first in Add Account too");
+    assert_eq!(ways_shown(&rt), ["App Password", "Google Sign‑In"]);
 }
 
 #[test]
@@ -217,10 +284,13 @@ fn what_this_copy_of_ore_cant_sign_in_through_is_never_offered() {
     settle(&mut rt);
     assert!(!rt.state.sheet.is_open(), "never a page Ore can't open");
 
-    rt.update(|host, _| add(host, Offer::default()));
-    settle(&mut rt);
-    assert!(shows(&rt, "OAuth JSON") && !shows(&rt, "Founder Google"), "the founder's didn't come with this copy");
-    assert!(!shows(&rt, "Outlook"));
+    click(&mut rt, "welcome-add-other");
+    assert!(shown(&rt, &picker::key(Offer::default())) && !shown(&rt, &picker::key(Offer::Web(Via::Microsoft))));
+
+    click(&mut rt, &picker::key(Offer::default()));
+    pick(&mut rt, "Google Sign‑In");
+    assert!(shown(&rt, "account-sheet-client-file"));
+    assert!(!shown(&rt, "account-sheet-invited"), "the founder's client didn't come with this copy");
     rt.update(|host, _| host.on_web.clear());
     settle(&mut rt);
     assert!(!shown(&rt, "account-sheet-way"), "one way is no choice");
@@ -244,7 +314,7 @@ fn sign_in_waits_until_the_form_has_what_it_needs_then_hands_the_host_what_to_tr
     let (trial, password, _) = tried(&rt);
     assert_eq!((trial.email.as_str(), trial.name.as_str()), ("ploy@icloud.com", "Ploy Siri"));
     assert_eq!(password.expose(), "abcdefghijklmnop");
-    assert!(shown(&rt, "account-sheet-signing-in") && shows(&rt, "Signing in…"));
+    assert!(shows(&rt, "Signing In…") && !shown(&rt, "account-sheet-back"));
     click(&mut rt, "account-sheet-submit");
     assert_eq!(rt.state.attempts.len(), 1, "one sign-in at a time");
 
@@ -272,14 +342,15 @@ fn return_in_a_field_tries_and_a_field_to_put_right_says_why_under_it() {
 #[test]
 fn another_servers_form_scrolls_in_ores_smallest_window_its_buttons_in_view() {
     let mut rt = window_of(MailStore::new(), (720.0, 480.0));
-    click(&mut rt, "welcome-add-imap");
+    rt.update(|host, _| add(host, Offer::OTHER));
+    settle(&mut rt);
     let drawn = |rt: &Runtime<Host>, key: &str| rt.presented(key).unwrap_or_else(|| panic!("no {key}")).0;
     let buttons = drawn(&rt, "account-sheet-submit");
     let last = sheet::key(Field::Username(Protocol::Smtp));
     assert!(buttons[1] + buttons[3] <= 480.0, "Sign In is in the window");
     assert!(drawn(&rt, &last)[1] > buttons[1], "the form runs on past the buttons");
 
-    let (x, y) = rt.find("account-sheet-guide").expect("the guide is drawn");
+    let (x, y) = rt.find("account-sheet-heading").expect("the heading is drawn");
     rt.wheel(x, y, -1000.0);
     settle(&mut rt);
     let field = drawn(&rt, &last);
@@ -290,7 +361,8 @@ fn another_servers_form_scrolls_in_ores_smallest_window_its_buttons_in_view() {
 #[test]
 fn what_the_servers_said_shows_and_cancel_stops_waiting() {
     let mut rt = window(MailStore::new());
-    click(&mut rt, "welcome-add-imap");
+    rt.update(|host, _| add(host, Offer::OTHER));
+    settle(&mut rt);
     type_into(&mut rt, Field::Email, "ploy@ploy.example");
     type_into(&mut rt, Field::Password, "correct horse");
     type_into(&mut rt, Field::Host(Protocol::Imap), "imap.ploy.example");
@@ -317,14 +389,13 @@ fn what_the_servers_said_shows_and_cancel_stops_waiting() {
 }
 
 #[test]
-fn password_required_asks_for_the_accounts_password_and_saves_it() {
+fn reconnect_asks_for_the_accounts_password_alone() {
     let mut rt = window(fixture::demo());
     rt.update(|host, _| renew(host, PERSONAL));
     settle(&mut rt);
-    assert!(shows(&rt, "Password Required") && shows(&rt, "nok@example.com"), "names the account");
-    assert!(shows(&rt, "Enter a new app-specific password.") && shown(&rt, "account-sheet-app-specific-passwords"));
-    assert!(!shown(&rt, "account-sheet-kind") && !shown(&rt, "account-sheet-email"), "only the password");
-    assert!(shows(&rt, "Save"));
+    assert!(shows(&rt, "Reconnect Account") && shows(&rt, "nok@example.com"), "names the account");
+    assert!(shows(&rt, "Enter a new app-specific password") && shown(&rt, "account-sheet-password-help"));
+    assert!(!shown(&rt, "account-sheet-back") && !shown(&rt, "account-sheet-email"), "only the password");
 
     rt.key(KeyEvent { key: Key::Text("wxyz-wxyz-wxyz-wxyz".to_owned()), mods: Mods::default() });
     settle(&mut rt);
@@ -339,8 +410,8 @@ fn client() -> GoogleClient {
     GoogleClient { id, secret: Secret::new("shh"), project: Some("my-mail".to_owned()) }
 }
 
-/// The person chose the file at `path` in the system's dialog, and Ore read `read` in it.
-fn choose(rt: &mut Runtime<Host>, path: &str, read: Result<GoogleClient, String>) {
+/// The person gave the file at `path` in the system's dialog, and Ore read `read` in it.
+fn give(rt: &mut Runtime<Host>, path: &str, read: Result<GoogleClient, String>) {
     let file = PathBuf::from(path);
     rt.update(|host, _| act(host, Event::ChoseClient(file.clone())));
     settle(rt);
@@ -353,7 +424,7 @@ fn choose(rt: &mut Runtime<Host>, path: &str, read: Result<GoogleClient, String>
 fn outlook_signs_in_on_microsofts_page_and_the_sheet_waits_for_the_person() {
     let mut rt = window(MailStore::new());
     click(&mut rt, "welcome-add-outlook");
-    assert!(shows(&rt, "Sign in on Microsoft’s own page") && shows(&rt, "Sign In with Microsoft…"));
+    assert!(shows(&rt, "You sign in on Microsoft’s own page") && shows(&rt, "Continue with Microsoft"));
     assert!(!shown(&rt, "account-sheet-email") && !shown(&rt, "account-sheet-password"), "it asks for nothing");
     assert!(!shown(&rt, "account-sheet-way"), "there is one way");
 
@@ -363,9 +434,8 @@ fn outlook_signs_in_on_microsofts_page_and_the_sheet_waits_for_the_person() {
 
     rt.update(|host, _| page_opened(host, "https://accounts.example/sign-in".to_owned(), Ok(())));
     settle(&mut rt);
-    assert!(shows(&rt, "Waiting for you to sign in…") && shows(&rt, "Open Microsoft’s Page Again"));
-    pick(&mut rt, "iCloud Mail");
-    assert_eq!(form(&rt).service(), Some(Service::Microsoft), "the other kinds wait with the sign-in");
+    assert!(shows(&rt, "Finish signing in, in your browser.") && shows(&rt, "Open Again"));
+    assert!(!shown(&rt, "account-sheet-back"), "the other providers wait with the sign-in");
 
     rt.update(|host, _| signed_in(host, Err("You didn’t allow Ore into your mail.".to_owned().into())));
     settle(&mut rt);
@@ -385,24 +455,19 @@ fn a_page_the_browser_didnt_open_is_offered_to_the_person() {
     settle(&mut rt);
     assert!(shown(&rt, "account-sheet-unopened"));
     assert!(shows(&rt, "Your browser didn’t open Microsoft’s page: No browser"));
-    assert!(shows(&rt, "Open Microsoft’s Page") && shown(&rt, "account-sheet-open-page"));
+    assert!(shows(&rt, "Open the Page") && shown(&rt, "account-sheet-open-page"));
 }
 
 #[test]
-fn gmail_is_added_with_an_app_password_first_and_its_segment_keeps_the_way_picked() {
+fn gmail_is_added_with_an_app_password_first_and_what_was_typed_outlasts_a_look_at_the_other_way() {
     let mut rt = window(MailStore::new());
     click(&mut rt, "welcome-add-gmail");
-    assert!(shows(&rt, "App Password") && shown(&rt, "account-sheet-app-passwords"));
+    assert!(shown(&rt, "account-sheet-password") && shown(&rt, "account-sheet-password-help"));
     assert!(!shown(&rt, "account-sheet-imap-host"), "its servers are known");
     type_into(&mut rt, Field::Email, "ploy@gmail.com");
-
-    pick(&mut rt, "Founder Google");
-    assert_eq!(*form(&rt).purpose(), Purpose::Add(Offer::Web(Via::FounderGoogle)));
-    pick(&mut rt, "Gmail");
-    assert_eq!(*form(&rt).purpose(), Purpose::Add(Offer::Web(Via::FounderGoogle)), "the mail added already");
-    pick(&mut rt, "iCloud Mail");
-    assert!(!shown(&rt, "account-sheet-way"));
-    pick(&mut rt, "Gmail");
+    pick(&mut rt, "Google Sign‑In");
+    assert_eq!(*form(&rt).purpose(), Purpose::Add(Offer::Web(Via::OwnGoogle)));
+    pick(&mut rt, "App Password");
     assert_eq!(form(&rt).field(Field::Email).text, "ploy@gmail.com", "what was typed is kept");
 
     type_into(&mut rt, Field::Password, "abcd efgh ijkl mnop");
@@ -412,26 +477,26 @@ fn gmail_is_added_with_an_app_password_first_and_its_segment_keeps_the_way_picke
         (trial.kind, trial.imap.host(), password.expose(), renewing),
         (Kind::Gmail, "imap.gmail.com", "abcdefghijklmnop", None)
     );
-    pick(&mut rt, "OAuth JSON");
-    assert_eq!(form(&rt).kind(), Some(Kind::Gmail), "the other ways wait with the sign-in");
+    pick(&mut rt, "Google Sign‑In");
+    assert_eq!(form(&rt).kind(), Some(Kind::Gmail), "the other way waits with the sign-in");
 }
 
 #[test]
 fn gmail_signs_in_through_a_client_of_the_persons_own_once_its_file_is_read() {
     let mut rt = window(MailStore::new());
     click(&mut rt, "welcome-add-gmail");
-    pick(&mut rt, "OAuth JSON");
-    assert!(shown(&rt, "account-sheet-make-client") && shows(&rt, "Choose JSON File…"));
+    pick(&mut rt, "Google Sign‑In");
+    assert!(shown(&rt, "account-sheet-make-client") && shows(&rt, "Choose File…"));
     assert!(!shown(&rt, "account-sheet-email") && !shown(&rt, "account-sheet-password"), "Google says who it is");
     click(&mut rt, "account-sheet-submit");
     assert!(rt.state.attempts.is_empty(), "it waits for the file");
 
-    choose(&mut rt, "/home/ploy/notes.json", Err("This isn’t the file of an OAuth client.".to_owned()));
+    give(&mut rt, "/home/ploy/notes.json", Err("This isn’t the file of an OAuth client.".to_owned()));
     assert!(shows(&rt, "This isn’t the file of an OAuth client."));
     click(&mut rt, "account-sheet-submit");
     assert!(rt.state.attempts.is_empty());
 
-    choose(&mut rt, "/home/ploy/client_secret.json", Ok(client()));
+    give(&mut rt, "/home/ploy/client_secret.json", Ok(client()));
     assert!(shows(&rt, "my-mail") && shows(&rt, "1-a.apps.googleusercontent.com"), "whose it is");
     assert!(!shows(&rt, "shh") && !shows(&rt, "This isn’t the file"));
     click(&mut rt, "account-sheet-submit");
@@ -450,7 +515,7 @@ fn gmail_signs_in_through_a_client_of_the_persons_own_once_its_file_is_read() {
 fn a_file_read_late_is_taken_by_the_form_it_was_chosen_on_alone() {
     let mut rt = window(MailStore::new());
     click(&mut rt, "welcome-add-gmail");
-    pick(&mut rt, "OAuth JSON");
+    pick(&mut rt, "Google Sign‑In");
     let (first, second) = (PathBuf::from("/first.json"), PathBuf::from("/second.json"));
     rt.update(|host, _| act(host, Event::ChoseClient(first.clone())));
     rt.update(|host, _| act(host, Event::ChoseClient(second.clone())));
@@ -458,7 +523,7 @@ fn a_file_read_late_is_taken_by_the_form_it_was_chosen_on_alone() {
     assert_eq!(*form(&rt).client(), ClientFile::Reading(second.clone()), "another was chosen since");
 
     // Read while the person went on with the founder's.
-    pick(&mut rt, "Founder Google");
+    click(&mut rt, "account-sheet-invited");
     type_into(&mut rt, Field::FounderCode, "open sesame");
     click(&mut rt, "account-sheet-submit");
     rt.update(|host, _| client_read(host, second, Ok(client())));
@@ -471,16 +536,26 @@ fn a_file_read_late_is_taken_by_the_form_it_was_chosen_on_alone() {
 }
 
 #[test]
-fn gmail_signs_in_through_the_founders_client_with_the_secret_code_alone() {
+fn a_link_under_googles_sign_in_asks_for_an_invite_code_and_signs_in_with_it_alone() {
     let mut rt = window(MailStore::new());
     click(&mut rt, "welcome-add-gmail");
-    pick(&mut rt, "Founder Google");
-    assert!(shows(&rt, "Secret Code") && !shown(&rt, "account-sheet-email"));
+    assert!(!shown(&rt, "account-sheet-invited"), "only where the page is signed in on");
+    pick(&mut rt, "Google Sign‑In");
+    assert!(
+        shows(&rt, "Have an invite code?") && !shown(&rt, "account-sheet-invite-code"),
+        "asked for once it is pressed"
+    );
+    click(&mut rt, "account-sheet-invited");
+    assert!(shown(&rt, "account-sheet-invite-code") && !shown(&rt, "account-sheet-email"));
+    assert!(!shown(&rt, "account-sheet-client-file") && !shown(&rt, "account-sheet-invited"));
+    click(&mut rt, "account-sheet-own-client");
+    assert!(shown(&rt, "account-sheet-client-file"), "and back");
+    click(&mut rt, "account-sheet-invited");
     click(&mut rt, "account-sheet-submit");
     assert!(rt.state.attempts.is_empty(), "it waits for the code");
 
     type_into(&mut rt, Field::FounderCode, " open sesame ");
-    assert!(secure(&rt, "account-sheet-founder-code") && !shows(&rt, "sesame"), "the code shows as dots");
+    assert!(secure(&rt, "account-sheet-invite-code") && !shows(&rt, "sesame"), "the code shows as dots");
     press(&mut rt, Key::Enter);
     let access = Access::FounderGoogle(Secret::new("open sesame"));
     assert_eq!(rt.state.attempts, [Attempt::Web(WebSignIn::Add(access))]);
@@ -494,19 +569,19 @@ fn a_google_account_signs_in_again_through_the_client_before_or_another() {
     let mut rt = window(store);
     rt.update(|host, _| renew(host, WORK));
     settle(&mut rt);
-    assert!(shows(&rt, "Sign In Required") && shows(&rt, &work.email), "names the account");
-    assert!(shows(&rt, "Google no longer lets Ore reach it"));
+    assert!(shows(&rt, "Reconnect Account") && shows(&rt, &work.email), "names the account");
+    assert!(shows(&rt, "Google no longer lets Ore in"));
     assert_eq!(rt.state.sought, [WORK], "Ore looks for the client before");
     click(&mut rt, "account-sheet-submit");
     assert!(rt.state.attempts.is_empty(), "until it knows");
 
     rt.update(|host, _| client_kept(host, WORK, true));
     settle(&mut rt);
-    assert!(!shown(&rt, "account-sheet-kind") && !shown(&rt, "account-sheet-password"));
-    assert!(shows(&rt, "Same as Before") && !shown(&rt, "account-sheet-founder-code"));
-    pick(&mut rt, "Founder Google");
-    assert!(shown(&rt, "account-sheet-founder-code"));
-    pick(&mut rt, "Same as Before");
+    assert!(!shown(&rt, "account-sheet-password") && !shown(&rt, "account-sheet-as-before"), "it asks for nothing");
+    click(&mut rt, "account-sheet-invited");
+    assert!(shown(&rt, "account-sheet-invite-code"));
+    click(&mut rt, "account-sheet-as-before");
+    assert!(!shown(&rt, "account-sheet-invite-code"));
     click(&mut rt, "account-sheet-submit");
     assert_eq!(rt.state.attempts, [Attempt::Web(WebSignIn::Renew(renewal, None))]);
 }
@@ -521,9 +596,9 @@ fn a_google_account_whose_client_ore_never_kept_signs_in_again_through_one_the_p
     assert!(matches!(form(&rt).purpose(), Purpose::SignInAgain { through: Again::Looking, .. }), "another's");
     rt.update(|host, _| client_kept(host, WORK, false));
     settle(&mut rt);
-    assert!(!shows(&rt, "Same as Before") && shows(&rt, "Ore has no Google client of its own any more"));
+    assert!(!shown(&rt, "account-sheet-as-before") && shows(&rt, "Ore can’t sign in to Google as it did before"));
     assert!(shown(&rt, "account-sheet-client-file"));
-    pick(&mut rt, "Founder Google");
+    click(&mut rt, "account-sheet-invited");
     type_into(&mut rt, Field::FounderCode, "open sesame");
     click(&mut rt, "account-sheet-submit");
     let access = Access::FounderGoogle(Secret::new("open sesame"));

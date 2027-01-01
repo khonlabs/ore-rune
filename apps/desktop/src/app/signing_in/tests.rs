@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 
-use ore_core::adding::{Kind, NotSignedIn, Trial, Tries};
+use ore_core::adding::{Kind, NotSignedIn, Offer, Trial, Tries};
 use ore_core::sync::Status;
 use ore_core::{
     Account, AccountId, Call, ChangeSet, DraftSave, MailStore, MailboxRole, Protocol, Provider, RemoteMailbox,
@@ -223,7 +223,7 @@ fn a_sign_in_cancelled_adds_nothing_and_the_password_it_kept_is_forgotten() {
     let (held, go) = Held::new();
     let (mut rt, woken) = ore(MailStore::new(), Arc::new(held), keychain.clone());
     sign_in_to_icloud(&mut rt, "pim@icloud.com");
-    assert!(shown(&rt, "account-sheet-signing-in"));
+    assert!(shows(&rt, "Signing In…"));
     assert_eq!(rt.state.store.secrets_to_forget().count(), 1, "listed before anything is kept");
     click(&mut rt, "account-sheet-cancel");
     assert!(!rt.state.account_sheet.is_open(), "the sheet closes at once");
@@ -246,7 +246,8 @@ fn the_sheet_opened_again_while_a_cancelled_sign_in_ends_hears_nothing_of_it() {
     let (mut rt, woken) = ore(MailStore::new(), Arc::new(held), Arc::new(Watched::default()));
     sign_in_to_icloud(&mut rt, "pim@icloud.com");
     click(&mut rt, "account-sheet-cancel");
-    click(&mut rt, "welcome-add-imap");
+    rt.update(|app, _| ore_feature_accounts::add(app, Offer::OTHER));
+    rt.frame(1.0 / 60.0);
 
     go.send(()).unwrap();
     settle(&mut rt, &woken);
@@ -415,9 +416,9 @@ fn a_password_given_again_from_the_sidebar_is_kept_and_the_account_syncs_with_it
     let keychain = Arc::new(Watched::default());
     let (mut rt, woken) = signed_out(Takes, keychain.clone());
     click(&mut rt, &status_key(fixture::PERSONAL));
-    let form = rt.state.account_sheet.form().expect("Password Required");
+    let form = rt.state.account_sheet.form().expect("Reconnect Account");
     assert!(matches!(form.purpose(), Purpose::Renew { account, .. } if *account == fixture::PERSONAL));
-    assert!(shows(&rt, "Password Required"));
+    assert!(shows(&rt, "Reconnect Account"));
 
     type_into(&mut rt, "account-sheet-password", ICLOUD_PASSWORD);
     click(&mut rt, "account-sheet-submit");
@@ -509,7 +510,7 @@ fn a_message_its_server_wouldnt_give_comes_once_its_account_reconnects_from_the_
     assert!(!shown(&rt, &format!("reader-download-again-{}", welcome.0)), "asking again can't change it");
 
     click(&mut rt, &format!("reader-reconnect-{}", welcome.0));
-    assert!(shows(&rt, "Password Required"));
+    assert!(shows(&rt, "Reconnect Account"));
     type_into(&mut rt, "account-sheet-password", ICLOUD_PASSWORD);
     click(&mut rt, "account-sheet-submit");
     settle(&mut rt, &woken);

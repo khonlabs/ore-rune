@@ -1,45 +1,47 @@
-//! Signing in on a service's own page: where that is, and what the person gives first for a page that
-//! lets Ore in through a client of theirs, its file, or of the founder's, their code. Signing in again,
-//! they pick among the client before, where Ore kept it, and another. While they are on the page, the
-//! guide opens it again for them.
+//! Signing in on a service's own page, and what lets Ore in on it. Google's takes a client the person
+//! made there once, in two steps the form leads them through, whose file they choose; the few with an
+//! invite code turn to that from there. Signing in again goes through the client before where Ore kept
+//! it, and another is turned to the same way.
 
-use ore_core::adding::{Field, GoogleClient, Renewal, Service, Via};
-use ore_ui::{icons, space};
-use rune::{El, FileDialogOptions, Tx, col, el, row, text};
-use rune_kit::{Button, Callout, Kit, Link, Loader, State};
+use ore_core::adding::{GoogleClient, Offer, Renewal, Service, Via};
+use ore_ui::{icons, space, surface};
+use rune::{El, FileDialogOptions, Tx, col, el, icon, row, text};
+use rune_kit::{Button, ButtonVariant, Kit, Loader};
 
-use super::{entry, guide, input, labelled, via_name, ways};
-use crate::{AccountsHost, Again, Browser, ClientFile, Event, Form, Phase, act};
+use super::{LOADER, aside, fields, heading, outside};
+use crate::{AccountsHost, Again, ClientFile, Event, Form, act};
 
 /// Where Google makes a client only its maker signs in through, with the APIs Ore asks turned on for it:
 /// one that reads mail needs no review by Google then, and no one else can use it
 /// (<https://support.google.com/cloud/answer/15544987>).
 const MAKE_A_CLIENT: &str = "https://console.cloud.google.com/auth/overview/personal?apis=ws&clientType=desktop";
+/// The disc a step's number stands on, and the check that takes its place once the step is done.
+const DISC: f32 = 3.0 * space::GRID;
+const DONE: f32 = 1.5 * space::GRID;
 
 /// Adding an account the person signs in to `via` its service's page.
-pub(super) fn adding<H: AccountsHost>(form: &Form, via: Via, k: &Kit) -> El {
-    let (title, words) = match via {
-        Via::Microsoft => (
-            "Sign in on Microsoft’s own page",
-            "In your browser, allow Ore to read, send and organize your mail. Ore never sees your password.",
-        ),
-        Via::OwnGoogle => (
-            "Sign in through a Google client of your own",
-            "For an account that can’t have app passwords, such as a school’s or a workplace’s. In Google Cloud, \
-             signed in as that account, make a client of the type Desktop app and download its JSON: Google offers \
-             it only once.",
-        ),
-        Via::FounderGoogle => (
-            "Sign in through the founder’s Google client",
-            "For people Ore’s founder gave the secret code to. You sign in on Google’s own page, which may warn \
-             that it hasn’t verified the client, and Ore never sees your password.",
-        ),
+pub(super) fn adding<H: AccountsHost>(host: &H, form: &Form, via: Via, k: &Kit) -> El {
+    let words = match via {
+        Via::Microsoft => {
+            "You sign in on Microsoft’s own page, in your browser, and allow Ore to read, send and organize your \
+             mail. Ore never sees your password."
+        }
+        Via::OwnGoogle => {
+            "You sign in on Google’s own page. It suits a work or school account without app passwords, and takes \
+             a little setting up, once."
+        }
+        Via::FounderGoogle => "You sign in on Google’s own page. Ore never sees your password.",
     };
-    let about = guide(k, &icons::LOCK, title, words, help(form, via, k));
-    asking::<H>(form, about, via.service(), Some(via), k)
+    let words = text(words).font(k.ty.ui).color(k.c.text_muted).wrap();
+    col()
+        .w_full()
+        .gap(space::MD)
+        .child(words)
+        .children(asked(host, form, via.service(), Some(via), k))
+        .key("account-sheet-page")
 }
 
-/// Sign In Required: which account, why it signs in again, and `through` which client.
+/// Reconnect Account, for one that signs in on its service's page: which, and `through` which client.
 pub(super) fn signing_in_again<H: AccountsHost>(
     host: &H,
     form: &Form,
@@ -47,96 +49,143 @@ pub(super) fn signing_in_again<H: AccountsHost>(
     through: Again,
     k: &Kit,
 ) -> El {
-    let (service, name) = (renewal.service, renewal.service.name());
+    let (name, via) = match renewal.service {
+        Service::Google => ("Google", Via::OwnGoogle),
+        Service::Microsoft => ("Microsoft", Via::Microsoft),
+    };
     let words = match through {
-        Again::Given { kept: false, .. } => format!(
-            "Ore has no {name} client of its own any more: each account signs in through yours, or the founder’s. \
-             Sign in again through one on {name}’s page, in your browser, to keep its mail in step."
-        ),
-        _ => format!(
-            "{name} no longer lets Ore reach it: its sign-in ended, or was taken back. Sign in again on {name}’s \
-             page, in your browser, to keep its mail in step."
-        ),
-    };
-    let link = match through.choice() {
-        Some(via) => help(form, via, k),
-        None => opened_again(form, service, k),
-    };
-    let about = guide(k, &icons::LOCK, &renewal.email, &words, link);
-    let choices = crate::choices(host, form);
-    let names: Vec<&str> = choices.iter().map(|choice| choice.map_or("Same as Before", via_name)).collect();
-    let picked = choices.iter().position(|&choice| choice == through.choice());
-    let clients = ways(form, &names, picked, k, |host: &mut H, picked| {
-        let chosen = host.sheet().form().and_then(|form| crate::choices(host, form).get(picked).copied());
-        if let Some(chosen) = chosen {
-            act(host, Event::PickAgain(chosen));
+        Again::Given { kept: false, .. } => {
+            format!("Ore can’t sign in to {name} as it did before. Set it up once more to keep its mail in step.")
         }
-    });
-    let asked = asking::<H>(form, about, service, through.choice(), k);
-    col().w_full().gap(space::LG).children(clients).child(asked)
+        _ => format!("{name} no longer lets Ore in. Sign in again on {name}’s page to keep its mail in step."),
+    };
+    col().w_full().gap(space::MD).child(heading(k, Offer::Web(via), &renewal.email, &words)).children(asked(
+        host,
+        form,
+        renewal.service,
+        through.choice(),
+        k,
+    ))
 }
 
-/// `about`, and under it what the person gives to sign in `via` the page of `service`, when they give
-/// anything; and, when their browser didn't open the page, the way to.
-fn asking<H: AccountsHost>(form: &Form, about: El, service: Service, via: Option<Via>, k: &Kit) -> El {
+/// What the person gives to sign in `via` the page of `service`, when they give anything, over the other
+/// clients they may turn to.
+fn asked<H: AccountsHost>(host: &H, form: &Form, service: Service, via: Option<Via>, k: &Kit) -> Vec<El> {
     let given = match via {
-        Some(Via::OwnGoogle) => Some(client_file::<H>(form, k)),
-        Some(Via::FounderGoogle) => {
-            let code = input::<H>(form, Field::FounderCode, "").autofocus();
-            Some(entry(form, Field::FounderCode, code, k))
-        }
+        Some(Via::OwnGoogle) => Some(own_client::<H>(form, k)),
+        Some(Via::FounderGoogle) => Some(fields::invite_code::<H>(form, k)),
         Some(Via::Microsoft) | None => None,
     };
-    let asked = col().w_full().gap(space::LG).child(about).children(given);
-    col().w_full().gap(space::MD).child(asked).children(unopened(form, service, k))
+    let others: Vec<El> = crate::other_clients(host, form, service, via)
+        .into_iter()
+        .map(|(other, to)| {
+            let (says, key) = match other {
+                None => ("Sign in as before", "account-sheet-as-before"),
+                Some(Via::FounderGoogle) => ("Have an invite code?", "account-sheet-invited"),
+                Some(Via::OwnGoogle | Via::Microsoft) => ("Use your own client file", "account-sheet-own-client"),
+            };
+            aside::<H>(form, says, to, k).key(key)
+        })
+        .collect();
+    let others =
+        (!others.is_empty()).then(|| row().w_full().gap(space::MD).children(others).key("account-sheet-other-clients"));
+    given.into_iter().chain(others).collect()
 }
 
-/// The link that helps the person sign in `via` a page: where they make their own client, until they are
-/// on the page.
-fn help(form: &Form, via: Via, k: &Kit) -> Option<El> {
-    opened_again(form, via.service(), k).or_else(|| {
-        (via == Via::OwnGoogle).then(|| {
-            Link::new("Make a Client in Google Cloud…")
-                .href(MAKE_A_CLIENT)
-                .help("Opens Google Cloud’s page for a client only you sign in through")
-                .build(k)
-                .key("account-sheet-make-client")
-        })
-    })
+/// The client of the person's own, in the two steps that take it from Google to Ore.
+fn own_client<H: AccountsHost>(form: &Form, k: &Kit) -> El {
+    // A file says its client was made, whoever's the first step was.
+    let made = matches!(form.client(), ClientFile::Read(_));
+    let numbered = |number| if made { Mark::Done } else { Mark::Number(number) };
+    let make = outside(k, "Open Google Cloud", MAKE_A_CLIENT).build(k).key("account-sheet-make-client");
+    col()
+        .w_full()
+        .gap(space::MD)
+        .child(step(
+            k,
+            numbered("1"),
+            "Create a client in Google Cloud",
+            "Sign in there with this same account, and choose the type Desktop app.",
+            make,
+        ))
+        .child(step(
+            k,
+            numbered("2"),
+            "Choose its JSON file",
+            "Google offers it to download as the client is created, and only then.",
+            client_file::<H>(form, k),
+        ))
+        .key("account-sheet-steps")
+}
+
+/// What stands before a step.
+enum Mark {
+    Number(&'static str),
+    Done,
+}
+
+/// One step of several: its mark on a disc, what it is and how, and the control that does it.
+fn step(k: &Kit, mark: Mark, title: &'static str, words: &'static str, control: El) -> El {
+    let mark = match mark {
+        Mark::Number(number) => text(number).font(k.ty.caption()).color(k.c.text_muted),
+        Mark::Done => icon(&icons::CHECK, DONE).color(k.c.icon_base),
+    };
+    let disc = el().size(DISC, DISC).radius(DISC / 2.0).fill(k.c.layer_02).center().child(mark).a11y_hidden();
+    let what = col()
+        .w_full()
+        .child(text(title).font(k.ty.ui_medium).color(k.c.text_base).wrap())
+        .child(text(words).font(k.ty.caption()).color(k.c.text_muted).wrap());
+    let about = col().grow(1.0).min_w(0.0).gap(space::SM).items_start().child(what).child(control);
+    row().w_full().gap(space::SM + space::XS).items_start().child(disc).child(about)
 }
 
 /// The file of the person's own client: the button that chooses it, and, once Ore has read one, whose it
 /// is.
 fn client_file<H: AccountsHost>(form: &Form, k: &Kit) -> El {
-    let (says, chosen, problem) = match form.client() {
-        ClientFile::None => ("Choose JSON File…", None, None),
-        ClientFile::Unread(why) => ("Choose Another…", None, Some(why.as_str())),
-        ClientFile::Reading(_) => ("Choose Another…", Some(Loader::new().size(14.0).build(k)), None),
-        ClientFile::Read(client) => ("Choose Another…", Some(chosen(client, k)), None),
-    };
     let waits = form.phase().is_waiting() || matches!(form.client(), ClientFile::Reading(_));
-    let mut choose = Button::new(says).on_press(|_: &mut H, tx: &mut Tx| choose_file::<H>(tx));
-    if waits {
-        choose = choose.state(State::Disabled);
+    let choose = |says: &str, variant: ButtonVariant| {
+        let choose = Button::new(says).variant(variant).disabled(waits);
+        choose.on_press(|_: &mut H, tx: &mut Tx| choose_file::<H>(tx)).build(k).key("account-sheet-client-file")
+    };
+    match form.client() {
+        ClientFile::None => choose("Choose File…", ButtonVariant::Neutral),
+        ClientFile::Reading(_) => row()
+            .gap(space::SM)
+            .center_y()
+            .child(choose("Choose File…", ButtonVariant::Neutral))
+            .child(Loader::new().size(LOADER).build(k)),
+        ClientFile::Unread(why) => col()
+            .w_full()
+            .gap(space::SM)
+            .items_start()
+            .child(choose("Choose Another…", ButtonVariant::Neutral))
+            .child(text(why.clone()).font(k.ty.caption()).color(k.c.danger.fg).wrap().role("alert")),
+        ClientFile::Read(client) => {
+            let chosen = row()
+                .w_full()
+                .gap(space::SM)
+                .pl(space::SM + space::XS)
+                .pr(space::XS)
+                .py(space::XS)
+                .center_y()
+                .child(icon(&icons::FILE, 2.0 * space::GRID).color(k.c.icon_muted).a11y_hidden())
+                .child(whose(client, k))
+                .child(choose("Change…", ButtonVariant::GhostMuted));
+            surface::card(k, chosen)
+        }
     }
-    let control = row()
-        .w_full()
-        .gap(space::SM)
-        .center_y()
-        .children(chosen.map(|chosen| el().grow(1.0).min_w(0.0).child(chosen)))
-        .child(choose.build(k).key("account-sheet-client-file"));
-    labelled(k, "OAuth Client", control, problem)
 }
 
 /// The client chosen, by its project, which its maker named, and its id, which begins with the
 /// project's number.
-fn chosen(client: &GoogleClient, k: &Kit) -> El {
+fn whose(client: &GoogleClient, k: &Kit) -> El {
     let (name, id) = match &client.project {
         Some(project) => (project.as_str(), Some(client.id.as_str())),
         None => (client.id.as_str(), None),
     };
     col()
-        .w_full()
+        .grow(1.0)
+        .min_w(0.0)
         .child(text(name.to_owned()).font(k.ty.ui_medium).color(k.c.text_base).truncate())
         .children(id.map(|id| text(id.to_owned()).font(k.ty.caption()).color(k.c.text_muted).truncate()))
         .key("account-sheet-client")
@@ -145,7 +194,7 @@ fn chosen(client: &GoogleClient, k: &Kit) -> El {
 /// Asks the person for the file of their own client, in the system's file dialog.
 fn choose_file<H: AccountsHost>(tx: &mut Tx) {
     let options = FileDialogOptions {
-        title: "Choose Your OAuth Client’s JSON File".to_owned(),
+        title: "Choose Your Google Client File".to_owned(),
         filters: vec![("JSON".to_owned(), vec!["json".to_owned()])],
         // It holds a secret: nothing to list among what was opened lately.
         add_to_recent: false,
@@ -156,34 +205,4 @@ fn choose_file<H: AccountsHost>(tx: &mut Tx) {
             act(host, Event::ChoseClient(file));
         }
     });
-}
-
-/// The link that opens `service`'s page again, while the person signs in on it.
-fn opened_again(form: &Form, service: Service, k: &Kit) -> Option<El> {
-    match form.phase() {
-        Phase::InBrowser(Browser::Opened(page)) => {
-            Some(open_page(format!("Open {}’s Page Again", service.name()), page, k))
-        }
-        _ => None,
-    }
-}
-
-/// When the browser didn't open `service`'s page, why, and the way to open it.
-fn unopened(form: &Form, service: Service, k: &Kit) -> Option<El> {
-    let name = service.name();
-    match form.phase() {
-        Phase::InBrowser(Browser::Unopened { page, why }) => Some(
-            Callout::warning()
-                .description(format!("Your browser didn’t open {name}’s page: {why}."))
-                .action(open_page(format!("Open {name}’s Page"), page, k))
-                .build(k)
-                .role("alert")
-                .key("account-sheet-unopened"),
-        ),
-        _ => None,
-    }
-}
-
-fn open_page(words: String, page: &str, k: &Kit) -> El {
-    Link::new(words).href(page).help("Opens the page in your browser").build(k).key("account-sheet-open-page")
 }

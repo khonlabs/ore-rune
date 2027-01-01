@@ -1,3 +1,4 @@
+use ore_core::adding::Preset;
 use ore_core::fixture::{self, PERSONAL, WORK};
 use ore_core::{MailStore, ServerError};
 
@@ -97,8 +98,10 @@ fn it_can_be_tried_once_what_every_sign_in_needs_is_filled() {
     typed(&mut sheet, Field::Password, "abcd");
     assert!(form(&sheet).can_submit());
 
-    step(&mut sheet, Event::Pick(Offer::Password(Kind::Imap)));
-    assert!(!form(&sheet).can_submit(), "another kind of account needs its servers");
+    let mut sheet = adding(Kind::Imap);
+    typed(&mut sheet, Field::Email, "ploy@ploy.example");
+    typed(&mut sheet, Field::Password, "correct horse");
+    assert!(!form(&sheet).can_submit(), "servers Ore doesn't know are needed too");
     typed(&mut sheet, Field::Host(Protocol::Imap), "imap.ploy.example");
     assert!(!form(&sheet).can_submit());
     typed(&mut sheet, Field::Host(Protocol::Smtp), "smtp.ploy.example");
@@ -120,8 +123,15 @@ fn trying_reads_what_was_entered_and_waits_for_the_sign_in() {
     assert_eq!(*form(&sheet).phase(), Phase::SigningIn);
     assert!(!form(&sheet).can_submit());
 
-    let imap = Offer::Password(Kind::Imap);
-    for event in [Event::Edited, Event::Pick(imap), Event::Secure(Protocol::Imap, Security::StartTls), opened("x")] {
+    let other = Offer::Web(Via::OwnGoogle);
+    for event in [
+        Event::Edited,
+        Event::Choose,
+        Event::Turn(other),
+        Event::EditServers,
+        Event::Secure(Protocol::Imap, Security::StartTls),
+        opened("x"),
+    ] {
         assert_eq!(step(&mut sheet, event), Effect::None);
     }
     assert_eq!(*form(&sheet).phase(), Phase::SigningIn, "the form waits");
@@ -187,34 +197,78 @@ fn cancel_stops_waiting_for_the_sign_in_and_what_it_comes_to_changes_nothing() {
 }
 
 #[test]
-fn picking_another_kind_keeps_what_was_typed() {
-    let mut sheet = icloud_filled();
-    typed(&mut sheet, Field::Name, "Ploy");
-    step(&mut sheet, Event::Pick(Offer::Password(Kind::Imap)));
-    assert_eq!(form(&sheet).kind(), Some(Kind::Imap));
-    for (field, text) in [(Field::Name, "Ploy"), (Field::Email, "ploy@icloud.com")] {
-        assert_eq!(form(&sheet).field(field).text, text);
-    }
+fn add_account_starts_on_the_providers_and_back_returns_to_them() {
+    let mut sheet = Sheet::default();
+    assert_eq!(step(&mut sheet, Event::Choose), Effect::None);
+    assert!(matches!(sheet, Sheet::Choosing));
+    assert!(sheet.is_open() && sheet.form().is_none() && sheet.field_mut(Field::Email).is_none());
 
-    step(&mut sheet, Event::Secure(Protocol::Imap, Security::StartTls));
-    assert_eq!(form(&sheet).security(Protocol::Imap), Security::StartTls);
-    assert_eq!(form(&sheet).security(Protocol::Smtp), Security::StartTls);
+    step(&mut sheet, Event::Add(Offer::Password(Kind::Icloud)));
+    typed(&mut sheet, Field::Email, "ploy@icloud.com");
+    assert!(form(&sheet).goes_back());
+    step(&mut sheet, Event::Choose);
+    assert!(matches!(sheet, Sheet::Choosing));
+    step(&mut sheet, Event::Add(Offer::Password(Kind::Gmail)));
+    assert_eq!(form(&sheet).field(Field::Email).text, "", "another provider's address is another");
+
+    step(&mut sheet, Event::Choose);
+    assert_eq!(step(&mut sheet, Event::Cancel), Effect::None, "nothing to stop");
+    assert!(!sheet.is_open());
+
+    step(&mut sheet, Event::Renew(fixture::demo().account(PERSONAL).unwrap()));
+    assert!(!form(&sheet).goes_back(), "an account Ore has is no provider to choose");
+    step(&mut sheet, Event::Choose);
+    assert_eq!(sheet.renewing(), Some(PERSONAL));
 }
 
 #[test]
-fn gmail_is_added_any_of_its_ways_and_picking_it_again_keeps_the_way_chosen() {
+fn a_provider_ore_knows_needs_no_servers_until_the_person_edits_them() {
+    let mut sheet = adding(Kind::Preset(Preset::Naver));
+    typed(&mut sheet, Field::Name, "Ploy");
+    typed(&mut sheet, Field::Email, "ploy@naver.com");
+    typed(&mut sheet, Field::Password, "ABCD EFGH IJKL");
+    assert!(form(&sheet).can_submit());
+    let Ok(Attempt::Password { trial, password, .. }) = form(&sheet).read(&MailStore::new()) else {
+        panic!("a sign-in with a password")
+    };
+    assert_eq!((trial.imap.host(), trial.smtp.host()), ("imap.naver.com", "smtp.naver.com"));
+    assert_eq!(password.expose(), "ABCDEFGHIJKL");
+
+    step(&mut sheet, Event::EditServers);
+    assert_eq!(form(&sheet).kind(), Some(Kind::Imap));
+    for (field, text) in [
+        (Field::Name, "Ploy"),
+        (Field::Email, "ploy@naver.com"),
+        (Field::Password, "ABCD EFGH IJKL"),
+        (Field::Host(Protocol::Imap), "imap.naver.com"),
+        (Field::Host(Protocol::Smtp), "smtp.naver.com"),
+        (Field::Port(Protocol::Smtp), ""),
+    ] {
+        assert_eq!(form(&sheet).field(field).text, text, "{field:?}");
+    }
+    assert_eq!(form(&sheet).security(Protocol::Imap), Security::Tls);
+    assert_eq!(form(&sheet).security(Protocol::Smtp), Security::StartTls, "as Naver has it");
+
+    let mut icloud = icloud_filled();
+    step(&mut icloud, Event::EditServers);
+    assert_eq!(form(&icloud).kind(), Some(Kind::Icloud), "its servers are always the same");
+}
+
+#[test]
+fn gmail_is_added_any_of_its_ways_and_what_was_typed_stays() {
     let mut sheet = adding(Kind::Gmail);
     typed(&mut sheet, Field::Email, "ploy@gmail.com");
     for way in [Offer::Web(Via::OwnGoogle), Offer::Web(Via::FounderGoogle)] {
-        step(&mut sheet, Event::PickWay(way));
-        step(&mut sheet, Event::Pick(Offer::Password(Kind::Gmail)));
-        assert_eq!(form(&sheet).offer(), Some(way), "Gmail's segment, picked again");
+        step(&mut sheet, Event::Turn(way));
+        assert_eq!(form(&sheet).offer(), Some(way));
         assert!(!form(&sheet).can_submit(), "nothing given for it yet");
     }
-    step(&mut sheet, Event::PickWay(Offer::Web(Via::Microsoft)));
-    assert_eq!(form(&sheet).offer(), Some(Offer::Web(Via::FounderGoogle)), "no way to add Gmail");
+    for other in [Offer::Web(Via::Microsoft), Offer::Password(Kind::Icloud)] {
+        step(&mut sheet, Event::Turn(other));
+        assert_eq!(form(&sheet).offer(), Some(Offer::Web(Via::FounderGoogle)), "no way to add Gmail");
+    }
 
-    step(&mut sheet, Event::PickWay(Offer::Password(Kind::Gmail)));
+    step(&mut sheet, Event::Turn(Offer::Password(Kind::Gmail)));
     typed(&mut sheet, Field::Password, "abcd efgh ijkl mnop");
     let (trial, password, _) = tried(submit(&mut sheet, &MailStore::new()));
     assert_eq!(
@@ -223,7 +277,7 @@ fn gmail_is_added_any_of_its_ways_and_picking_it_again_keeps_the_way_chosen() {
     );
 
     let mut icloud = adding(Kind::Icloud);
-    step(&mut icloud, Event::PickWay(Offer::Web(Via::OwnGoogle)));
+    step(&mut icloud, Event::Turn(Offer::Web(Via::OwnGoogle)));
     assert_eq!(form(&icloud).kind(), Some(Kind::Icloud), "iCloud Mail is added one way");
 }
 
@@ -262,14 +316,14 @@ fn the_founders_client_signs_in_with_the_code_as_it_was_given() {
 }
 
 #[test]
-fn update_password_asks_only_for_the_password_of_an_account_that_signs_in_with_one() {
+fn reconnect_asks_only_for_the_password_of_an_account_that_signs_in_with_one() {
     let store = fixture::demo();
     let personal = store.account(PERSONAL).unwrap();
     let mut sheet = Sheet::default();
     step(&mut sheet, Event::Renew(personal));
     assert_eq!(sheet.renewing(), Some(PERSONAL));
     assert_eq!(form(&sheet).kind(), Some(Kind::Icloud));
-    step(&mut sheet, Event::Pick(Offer::Password(Kind::Imap)));
+    step(&mut sheet, Event::Add(Offer::OTHER));
     assert_eq!(form(&sheet).kind(), Some(Kind::Icloud), "its kind is its own");
 
     assert!(!form(&sheet).can_submit());
@@ -357,7 +411,7 @@ fn a_sign_in_on_a_page_sends_the_person_there_and_waits_for_them() {
     assert_eq!(*form(&sheet).phase(), Phase::InBrowser(Browser::Opening));
     assert_eq!((form(&sheet).page(), form(&sheet).can_submit()), (None, false));
 
-    step(&mut sheet, Event::Pick(Offer::Password(Kind::Icloud)));
+    step(&mut sheet, Event::Choose);
     assert_eq!(form(&sheet).service(), Some(Service::Microsoft), "the person signs in to Outlook meanwhile");
     assert_eq!(step(&mut sheet, opened("https://accounts.example/a")), Effect::None);
     assert_eq!(*form(&sheet).phase(), Phase::InBrowser(Browser::Opened("https://accounts.example/a".to_owned())));

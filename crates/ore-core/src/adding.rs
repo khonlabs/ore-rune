@@ -4,16 +4,18 @@
 //! already signs in to, as they took it ([`Trial::renewing`]); how any account Ore has signs in
 //! again is its [`Reconnection`].
 //!
-//! Which servers a preset names and which usernames each may take are known here; reaching them
-//! is the app's. iCloud Mail's IMAP server usually takes the name before the `@` and its SMTP
-//! server the whole address, so each is tried both ways, its usual form first. Gmail's take the
-//! whole address.
+//! Which servers a provider has and which usernames each may take are known here, for Gmail, iCloud
+//! Mail and the providers in [`Preset`]; reaching them is the app's. iCloud Mail's IMAP server usually
+//! takes the name before the `@` and its SMTP server the whole address, so each is tried both ways,
+//! its usual form first. Gmail's take the whole address.
 //!
 //! An account of a service that signs people in on its own page asks for no address and no password:
 //! the service says who signed in ([`web`]). What Add Account offers is either ([`Offer`]).
 
+mod preset;
 mod web;
 
+pub use preset::{Passcode, Preset};
 pub use web::{
     Access, Failure, GoogleClient, Offer, Remedy, Renewal, Service, Via, WebSignIn, already_in, founder_code, signed_in,
 };
@@ -39,36 +41,44 @@ pub enum Kind {
     Gmail,
     /// iCloud Mail: its servers are known, and Ore signs in with an app-specific password.
     Icloud,
+    /// A provider whose servers are known: an IMAP account like any other once it is added.
+    Preset(Preset),
     /// Any other server that keeps mail on IMAP and sends it through SMTP: the person says where
     /// they are.
     Imap,
 }
 
 impl Kind {
-    /// The kinds, in the order the person is offered them.
-    pub const ALL: [Self; 3] = [Self::Gmail, Self::Icloud, Self::Imap];
-
     pub fn name(self) -> &'static str {
         match self {
             Self::Gmail => "Gmail",
             Self::Icloud => "iCloud Mail",
+            Self::Preset(preset) => preset.name(),
             Self::Imap => "Other Mail Server",
         }
     }
 
-    /// The password as its servers take it, from what the person typed: an app password, pasted
-    /// with the spaces or line break it was shown with, loses them. Any other password is taken as
+    /// What its servers take for a password.
+    pub fn passcode(self) -> Passcode {
+        match self {
+            Self::Gmail => Passcode::AppPassword,
+            Self::Icloud => Passcode::AppSpecificPassword,
+            Self::Preset(preset) => preset.passcode(),
+            Self::Imap => Passcode::Password,
+        }
+    }
+
+    /// The password as its servers take it, from what the person typed: one the provider made, pasted
+    /// with the spaces or line break it was shown with, loses them. The account's own is taken as
     /// typed, spaces and all.
     pub fn password(self, typed: &str) -> Secret {
-        match self {
-            Self::Icloud | Self::Gmail => {
-                // Room for all of it from the start: a buffer that grew would leave its old copy behind.
-                let mut kept = String::with_capacity(typed.len());
-                kept.extend(typed.chars().filter(|c| !c.is_whitespace()));
-                Secret::new(kept)
-            }
-            Self::Imap => Secret::new(typed),
+        if !self.passcode().is_made() {
+            return Secret::new(typed);
         }
+        // Room for all of it from the start: a buffer that grew would leave its old copy behind.
+        let mut kept = String::with_capacity(typed.len());
+        kept.extend(typed.chars().filter(|c| !c.is_whitespace()));
+        Secret::new(kept)
     }
 }
 
@@ -80,7 +90,7 @@ pub struct Entered {
     pub name: String,
     pub email: String,
     pub password: Secret,
-    /// Where another kind's servers are; iCloud's are known.
+    /// Where the servers of [`Kind::Imap`] are; any other kind's are known.
     pub imap: EnteredServer,
     pub smtp: EnteredServer,
 }
@@ -212,6 +222,10 @@ pub fn read(entered: &Entered, store: &MailStore) -> Result<Trial, Problem> {
             let Servers { imap, smtp } = Servers::gmail(email);
             (Tries::new(imap, Vec::new()), Tries::new(smtp, Vec::new()))
         }
+        Kind::Preset(preset) => {
+            let Servers { imap, smtp } = preset.servers(email);
+            (Tries::new(imap, preset.usernames(email)), Tries::new(smtp, preset.usernames(email)))
+        }
         Kind::Imap => (
             Tries::new(server(&entered.imap, Protocol::Imap, email)?, Vec::new()),
             Tries::new(server(&entered.smtp, Protocol::Smtp, email)?, Vec::new()),
@@ -227,12 +241,9 @@ pub fn read(entered: &Entered, store: &MailStore) -> Result<Trial, Problem> {
 pub fn password(kind: Kind, typed: &str) -> Result<Secret, Problem> {
     let password = kind.password(typed);
     if password.is_empty() {
-        let why = match kind {
-            Kind::Icloud => "Enter an app-specific password for Ore.",
-            Kind::Gmail => "Enter an app password for Ore.",
-            Kind::Imap => "Enter the account’s password.",
-        };
-        return Err(Problem::new(Field::Password, why));
+        let passcode = kind.passcode();
+        let for_ore = if passcode.is_made() { " for Ore" } else { "" };
+        return Err(Problem::new(Field::Password, format!("Enter {}{for_ore}.", passcode.in_words())));
     }
     Ok(password)
 }
@@ -264,7 +275,7 @@ impl Trial {
         let (kind, servers) = match &account.provider {
             Provider::Icloud(servers) => (Kind::Icloud, servers),
             Provider::GmailImap(servers) => (Kind::Gmail, servers),
-            Provider::Imap(servers) => (Kind::Imap, servers),
+            Provider::Imap(servers) => (Preset::of(servers).map_or(Kind::Imap, Kind::Preset), servers),
             Provider::Demo | Provider::Gmail | Provider::Microsoft(_) => return None,
         };
         Some(Self {
@@ -293,6 +304,17 @@ impl Trial {
                  in with an app password made for it in your Google Account, not with the account’s own password. \
                  A work or school account’s administrator may also have turned IMAP off."
                 .to_owned(),
+            (ServerError::SignInRefused(said), Kind::Preset(preset)) => {
+                let name = preset.name();
+                let takes = match preset.passcode() {
+                    Passcode::Password => String::new(),
+                    made => format!(" It takes {}, not the account’s own password.", made.in_words()),
+                };
+                format!(
+                    "{name} turned down the address or password.{takes} IMAP may also be off in {name}’s settings. \
+                     {said}"
+                )
+            }
             (ServerError::SignInRefused(said), Kind::Imap) => {
                 format!("{host} turned down the {} username or password. {said}", not.protocol.name())
             }
@@ -306,7 +328,7 @@ impl Trial {
         let (provider, organization) = match self.kind {
             Kind::Icloud => (Provider::Icloud(servers), Organization::Folders),
             Kind::Gmail => (Provider::GmailImap(servers), Organization::Labels),
-            Kind::Imap => (Provider::Imap(servers), Organization::Folders),
+            Kind::Preset(_) | Kind::Imap => (Provider::Imap(servers), Organization::Folders),
         };
         Account::new(id, provider, self.email.clone(), self.name.clone()).with_organization(organization)
     }
