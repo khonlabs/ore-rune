@@ -1,6 +1,6 @@
-//! Google, for Gmail and Google Calendar alike: the client Ore is at Google, which people sign in
-//! with ([`client`]), and what asking any of its APIs on an account's behalf comes to. Every
-//! request carries the account's access token; one the API turns down as no longer good, or as not
+//! Google, for Gmail and Google Calendar alike: the clients people sign in through ([`client`]), what is
+//! kept of a sign-in ([`GoogleGrant`]), and what asking any of its APIs on an account's behalf comes to.
+//! Every request carries the account's access token; one the API turns down as no longer good, or as not
 //! allowing what was asked when the person has signed in again since, is traded for a new one and
 //! the request asked once more. Google says why it turns a request down in one JSON format for all
 //! its APIs, which is put in the store's terms ([`ServerError`]) in the words of the API asked
@@ -26,6 +26,8 @@
 //! ([`web`]).
 
 pub(crate) mod batch;
+mod client;
+mod grant;
 mod refusals;
 
 use std::sync::Arc;
@@ -34,58 +36,22 @@ use std::time::Duration;
 use jiff::Timestamp;
 use ore_core::{Secret, ServerError};
 use ore_net::{Http, Progress, Request, Response, TAKING_IN};
-use ore_oauth::{AccessTokens, Client};
+use ore_oauth::AccessTokens;
 use serde::Deserialize;
 
 use crate::SendError;
 use crate::quota::{Budget, Priority, Quota, Sent, TRIES, Timer, Units};
 use crate::web::{self, bearer};
 pub(crate) use crate::web::{asked_again, query, segment};
+pub use client::{LONGEST_FILE, client, gmail_api_page, read as read_client};
+pub use grant::{GoogleGrant, keep, kept_client, revoke};
 use refusals::Said;
+pub use refusals::ShutOut;
 pub(crate) use refusals::{Limit, is_not_allowed, limit, reasons};
-
-/// Google's page people sign in on.
-const AUTHORIZE: &str = "https://accounts.google.com/o/oauth2/v2/auth";
-/// Where Google trades codes and refresh tokens for access tokens.
-const TOKEN: &str = "https://oauth2.googleapis.com/token";
-/// Where Google ends a grant.
-const REVOKE: &str = "https://oauth2.googleapis.com/revoke";
-/// What lets Ore read, send and file the person's mail.
-const MAIL_SCOPE: &str = "https://www.googleapis.com/auth/gmail.modify";
-/// What Ore asks Google to let it do: say who signed in, and by what name; read, send and file
-/// their mail (mail deleted from Gmail goes to its Trash, which Gmail empties itself); see and
-/// change the events on their calendars, and which calendars are in their list and how they show;
-/// see their calendar settings; and see when the people they invite are busy, on the calendars they
-/// may see.
-const SCOPES: [&str; 8] = [
-    "openid",
-    "email",
-    "profile",
-    MAIL_SCOPE,
-    "https://www.googleapis.com/auth/calendar.events",
-    "https://www.googleapis.com/auth/calendar.calendarlist",
-    "https://www.googleapis.com/auth/calendar.settings.readonly",
-    "https://www.googleapis.com/auth/calendar.events.freebusy",
-];
 
 /// The longest an account's requests are held back at Google's word before one tries it again: when
 /// they may go is told by the clock of Google's, which this computer's may be far from.
 const LONGEST_ASKED: Duration = Duration::from_secs(10 * 60);
-
-/// The client Ore is at Google, registered there as a desktop app with `id`, and the `secret`
-/// Google gave it, when it gave one.
-pub fn client(id: String, secret: Option<String>) -> Client {
-    Client {
-        service: "Google",
-        authorize: AUTHORIZE.to_owned(),
-        token: TOKEN.to_owned(),
-        revoke: Some(REVOKE.to_owned()),
-        id,
-        secret,
-        scopes: SCOPES.map(str::to_owned).to_vec(),
-        mail_scope: Some(MAIL_SCOPE.to_owned()),
-    }
-}
 
 /// One of Google's APIs, as what goes wrong asking it is told.
 pub(crate) struct Service {
@@ -314,7 +280,7 @@ impl Google {
                 "Google didn’t let Ore {}: sign in again, and allow it.",
                 self.service.allows
             )),
-            403 if said.as_ref().is_some_and(Said::shuts_out) => {
+            403 if said.as_ref().and_then(Said::shut_out).is_some() => {
                 ServerError::Unavailable(why(format!("{name} doesn’t let Ore in to this account.")))
             }
             413 => ServerError::Refused(why(format!("{name} takes nothing so large."))),

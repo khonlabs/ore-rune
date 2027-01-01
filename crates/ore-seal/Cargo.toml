@@ -1,0 +1,15 @@
+[package]
+name = "ore-seal"
+description = "Text that only a code opens: what Ore carries in every copy for the few people who were given the code"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+aws-lc-rs.workspace = true
+base64.workspace = true
+ore-core.workspace = true
+
+[lints]
+workspace = true

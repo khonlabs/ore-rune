@@ -67,7 +67,6 @@ pub fn client(id: String) -> Client {
         service: "Microsoft",
         authorize: AUTHORIZE.to_owned(),
         token: TOKEN.to_owned(),
-        revoke: None,
         id,
         secret: None,
         scopes: SCOPES.map(str::to_owned).to_vec(),

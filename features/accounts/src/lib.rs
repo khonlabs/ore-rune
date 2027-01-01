@@ -1,14 +1,15 @@
-//! Adding accounts and signing them in again. The Add Account sheet asks for an iCloud Mail
-//! address and an app-specific password, or for any other provider's IMAP and SMTP servers, or
-//! sends the person to Google's page to sign in to Gmail there; or, where Ore can't sign in there
-//! or the person would rather not, asks for a Gmail address and an app password. The Password Required sheet asks an
-//! account whose servers turned its password down for a new one; Sign In Required sends the person
-//! back to their service's page. Each signs in before anything is kept, and says what went wrong
-//! when that fails. Before Ore has any account, the window welcomes the person with the way to add
-//! one, Gmail first.
+//! Adding accounts and signing them in again. The Add Account sheet asks for a Gmail or iCloud Mail
+//! address and an app password, or for any other provider's IMAP and SMTP servers, or sends the
+//! person to Microsoft's page to sign in to Outlook there; or to Google's, for a Gmail account without
+//! an app password, through a client of their own, whose file they choose, or the founder's, which
+//! their code opens. The Password Required sheet asks an account whose servers turned its password
+//! down for a new one; Sign In Required sends the person back to their service's page. Each signs in
+//! before anything is kept, and says what went wrong when that fails. Before Ore has any account, the
+//! window welcomes the person with the way to add one, Gmail first.
 //!
-//! What the sheet shows is one state machine, [`Sheet`]; signing in goes through
-//! [`AccountsHost`], whose answer comes back through [`page_opened`] and [`signed_in`].
+//! What the sheet shows is one state machine, [`Sheet`]; what takes a while goes through
+//! [`AccountsHost`]: signing in, whose answer comes back through [`page_opened`] and [`signed_in`],
+//! and reading what signs in, through [`client_read`] and [`client_kept`].
 
 #![forbid(unsafe_code)]
 
@@ -16,12 +17,14 @@ mod sheet;
 mod state;
 mod welcome;
 
-use ore_core::adding::{Offer, Service};
+use std::path::PathBuf;
+
+use ore_core::adding::{Failure, GoogleClient, Offer, Via};
 use ore_core::{AccountId, MailStore};
 use ore_ui::{Scheme, icons, widgets};
 use rune::El;
 
-pub use state::{Attempt, Browser, Effect, Event, Form, Phase, Purpose, Said, Sheet, step};
+pub use state::{Again, Attempt, Browser, ClientFile, Effect, Event, Form, Phase, Purpose, Said, Sheet, step};
 pub use welcome::view as welcome;
 
 /// What adding accounts needs from the app that embeds it.
@@ -30,29 +33,33 @@ pub trait AccountsHost: 'static {
     fn store(&self) -> &MailStore;
     fn sheet(&self) -> &Sheet;
     fn sheet_mut(&mut self) -> &mut Sheet;
-    /// Whether people can sign in on `service`'s page: this copy of Ore knows how.
-    fn signs_in_on(&self, service: Service) -> bool;
+    /// Whether people can sign in `via` a service's page: this copy of Ore knows how.
+    fn signs_in_via(&self, via: Via) -> bool;
     /// Signs in as `attempt` says, away from the window, and keeps what signs the account in once
     /// that was taken: the account it adds goes in then, or the account it renews syncs again. A
     /// sign-in on a service's page has the person's browser open the page, and says so through
     /// [`page_opened`]; the end comes back through [`signed_in`].
     fn sign_in(&mut self, attempt: Attempt);
+    /// Looks, away from the window, whether the client `account` signed in through before was kept with
+    /// it: the answer comes back through [`client_kept`].
+    fn find_client(&mut self, account: AccountId);
+    /// Reads, away from the window, the `file` Google gave for a client of the person's own: what it
+    /// says comes back through [`client_read`].
+    fn read_client(&mut self, file: PathBuf);
     /// Stops waiting for the sign-in under way: the person cancelled it. What it comes to
     /// changes nothing, and what it kept for an account never added is forgotten.
     fn stop_signing_in(&mut self);
 }
 
 /// What Add Account offers, Gmail first: every kind of account that signs in with a password, and
-/// each service whose page people can sign in on; where they can't, the other way to add its mail,
-/// if it has one.
+/// each service whose page people can sign in on.
 pub fn offers<H: AccountsHost>(host: &H) -> Vec<Offer> {
-    Offer::ALL.into_iter().filter_map(|offer| addable(host, offer)).collect()
+    Offer::ALL.into_iter().filter(|&offer| can_add(host, offer)).collect()
 }
 
-/// `offer` as this copy of Ore can add it: itself, or else the other way to add the same mail;
-/// none where it can do neither.
-fn addable<H: AccountsHost>(host: &H, offer: Offer) -> Option<Offer> {
-    std::iter::once(offer).chain(offer.instead()).find(|&each| can_add(host, each))
+/// The ways this copy of Ore can add the mail of `offer`.
+fn ways<H: AccountsHost>(host: &H, offer: Offer) -> Vec<Offer> {
+    offer.ways().iter().copied().filter(|&way| can_add(host, way)).collect()
 }
 
 /// Whether accounts can be added as `offer` says: with a password always, on a service's page
@@ -60,14 +67,23 @@ fn addable<H: AccountsHost>(host: &H, offer: Offer) -> Option<Offer> {
 fn can_add<H: AccountsHost>(host: &H, offer: Offer) -> bool {
     match offer {
         Offer::Password(_) => true,
-        Offer::Web(service) => host.signs_in_on(service),
+        Offer::Web(via) => host.signs_in_via(via),
     }
 }
 
-/// Opens Add Account on the form for `offer`, unless the sheet is open already: Gmail on Google's
-/// page, say, or with an app password where Ore can't sign in there ([`offers`]).
+/// Which client `form`'s account may sign in again through ([`Again::choices`]), as far as this copy of
+/// Ore knows how.
+fn choices<H: AccountsHost>(host: &H, form: &Form) -> Vec<Option<Via>> {
+    let Purpose::SignInAgain { renewal, through } = form.purpose() else { return Vec::new() };
+    let mut choices = through.choices(renewal.service);
+    choices.retain(|choice| choice.is_none_or(|via| host.signs_in_via(via)));
+    choices
+}
+
+/// Opens Add Account on the form for `offer`, unless the sheet is open already or this copy of Ore
+/// can't add it.
 pub fn add<H: AccountsHost>(host: &mut H, offer: Offer) {
-    if let Some(offer) = addable(host, offer) {
+    if can_add(host, offer) {
         act(host, Event::Add(offer));
     }
 }
@@ -86,8 +102,19 @@ pub fn page_opened<H: AccountsHost>(host: &mut H, page: String, opened: Result<(
 }
 
 /// The sign-in [`AccountsHost::sign_in`] ran has ended: it was taken, or what to tell the person.
-pub fn signed_in<H: AccountsHost>(host: &mut H, signed_in: Result<(), String>) {
+pub fn signed_in<H: AccountsHost>(host: &mut H, signed_in: Result<(), Failure>) {
     act(host, Event::SignedIn(signed_in));
+}
+
+/// Whether the client `account` signed in through before was `kept` with it, as
+/// [`AccountsHost::find_client`] was asked.
+pub fn client_kept<H: AccountsHost>(host: &mut H, account: AccountId, kept: bool) {
+    act(host, Event::ClientKept { account, kept });
+}
+
+/// What the `file` [`AccountsHost::read_client`] was asked for reads as, or what to tell the person.
+pub fn client_read<H: AccountsHost>(host: &mut H, file: PathBuf, read: Result<GoogleClient, String>) {
+    act(host, Event::ClientRead { file, read });
 }
 
 /// Tells the sheet the accounts changed: signing in again an account removed meanwhile, it
@@ -111,8 +138,7 @@ pub fn button<H: AccountsHost>(scheme: &Scheme) -> El {
 /// The sheet, laid in `layer` while it is open.
 pub fn overlay<H: AccountsHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
     if let Some(form) = host.sheet().form() {
-        let instead = form.offer().and_then(Offer::instead).filter(|&other| can_add(host, other));
-        sheet::view::<H>(form, &offers(host), instead, &scheme.kit, layer);
+        sheet::view(host, form, &scheme.kit, layer);
     }
 }
 
@@ -128,6 +154,8 @@ pub(crate) fn act<H: AccountsHost>(host: &mut H, event: Event<'_>) {
     match step(host.sheet_mut(), event) {
         Effect::None => {}
         Effect::SignIn(attempt) => host.sign_in(*attempt),
+        Effect::FindClient(account) => host.find_client(account),
+        Effect::ReadClient(file) => host.read_client(file),
         Effect::StopSigningIn => host.stop_signing_in(),
     }
 }

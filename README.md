@@ -226,12 +226,26 @@ the demo's other two accounts.
 
 Add Account, at the foot of the sidebar or in Settings › Accounts, adds iCloud (with an app-specific password), Gmail,
 Outlook or any other mail server. Ore signs in before it keeps anything: a password goes in your system's credential
-store once the server takes it. Gmail and Outlook ask nothing here: you sign in on Google's or Microsoft's page in
-your browser, and Ore keeps the token it is given in the same store. A copy of Ore offers that only when it is built or
-started with its client id at Google (`ORE_GOOGLE_CLIENT_ID`, with `ORE_GOOGLE_CLIENT_SECRET`) or at Microsoft
-(`ORE_MICROSOFT_CLIENT_ID`). Gmail can also be added with an app password made for Ore in your Google Account (it
-needs 2-Step Verification), as iCloud is: Use an App Password Instead, or the only way where Ore can't sign in on
-Google's page.
+store once the server takes it. Outlook asks nothing here: you sign in on Microsoft's page in your browser, and Ore
+keeps the token it is given in the same store.
+
+Gmail has three ways in, side by side on the sheet:
+
+- **App Password:** one made for Ore in your Google Account, which needs 2-Step Verification. Google gives none to
+  a school's or a workplace's account.
+- **OAuth JSON:** you sign in on Google's page through an OAuth client of your own. Make one of the type Desktop app
+  in Google Cloud, with the Gmail API and the Google Calendar API on, download its JSON, and choose the file in Ore.
+  One made for [personal use](https://support.google.com/cloud/answer/15544987), which only you sign in through,
+  needs no review by Google. A school or workplace may have to allow it first.
+- **Founder Google:** you sign in on Google's page through the client of Ore's founder, with the secret code they
+  gave you.
+
+A copy of Ore offers Outlook, and Founder Google, only when it is built or started with the client for it:
+`ORE_MICROSOFT_CLIENT_ID`, and `ORE_FOUNDER_CLIENT`, Google's JSON for the founder's client sealed with the code:
+
+```sh
+ORE_FOUNDER_CODE=… cargo run -p ore-seal --example seal < client_secret.json
+```
 
 ## Assistant
 

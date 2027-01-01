@@ -59,4 +59,7 @@ sources:
   - `scripts/release/notices.sh <target> <file>` — third-party notices จาก `Cargo.lock` ด้วย cargo-about; licence ที่ `about.toml`
     ไม่รับ หรือไฟล์ licence ที่เปลี่ยนไปหลังอ่าน หยุด release
   - `scripts/release/rune-rev.sh` — ติดตั้งเครื่องมือของ Rune (`rune-update-sign`) ที่ rev เดียวกับที่ `Cargo.toml` pin
+  - client ของ founder ที่ Google ไม่เคยเข้าไปในโปรแกรมแบบเปิด: `seal_founder_client` ใน `common.sh` ปิดผนึก `ORE_GOOGLE_CLIENT_ID` และ `ORE_GOOGLE_CLIENT_SECRET` ด้วย
+    `ORE_FOUNDER_CODE` เป็น `ORE_FOUNDER_CLIENT` แล้วเอาของเปิดออกจาก environment ก่อน build ([client ที่ Google](../accounts/google-clients.md)). secret สามตัวนี้ขาดตัวใด
+    release ล้ม; build ลองเตือนแล้วทำต่อโดยไม่มี Founder Google
   - `scripts/release/setup-secrets.sh` — wizard ตั้ง secret ของ workflow

@@ -26,7 +26,7 @@ use ore_core::{Address, OutgoingMessage, Secret, ServerError, Stamp, Timestamp};
 use ore_mime::builder::{self, Built, Purpose};
 use ore_mime::message::HeaderSummary;
 use ore_net::{FetchError, Http, Request, Response};
-use ore_oauth::{AccessTokens, Clock, Keep};
+use ore_oauth::{AccessTokens, Clock, Grant, Keep};
 
 pub(crate) use failing::Failure;
 pub(crate) use listing::ordinary;
@@ -662,15 +662,15 @@ pub(crate) fn account(graph: &Arc<Graph>) -> GraphAccount {
 pub(crate) fn account_over(http: Arc<dyn Http>, timer: Arc<Stopwatch>) -> GraphAccount {
     struct Kept;
     impl Keep for Kept {
-        fn read(&self) -> Result<Secret, ServerError> {
-            Ok(Secret::new("refresh"))
+        fn read(&self) -> Result<Grant, ServerError> {
+            Ok(Grant { client: client("ore".to_owned()), refresh: Secret::new("refresh") })
         }
-        fn replace(&self, _: &Secret, _: &Secret) -> Result<bool, ServerError> {
+        fn replace(&self, _: &Grant, _: &Secret) -> Result<bool, ServerError> {
             Ok(true)
         }
     }
     let clock: Clock = Arc::new(|| Timestamp::from_second(1_800_000_000).unwrap());
-    let tokens = AccessTokens::new(client("ore".to_owned()), http.clone(), Kept, clock);
+    let tokens = AccessTokens::new(http.clone(), Kept, clock);
     GraphAccount::new(http, Arc::new(tokens), timer)
 }
 

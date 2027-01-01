@@ -3,7 +3,9 @@
 //! signs in to the account's servers; one on a service's page has the person's browser open the
 //! page, and waits for them to come back from it ([`web`]). Once that was taken, the worker keeps
 //! what signs the account in, in the system's credential store: the password, or the refresh token
-//! the service gave. The window then adds the account, or has the account it renewed sync again.
+//! the service gave, with the client it gave it to where each account may have its own. The window then
+//! adds the account, or has the account it renewed sync again. What the sheet asks of those clients
+//! before is read on a worker too ([`clients`]).
 //!
 //! A sign-in the person cancelled changes nothing on the sheet. One with a password is left to
 //! finish, as a connection can't be taken back half made; one on a service's page stops waiting
@@ -15,20 +17,22 @@
 //! for it ([`super::keys`]): a sign-in Ore quit in the middle of leaves nothing behind for good.
 //! One that renewed an account removed meanwhile is listed then.
 
+mod clients;
 mod web;
 
+use std::io;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use ore_core::adding::{self, NotSignedIn, Service, Trial, WebSignIn};
-use ore_core::{AccountId, Directory, Protocol, Provider, Secret, ServerError, Servers};
+use ore_core::adding::{self, Failure, GoogleClient, NotSignedIn, Trial, Via, WebSignIn};
+use ore_core::{AccountId, Protocol, Provider, Secret, ServerError, Servers};
 use ore_feature_accounts::{self as accounts, Attempt};
 use ore_keychain::Keychain;
-use ore_oauth::SignedIn;
 use ore_sync::Credentials;
 use rune::Tx;
 
-pub(crate) use web::{Browser, OnWeb, Page, Stop};
+pub(crate) use web::{Browser, Entered, OnWeb, Page, Stop, shut_out_of};
 
 use super::links::unopened;
 use super::wake::Wake;
@@ -85,12 +89,22 @@ enum Job {
     Web(WebSignIn),
 }
 
-/// What a worker says of its sign-in.
+/// What a worker says of what it was handed.
 enum Report {
     /// The service's page the sign-in `ticket` waits on is ready, for the person's browser.
     Page { ticket: u64, page: Page },
     /// The sign-in ended.
     Signed(Signed),
+    /// What was asked of a client is known.
+    Told(Told),
+}
+
+/// What the sheet asked of a client, answered.
+enum Told {
+    /// Whether the client `account` signed in through before is `kept`.
+    Kept { account: AccountId, kept: bool },
+    /// What the `file` the person chose reads as, or what to tell them.
+    Read { file: PathBuf, read: Result<GoogleClient, String> },
 }
 
 /// What came of a sign-in: it was taken and what signs the account in is kept, or what to tell
@@ -98,7 +112,7 @@ enum Report {
 struct Signed {
     ticket: u64,
     whose: Whose,
-    came: Result<Taken, String>,
+    came: Result<Taken, Failure>,
 }
 
 /// A sign-in taken.
@@ -126,6 +140,8 @@ enum Heard {
     Page { ticket: u64, address: String },
     /// A sign-in ended, and whether the sheet waited for it.
     Signed { signed: Signed, awaited: bool },
+    /// What the sheet asked of a client.
+    Told(Told),
 }
 
 /// The sign-in the sheet waits for.
@@ -148,7 +164,8 @@ pub(crate) struct SignIns {
     next: u64,
     /// The sign-in the sheet waits for; none once the person cancelled it, or when none runs.
     awaited: Option<Awaited>,
-    /// Sign-ins started whose end hasn't come in, those cancelled included.
+    /// Sign-ins started whose end hasn't come in, those cancelled included, and what was asked of
+    /// clients with no answer yet.
     out: usize,
 }
 
@@ -163,9 +180,9 @@ impl SignIns {
         Self { sign_in, on_web, keychain, reports, heard, wake, next: 0, awaited: None, out: 0 }
     }
 
-    /// Whether people can sign in on `service`'s page.
-    fn offers(&self, service: Service) -> bool {
-        self.on_web.offers(service)
+    /// Whether people can sign in `via` its service's page.
+    fn offers(&self, via: Via) -> bool {
+        self.on_web.offers(via)
     }
 
     /// Signs in as `job` says, for `whose` account, on a worker of its own, the sheet waiting for
@@ -174,9 +191,53 @@ impl SignIns {
         let ticket = self.next;
         self.next += 1;
         self.awaited = Some(Awaited { ticket, stop: None });
+        let (sign_in, on_web, keychain) = (self.sign_in.clone(), self.on_web.clone(), self.keychain.clone());
+        self.on_worker(
+            move |say| {
+                let ready = &mut |page| say(Report::Page { ticket, page });
+                let came = run(&*sign_in, &*on_web, &*keychain, whose, job, ready);
+                Report::Signed(Signed { ticket, whose, came })
+            },
+            |err| {
+                let came = Err(format!("Ore couldn’t start signing in: {err}.").into());
+                Report::Signed(Signed { ticket, whose, came })
+            },
+        );
+    }
+
+    /// Finds out whether the client `account` signed in through before is kept with it. When no worker
+    /// can start, it may be: signing in again through it says whether it is.
+    fn find_client(&mut self, account: AccountId) {
+        let keychain = self.keychain.clone();
+        self.on_worker(
+            move |_| Report::Told(Told::Kept { account, kept: clients::keeps(&*keychain, account) }),
+            |_| Report::Told(Told::Kept { account, kept: true }),
+        );
+    }
+
+    /// Reads the `file` the person chose for a client of their own.
+    fn read_client(&mut self, file: PathBuf) {
+        let chosen = file.clone();
+        self.on_worker(
+            move |_| {
+                let read = clients::read(&chosen);
+                Report::Told(Told::Read { file: chosen, read })
+            },
+            |err| {
+                Report::Told(Told::Read { file, read: Err(format!("Ore couldn’t start reading the file: {err}.")) })
+            },
+        );
+    }
+
+    /// Does `work` on a worker of its own, which may say more before the report it ends with; or, when
+    /// none can start, reports what that is `instead`, at once.
+    fn on_worker(
+        &mut self,
+        work: impl FnOnce(&dyn Fn(Report)) -> Report + Send + 'static,
+        instead: impl FnOnce(io::Error) -> Report,
+    ) {
         self.out += 1;
-        let (sign_in, on_web, keychain, reports, wake) =
-            (self.sign_in.clone(), self.on_web.clone(), self.keychain.clone(), self.reports.clone(), self.wake.clone());
+        let (reports, wake) = (self.reports.clone(), self.wake.clone());
         let started = rune::task::spawn("ore-sign-in", move || {
             // Saying fails only once the window has gone, and with it anyone to tell.
             let say = |report| {
@@ -184,13 +245,11 @@ impl SignIns {
                     wake.wake();
                 }
             };
-            let came = run(&*sign_in, &*on_web, &*keychain, whose, job, &mut |page| say(Report::Page { ticket, page }));
-            say(Report::Signed(Signed { ticket, whose, came }));
+            say(work(&say));
         });
         if let Err(err) = started {
-            let came = Err(format!("Ore couldn’t start signing in: {err}."));
             // The receiving end is this one's own, so it is there to take it.
-            self.reports.send(Report::Signed(Signed { ticket, whose, came })).ok();
+            self.reports.send(instead(err)).ok();
         }
     }
 
@@ -229,12 +288,17 @@ impl SignIns {
                     }
                     heard.push(Heard::Signed { signed, awaited });
                 }
+                Report::Told(told) => {
+                    self.out -= 1;
+                    heard.push(Heard::Told(told));
+                }
             }
         }
         heard
     }
 
-    /// Whether every sign-in started has ended, and what came of it has been taken in.
+    /// Whether every sign-in started has ended, and all that was asked is answered, and what came of it
+    /// has been taken in.
     pub(crate) fn is_idle(&self) -> bool {
         self.out == 0
     }
@@ -258,7 +322,7 @@ fn run(
     whose: Whose,
     job: Job,
     ready: &mut dyn FnMut(Page),
-) -> Result<Taken, String> {
+) -> Result<Taken, Failure> {
     match job {
         Job::Password { trial, password } => {
             let servers = sign_in.sign_in(&trial, &password).map_err(|not| trial.why_not(&not))?;
@@ -268,24 +332,15 @@ fn run(
             Ok(Taken::Servers { trial, servers })
         }
         Job::Web(web) => {
-            let signed = on_web.sign_in(&web, ready)?;
-            if let Some(why) = web.mismatch(&signed.email) {
-                return Err(why);
+            let Entered { provider, email, name, keep } = on_web.sign_in(&web, ready)?;
+            if let Some(why) = web.mismatch(&email) {
+                return Err(why.into());
             }
             keychain
-                .write(whose.account(), &signed.refresh)
+                .write(whose.account(), &keep)
                 .map_err(|err| format!("Ore signed in, but couldn’t keep the sign-in: {err}."))?;
-            Ok(Taken::Web { provider: provider(web.service(), &signed), email: signed.email, name: signed.name })
+            Ok(Taken::Web { provider, email, name })
         }
-    }
-}
-
-/// The provider of the account `signed` in to on `service`'s page: a Microsoft account's directory
-/// is the one its sign-in named.
-fn provider(service: Service, signed: &SignedIn) -> Provider {
-    match service {
-        Service::Google => Provider::Gmail,
-        Service::Microsoft => Provider::Microsoft(Directory::of_tenant(signed.tenant.as_deref())),
     }
 }
 
@@ -298,7 +353,7 @@ impl App {
             Attempt::Web(web) => {
                 let renewing = match &web {
                     WebSignIn::Add(_) => None,
-                    WebSignIn::Renew(renewal) => Some(renewal.account),
+                    WebSignIn::Renew(renewal, _) => Some(renewal.account),
                 };
                 (renewing, Job::Web(web))
             }
@@ -314,9 +369,19 @@ impl App {
         self.sign_ins.start(whose, job);
     }
 
-    /// Whether people can sign in on `service`'s page.
-    pub(crate) fn signs_in_on(&self, service: Service) -> bool {
-        self.sign_ins.offers(service)
+    /// Whether people can sign in `via` its service's page.
+    pub(crate) fn signs_in_via(&self, via: Via) -> bool {
+        self.sign_ins.offers(via)
+    }
+
+    /// Finds out, for the account sheet, whether the client `account` signed in through before is kept.
+    pub(crate) fn find_client(&mut self, account: AccountId) {
+        self.sign_ins.find_client(account);
+    }
+
+    /// Reads, for the account sheet, the `file` the person chose for a client of their own.
+    pub(crate) fn read_client(&mut self, file: PathBuf) {
+        self.sign_ins.read_client(file);
     }
 
     /// The person cancelled the sign-in the sheet waited for.
@@ -326,7 +391,7 @@ impl App {
 
     /// Takes in what came of the sign-ins: a page for the person's browser to open, an account
     /// added, or one that syncs again with what the person gave; and tells the sheet what came of
-    /// the one it waits for. True when what the window shows changed.
+    /// the one it waits for, and what it asked. True when what the window shows changed.
     pub(crate) fn take_signed_in(&mut self, tx: &mut Tx) -> bool {
         let heard = self.sign_ins.take();
         let changed = !heard.is_empty();
@@ -334,6 +399,8 @@ impl App {
             match heard {
                 Heard::Page { ticket, address } => self.open_sign_in_page(ticket, address, tx),
                 Heard::Signed { signed, awaited } => self.end_sign_in(signed, awaited),
+                Heard::Told(Told::Kept { account, kept }) => accounts::client_kept(self, account, kept),
+                Heard::Told(Told::Read { file, read }) => accounts::client_read(self, file, read),
             }
         }
         changed
@@ -397,7 +464,7 @@ impl App {
 
     /// Adds the account `taken` signed in to, under `account`; or says why it couldn't be, what
     /// was kept for it then forgotten.
-    fn add_signed_in(&mut self, account: AccountId, taken: Taken) -> Result<(), String> {
+    fn add_signed_in(&mut self, account: AccountId, taken: Taken) -> Result<(), Failure> {
         let email = taken.email().to_owned();
         let new = match taken {
             Taken::Servers { trial, servers } => Ok(trial.account(account, servers)),
@@ -413,7 +480,7 @@ impl App {
         if added.is_err() {
             self.keys.forget(account, &email);
         }
-        added
+        added.map_err(Failure::from)
     }
 }
 

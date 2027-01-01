@@ -6,13 +6,15 @@ mod composer;
 mod sidebar;
 mod workspace;
 
+use std::path::PathBuf;
+
 use ore_ai::AskId;
 use ore_calendar::busy::BusyQuery;
 use ore_calendar::event::{EventId, Response};
 use ore_calendar::request::RequestId;
 use ore_calendar::sync::Searched;
 use ore_calendar::{CalendarId, CalendarIntent, CalendarStore};
-use ore_core::adding::{Offer, Service};
+use ore_core::adding::{Offer, Via};
 use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::density::Density;
 use ore_core::document::{Href, RemoteContent, SourceId};
@@ -58,12 +60,20 @@ impl AccountsHost for App {
         &mut self.account_sheet
     }
 
-    fn signs_in_on(&self, service: Service) -> bool {
-        App::signs_in_on(self, service)
+    fn signs_in_via(&self, via: Via) -> bool {
+        App::signs_in_via(self, via)
     }
 
     fn sign_in(&mut self, attempt: Attempt) {
         App::sign_in(self, attempt);
+    }
+
+    fn find_client(&mut self, account: AccountId) {
+        App::find_client(self, account);
+    }
+
+    fn read_client(&mut self, file: PathBuf) {
+        App::read_client(self, file);
     }
 
     fn stop_signing_in(&mut self) {

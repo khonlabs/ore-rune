@@ -142,7 +142,7 @@ pub(super) fn click(rt: &mut Runtime<App>, key: &str) {
 }
 
 /// Clicks into the sheet's field keyed `key` and types `text` there.
-fn type_into(rt: &mut Runtime<App>, key: &str, text: &str) {
+pub(super) fn type_into(rt: &mut Runtime<App>, key: &str, text: &str) {
     click(rt, key);
     type_text(rt, text);
 }
@@ -161,7 +161,7 @@ pub(super) fn shown(rt: &Runtime<App>, key: &str) -> bool {
 }
 
 pub(super) fn said(rt: &Runtime<App>) -> Option<String> {
-    rt.state.account_sheet.form().and_then(|form| form.servers_said()).map(str::to_owned)
+    rt.state.account_sheet.form().and_then(|form| form.servers_said()).map(|failure| failure.why.clone())
 }
 
 #[test]

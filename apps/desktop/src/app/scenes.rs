@@ -3,14 +3,12 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ore_core::adding::{Field, Kind, NotSignedIn, Offer, Service};
 use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::selection::Event;
 use ore_core::{
     Account, AccountId, Action, Answer, Directory, MailIntent, MailStore, MailboxId, MailboxRole, MessageId,
-    Organization, Protocol, Provider, Scope, SenderAlias, ServerError, fixture,
+    Organization, Provider, Scope, SenderAlias, ServerError, fixture,
 };
-use ore_feature_accounts as accounts;
 use ore_feature_calendar::Kind as CalendarView;
 use ore_feature_message_list as message_list;
 use ore_feature_outbox::{Outbox, Question};
@@ -607,86 +605,37 @@ const ALL: &[Scene] = &[
     // Before any account: the welcome, with the way to add each kind.
     ("welcome", |s: &mut App| s.store.replace(MailStore::new())),
     // Add Account over the welcome, an iCloud Mail address and its app-specific password entered.
-    ("add-account", |s: &mut App| {
-        s.store.replace(MailStore::new());
-        adding::icloud(s);
-    }),
+    ("add-account", adding::icloud),
     // Add Account for any other provider's servers, over the mail.
-    ("add-account-other", |s: &mut App| {
-        scene_reading(s, fixture::WORK_INBOX);
-        accounts::add(s, Offer::Password(Kind::Imap));
-        adding::enter(
-            s,
-            &[
-                (Field::Name, "Nok Chaiyo"),
-                (Field::Email, "nok@fastmail.example"),
-                (Field::Password, "correct horse battery"),
-                (Field::Host(Protocol::Imap), "imap.fastmail.example"),
-                (Field::Host(Protocol::Smtp), "smtp.fastmail.example"),
-            ],
-        );
-    }),
+    ("add-account-other", adding::other),
     // …signing in with the iCloud Mail address.
-    ("signing-in", |s: &mut App| {
-        s.store.replace(MailStore::new());
-        adding::icloud(s);
-        adding::signing_in(s);
-    }),
+    ("signing-in", adding::icloud_signing_in),
     // …and iCloud Mail turning the password down.
-    ("sign-in-refused", |s: &mut App| {
-        s.store.replace(MailStore::new());
-        adding::icloud(s);
-        if let Some(trial) = adding::signing_in(s) {
-            let refused = ServerError::SignInRefused("Authentication failed.".to_owned());
-            let why = trial.why_not(&NotSignedIn { protocol: Protocol::Imap, error: refused });
-            accounts::step(&mut s.account_sheet, accounts::Event::SignedIn(Err(why)));
-        }
-    }),
+    ("sign-in-refused", adding::icloud_refused),
     // Password Required for the personal account, whose servers turned its password down.
-    ("password-required", |s: &mut App| {
-        scene_reading(s, fixture::PERSONAL_INBOX);
-        accounts::renew(s, fixture::PERSONAL);
-        adding::enter(s, &[(Field::Password, "abcd-efgh-ijkl-mnop")]);
-    }),
-    // Add Account on Gmail, over the welcome: the person signs in on Google's page.
-    ("add-account-gmail", |s: &mut App| {
-        s.store.replace(MailStore::new());
-        accounts::add(s, Offer::Web(Service::Google));
-    }),
-    // Add Account on Gmail with an app password, over the welcome: the address and the password
-    // entered as Google shows it.
-    ("add-account-gmail-password", |s: &mut App| {
-        s.store.replace(MailStore::new());
-        adding::gmail_password(s);
-    }),
+    ("password-required", adding::password_required),
+    // Add Account on Gmail, over the welcome: an address and its app password entered, as Google shows it.
+    ("add-account-gmail", adding::gmail),
     // …and Google turning the password down.
-    ("gmail-password-refused", |s: &mut App| {
-        s.store.replace(MailStore::new());
-        adding::gmail_password(s);
-        if let Some(trial) = adding::signing_in(s) {
-            let refused = ServerError::SignInRefused("[AUTHENTICATIONFAILED] Invalid credentials".to_owned());
-            let why = trial.why_not(&NotSignedIn { protocol: Protocol::Imap, error: refused });
-            accounts::step(&mut s.account_sheet, accounts::Event::SignedIn(Err(why)));
-        }
-    }),
-    // …Google's page open in the browser, Ore waiting for the person to sign in there.
-    ("gmail-in-browser", |s: &mut App| {
-        s.store.replace(MailStore::new());
-        accounts::add(s, Offer::Web(Service::Google));
-        adding::signing_in(s);
-        let page = "https://accounts.google.com/o/oauth2/v2/auth".to_owned();
-        accounts::page_opened(s, page, Ok(()));
-    }),
+    ("gmail-password-refused", adding::gmail_refused),
+    // …on Google's page instead, through a client of the person's own, whose file they are to choose…
+    ("add-account-gmail-client", adding::own_client),
+    // …which they chose…
+    ("gmail-client-chosen", adding::own_client_chosen),
+    // …or another kind of file…
+    ("gmail-client-unread", adding::own_client_unread),
+    // …Google's page open in the browser, Ore waiting for the person to sign in there…
+    ("gmail-in-browser", adding::in_browser),
+    // …and signed in, the Gmail API off for the client.
+    ("gmail-api-off", adding::api_off),
+    // …through the founder's client, the secret code entered.
+    ("add-account-gmail-founder", adding::founder),
     // Add Account on Outlook: the person signs in on Microsoft's page.
-    ("add-account-outlook", |s: &mut App| {
-        s.store.replace(MailStore::new());
-        accounts::add(s, Offer::Web(Service::Microsoft));
-    }),
-    // Sign In Required for the work account, whose sign-in Google took back.
-    ("sign-in-required", |s: &mut App| {
-        scene_reading(s, fixture::WORK_INBOX);
-        accounts::renew(s, fixture::WORK);
-    }),
+    ("add-account-outlook", adding::outlook),
+    // Sign In Required for the work account, whose sign-in Google took back…
+    ("sign-in-required", adding::sign_in_required),
+    // …and whose client Ore doesn't keep: the person gives one.
+    ("sign-in-required-client", adding::client_required),
 ];
 
 /// The mail file the `failed` and `start-over` scenes couldn't open.

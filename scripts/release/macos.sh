@@ -16,9 +16,10 @@
 # open (System Settings › Privacy & Security › Open Anyway), and for the keychain again at each update.
 # Mac releases are signed: keep them signed.
 #
-# The OAuth clients built into Ore (apps/desktop/src/app/outside.rs): ORE_MICROSOFT_CLIENT_ID, and
-# ORE_GOOGLE_CLIENT_ID with ORE_GOOGLE_CLIENT_SECRET, or Google's download of its Desktop client at
-# ~/.config/ore/google-client.json (GOOGLE_CLIENT_JSON), read when those two aren't set.
+# The OAuth clients built into Ore (apps/desktop/src/app/outside.rs): ORE_MICROSOFT_CLIENT_ID; and the
+# founder's at Google, sealed with ORE_FOUNDER_CODE (common.sh), ORE_GOOGLE_CLIENT_ID with
+# ORE_GOOGLE_CLIENT_SECRET, or Google's download of it at ~/.config/ore/google-client.json
+# (GOOGLE_CLIENT_JSON), read when those two aren't set.
 #
 # Ore.app carries the third-party notices of what is built into it (scripts/release/notices.sh), in
 # Contents/Resources/ThirdPartyNotices.txt; a licence notices.sh doesn't accept stops the release before the build.

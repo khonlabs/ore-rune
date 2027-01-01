@@ -26,7 +26,8 @@
 # accept stops the release.
 #
 # Secrets (Settings › Secrets and variables › Actions; scripts/release/setup-secrets.sh sets them):
-#   ORE_GOOGLE_CLIENT_ID, ORE_GOOGLE_CLIENT_SECRET      Ore's Google client, built in
+#   ORE_GOOGLE_CLIENT_ID, ORE_GOOGLE_CLIENT_SECRET      the founder's Google client, built in sealed with
+#   ORE_FOUNDER_CODE                                    the code that opens it, which they give people
 #   ORE_MICROSOFT_CLIENT_ID                             optional: Ore's public Microsoft client is the default
 #   UPDATES_DEPLOY_KEY                                  a deploy key with write access to khonlabs/updates
 #   ORE_UPDATE_SIGNING_KEY                              the seed of Khon Labs' update key, which signs
@@ -68,6 +69,7 @@ env:
   CARGO_PROFILE: ${{ github.event_name == 'pull_request' && 'release-quick' || 'release' }}
   ORE_GOOGLE_CLIENT_ID: ${{ secrets.ORE_GOOGLE_CLIENT_ID }}
   ORE_GOOGLE_CLIENT_SECRET: ${{ secrets.ORE_GOOGLE_CLIENT_SECRET }}
+  ORE_FOUNDER_CODE: ${{ secrets.ORE_FOUNDER_CODE }}
   # Ore's Microsoft Entra client is public: it is in every copy of the app.
   ORE_MICROSOFT_CLIENT_ID: ${{ secrets.ORE_MICROSOFT_CLIENT_ID || 'b0c806e4-5c3e-4717-abbf-9bc9ed6e35ed' }}
 

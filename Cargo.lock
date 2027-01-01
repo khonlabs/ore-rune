@@ -1668,6 +1668,7 @@ dependencies = [
  "ore-mime",
  "ore-net",
  "ore-oauth",
+ "ore-seal",
  "ore-store",
  "ore-sync",
  "ore-ui",
@@ -1882,6 +1883,15 @@ dependencies = [
  "ore-update",
  "rune-update",
  "tempfile",
+]
+
+[[package]]
+name = "ore-seal"
+version = "0.1.16"
+dependencies = [
+ "aws-lc-rs",
+ "base64 0.22.1",
+ "ore-core",
 ]
 
 [[package]]

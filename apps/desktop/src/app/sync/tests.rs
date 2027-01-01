@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use jiff::SignedDuration;
+use ore_core::adding::GoogleClient;
 use ore_core::request::HOLD;
 use ore_core::sync::mail::State;
 use ore_core::{
@@ -30,7 +31,6 @@ use rune::{Key, Runtime};
 use super::watching::Watcher;
 use super::{Providers, Revoker, Servers, demo, reached_since};
 use crate::app::files::{Files, Folders};
-use crate::app::outside::Clients;
 use crate::app::{App, stamp};
 use crate::testing::{click, command, demo, press, rows, settle, shift_command, shows, told, type_text, window};
 
@@ -334,7 +334,7 @@ impl Http for Services {
         self.asked.lock().unwrap_or_else(PoisonError::into_inner).push(request.url.clone());
         let (status, body) = if request.url == google().token || request.url == microsoft().token {
             (200, r#"{"access_token":"access","expires_in":3600,"token_type":"Bearer"}"#)
-        } else if Some(&request.url) == google().revoke.as_ref() {
+        } else if request.url == REVOKE {
             (200, "")
         } else {
             (503, r#"{"error":{"code":"ServiceUnavailable","message":"Back soon."}}"#)
@@ -352,8 +352,16 @@ impl Http for Services {
     }
 }
 
+/// Where Google ends a grant.
+const REVOKE: &str = "https://oauth2.googleapis.com/revoke";
+
+/// A client a person signed in to Google through.
+fn registered() -> GoogleClient {
+    GoogleClient { id: "1-own".to_owned(), secret: Secret::new("shh"), project: None }
+}
+
 fn google() -> Client {
-    ore_sync::google::client("ore".to_owned(), None)
+    ore_sync::google::client(&registered())
 }
 
 fn microsoft() -> Client {
@@ -363,22 +371,17 @@ fn microsoft() -> Client {
 /// Providers reaching the accounts signed in with what `keychain` keeps, Google and Microsoft
 /// through `services`.
 fn reaching(keychain: Arc<dyn Keychain>, services: &Arc<Services>) -> Providers {
-    let clients = Clients { google: Some(google()), microsoft: Some(microsoft()) };
-    Providers::reaching(keychain, clients, services.clone())
+    Providers::reaching(keychain, Some(microsoft()), services.clone())
 }
 
 #[test]
 fn an_icloud_account_with_no_password_kept_waits_for_the_person_to_sign_in_and_reaches_no_server() {
     let (mut rt, woken) =
-        opened(Providers::reaching(Arc::new(MemoryKeychain::new()), Clients::default(), Arc::new(Services::default())));
+        opened(Providers::reaching(Arc::new(MemoryKeychain::new()), None, Arc::new(Services::default())));
     settle(&mut rt, &woken);
 
     let syncs = &rt.state.syncs;
-    assert_eq!(
-        syncs.mail.unreached(),
-        &BTreeSet::from([fixture::WORK]),
-        "a copy that isn't Google's client reaches no Gmail"
-    );
+    assert!(syncs.mail.unreached().is_empty(), "no account needs a client this copy came with");
     // Its server out of reach would have paused it instead: no password, no connection.
     assert_eq!(syncs.mail.get(fixture::PERSONAL).unwrap().state(), &State::SignedOut);
     let personal = rt.state.store.account(fixture::PERSONAL).unwrap().clone();
@@ -414,9 +417,9 @@ fn a_gmail_or_outlook_accounts_sessions_transport_and_watch_carry_one_access_tok
         "nok@outlook.com".to_owned(),
         "Nok".to_owned(),
     );
-    for account in [&work, &outlook] {
-        keychain.write(account.id, &Secret::new("refresh")).unwrap();
-    }
+    let refresh = Secret::new("refresh");
+    keychain.write(work.id, &ore_sync::google::keep(&registered(), &refresh)).unwrap();
+    keychain.write(outlook.id, &refresh).unwrap();
     let mut providers = reaching(keychain, &services);
 
     for (account, client) in [(&work, google()), (&outlook, microsoft())] {
@@ -432,12 +435,11 @@ fn a_gmail_or_outlook_accounts_sessions_transport_and_watch_carry_one_access_tok
 
 #[test]
 fn connections_kept_to_the_services_are_let_go_as_ore_reaches_them_anew() {
-    let google = Arc::new(Services::default());
-    let clients = Clients { google: Some(self::google()), microsoft: None };
-    let (mut rt, woken) = opened(Providers::reaching(Arc::new(MemoryKeychain::new()), clients, google.clone()));
+    let services = Arc::new(Services::default());
+    let (mut rt, woken) = opened(reaching(Arc::new(MemoryKeychain::new()), &services));
     rt.update(|app, _| app.reconnect(format::now()));
     settle(&mut rt, &woken);
-    assert_eq!(google.let_go.load(Ordering::SeqCst), 1);
+    assert_eq!(services.let_go.load(Ordering::SeqCst), 1);
 }
 
 #[test]
@@ -449,8 +451,7 @@ fn an_outlook_account_is_reached_only_by_a_copy_that_is_microsofts_client() {
         "Nok".to_owned(),
     );
     let keychain: Arc<dyn Keychain> = Arc::new(MemoryKeychain::new());
-    let google_only = Clients { google: Some(google()), microsoft: None };
-    let mut providers = Providers::reaching(keychain, google_only, Arc::new(Services::default()));
+    let mut providers = Providers::reaching(keychain, None, Arc::new(Services::default()));
 
     assert!(providers.session(&outlook).is_none());
     assert!(providers.transport(&outlook).is_none());
@@ -460,23 +461,20 @@ fn an_outlook_account_is_reached_only_by_a_copy_that_is_microsofts_client() {
 #[test]
 fn ore_ends_only_a_gmail_accounts_access_itself_at_google() {
     let services = Arc::new(Services::default());
-    let keychain: Arc<dyn Keychain> = Arc::new(MemoryKeychain::new());
-    let providers = reaching(keychain.clone(), &services);
+    let providers = reaching(Arc::new(MemoryKeychain::new()), &services);
     let store = fixture::demo();
     let gmail = store.account(fixture::WORK).unwrap();
 
     let revoke = providers.revoker(gmail).expect("Google ends a grant when asked");
     assert!(services.asked().is_empty(), "making it asks nothing");
     assert_eq!(revoke(&Secret::new("1//refresh")), Ok(()));
-    assert_eq!(services.asked(), [google().revoke.unwrap()]);
+    assert_eq!(services.asked(), [REVOKE]);
 
     let outlook = Account::new(AccountId(9), Provider::Microsoft(Directory::Organization), "nok@ore.example", "Nok");
     for kept in [store.account(fixture::PERSONAL).unwrap(), &outlook, &demo::account()] {
         assert!(providers.revoker(kept).is_none(), "{}: the person ends it, or there's none", kept.provider.name());
     }
-    let microsoft_only = Clients { google: None, microsoft: Some(microsoft()) };
-    let providers = Providers::reaching(keychain, microsoft_only, services);
-    assert!(providers.revoker(gmail).is_none(), "no client at Google to ask as");
+    assert!(Providers::default().revoker(gmail).is_none(), "a run that reaches no account ends none's access");
 }
 
 #[test]

@@ -47,10 +47,9 @@ begin_build() {
   command -v cargo >/dev/null || fail "cargo not found (rustup.rs)"
   # Not grep -q, which leaves at its match: rustup, still writing, would then fail the check.
   rustup target list --installed | grep -x "$2" >/dev/null || fail "Rust target $2 not installed (rustup target add $2)"
-  [[ -n "${ORE_GOOGLE_CLIENT_ID:-}" && -n "${ORE_GOOGLE_CLIENT_SECRET:-}" ]] \
-    || lacking "no Google client: set ORE_GOOGLE_CLIENT_ID and ORE_GOOGLE_CLIENT_SECRET"
   [[ -n "${ORE_MICROSOFT_CLIENT_ID:-}" ]] || lacking "no Microsoft client: set ORE_MICROSOFT_CLIENT_ID"
-  export ORE_GOOGLE_CLIENT_ID ORE_GOOGLE_CLIENT_SECRET ORE_MICROSOFT_CLIENT_ID
+  export ORE_MICROSOFT_CLIENT_ID
+  seal_founder_client
   release "$("$ROOT/scripts/release/version.sh")"
   echo "Version $VERSION"
   OUT="${3:-$ROOT/target/dist/$VERSION}"
@@ -61,6 +60,26 @@ begin_build() {
   mkdir -p "$WORK"
   # A quick build is for trying the pipeline: publish.sh turns it away.
   [[ "$PROFILE" == release ]] || touch "$OUT/QUICK-$1"
+}
+
+# Seals the founder's Google client, ORE_GOOGLE_CLIENT_ID and ORE_GOOGLE_CLIENT_SECRET, with their code,
+# ORE_FOUNDER_CODE, into what Ore carries of it, ORE_FOUNDER_CLIENT (crates/ore-seal): anyone can read what
+# is in a copy of Ore, so neither the client nor the code goes into one as it is. What seals it runs here,
+# whichever system Ore is built for.
+seal_founder_client() {
+  if [[ -z "${ORE_GOOGLE_CLIENT_ID:-}" || -z "${ORE_GOOGLE_CLIENT_SECRET:-}" || -z "${ORE_FOUNDER_CODE:-}" ]]; then
+    lacking "no founder's Google client: set ORE_GOOGLE_CLIENT_ID, ORE_GOOGLE_CLIENT_SECRET and ORE_FOUNDER_CODE"
+    return 0
+  fi
+  step "Sealing the founder's Google client"
+  export ORE_FOUNDER_CODE
+  ORE_FOUNDER_CLIENT="$(
+    printf '{"installed":{"client_id":"%s","client_secret":"%s"}}' "$ORE_GOOGLE_CLIENT_ID" "$ORE_GOOGLE_CLIENT_SECRET" \
+      | cargo run --quiet --locked --manifest-path "$ROOT/Cargo.toml" -p ore-seal --example seal
+  )" || fail "the founder's Google client couldn't be sealed"
+  export ORE_FOUNDER_CLIENT
+  # Nothing built from here on needs them.
+  unset ORE_GOOGLE_CLIENT_ID ORE_GOOGLE_CLIENT_SECRET ORE_FOUNDER_CODE
 }
 
 # A trial build (release-quick) goes on without an OAuth client, with no sign-in for it.

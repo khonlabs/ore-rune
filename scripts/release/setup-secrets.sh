@@ -242,19 +242,23 @@ pause
 
 # ── 2 ────────────────────────────────────────────────────────────────────
 stage "OAuth clients built into Ore"
-say "Gmail and Outlook sign-in need Ore's own Google and Microsoft clients in each build."
+say "Outlook sign-in needs Ore's own Microsoft client in each build. The founder's Google client goes in"
+say "too, sealed with a secret code: only people who were given the code can sign in to Gmail through it."
 if [[ -f "$GOOGLE_CLIENT_JSON" ]]; then
   say "Reading Google's Desktop client from $GOOGLE_CLIENT_JSON (not shown)."
   ORE_GOOGLE_CLIENT_ID="$(plutil -extract installed.client_id raw -o - "$GOOGLE_CLIENT_JSON")"
   ORE_GOOGLE_CLIENT_SECRET="$(plutil -extract installed.client_secret raw -o - "$GOOGLE_CLIENT_JSON")"
 else
   open_url "https://console.cloud.google.com/apis/credentials"
-  step "Open Ore's OAuth 2.0 client of type Desktop app."
+  step "Open the founder's OAuth 2.0 client of type Desktop app."
   ask ORE_GOOGLE_CLIENT_ID "Paste its Client ID:"
   ask_secret ORE_GOOGLE_CLIENT_SECRET "Paste its Client secret:"
 fi
 set_secret ORE_GOOGLE_CLIENT_ID "$ORE_GOOGLE_CLIENT_ID"
 set_secret ORE_GOOGLE_CLIENT_SECRET "$ORE_GOOGLE_CLIENT_SECRET"
+note "Long and hard to guess: whoever has a copy of Ore can try codes on it for as long as they like."
+ask_secret ORE_FOUNDER_CODE "Enter the secret code to seal it with, the one you give people:"
+set_secret ORE_FOUNDER_CODE "$ORE_FOUNDER_CODE"
 set_secret ORE_MICROSOFT_CLIENT_ID "$MICROSOFT_CLIENT_ID"
 pause
 
@@ -414,7 +418,7 @@ pause
 stage "Check"
 say "The secrets $GH_REPO now has (names only):"
 gh secret list | awk '{ print "    " $1 }'
-needed=(ORE_GOOGLE_CLIENT_ID ORE_GOOGLE_CLIENT_SECRET UPDATES_DEPLOY_KEY ORE_UPDATE_SIGNING_KEY)
+needed=(ORE_GOOGLE_CLIENT_ID ORE_GOOGLE_CLIENT_SECRET ORE_FOUNDER_CODE UPDATES_DEPLOY_KEY ORE_UPDATE_SIGNING_KEY)
 (( SIGNING )) && needed+=(MACOS_CERTIFICATE_P12 MACOS_CERTIFICATE_PASSWORD NOTARY_KEY_P8 NOTARY_KEY_ID NOTARY_ISSUER)
 for name in "${needed[@]}"; do
   gh secret list | awk '{ print $1 }' | grep -qx "$name" || warn "$name is missing"

@@ -137,11 +137,22 @@ pub(crate) fn press_tab(rt: &mut Runtime<App>, woken: &mpsc::Receiver<()>, label
 
 /// Presses the tab labelled `label` and draws the first frame of what that changed.
 pub(crate) fn tap_tab(rt: &mut Runtime<App>, label: &str) {
+    tap(rt, "tab", label);
+}
+
+/// Presses the choice labelled `label`, a segment of a form's, and draws the first frame of what that
+/// changed.
+pub(crate) fn tap_choice(rt: &mut Runtime<App>, label: &str) {
+    tap(rt, "radio", label);
+}
+
+/// Presses the `role` labelled `label` and draws the first frame of what that changed.
+fn tap(rt: &mut Runtime<App>, role: &str, label: &str) {
     // What moves in, as a half of the window does, rests before the press.
     rt.settle_all();
     rt.frame(1.0 / 60.0);
-    let tab = rt.elements().into_iter().find(|e| !e.exiting && e.role == "tab" && e.label.as_deref() == Some(label));
-    let [x, y, w, h] = tab.unwrap_or_else(|| panic!("a tab is labelled {label}")).rect;
+    let found = rt.elements().into_iter().find(|e| !e.exiting && e.role == role && e.label.as_deref() == Some(label));
+    let [x, y, w, h] = found.unwrap_or_else(|| panic!("a {role} is labelled {label}")).rect;
     let (x, y) = (x + w / 2.0, y + h / 2.0);
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);

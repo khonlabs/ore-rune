@@ -43,6 +43,7 @@ ore-mime.workspace = true
 ore-net.workspace = true
 ore-store.workspace = true
 ore-oauth.workspace = true
+ore-seal.workspace = true
 ore-sync.workspace = true
 ore-ui.workspace = true
 ore-update.workspace = true

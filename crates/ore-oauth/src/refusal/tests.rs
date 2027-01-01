@@ -18,7 +18,8 @@ fn each_refusal_is_of_the_kind_its_code_says() {
         ("admin_policy_enforced", None, Refusal::ShutOut),
         ("temporarily_unavailable", None, Refusal::Busy),
         ("server_error", None, Refusal::Busy),
-        ("invalid_client", None, Refusal::Misasked),
+        ("invalid_client", None, Refusal::ClientGone),
+        ("deleted_client", None, Refusal::ClientGone),
         ("invalid_scope", None, Refusal::Misasked),
         ("something_new", None, Refusal::Misasked),
     ] {
@@ -32,6 +33,7 @@ fn the_person_signs_in_again_only_where_that_moves_the_account_on() {
         (Refusal::Ended, true),
         (Refusal::StepWanted, true),
         (Refusal::ConsentMissing, true),
+        (Refusal::ClientGone, true),
         (Refusal::ShutOut, false),
         (Refusal::Busy, false),
         (Refusal::Misasked, false),

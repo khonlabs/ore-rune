@@ -11,7 +11,6 @@ pub(crate) fn client() -> Client {
         service: "Example",
         authorize: "https://accounts.example/authorize".to_owned(),
         token: "https://accounts.example/token".to_owned(),
-        revoke: Some("https://accounts.example/revoke".to_owned()),
         id: "ore-desktop".to_owned(),
         secret: None,
         scopes: vec!["openid".to_owned(), "mail".to_owned()],

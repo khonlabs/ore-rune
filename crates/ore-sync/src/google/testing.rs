@@ -4,17 +4,23 @@
 use std::sync::{Arc, Mutex};
 
 use jiff::Timestamp;
+use ore_core::adding::GoogleClient;
 use ore_core::{Secret, ServerError};
 use ore_mime::part;
 use ore_net::{FetchError, Http, Method, Request, Response};
-use ore_oauth::{AccessTokens, Clock, Keep};
+use ore_oauth::{AccessTokens, Clock, Grant, Keep};
 
 use super::client;
+
+/// A client registered at Google as `id`.
+pub(crate) fn registered(id: &str) -> GoogleClient {
+    GoogleClient { id: id.to_owned(), secret: Secret::new("shh"), project: None }
+}
 
 /// What Google's token server answers `request`, when it is one for it: a new access token at each
 /// trade (`token-1`, `token-2`, …), counted in `trades`.
 pub(crate) fn token_server(request: &Request, trades: &mut u32) -> Option<Response> {
-    (request.url == client(String::new(), None).token).then(|| {
+    (request.url == client(&registered("")).token).then(|| {
         *trades += 1;
         answer(200, &format!(r#"{{"access_token":"token-{trades}","expires_in":3600}}"#))
     })
@@ -30,7 +36,7 @@ pub(crate) fn tokens(http: Arc<dyn Http>) -> Arc<AccessTokens> {
 /// `kept`.
 pub(crate) fn kept_tokens(http: Arc<dyn Http>, kept: &Kept) -> Arc<AccessTokens> {
     let clock: Clock = Arc::new(|| Timestamp::from_second(1_800_000_000).unwrap());
-    Arc::new(AccessTokens::new(client("ore".to_owned(), None), http, kept.clone(), clock))
+    Arc::new(AccessTokens::new(http, kept.clone(), clock))
 }
 
 /// Where an account's refresh token is kept in memory: the one it signed in with, until it signs
@@ -52,13 +58,13 @@ impl Default for Kept {
 }
 
 impl Keep for Kept {
-    fn read(&self) -> Result<Secret, ServerError> {
-        Ok(self.0.lock().unwrap().clone())
+    fn read(&self) -> Result<Grant, ServerError> {
+        Ok(Grant { client: client(&registered("ore")), refresh: self.0.lock().unwrap().clone() })
     }
 
-    fn replace(&self, old: &Secret, new: &Secret) -> Result<bool, ServerError> {
+    fn replace(&self, old: &Grant, new: &Secret) -> Result<bool, ServerError> {
         let mut kept = self.0.lock().unwrap();
-        let replaces = *kept == *old;
+        let replaces = *kept == old.refresh;
         if replaces {
             *kept = new.clone();
         }
