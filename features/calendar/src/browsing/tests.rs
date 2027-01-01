@@ -13,7 +13,7 @@ fn today() -> Date {
 }
 
 fn standup() -> EventId {
-    EventId { calendar: CalendarId(1), event: "standup".to_owned(), instance: None }
+    EventId { calendar: CalendarId(1), event: "standup".into(), instance: None }
 }
 
 fn browsing(kind: Kind) -> Browsing {
@@ -151,7 +151,7 @@ fn a_new_day_moves_today_but_not_the_page() {
 }
 
 #[test]
-fn new_weeks_make_a_page_of_weeks_again_and_leave_a_day_as_it_is() {
+fn new_weeks_make_a_page_of_other_days_again_and_leave_one_of_the_same_as_it_is() {
     let mut week = browsing(Kind::Week);
     week.pick(Some(standup()));
     week.set_weeks(SUNDAY_WEEKS);
@@ -160,10 +160,12 @@ fn new_weeks_make_a_page_of_weeks_again_and_leave_a_day_as_it_is() {
     assert_eq!(week.picked(), None);
     assert_eq!(week.page().days().len(), 5);
 
-    let mut day = browsing(Kind::Day);
-    day.pick(Some(standup()));
-    day.set_weeks(WORK_WEEKS);
-    assert_eq!(day.picked(), Some(&standup()));
+    for kind in [Kind::Day, Kind::Month, Kind::Year] {
+        let mut whole = browsing(kind);
+        whole.open(standup());
+        whole.set_weeks(WORK_WEEKS);
+        assert_eq!(whole.details(), Some(&standup()), "the {kind:?} shows weekends all the same");
+    }
 }
 
 #[test]
