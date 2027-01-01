@@ -55,8 +55,11 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     let mut layer = Vec::new();
     let fit = room::fit(s, width);
     let panes = stage(s, &fit, room::is_beside(s, width), scheme, &mut layer);
-    // The notices lie beside the composers in the corner, and under one filling the window.
     let dock = composer::view(s, scheme, &mut layer);
+    // The notices lie beside the composers in the corner, and under one filling the window; over
+    // Settings, which covers all of that.
+    let notices = notices::layer(s, scheme);
+    let (notices_beside, notices_over) = if s.settings.is_open() { (None, notices) } else { (notices, None) };
     // Under the bar, the shell's edge: nothing round panes set apart, a hairline where joined.
     let stage = col()
         .key("stage")
@@ -67,7 +70,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(panes)
         .children(s.web_pages.next_host().map(reader::taking_in))
         .children(dock.corner)
-        .children(notices::layer(s, scheme))
+        .children(notices_beside)
         .children(dock.full_size);
     let side = match s.half() {
         Half::Mail => sidebar::view(s, scheme, Some(sidebar_footer(s, scheme, &mut layer))),
@@ -111,6 +114,7 @@ pub(crate) fn view(s: &App, cx: &mut Cx<App>) -> El {
     }
     outbox::overlays(s, scheme, &mut layer);
     settings::overlay(s, scheme, &mut layer);
+    layer.extend(notices_over);
     // Over Settings, which opens it too.
     accounts::overlay(s, scheme, &mut layer);
     // Quitting has it ask, whatever is open.

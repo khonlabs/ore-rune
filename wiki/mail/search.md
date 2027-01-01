@@ -25,7 +25,7 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
 - **สิ่งที่ store รู้เกินตัวเมล** — `category:` (`Categories`: set ของหมวด; `-` = หมวดที่เหลือ, `OR` ระหว่างหมวด = รวม, วางข้างกัน =
   ต้องอยู่ทั้งคู่ ซึ่งไม่มี), `is:important`, `is:muted` ตัดสินด้วย `MailStore::stands(query, message)` (`category_of` — ผู้ส่งที่จัดเองชนะ,
   `importance`, `is_muted`) ข้าง `Matcher` ที่เห็นแค่ตัวเมล; ทั้งการค้นและ filter ของ account ใช้สองตัวนี้ด้วยกัน; `in:snoozed` =
-  `Location::Snoozed`, `in:important` = role Important; ชื่อหมวดที่ Ore ไม่มี (`category:purchases`) เป็นคำธรรมดา
+  `Location::Snoozed`, `in:important` = role Important; `-in:`/`-label:` กันเมลที่อยู่ที่นั่นออก (`SearchQuery::outside`) และไม่ถูกถาม server: hit ของมันตัดสินที่นี่; ชื่อหมวดที่ Ore ไม่มี (`category:purchases`) เป็นคำธรรมดา
 - **`list:`** — `Field::List` หาใน `Message::list_id` (header `List-Id`: ชื่อ list + id); พิมพ์เป็น address ได้
   (`search::list_id`: `@` → `.` แบบที่ header เขียน); เมลที่เก็บก่อนมี column นี้ไม่รู้ list จนกว่า server จะ list มันอีกครั้ง
 - **state machine** — `search::Search`: `Off` | `Finding { query, asked, shown }` | `Found(Found)`;

@@ -112,6 +112,11 @@ impl SettingsHost for Host {
         self.store.move_account(id, position).unwrap();
     }
 
+    fn unblock(&mut self, id: AccountId, email: &str) {
+        let blocked = self.store.account(id).unwrap().blocking(email, false);
+        self.edit_account(id, AccountEdit::Blocked(blocked));
+    }
+
     fn filter_existing(&mut self, id: AccountId, filter: &ore_core::Filter) {
         self.filtered.push((id, filter.clone()));
     }

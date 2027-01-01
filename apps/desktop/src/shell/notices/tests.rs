@@ -138,3 +138,27 @@ fn command_z_closes_the_notice_of_the_change_it_takes_back() {
     assert!(filed_in(&rt, open, fixture::PERSONAL_INBOX));
     assert!(told(&rt).is_empty());
 }
+
+/// Settings covers the window: what it did is told over it, and taken back there.
+#[test]
+fn what_is_done_in_settings_is_told_over_it_and_taken_back_there() {
+    let (mut rt, woken, open) = reading_inbox();
+    let message = rt.state.store.message(open).unwrap().clone();
+    rt.update(move |app, _| {
+        let account = app.store.account(message.account).unwrap().clone();
+        app.settings.open();
+        app.settings.new_filter(&account, &ore_core::filter::Criteria::from(&message.from.email));
+    });
+    settle(&mut rt, &woken);
+    for control in ["star", "existing", "keep"] {
+        click(&mut rt, &woken, &format!("settings-filter-{control}"));
+    }
+    assert!(rt.state.store.message(open).unwrap().is_flagged());
+    let (id, said) = the_notice(&rt);
+    assert!(said.starts_with("Filter applied to"), "{said}");
+
+    click(&mut rt, &woken, &format!("notice-{id}-undo"));
+    assert!(!rt.state.store.message(open).unwrap().is_flagged());
+    assert!(rt.state.settings.is_open(), "pressing the notice is no press outside Settings");
+    assert!(told(&rt).is_empty());
+}

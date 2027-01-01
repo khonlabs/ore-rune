@@ -183,8 +183,7 @@ impl Settings {
     pub fn new_filter(&mut self, account: &Account, criteria: &ore_core::filter::Criteria) {
         if self.is_open() {
             self.open_account(account);
-            let draft = crate::filters::Draft::new(criteria, ore_core::filter::Actions::default(), None);
-            self.accounts.write_filter(draft);
+            self.accounts.write_filter(crate::filters::Draft::new(criteria));
         }
     }
 

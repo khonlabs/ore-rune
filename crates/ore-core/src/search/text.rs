@@ -128,8 +128,8 @@ impl Folded {
                 from = start + self.text[start..].chars().next().map_or(1, char::len_utf8);
                 let end = start + needle.text.len();
                 let fits = match needle.reach {
-                    Reach::Prefix => self.starts_word(start),
-                    Reach::Whole => self.starts_word(start) && self.ends_word(end),
+                    Reach::Prefix => self.is_word_edge(start),
+                    Reach::Whole => self.is_word_edge(start) && self.is_word_edge(end),
                     Reach::Inside => true,
                 };
                 if fits {
@@ -140,12 +140,11 @@ impl Folded {
         })
     }
 
-    fn starts_word(&self, at: usize) -> bool {
-        self.text[..at].chars().next_back().is_none_or(|before| !is_word_char(before))
-    }
-
-    fn ends_word(&self, at: usize) -> bool {
-        self.text[at..].chars().next().is_none_or(|after| !is_word_char(after))
+    /// Whether no word runs on through `at`. A sign is in no word, so one is at an edge wherever it
+    /// stands: `!!!` is whole in "Sale!!!".
+    fn is_word_edge(&self, at: usize) -> bool {
+        let (before, after) = self.text.split_at(at);
+        !(before.ends_with(is_word_char) && after.starts_with(is_word_char))
     }
 }
 
@@ -220,7 +219,7 @@ fn fold_each(text: &str, mut after_space: bool, mut push: impl FnMut(char, Range
 }
 
 /// Letters, digits, and all of Thai: its tone marks are neither, yet stand inside a word.
-pub(super) fn is_word_char(c: char) -> bool {
+pub(crate) fn is_word_char(c: char) -> bool {
     is_thai(c) || c.is_alphanumeric()
 }
 

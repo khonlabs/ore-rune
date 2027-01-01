@@ -26,7 +26,7 @@ pub use excerpt::excerpt;
 pub use index::{IndexText, Lookup};
 pub use matcher::{Matcher, Searchable};
 pub use text::{Folded, Needle, Reach, fold, word_ranges};
-pub(crate) use text::{is_thai, words};
+pub(crate) use text::{is_thai, is_word_char, words};
 
 use crate::{Categories, Mailbox, MailboxRole};
 
@@ -41,6 +41,8 @@ pub struct SearchQuery {
     pub before: Option<DateBound>,
     /// `in:`, overriding the scope the search started from.
     pub location: Option<Location>,
+    /// `-in:` and `-label:`: mail in none of these.
+    pub outside: Vec<Location>,
     /// `is:unread` (true) or `is:read` (false).
     pub unread: Option<bool>,
     /// `is:flagged` (true) or `is:unflagged` (false).
@@ -110,6 +112,18 @@ pub enum Location {
     Label(String),
 }
 
+impl Location {
+    /// Whether what it looks for is what is filed in `mailbox`: never for a place that is no one
+    /// mailbox's.
+    pub fn is(&self, mailbox: &Mailbox) -> bool {
+        match self {
+            Self::Role(role) => mailbox.role == *role,
+            Self::Label(label) => names(label, mailbox),
+            Self::Snoozed | Self::Anywhere => false,
+        }
+    }
+}
+
 /// Whether `mailbox` is a label or folder of the person's that `label`, as typed after `label:`,
 /// names: its name or its whole path, letters in any case, and a space, a slash or an underscore
 /// typed as a hyphen, as Gmail writes them (`label:my-projects` for "My Projects").
@@ -166,6 +180,11 @@ impl SearchQuery {
         parse::parse(input)
     }
 
+    /// What was typed as searches of its own, one for each word, phrase and operator.
+    pub fn parse_each(input: &str) -> Vec<Self> {
+        parse::parse_each(input)
+    }
+
     /// The query with each of `own`, the person's addresses, in place of `me` as whom mail is from or
     /// to (`from:me`), as Gmail reads it: a word like any other elsewhere, and in quotes.
     pub fn read_by(mut self, own: &[&str]) -> Self {
@@ -203,6 +222,7 @@ impl SearchQuery {
         self.after.is_some()
             || self.before.is_some()
             || self.location.is_some()
+            || !self.outside.is_empty()
             || self.unread.is_some()
             || self.flagged.is_some()
             || self.important.is_some()

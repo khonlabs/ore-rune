@@ -251,9 +251,13 @@ fn a_filter_run_on_the_mail_here_says_what_it_found() {
     };
     app.filter_existing(message.account, &filter);
     assert!(app.store.message(open).unwrap().is_flagged());
-    let said = said(&mut app);
-    assert_eq!(said.len(), 1);
-    assert!(said[0].starts_with("Filter applied to"), "{said:?}");
+    let applied = said(&mut app);
+    assert_eq!(applied.len(), 1);
+    assert!(applied[0].starts_with("Filter applied to"), "{applied:?}");
+
+    assert!(app.undo(0.0), "the whole of it is taken back at once");
+    assert!(!app.store.message(open).unwrap().is_flagged());
+    assert!(said(&mut app).is_empty());
 }
 
 /// What the notices say, once they show.

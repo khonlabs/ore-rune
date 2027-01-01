@@ -64,8 +64,8 @@ impl Undo {
         each_once(placed.chain(snoozed).chain(muted).chain(sorted))
     }
 
-    /// Takes in `more`, what takes back the same change where it went on mail that came later
-    /// ([`MailStore::reach_brought`]): the two are taken back together.
+    /// Takes in `more`, what takes back what the same change did next, to these messages or to mail that
+    /// came later ([`MailStore::reach_brought`]): the two are taken back together, the last first.
     pub fn join(&mut self, more: Self) {
         let Self { changes, snoozes, mutes, sorts } = more;
         self.changes.extend(changes);
@@ -181,12 +181,13 @@ impl MailStore {
 
     /// Takes back what an applied intent did, wherever it still holds, at `now`: a message moved
     /// again since stays where it is now, its snooze with it, and one deleted since stays gone. What
-    /// was done to a message that gave way to another since is taken back of that one. A mailbox gone
+    /// was done to a message that gave way to another since is taken back of that one, and what was done
+    /// to one message in turn is taken back from the last. A mailbox gone
     /// since is left out, and a message whose folder is gone stays where it is. Taken back before its
     /// server was asked, a change never reaches it; after, the server is asked to change it back.
     pub fn undo(&mut self, undo: &Undo, now: Timestamp) {
         let mut stays = HashSet::new();
-        for change in &undo.changes {
+        for change in undo.changes.iter().rev() {
             let id = self.goes_on_as(change.message);
             let Some(message) = self.message(id) else { continue };
             let Some(account) = self.account(message.account) else { continue };
@@ -203,13 +204,13 @@ impl MailStore {
                 self.place(id, &placement, now);
             }
         }
-        for snooze in &undo.snoozes {
+        for snooze in undo.snoozes.iter().rev() {
             let id = self.goes_on_as(snooze.message);
             if !stays.contains(&id) && self.message(id).is_some() && self.snoozed_until(id) == snooze.after {
                 self.set_snooze(id, snooze.before);
             }
         }
-        for mute in &undo.mutes {
+        for mute in undo.mutes.iter().rev() {
             let id = self.goes_on_as(mute.message);
             if self.message(id).is_some() && self.mutes.contains(&id) == mute.muted {
                 self.set_muted(id, !mute.muted);
@@ -218,7 +219,7 @@ impl MailStore {
         for mute in undo.mutes.iter().filter(|mute| !mute.before) {
             self.let_muted_in(self.goes_on_as(mute.message), now);
         }
-        for sort in &undo.sorts {
+        for sort in undo.sorts.iter().rev() {
             let account = self.account(sort.account);
             if account.and_then(|account| account.sorts(&sort.email)) == Some(sort.after) {
                 self.set_sorted(sort.account, &sort.email, sort.before);
@@ -396,7 +397,7 @@ impl MailStore {
     /// go ([`scheduled_for`](Self::scheduled_for)), and neither in the Inbox too nor to come back to it:
     /// Archive, Snooze, Mute and Junk leave it where it is, as Gmail's do, so taking a conversation out
     /// of the Inbox never moves the person's replies or drafts of it.
-    fn is_own_outside_inbox(&self, message: &Message, now: Timestamp) -> bool {
+    pub(super) fn is_own_outside_inbox(&self, message: &Message, now: Timestamp) -> bool {
         let is_own = message.mailboxes.iter().any(|m| self.is_role(*m, &[MailboxRole::Sent, MailboxRole::Drafts]));
         is_own && !self.is_for_the_inbox(message) || self.scheduled_for(message, now).is_some()
     }

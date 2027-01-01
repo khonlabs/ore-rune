@@ -40,22 +40,28 @@ sources:
   address ของ account อย่างเดียว ไม่มี Cc) ซึ่งเข้า Inbox ตามปกติ และฉบับที่เคยอยู่ที่นี่แล้วซึ่งเครื่องอื่นย้ายกลับมา Inbox (IMAP ให้ชื่อใหม่; `was_here_before`). คีย์ `m`, เมนูของแถว และเมนูบาร์ (Mute / Unmute); หัวเรื่องใน
   reader มีรูประฆังขีดฆ่า (`reader-muted`). Trash/Junk ไม่มี Mute
 - **Filters และ Block (`ore_core::filter`, `store/filtering`, `reader/blocking`, `settings/filters`)** — แบบ Gmail ต่อ account:
-  `Account::filters` (`Filter { criteria: Criteria, actions: Actions }`) และ `Account::blocked` (address, ไม่สนตัวพิมพ์:
-  `Account::blocks` / `blocking`), เปลี่ยนผ่าน `AccountEdit::{Filters, Blocked}` จึงไปดิสก์กับ record ของ account (V24:
-  `account.filters` JSON ใน `ore-store/src/filters.rs`, `account.blocked` เป็น list; label เก็บเป็น `MailboxId`).
-  `Criteria::query` = คำค้นของ field ต่าง ๆ (From/To/Subject ใส่ field ให้ทุกคำ, Has the words เป็นคำค้นเต็ม, Doesn't have
-  ไม่เอาทีละคำ, Has attachment) — ว่างหมด = None (filter ต้องถามอะไรสักอย่าง); `Actions::taken(organization)` เรียง:
-  Mark read → Star → label (Labels: `Action::Labels`, Folders: `Action::Move` ซึ่งออกจาก Inbox อยู่แล้ว) → Trash หรือ Archive.
-  `ore_sync` เรียก `MailStore::apply_filters` เป็นอย่างแรกกับสิ่งที่ server บอก รวมเมลของ conversation ที่ mute: เฉพาะเมลที่ *มาถึง* (`Applied::arrived`) ใน Inbox — การอ่าน
-  ครั้งแรกหรืออ่านย้อนหลังไม่โดน (Gmail ใช้ filter กับเมลใหม่เท่านั้น); ผู้ส่งที่ถูก block → `MarkJunk`, ไม่งั้นรวม action ของทุก
-  filter ที่เจอ (ใช้ preview แทน body); action ที่ทำไม่ได้ (label ที่หายไป) ข้าม โดย Settings บอกที่ filter นั้นว่า label หายไปแล้ว; เมลที่ออกจาก Inbox หรือถูกอ่านแล้วไม่นับเป็นเมลใหม่.
-  `filter_existing` = "Also apply" กับเมลของ account ที่มีอยู่ (ยกเว้น Trash/Junk) → `Notice::Done`. Reader: เมนู ⋮ ของเมลที่ไม่ใช่
-  ของผู้ใช้เอง มี Filter Messages Like This (`ReaderHost::filter_like` → Settings เปิดหน้าของ account พร้อม filter ใหม่
-  `Criteria::from(ผู้ส่ง)`, `Settings::new_filter`) และ Block / Unblock "ชื่อ" (`ReaderHost::block_sender` → `Notice::Done`); เมลจาก
-  ผู้ที่ถูก block มีแถบเตือน (`reader-blocked-{id}`) พร้อม Unblock และ Move to Junk. Settings → Accounts → account: section Filters
-  (แต่ละ filter: คำค้นสรุป + action, Edit / Delete, Create Filter…) และ Blocked Addresses (Unblock); dialog `settings-filter`
-  (Find Mail: From, To, Subject, Has the Words, Doesn’t Have, Has attachment; Then: Skip the Inbox, Mark as read, Star it,
-  Apply the Label / Move to Folder (folder ที่ถูกทิ้งไปแล้วเสนอเฉพาะใน filter ที่ชี้ไปที่มันอยู่), Delete it; Also apply to matching mail already here) — ปุ่มกดได้เมื่อถามอะไรสักอย่างและทำอะไรสักอย่าง
+  `Account::filters` และ `Account::blocked` (address, ไม่สนตัวพิมพ์) เปลี่ยนผ่าน `AccountEdit::{Filters, Blocked}` จึงไปดิสก์กับ record ของ account
+  (label เก็บเป็น `MailboxId`)
+  - **เจอเมลไหน** — `Criteria::sought` ให้สองรายการของ `SearchQuery`: เมลที่*ทุก*คำค้นเจอ (From/To/Subject ใส่ field ให้ทุกคำ, Has the
+    Words เป็นคำค้นเต็มที่มี operator ได้) และ*ไม่มี*คำค้นไหนใน Doesn’t Have เจอ โดยแต่ละคำ วลี หรือ operator ที่นั่นเป็นคำค้นของตัวเอง
+    (`is:important label:clients` กันทั้งสองอย่าง) ค้นรวมเป็นอันเดียวไม่ได้ เพราะ operator ของคำค้นหนึ่งมีได้ค่าเดียว. ทั้งสองตัดสินด้วย
+    [ตัวตรวจเดียวกับการค้น](search.md) รวมที่เก็บ (`lies_at`) ซึ่งการค้นปกติตัดสินจาก scope ก่อนถึง `Matcher`: filter ไม่มี scope จึงต้องถามเอง
+  - **คำของ filter พิมพ์จบแล้ว** (`typed_to_the_end`) ต่างจากช่องค้นที่ถือว่าคำอาจยังพิมพ์ไม่จบ: address เต็มคือ address นั้นเท่านั้น (`an@x` ไม่เจอ
+    `dean@x`), `@domain` คือทั้ง domain, และตัวเดียวหรือเครื่องหมายล้วน (`x`, `!!!`, 🎉) เทียบทั้งคำ เพราะช่องค้นข้ามคำพวกนี้ แล้วคำค้นที่ไม่เหลือคำเจอทุกฉบับ.
+    คำธรรมดายังเจอต้นคำอย่างการค้น (`invoice` เจอ `invoices`)
+  - **ทำอะไร** — ทุก filter ที่เจอฉบับเดียวกันทำเป็นชุดเดียว (`taken_together`): Mark read → Star → label → Trash หรือ Archive. account แบบ folder
+    ย้ายได้ที่เดียวจึงใช้ folder ของ filter ท้ายสุด ไม่ archive ซ้ำหลังย้าย และ Delete ชนะทุกอย่าง; label ที่หายไปแล้วข้าม ที่เหลือยังทำ และ Settings
+    บอกที่ filter นั้นว่าหายไป
+  - **เมลที่มาถึง** — `ore_sync` เรียก `MailStore::apply_filters` เป็นอย่างแรกกับสิ่งที่ server บอก รวมเมลของ conversation ที่ mute: เฉพาะเมลที่
+    *มาถึง* (`Applied::arrived`) ใน Inbox — การอ่านครั้งแรกหรืออ่านย้อนหลังไม่โดน (Gmail ใช้ filter กับเมลใหม่เท่านั้น); ผู้ส่งที่ถูก block → Junk โดยไม่ถึง
+    filter; ใช้ preview แทน body; เมลที่ออกจาก Inbox หรือถูกอ่านแล้วไม่นับเป็นเมลใหม่
+  - **เมลที่มีอยู่** ("Also apply", `filter_existing`) — ทั้ง account ยกเว้น Trash/Junk และที่ผู้ใช้เขียนเอง (`is_own_outside_inbox`: ไม่เคย "มาถึง");
+    Skip the Inbox ทำเฉพาะฉบับที่อยู่ใน Inbox ไม่ดึงเมลออกจาก folder ที่ผู้ใช้เก็บไว้. ทุก action เป็นการเปลี่ยนเดียว: notice มี Undo และ ⌘Z คืนทั้งหมด
+    (`MailStore::undo` คืนจากท้ายมาต้น เพราะฉบับหนึ่งถูกเปลี่ยนหลายครั้ง)
+  - **ที่สั่งได้** — Reader: เมนู ⋮ ของเมลที่ไม่ใช่ของผู้ใช้เอง มี Filter Messages Like This (Settings เปิดหน้าของ account พร้อม filter ใหม่จากผู้ส่ง)
+    และ Block / Unblock; เมลจากผู้ที่ถูก block มีแถบเตือนพร้อม Unblock และ Move to Junk. Settings → Accounts → account: แต่ละ filter มี
+    Edit… / Delete… (ถามก่อน เพราะเอาคืนไม่ได้), filter ที่เหมือนกันทุกอย่างไม่ถูกเพิ่มซ้ำ, dialog เขียน filter ไม่ปิดเมื่อกดข้างนอก
+    และ folder ที่ถูกทิ้งไปแล้วเสนอเฉพาะใน filter ที่ชี้ไปที่มันอยู่
 - **Unsubscribe (`ore_core::Unsubscribe`, `reader/unsubscribing`, `app/unsubscribing`)** — แบบ Gmail: `ore-mime` อ่าน
   `List-Unsubscribe` (+ `List-Unsubscribe-Post`) ลง `Body::unsubscribe`; เลือก One-Click (RFC 8058: https + `List-Unsubscribe=One-Click`)
   → mailto → หน้าเว็บ; รับแค่ link ใน `<…>` ที่เป็น https/mailto (ช่องว่างข้างในไม่ใช่ของ link แต่มาจากการตัดบรรทัด,

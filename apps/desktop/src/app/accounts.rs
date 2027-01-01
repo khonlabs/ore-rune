@@ -9,7 +9,7 @@
 
 use ore_core::filter::Criteria;
 use ore_core::selection::Cause;
-use ore_core::{Account, AccountEdit, AccountId, Filter, MessageId, Scope, StoreError};
+use ore_core::{Account, AccountEdit, AccountId, Filter, Filtered, MessageId, Scope, StoreError};
 use ore_feature_composer as composer;
 use ore_feature_message_list as message_list;
 use ore_feature_settings::Removal;
@@ -40,18 +40,18 @@ impl App {
         self.notices.say(Notice::Done(said));
     }
 
-    /// Runs `filter` on the mail account `id` already holds, and says how much it found.
+    /// Runs `filter` on the mail account `id` already holds, and says how much it found, with Undo.
     pub(crate) fn filter_existing(&mut self, id: AccountId, filter: &Filter) {
         let stood = self.stood();
-        let found = match self.store.filter_existing(id, filter, format::now()) {
-            Ok(found) => found,
-            Err(err) => return self.report(err),
-        };
-        let said = match found {
-            0 => "No mail here matches the filter.".to_owned(),
-            found => format!("Filter applied to {}.", format::counted(found, "message", "messages")),
-        };
-        self.notices.say(Notice::Done(said));
+        let Filtered { found, undo } = self.store.filter_existing(id, filter, format::now());
+        let what = format!("Filter applied to {}", format::counted(found, "message", "messages"));
+        self.notices.say(if found == 0 {
+            Notice::Done("No mail here matches the filter.".to_owned())
+        } else if undo.is_empty() {
+            Notice::Done(format!("{what}, which had it all done already."))
+        } else {
+            Notice::Changed { what, change: self.history.record(Change::Mail(undo)) }
+        });
         self.follow_change(stood, Cause::Elsewhere);
     }
 

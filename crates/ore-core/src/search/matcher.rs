@@ -59,6 +59,7 @@ pub(super) fn narrows(query: &SearchQuery, earlier: &SearchQuery) -> bool {
         asked.iter().any(implies)
     };
     query.location == earlier.location
+        && earlier.outside.iter().all(|place| query.outside.contains(place))
         // Mail grows old enough to be before a span back from now as time goes by.
         && !matches!(earlier.before, Some(DateBound::Ago(..)))
         && keeps(&query.before, &earlier.before)

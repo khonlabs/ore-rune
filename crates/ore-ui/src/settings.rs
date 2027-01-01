@@ -89,7 +89,14 @@ pub fn setting_with_detail(k: &Kit, name: &str, detail: El, control: impl Into<O
         .px(space::MD)
         .py(space::SM)
         .center_y()
-        .child(col().grow(1.0).min_w(0.0).child(text(name).font(k.ty.ui).color(k.c.text_base)).child(detail))
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                // An address, or what a filter looks for, may be longer than the row and hold no space.
+                .child(text(name).font(k.ty.ui).color(k.c.text_base).wrap_anywhere())
+                .child(detail),
+        )
         .children(control.into())
 }
 

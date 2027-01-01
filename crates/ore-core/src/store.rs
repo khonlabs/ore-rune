@@ -55,6 +55,7 @@ pub use accounts::PendingWork;
 pub use apply::Undo;
 pub use conversations::{Gathered, Gathering};
 pub use deeds::{Deed, DeedId};
+pub use filtering::Filtered;
 pub use journal::{AccountRecord, Changes};
 pub use moving::Seen;
 pub use saving::{Saved, SavedMessage};

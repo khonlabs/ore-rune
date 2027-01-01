@@ -220,6 +220,10 @@ impl SettingsHost for App {
         App::edit_account(self, id, edit);
     }
 
+    fn unblock(&mut self, id: AccountId, email: &str) {
+        self.block_sender(id, email, false);
+    }
+
     fn filter_existing(&mut self, id: AccountId, filter: &Filter) {
         App::filter_existing(self, id, filter);
     }

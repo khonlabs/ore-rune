@@ -72,6 +72,8 @@ pub trait SettingsHost: 'static {
     fn store(&self) -> &MailStore;
     /// Takes `edit` for account `id`, and keeps it.
     fn edit_account(&mut self, id: AccountId, edit: AccountEdit);
+    /// Lets mail from `email` into account `id` again, and says so.
+    fn unblock(&mut self, id: AccountId, email: &str);
     /// Runs `filter` on the mail account `id` already holds, as the person asked as they kept it,
     /// and tells them what it found.
     fn filter_existing(&mut self, id: AccountId, filter: &ore_core::Filter);

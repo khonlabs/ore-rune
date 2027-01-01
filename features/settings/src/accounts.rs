@@ -10,8 +10,8 @@ use rune_kit::sortable::{SortableItem, SortableKeyboardMode, SortableList, Sorta
 use rune_kit::{Button, Kit, SelectState};
 
 use crate::SettingsHost;
-use crate::account::{self, Editor, Field};
-use crate::filters::{self, Draft};
+use crate::account::{self, Editor, Field, Over};
+use crate::filters::Draft;
 use ore_ui::settings::{caption, card, setting};
 
 /// How big a row's handle and chevron are.
@@ -53,21 +53,17 @@ impl Accounts {
     /// Starts writing `draft`, a filter for the account open, over its page.
     pub(crate) fn write_filter(&mut self, draft: Draft) {
         if let Some(editor) = &mut self.opened {
-            editor.filter = Some(Box::new(draft));
+            editor.over = Some(Over::Filter(Box::new(draft)));
             self.labels = SelectState::default();
-        }
-    }
-
-    /// Stops writing a filter, keeping nothing of it.
-    pub(crate) fn stop_filter(&mut self) {
-        if let Some(editor) = &mut self.opened {
-            editor.filter = None;
         }
     }
 
     /// The filter being written for the account open.
     pub(crate) fn filter_mut(&mut self) -> Option<&mut Draft> {
-        self.opened_mut()?.filter.as_deref_mut()
+        match &mut self.opened_mut()?.over {
+            Some(Over::Filter(draft)) => Some(draft),
+            _ => None,
+        }
     }
 
     pub(crate) fn labels(&self) -> &SelectState {
@@ -95,14 +91,11 @@ pub(crate) fn view<H: SettingsHost>(host: &H, k: &Kit) -> El {
     }
 }
 
-/// What the open account's page asks, over the panel.
+/// What lies over the open account's page, over the panel.
 pub(crate) fn overlay<H: SettingsHost>(host: &H, k: &Kit, layer: &mut Vec<El>) {
     let Some(editor) = host.settings().accounts().opened() else { return };
     if let Some(account) = host.store().account(editor.id()) {
-        account::overlay::<H>(account, editor, k, layer);
-        if let Some(draft) = editor.filter() {
-            filters::overlay::<H>(host, account, draft, k, layer);
-        }
+        account::overlay(host, account, editor, k, layer);
     }
 }
 
