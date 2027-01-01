@@ -1,10 +1,15 @@
 //! The person's preferences, kept between launches by `rune::prefs`: `prefs.json` in Ore's config
 //! folder. They are read once, as Ore starts and before its first frame, which shows them; the
 //! file holds a few lines. Each change is written on a worker of its own, in the order made, so a
-//! slow disk never holds up a frame, and quitting waits for the last of them, as for the mail.
+//! slow disk never holds up a frame, and quitting waits for the last of them, as for the mail. One
+//! that can't be written is tried again with the next, and as Ore closes. What the file holds that this
+//! Ore can't read stays in it: a newer one, or the person, may have written it.
 
 use std::collections::BTreeMap;
+use std::fs;
+use std::io::ErrorKind;
 use std::ops::ControlFlow;
+use std::path::Path;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
@@ -22,7 +27,8 @@ use ore_feature_sidebar::Arrangement;
 use ore_ui::PaneStyle;
 use ore_ui::keys::Keymap;
 use ore_ui::prose::TextScale;
-use rune::prefs::{Prefs, PrefsError};
+use rune::prefs::{FromPrefsValue, Prefs, PrefsError, ToPrefsValue};
+use rune::rune_json::Value;
 
 use super::alerts::KeptAlerts;
 use super::layout::Layout;
@@ -224,10 +230,17 @@ fn ai_setup(prefs: &Prefs) -> Setup {
         setup.apply(Change::Endpoint(endpoint));
     }
     setup.apply(Change::Language(prefs.get::<String>(AI_LANGUAGE).and_then(|code| Language::coded(&code))));
-    for (address, guide) in prefs.get::<BTreeMap<String, String>>(AI_STYLES).unwrap_or_default() {
-        setup.apply(Change::Style { address, guide });
-    }
+    read_styles(&mut setup, &prefs.get(AI_STYLES).unwrap_or_default());
     setup
+}
+
+/// Has `setup` take in the style guides `kept` by address, those of them that are text.
+fn read_styles(setup: &mut Setup, kept: &BTreeMap<String, Value>) {
+    for (address, guide) in kept {
+        if let Some(guide) = guide.as_str() {
+            setup.apply(Change::Style { address: address.clone(), guide: guide.to_owned() });
+        }
+    }
 }
 
 /// The calendar's choices `prefs` holds, each it lacks or can't read at its default.
@@ -263,10 +276,8 @@ enum Job {
 pub(crate) struct Preferences {
     /// Where changes go; `None` once closed, or when no worker started.
     jobs: Option<Sender<Job>>,
-    /// Why writing started failing, each time it starts.
+    /// Why the preferences couldn't be read, or written from some change on.
     failures: Receiver<String>,
-    /// Why no worker started, until it is told.
-    unstarted: Option<String>,
 }
 
 impl Preferences {
@@ -276,12 +287,19 @@ impl Preferences {
         let kept = Kept::read(&prefs);
         let (jobs, inbox) = mpsc::channel();
         let (failed, failures) = mpsc::channel();
-        let mut writer = Writer { prefs, failing: false, failed, wake };
-        let (jobs, unstarted) = match rune::task::serve("ore-prefs", inbox, move |job| writer.run(job)) {
-            Ok(()) => (Some(jobs), None),
-            Err(err) => (None, Some(format!("Ore couldn’t start keeping your preferences: {err}."))),
+        // Sending fails only once the window has gone, and with it anyone to tell.
+        if let Some(why) = unread(&prefs) {
+            failed.send(why).ok();
+        }
+        let mut writer = Writer { prefs, unwritten: BTreeMap::new(), failed: failed.clone(), wake };
+        let jobs = match rune::task::serve("ore-prefs", inbox, move |job| writer.run(job)) {
+            Ok(()) => Some(jobs),
+            Err(err) => {
+                failed.send(format!("Ore couldn’t start keeping your preferences: {err}.")).ok();
+                None
+            }
         };
-        (Self { jobs, failures, unstarted }, kept)
+        (Self { jobs, failures }, kept)
     }
 
     /// Writes `preference`, after those changed before it.
@@ -292,9 +310,9 @@ impl Preferences {
         }
     }
 
-    /// Why keeping the preferences started failing since the last look, if it did.
+    /// Why the preferences couldn't be read, or keeping them started failing, if it wasn't told yet.
     pub(crate) fn failure(&mut self) -> Option<String> {
-        self.unstarted.take().or_else(|| self.failures.try_iter().last())
+        self.failures.try_recv().ok()
     }
 
     /// Writes nothing more, waiting a moment for the changes not yet written.
@@ -307,11 +325,29 @@ impl Preferences {
     }
 }
 
+/// Why `prefs` holds nothing of what an earlier run kept, if that is so: `rune::prefs` opens a file
+/// it can't read as an empty one, having put one that isn't JSON aside, beside where it was.
+fn unread(prefs: &Prefs) -> Option<String> {
+    let path = prefs.path()?;
+    match fs::read(path) {
+        Ok(_) => None,
+        Err(err) if err.kind() == ErrorKind::NotFound => {
+            let mut aside = path.as_os_str().to_owned();
+            aside.push(".bad");
+            let aside = Path::new(&aside);
+            let says =
+                || format!("Ore couldn’t read your preferences and starts afresh. They are in {}.", aside.display());
+            aside.exists().then(says)
+        }
+        Err(err) => Some(format!("Ore couldn’t read your preferences: {err}.")),
+    }
+}
+
 /// The worker's side: the preferences, written to as changes come.
 struct Writer {
     prefs: Prefs,
-    /// Whether the last write failed, so a run of failures is told once.
-    failing: bool,
+    /// What the file is still to hold, the newest under each key: what couldn't be written.
+    unwritten: BTreeMap<String, Value>,
     failed: Sender<String>,
     wake: Wake,
 }
@@ -320,93 +356,120 @@ impl Writer {
     fn run(&mut self, job: Job) -> ControlFlow<()> {
         match job {
             Job::Keep(preference) => {
-                match self.write(preference) {
-                    Ok(()) => self.failing = false,
-                    Err(err) if !self.failing => {
-                        self.failing = true;
-                        // Sending fails only once the window has gone, and with it anyone to tell.
-                        if self.failed.send(format!("Ore couldn’t keep your preferences: {err}.")).is_ok() {
-                            self.wake.wake();
-                        }
-                    }
-                    Err(_) => {}
+                // A run of failures is told once.
+                let failing = !self.unwritten.is_empty();
+                if let Err(err) = self.keep(preference)
+                    && !failing
+                    && self.failed.send(format!("Ore couldn’t keep your preferences: {err}.")).is_ok()
+                {
+                    self.wake.wake();
                 }
                 ControlFlow::Continue(())
             }
             Job::Close(done) => {
+                // The last chance of what couldn't be written, which the person was told of.
+                self.write().ok();
                 done.send(()).ok();
                 ControlFlow::Break(())
             }
         }
     }
 
-    /// Writes `preference` under its keys, each in a shape that reads back without Ore's types.
-    fn write(&mut self, preference: Preference) -> Result<(), PrefsError> {
-        let prefs = &mut self.prefs;
-        match preference {
+    fn keep(&mut self, preference: Preference) -> Result<(), PrefsError> {
+        let entries = self.entries(preference).map_err(PrefsError::Serialize)?;
+        self.unwritten.extend(entries);
+        self.write()
+    }
+
+    /// Writes what isn't yet, up to the first that can't be.
+    fn write(&mut self) -> Result<(), PrefsError> {
+        while let Some(entry) = self.unwritten.first_entry() {
+            self.prefs.set(entry.key(), entry.get())?;
+            entry.remove();
+        }
+        Ok(())
+    }
+
+    /// What is kept under `key`, be it written yet or not.
+    fn kept<T: FromPrefsValue>(&self, key: &str) -> Option<T> {
+        self.unwritten.get(key).map_or_else(|| self.prefs.get(key), T::from_prefs_value)
+    }
+
+    /// What the file is to hold for `preference`, by its keys, each in a shape that reads back without
+    /// Ore's types.
+    fn entries(&self, preference: Preference) -> Result<BTreeMap<String, Value>, String> {
+        let entries: Vec<Result<(String, Value), String>> = match preference {
             Preference::Sidebar(order, closed) => {
                 let closed: Vec<u64> = closed.into_iter().map(|account| account.0).collect();
-                prefs.set(SIDEBAR_ORDER, &order).and_then(|()| prefs.set(CLOSED_ACCOUNTS, &closed))
+                vec![entry(SIDEBAR_ORDER, &order), entry(CLOSED_ACCOUNTS, &closed)]
             }
-            Preference::Choice(Choice::Appearance(appearance)) => prefs.set(APPEARANCE, appearance.name()),
-            Preference::Choice(Choice::Panes(panes)) => prefs.set(PANES, panes.name()),
-            Preference::Choice(Choice::WindowTabs(on)) => prefs.set(USE_TABS, &on),
-            Preference::Choice(Choice::Renderer(renderer)) => prefs.set(RENDERER, renderer.name()),
-            Preference::Choice(Choice::ListDensity(density)) => prefs.set(LIST_DENSITY, density.name()),
+            Preference::Choice(Choice::Appearance(appearance)) => vec![entry(APPEARANCE, appearance.name())],
+            Preference::Choice(Choice::Panes(panes)) => vec![entry(PANES, panes.name())],
+            Preference::Choice(Choice::WindowTabs(on)) => vec![entry(USE_TABS, &on)],
+            Preference::Choice(Choice::Renderer(renderer)) => vec![entry(RENDERER, renderer.name())],
+            Preference::Choice(Choice::ListDensity(density)) => vec![entry(LIST_DENSITY, density.name())],
             Preference::Choice(Choice::RemoteContent(remote_content)) => {
-                prefs.set(LOAD_REMOTE_CONTENT, &(remote_content == RemoteContent::Load))
+                vec![entry(LOAD_REMOTE_CONTENT, &(remote_content == RemoteContent::Load))]
             }
-            Preference::Choice(Choice::SenderLogos(on)) => prefs.set(SENDER_LOGOS, &on),
-            Preference::Choice(Choice::GroupConversations(on)) => prefs.set(GROUP_CONVERSATIONS, &on),
-            Preference::Choice(Choice::InboxTabs(tabs)) => prefs.set(INBOX_TABS, &tabs.names()),
-            Preference::Choice(Choice::ConversationView(view)) => prefs.set(CONVERSATION_VIEW, view.name()),
-            Preference::Choice(Choice::ChatOrder(order)) => prefs.set(CHAT_NEWEST_FIRST, &order.is_newest_first()),
-            Preference::Choice(Choice::NewerMail(reveal)) => prefs.set(NEWER_MAIL, reveal.name()),
-            Preference::Choice(Choice::UndoSend(hold)) => prefs.set(UNDO_SEND_SECONDS, &hold.as_secs()),
-            Preference::Choice(Choice::UnreadBadge(on)) => prefs.set(UNREAD_BADGE, &on),
-            Preference::Choice(Choice::NotifyNewMail(notify)) => prefs.set(NOTIFY_NEW_MAIL, notify.name()),
-            Preference::Choice(Choice::EventAlerts(on)) => prefs.set(EVENT_ALERTS, &on),
-            Preference::Choice(Choice::SingleKeys(on)) => prefs.set(SINGLE_KEYS, &on),
-            Preference::Keymap(keymap) => prefs.set(KEYMAP, &keymap.written()),
-            Preference::TextScale(scale) => prefs.set(TEXT_SCALE, &scale.percent()),
-            Preference::CalendarView(kind) => prefs.set(CALENDAR_VIEW, kind.name()),
-            Preference::Calendar(CalendarChoice::WeekStart(start)) => prefs.set(WEEK_START, start.name()),
-            Preference::Calendar(CalendarChoice::Weekends(on)) => prefs.set(WEEKENDS, &on),
-            Preference::Calendar(CalendarChoice::BusyYear(on)) => prefs.set(BUSY_YEAR, &on),
-            Preference::Calendar(CalendarChoice::WeekNumbers(on)) => prefs.set(WEEK_NUMBERS, &on),
+            Preference::Choice(Choice::SenderLogos(on)) => vec![entry(SENDER_LOGOS, &on)],
+            Preference::Choice(Choice::GroupConversations(on)) => vec![entry(GROUP_CONVERSATIONS, &on)],
+            Preference::Choice(Choice::InboxTabs(tabs)) => vec![entry(INBOX_TABS, &tabs.names())],
+            Preference::Choice(Choice::ConversationView(view)) => vec![entry(CONVERSATION_VIEW, view.name())],
+            Preference::Choice(Choice::ChatOrder(order)) => vec![entry(CHAT_NEWEST_FIRST, &order.is_newest_first())],
+            Preference::Choice(Choice::NewerMail(reveal)) => vec![entry(NEWER_MAIL, reveal.name())],
+            Preference::Choice(Choice::UndoSend(hold)) => vec![entry(UNDO_SEND_SECONDS, &hold.as_secs())],
+            Preference::Choice(Choice::UnreadBadge(on)) => vec![entry(UNREAD_BADGE, &on)],
+            Preference::Choice(Choice::NotifyNewMail(notify)) => vec![entry(NOTIFY_NEW_MAIL, notify.name())],
+            Preference::Choice(Choice::EventAlerts(on)) => vec![entry(EVENT_ALERTS, &on)],
+            Preference::Choice(Choice::SingleKeys(on)) => vec![entry(SINGLE_KEYS, &on)],
+            Preference::Keymap(keymap) => vec![entry(KEYMAP, &keymap.written())],
+            Preference::TextScale(scale) => vec![entry(TEXT_SCALE, &scale.percent())],
+            Preference::CalendarView(kind) => vec![entry(CALENDAR_VIEW, kind.name())],
+            Preference::Calendar(CalendarChoice::WeekStart(start)) => vec![entry(WEEK_START, start.name())],
+            Preference::Calendar(CalendarChoice::Weekends(on)) => vec![entry(WEEKENDS, &on)],
+            Preference::Calendar(CalendarChoice::BusyYear(on)) => vec![entry(BUSY_YEAR, &on)],
+            Preference::Calendar(CalendarChoice::WeekNumbers(on)) => vec![entry(WEEK_NUMBERS, &on)],
             Preference::Calendar(CalendarChoice::WorkingHours(hours)) => {
-                prefs.set(DAY_START_HOUR, &hours.start()).and_then(|()| prefs.set(DAY_END_HOUR, &hours.end()))
+                vec![entry(DAY_START_HOUR, &hours.start()), entry(DAY_END_HOUR, &hours.end())]
             }
             Preference::Calendar(CalendarChoice::SecondZone(zone)) => {
-                prefs.set(SECOND_ZONE, zone.as_deref().unwrap_or_default())
+                vec![entry(SECOND_ZONE, zone.as_deref().unwrap_or_default())]
             }
-            Preference::Calendar(CalendarChoice::Declined(on)) => prefs.set(SHOW_DECLINED, &on),
-            Preference::Calendar(CalendarChoice::DimPast(on)) => prefs.set(DIM_PAST, &on),
-            Preference::Calendar(CalendarChoice::HourHeight(height)) => prefs.set(HOUR_HEIGHT, &height.whole()),
-            Preference::Layout(layout) => layout
-                .frame
-                .map_or(Ok(()), |frame| prefs.set(WINDOW_FRAME, &frame))
-                .and_then(|()| prefs.set(SIDEBAR_WIDTH, &layout.sidebar_width))
-                .and_then(|()| prefs.set(SIDEBAR_SHOWN, &layout.sidebar_shown)),
-            Preference::Workspace(tabs) => prefs.set(TABS, &tabs),
-            Preference::Alerts(alerts) => prefs.set(ALERTS, &alerts),
-            Preference::Ai(Change::Provider(provider)) => prefs.set(AI_PROVIDER, provider.map_or("", Provider::name)),
-            Preference::Ai(Change::Model(provider, model)) => prefs.set(&ai_model(provider), &model),
-            Preference::Ai(Change::Key(provider, kept)) => prefs.set(&ai_key(provider), &kept),
-            Preference::Ai(Change::Endpoint(endpoint)) => prefs.set(AI_ENDPOINT, &endpoint),
-            Preference::Ai(Change::Language(language)) => prefs.set(AI_LANGUAGE, language.map_or("", Language::code)),
+            Preference::Calendar(CalendarChoice::Declined(on)) => vec![entry(SHOW_DECLINED, &on)],
+            Preference::Calendar(CalendarChoice::DimPast(on)) => vec![entry(DIM_PAST, &on)],
+            Preference::Calendar(CalendarChoice::HourHeight(height)) => vec![entry(HOUR_HEIGHT, &height.whole())],
+            Preference::Layout(layout) => {
+                let frame = layout.frame.map(|frame| entry(WINDOW_FRAME, &frame));
+                let sidebar =
+                    [entry(SIDEBAR_WIDTH, &layout.sidebar_width), entry(SIDEBAR_SHOWN, &layout.sidebar_shown)];
+                frame.into_iter().chain(sidebar).collect()
+            }
+            Preference::Workspace(tabs) => vec![entry(TABS, &tabs)],
+            Preference::Alerts(alerts) => vec![entry(ALERTS, &alerts)],
+            Preference::Ai(Change::Provider(provider)) => vec![entry(AI_PROVIDER, provider.map_or("", Provider::name))],
+            Preference::Ai(Change::Model(provider, model)) => vec![entry(&ai_model(provider), &model)],
+            Preference::Ai(Change::Key(provider, kept)) => vec![entry(&ai_key(provider), &kept)],
+            Preference::Ai(Change::Endpoint(endpoint)) => vec![entry(AI_ENDPOINT, &endpoint)],
+            Preference::Ai(Change::Language(language)) => vec![entry(AI_LANGUAGE, language.map_or("", Language::code))],
             Preference::Ai(style @ Change::Style { .. }) => {
                 // The guides are kept together, so those kept so far take the change in as the
-                // setup itself does.
-                let mut kept = Setup::default();
-                for (address, guide) in prefs.get::<BTreeMap<String, String>>(AI_STYLES).unwrap_or_default() {
-                    kept.apply(Change::Style { address, guide });
-                }
-                kept.apply(style);
-                prefs.set(AI_STYLES, kept.styles())
+                // setup itself does, beside what was none.
+                let mut kept: BTreeMap<String, Value> = self.kept(AI_STYLES).unwrap_or_default();
+                let mut setup = Setup::default();
+                read_styles(&mut setup, &kept);
+                setup.apply(style);
+                kept.retain(|_, guide| guide.as_str().is_none());
+                let guides = setup.styles().iter().map(|(address, guide)| (address.clone(), guide.as_str().into()));
+                kept.extend(guides);
+                vec![entry(AI_STYLES, &kept)]
             }
-        }
+        };
+        entries.into_iter().collect()
     }
+}
+
+fn entry(key: &str, value: &(impl ToPrefsValue + ?Sized)) -> Result<(String, Value), String> {
+    Ok((key.to_owned(), value.to_prefs_value()?))
 }
 
 pub(crate) mod record;

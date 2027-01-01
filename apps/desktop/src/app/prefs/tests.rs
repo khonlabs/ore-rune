@@ -1,4 +1,5 @@
 use std::fs;
+use std::sync::Arc;
 
 use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::{Category, fixture};
@@ -7,9 +8,17 @@ use ore_feature_workspace::{Place, Shows, Workspace};
 use ore_ui::keys::{Change as KeyChange, Keys};
 
 use super::*;
+use crate::app::fake_web::FakeWeb;
+use crate::app::{App, Outside};
+use crate::testing::{said, settle, window};
 
 fn wake() -> Wake {
     Wake::default()
+}
+
+/// The person writes from `address` as `guide` says.
+fn style(address: &str, guide: &str) -> Change {
+    Change::Style { address: address.to_owned(), guide: guide.to_owned() }
 }
 
 #[test]
@@ -294,8 +303,8 @@ fn preferences_that_cant_be_written_say_so_once_however_many_changes_fail() {
     let folder = tempfile::tempdir().unwrap();
     // A file where the preferences' folder would be: nothing can be written inside it.
     let blocked = folder.path().join("blocked");
-    fs::write(&blocked, "").unwrap();
     let (mut preferences, _) = Preferences::start(Prefs::at(blocked.join("prefs.json")), wake());
+    fs::write(&blocked, "").unwrap();
     preferences.keep(Preference::Sidebar(vec!["flagged"], Vec::new()));
     preferences.keep(Preference::Sidebar(vec!["all-mail"], Vec::new()));
     preferences.close();
@@ -303,6 +312,105 @@ fn preferences_that_cant_be_written_say_so_once_however_many_changes_fail() {
     let why = preferences.failure().expect("it says why");
     assert!(why.starts_with("Ore couldn’t keep your preferences: "), "{why}");
     assert_eq!(preferences.failure(), None);
+}
+
+#[test]
+fn what_couldnt_be_written_is_once_it_can_be_with_the_next_change_or_as_ore_closes() {
+    let folder = tempfile::tempdir().unwrap();
+    let blocked = folder.path().join("blocked");
+    let path = blocked.join("prefs.json");
+    for next in [Some(style("ploy@ore.example", "- Brief")), None] {
+        fs::write(&blocked, "").unwrap();
+        let (failed, failures) = mpsc::channel();
+        let mut writer = Writer { prefs: Prefs::at(&path), unwritten: BTreeMap::new(), failed, wake: wake() };
+        for change in [
+            Preference::Choice(Choice::SenderLogos(false)),
+            Preference::Choice(Choice::SenderLogos(true)),
+            Preference::Ai(style("nok@ore.example", "- Formal")),
+        ] {
+            assert!(writer.run(Job::Keep(change)).is_continue());
+        }
+        assert_eq!(failures.try_iter().count(), 1, "told once, however many are tried");
+
+        fs::remove_file(&blocked).unwrap();
+        let (closes, brief) = if next.is_some() { (false, "- Brief") } else { (true, "") };
+        let job = next.map_or(Job::Close(mpsc::channel().0), |style| Job::Keep(Preference::Ai(style)));
+        assert_eq!(writer.run(job).is_break(), closes);
+        assert_eq!(failures.try_iter().count(), 0);
+        let prefs = Prefs::at(&path);
+        assert_eq!(prefs.get(SENDER_LOGOS), Some(true), "the later of the two");
+        let ai = Kept::read(&prefs).ai;
+        assert_eq!((ai.style("nok@ore.example"), ai.style("ploy@ore.example")), ("- Formal", brief));
+        fs::remove_dir_all(&blocked).unwrap();
+    }
+}
+
+#[test]
+fn what_ore_cant_read_among_keys_and_styles_costs_the_rest_nothing_and_stays_in_the_file() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("prefs.json");
+    let written = r#"{
+        "shortcuts.keys": { "message.archive": ["y"], "answer.reply": ["hyperspace+r"], "list.next": 7 },
+        "ai.styles": { "nok@ore.example": "- Formal", "ploy@ore.example": { "later": "- Brief" } }
+    }"#;
+    fs::write(&path, written).unwrap();
+    let (mut preferences, kept) = Preferences::start(Prefs::at(&path), wake());
+    assert_eq!(kept.keymap.written().len(), 3);
+    assert_eq!(kept.ai.style("nok@ore.example"), "- Formal");
+
+    let mut keymap = kept.keymap;
+    keymap.change(KeyChange { name: "message.archive", keys: Some(Keys::single('h')) });
+    preferences.keep(Preference::Keymap(keymap));
+    preferences.keep(Preference::Ai(style("nok@ore.example", "- Warm")));
+    preferences.close();
+    let prefs = Prefs::at(&path);
+    let held = |key| prefs.get::<BTreeMap<String, Value>>(key).unwrap();
+    let unread = Value::Object(vec![("later".to_owned(), "- Brief".into())]);
+    assert_eq!(
+        held(KEYMAP),
+        BTreeMap::from([
+            ("message.archive".to_owned(), vec!["h"].into()),
+            ("answer.reply".to_owned(), vec!["hyperspace+r"].into()),
+            ("list.next".to_owned(), 7.into()),
+        ])
+    );
+    let styles = [("nok@ore.example".to_owned(), "- Warm".into()), ("ploy@ore.example".to_owned(), unread)];
+    assert_eq!(held(AI_STYLES), BTreeMap::from(styles));
+}
+
+#[test]
+fn a_file_that_cant_be_read_is_told_of_once_with_where_it_is() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("prefs.json");
+    let start = || Preferences::start(Prefs::at(&path), wake());
+    assert_eq!(start().0.failure(), None, "none yet, as Ore first opens");
+
+    fs::write(&path, "{ \"appearance\": \"dark\"").unwrap();
+    let (mut preferences, kept) = start();
+    assert_eq!(kept.choices, Choices::DEFAULT);
+    let why = preferences.failure().expect("it says so");
+    assert!(why.starts_with("Ore couldn’t read your preferences") && why.contains("prefs.json.bad"), "{why}");
+    assert_eq!(preferences.failure(), None);
+    preferences.keep(Preference::Choice(Choice::SenderLogos(false)));
+    preferences.close();
+    assert_eq!(start().0.failure(), None, "it holds what was kept since");
+
+    // A folder where the file would be can't be read as one.
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    assert!(start().0.failure().is_some());
+}
+
+#[test]
+fn the_window_says_that_the_preferences_couldnt_be_read_as_it_opens() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("prefs.json");
+    fs::write(&path, "dark, please").unwrap();
+    let outside = Outside { prefs: Prefs::at(&path), ..Outside::memory(Arc::new(FakeWeb::default()), None) };
+    let (mut rt, woken) = window(App::on_file(folder.path().join("Mail.sqlite"), outside));
+    settle(&mut rt, &woken);
+    let told = said(&rt);
+    assert!(told.iter().any(|says| says.starts_with("Ore couldn’t read your preferences")), "{told:?}");
 }
 
 #[test]
@@ -353,12 +461,9 @@ fn how_the_assistant_is_set_up_is_there_the_next_time_ore_starts_and_never_its_k
 
 #[test]
 fn the_persons_language_and_how_they_write_are_there_the_next_time_ore_starts() {
-    use ore_ai::{Change, Language, Setup};
-
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("prefs.json");
     let (mut preferences, _) = Preferences::start(Prefs::at(&path), wake());
-    let style = |address: &str, guide: &str| Change::Style { address: address.to_owned(), guide: guide.to_owned() };
     let changes = [
         Change::Language(Some(Language::Thai)),
         style("Nok@example.com", "- Brief and warm"),
