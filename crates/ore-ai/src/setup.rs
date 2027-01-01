@@ -19,6 +19,9 @@ pub struct Setup {
     keys: [bool; 4],
     /// The compatible server's address, as written.
     pub endpoint: String,
+    /// The server the compatible server's key was saved for ([`Endpoint::server`]), which alone it is
+    /// ever sent to; empty while there is none.
+    key_server: String,
     /// The person's own language: mail is translated into it, and summaries and answers are
     /// written in it. None until they name one, and those follow the mail.
     pub language: Option<Language>,
@@ -37,6 +40,8 @@ pub enum Change {
     /// Whether Ore keeps a key for a provider: true once the credential store has it, false once
     /// it is forgotten.
     Key(Provider, bool),
+    /// The server the compatible server's key was saved for, as [`Endpoint::server`] names it.
+    KeyServer(String),
     /// The compatible server's address, as written.
     Endpoint(String),
     /// The person's own language; none to follow the mail.
@@ -45,12 +50,16 @@ pub enum Change {
     Style { address: String, guide: String },
 }
 
-/// What asking a provider takes, but its key: it, the model, and where its API is.
+/// What asking a provider takes: it, the model, where its API is, and whether it goes with the key
+/// Ore keeps.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ready {
     pub provider: Provider,
     pub model: String,
     pub endpoint: Endpoint,
+    /// Whether Ore keeps a key for it ([`Setup::has_key`]): the key itself is read from the
+    /// credential store as it is asked.
+    pub keyed: bool,
 }
 
 /// What Ore offers of the assistant where the person reads and writes.
@@ -81,7 +90,13 @@ impl Setup {
         match change {
             Change::Provider(provider) => replace(&mut self.provider, provider),
             Change::Model(provider, model) => replace(&mut self.models[provider.index()], model.trim().to_owned()),
-            Change::Key(provider, kept) => replace(&mut self.keys[provider.index()], kept),
+            Change::Key(provider, kept) => {
+                if provider == Provider::Compatible {
+                    self.note_key_server(kept);
+                }
+                replace(&mut self.keys[provider.index()], kept)
+            }
+            Change::KeyServer(server) => replace(&mut self.key_server, server),
             Change::Endpoint(endpoint) => replace(&mut self.endpoint, endpoint.trim().to_owned()),
             Change::Language(language) => replace(&mut self.language, language),
             Change::Style { address, guide } => {
@@ -111,9 +126,38 @@ impl Setup {
         &self.models[provider.index()]
     }
 
-    /// Whether Ore keeps a key for `provider`.
+    /// Whether Ore keeps a key for `provider`, as it is set up: the compatible server's is for the
+    /// server it was saved for alone, and there is none for another address.
     pub fn has_key(&self, provider: Provider) -> bool {
-        self.keys[provider.index()]
+        self.keys[provider.index()] && (provider != Provider::Compatible || self.server() == self.key_server)
+    }
+
+    /// The server the compatible server's key was saved for, as [`Endpoint::server`] names it; empty
+    /// while there is no key.
+    pub fn key_server(&self) -> &str {
+        &self.key_server
+    }
+
+    /// What changes once a key the person gives now for `provider` is kept: that there is one, and
+    /// first, for the compatible server's, which server it is for.
+    pub fn keeping_key(&self, provider: Provider) -> Vec<Change> {
+        let server = (provider == Provider::Compatible).then(|| Change::KeyServer(self.server()));
+        server.into_iter().chain([Change::Key(provider, true)]).collect()
+    }
+
+    /// The server the compatible server's address is on; empty while it is no address.
+    fn server(&self) -> String {
+        self.endpoint(Provider::Compatible).map(|endpoint| endpoint.server()).unwrap_or_default()
+    }
+
+    /// Forgets which server the compatible server's key was for with the key itself. A key kept with
+    /// none named, as an earlier Ore kept it, is for the address kept beside it.
+    fn note_key_server(&mut self, kept: bool) {
+        if !kept {
+            self.key_server.clear();
+        } else if self.key_server.is_empty() {
+            self.key_server = self.server();
+        }
     }
 
     /// Where `provider`'s API is: its own, or the compatible server's address.
@@ -139,7 +183,7 @@ impl Setup {
         if model.is_empty() {
             return Err(Unready::NoModel);
         }
-        Ok(Ready { provider, model: model.to_owned(), endpoint })
+        Ok(Ready { provider, model: model.to_owned(), endpoint, keyed: self.has_key(provider) })
     }
 
     /// What Ore offers of the assistant, as it is set up.

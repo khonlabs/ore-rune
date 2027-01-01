@@ -1,6 +1,7 @@
-use rune::{Key, KeyEvent, Mods};
+use rune::{InputSource, Key, KeyEvent, Mods};
 
 use super::from_browser;
+use crate::keys::follow_input_source;
 
 #[test]
 fn a_key_over_a_page_is_the_one_the_window_hears() {
@@ -27,4 +28,8 @@ fn a_key_in_another_script_is_the_one_a_us_keyboard_has_there() {
     assert_eq!(press("ำ", "KeyE", Mods::NONE), typed("e"));
     assert_eq!(press("ฎ", "KeyE", Mods { shift: true, ..Mods::NONE }), typed("E"));
     assert_eq!(press("ำ", "", Mods::NONE), None, "nowhere to place it");
+
+    follow_input_source(&InputSource::new().with_ascii_capable(false));
+    assert_eq!(press("/", "Digit2", Mods::NONE), typed("2"), "a sign of Latin too, once the layout is known");
+    follow_input_source(&InputSource::UNKNOWN);
 }

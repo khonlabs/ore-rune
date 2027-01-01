@@ -101,6 +101,10 @@ impl ComposerHost for App {
         self.bodies.enclosed_picture(composer, source)
     }
 
+    fn loads_enclosed_from_web(&self, composer: ComposerId) -> bool {
+        self.loads_enclosed_from_web(composer)
+    }
+
     fn picture(&self, composer: ComposerId, content_id: &str) -> Picture<'_> {
         self.bodies.drafted_picture(composer, content_id)
     }

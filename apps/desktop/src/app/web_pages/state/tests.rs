@@ -103,11 +103,11 @@ fn a_page_is_as_large_as_the_person_reads() {
 }
 
 #[test]
-fn pictures_allowed_from_the_web_have_the_page_open_made_again() {
+fn pictures_allowed_from_the_web_or_no_longer_have_the_page_open_made_again() {
     let mut state = after([prepared(LIGHT)]);
-    assert_eq!(step(&mut state, Event::WebLoads), [], "it asks for them as it opens");
+    assert_eq!(step(&mut state, Event::WebTurned), [], "it asks for them as it opens");
     let mut state = after(to_shown());
-    assert_eq!(step(&mut state, Event::WebLoads), [Effect::Prepare(LIGHT), Effect::Redraw]);
+    assert_eq!(step(&mut state, Event::WebTurned), [Effect::Prepare(LIGHT), Effect::Redraw]);
     assert_eq!(state.shows(), Shows::Drawing, "Ore draws them as they come meanwhile");
 }
 

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
-use ore_core::document::Href;
+use ore_core::document::{Href, RemoteContent};
 use ore_core::{
     Account, AccountId, Action, Address, Answer, Attachments, Body, Flags, Header, InlineImage, MailIntent,
     MailboxRole, MessageId, OutgoingAttachment, OutgoingMessage, Prefill, Provider, RemoteMailbox, RemoteMailboxId,
@@ -12,15 +12,18 @@ use ore_core::{
 };
 use ore_feature_assistant::Drafted;
 use ore_feature_composer::{self as composer, Request, Unattached};
+use ore_feature_settings::Choice;
 use ore_mime::builder::{Purpose, build};
 use ore_mime::document::taken_up;
 use ore_mime::message::ParsedMessage;
 use ore_mime::text::plain_text;
 use ore_sync::demo::DemoServer;
+use ore_ui::format;
 use rune::{Key, QuitReason, QuitResponse, Runtime};
 
 use super::originals::Originals;
 use crate::app::App;
+use crate::app::fake_web::FakeWeb;
 use crate::app::sync::Providers;
 use crate::testing::{
     SERVED, click, command, demo, inbox_server, photograph, press, reading, rows, sent_from, served, settle,
@@ -254,6 +257,41 @@ fn a_forward_shows_the_message_it_forwards_as_it_was_written_with_its_pictures()
     rt.update(|app, _| app.dock = ore_feature_composer::Dock::default());
     settle(&mut rt, &woken);
     assert!(rt.state.bodies.enclosed_page(composer).is_none(), "let go once no composer shows it");
+}
+
+#[test]
+fn what_a_forward_encloses_loads_from_the_web_only_where_reading_it_does() {
+    let logo = "https://x.example/logo.svg";
+    let web = Arc::new(FakeWeb::with(logo, br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="2"/>"#));
+    let mut app = App::demo(web.clone(), None);
+    app.open_scope(Scope::Mailbox(fixture::PERSONAL_INBOX));
+    let open = rows(&app)[0];
+    app.open_message(open);
+    let (mut rt, woken) = window(app);
+    let html = format!(r#"<p>As we ship it:</p><p><img src="{logo}" alt="Logo"></p>"#);
+    let body = Body { html: Some(html.clone()), plain: plain_text(&html), ..Body::default() };
+    rt.update(|app, _| app.store.set_body(open, body).unwrap());
+    settle(&mut rt, &woken);
+    click(&mut rt, &woken, "reader-forward");
+    let composer = rt.state.dock.enclosures().map(|(id, _)| id).next().expect("a forward encloses");
+    let loaded = |rt: &Runtime<App>| {
+        let picture = rt.state.bodies.enclosed_picture(composer, ore_core::document::SourceId(0));
+        matches!(picture, ore_feature_reader::Picture::Loaded(_))
+    };
+    assert!(!loaded(&rt) && web.asked().is_empty(), "the person hasn't let it");
+
+    rt.update(|app, _| {
+        app.make_choice(Choice::RemoteContent(RemoteContent::Load));
+        app.store.apply(&MailIntent::one(Action::MarkJunk, open), format::now()).unwrap();
+    });
+    settle(&mut rt, &woken);
+    assert!(!loaded(&rt) && web.asked().is_empty(), "nor does mail in Junk load them on its own");
+
+    rt.update(|app, _| {
+        app.store.apply(&MailIntent::one(Action::MoveToInbox, open), format::now()).unwrap();
+    });
+    settle(&mut rt, &woken);
+    assert!(loaded(&rt), "in the composer already open too");
 }
 
 /// Whether element `key` stands in what shows of the page of `open`, once what moves has come to

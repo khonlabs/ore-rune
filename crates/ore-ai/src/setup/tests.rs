@@ -84,6 +84,71 @@ fn forgetting_the_key_makes_the_provider_unready() {
     assert_eq!(setup.ready(), None);
 }
 
+/// A compatible server at `address`, whose key was saved there.
+fn keyed_at(address: &str) -> Setup {
+    let mut setup = with([
+        Change::Provider(Some(Provider::Compatible)),
+        Change::Model(Provider::Compatible, "llama".to_owned()),
+        Change::Endpoint(address.to_owned()),
+    ]);
+    for change in setup.keeping_key(Provider::Compatible) {
+        setup.apply(change);
+    }
+    setup
+}
+
+#[test]
+fn a_compatible_servers_key_is_for_the_server_it_was_saved_for_alone() {
+    let mut setup = keyed_at("https://openrouter.ai/api/v1");
+    assert!(setup.has_key(Provider::Compatible));
+    assert!(setup.ready().unwrap().keyed);
+
+    setup.apply(Change::Endpoint("https://openrouter.ai/api/v2".to_owned()));
+    assert!(setup.has_key(Provider::Compatible), "the same server, by another path");
+
+    for elsewhere in ["https://openrouter.example/api/v1", "https://openrouter.ai:8443/v1", "http://localhost:11434"] {
+        setup.apply(Change::Endpoint(elsewhere.to_owned()));
+        assert!(!setup.has_key(Provider::Compatible), "{elsewhere} has no key");
+        assert!(!setup.ready().unwrap().keyed, "{elsewhere} is asked without one");
+    }
+    setup.apply(Change::Endpoint("no address".to_owned()));
+    assert!(!setup.has_key(Provider::Compatible));
+
+    setup.apply(Change::Endpoint("https://openrouter.ai/api/v1".to_owned()));
+    assert!(setup.has_key(Provider::Compatible), "back at its server, it is there as it was");
+}
+
+#[test]
+fn a_key_saved_for_another_server_takes_the_place_of_the_one_before() {
+    let mut setup = keyed_at("https://openrouter.ai/api/v1");
+    setup.apply(Change::Endpoint("https://api.groq.com/openai/v1".to_owned()));
+    for change in setup.keeping_key(Provider::Compatible) {
+        setup.apply(change);
+    }
+    assert!(setup.has_key(Provider::Compatible));
+    setup.apply(Change::Endpoint("https://openrouter.ai/api/v1".to_owned()));
+    assert!(!setup.has_key(Provider::Compatible), "its key is no longer the one kept");
+
+    setup.apply(Change::Key(Provider::Compatible, false));
+    assert_eq!(setup.key_server(), "", "forgotten with the key");
+}
+
+#[test]
+fn a_key_kept_without_its_server_is_for_the_address_kept_beside_it() {
+    // As an earlier Ore kept them.
+    let mut setup =
+        with([Change::Endpoint("https://openrouter.ai/api/v1".to_owned()), Change::Key(Provider::Compatible, true)]);
+    assert!(setup.has_key(Provider::Compatible));
+    setup.apply(Change::Endpoint("https://openrouter.example/v1".to_owned()));
+    assert!(!setup.has_key(Provider::Compatible));
+}
+
+#[test]
+fn a_providers_own_key_needs_no_server_named() {
+    let setup = with([]);
+    assert_eq!(setup.keeping_key(Provider::Claude), [Change::Key(Provider::Claude, true)]);
+}
+
 #[test]
 fn every_provider_is_kept_by_a_name_it_is_found_by() {
     for provider in Provider::ALL {

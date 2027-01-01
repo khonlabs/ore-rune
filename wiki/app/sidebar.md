@@ -30,8 +30,12 @@ sources:
   - scene `filing` แสดงแถวที่มีเมลค้างอยู่
 - **preferences (`app/prefs.rs`)** — `prefs.json` ใน config folder ของ Ore ผ่าน `rune::prefs::Prefs`:
   - อ่านครั้งเดียวตอนสร้าง `App` ก่อน frame แรก เพราะ frame แรกแสดงมัน (ไฟล์ไม่กี่บรรทัด) — ครั้งเดียวที่ UI thread อ่านไฟล์
-  - `Preferences::keep(Preference)` ส่งให้ worker (`rune::task::serve("ore-prefs")`) เขียนตามลำดับที่เปลี่ยน; เขียนไม่ได้ →
-    บอกครั้งเดียวต่อช่วงที่ล้ม (notice ปัญหา); `close` ตอน quit รอที่ยังไม่ได้เขียนไม่เกิน 2 s แบบเดียวกับเมล
+  - `Preferences::keep(Preference)` ส่งให้ worker (`rune::task::serve("ore-prefs")`) เขียนตามลำดับที่เปลี่ยน; `close` ตอน quit รอที่ยังไม่ได้เขียนไม่เกิน 2 s แบบเดียวกับเมล
+  - เขียนไม่ได้ → `Writer` เก็บค่าล่าสุดของแต่ละ key ไว้ ลองใหม่ก่อนงานถัดไปและตอนปิด และบอกครั้งเดียวต่อช่วงที่ล้ม (notice ปัญหา). Rune เองเก็บค่าที่เขียนไม่ได้ไว้แค่ใน memory
+    และทิ้งมันเมื่อ `set` ถัดไปสำเร็จ
+  - ไฟล์ที่อ่านไม่ได้ Rune เปิดเป็นไฟล์ว่างโดยไม่บอก (ที่ไม่ใช่ JSON ถูกย้ายไปเป็น `prefs.json.bad`) — `unread` ดูหลังเปิดและบอกครั้งเดียวผ่านทางเดียวกับที่เขียนไม่ได้ (`Preferences::failure`)
+    พร้อมที่อยู่ของไฟล์เดิม
+  - `shortcuts.keys` และ `ai.styles` อ่านทีละรายการ: รายการที่อ่านไม่ออกไม่พาที่เหลือหายไป และอยู่ในไฟล์ตามเดิมเมื่อเขียนรายการอื่น
   - ค่าที่อ่านไม่ได้ (ชนิดผิด หรือค่านอกตัวเลือก เช่น undo send ที่ไม่อยู่ใน `UNDO_SEND_CHOICES`) เป็นค่าเริ่มต้นของมัน;
     key คงที่: `sidebar.order`, `sidebar.closed-accounts`, `appearance`, `window.panes`, `reading.load-remote-content`,
     `sending.undo-send-seconds`, `shortcuts.single-keys`, `shortcuts.keys` ([คีย์ลัด](shortcuts.md)), `reading.text-scale-percent`, `inbox.tabs` — หนึ่ง key ต่อหนึ่ง `Choice`

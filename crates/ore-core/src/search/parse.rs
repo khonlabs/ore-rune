@@ -9,11 +9,22 @@ const FIRST_BUDDHIST_ERA_YEAR: i16 = 2400;
 const BUDDHIST_ERA_OFFSET: i16 = 543;
 
 pub(super) fn parse(input: &str) -> SearchQuery {
+    read(tokenize(input))
+}
+
+/// Each word, phrase and operator of `input` read on its own, `OR` and an operator still missing its
+/// value left out.
+pub(super) fn parse_each(input: &str) -> Vec<SearchQuery> {
+    let tokens = tokenize(input).into_iter().filter(|token| !token.is_or());
+    tokens.map(|token| read([token])).filter(|query| !query.is_empty()).collect()
+}
+
+fn read(tokens: impl IntoIterator<Item = Token>) -> SearchQuery {
     let mut query = SearchQuery::default();
     let mut pending_or = false;
     // Whether the token before was a category, which `OR` may put another beside.
     let mut after_category = false;
-    for token in tokenize(input) {
+    for token in tokens {
         if token.is_or() {
             pending_or = after_category || !query.clauses.is_empty();
             continue;
@@ -82,7 +93,10 @@ fn apply(query: &mut SearchQuery, token: &Token) -> Option<Term> {
         },
         "in" | "label" | "category" if value.is_empty() => {}
         // Gmail reads the two alike: a place of its own (`label:inbox`), else a label's name (`in:receipts`).
-        "in" | "label" => query.location = Some(location(value).unwrap_or_else(|| Location::Label(value.to_owned()))),
+        "in" | "label" => {
+            let place = location(value).unwrap_or_else(|| Location::Label(value.to_owned()));
+            if positive { query.location = Some(place) } else { query.outside.push(place) }
+        }
         "after" | "since" => query.after = Some(day(value)?),
         "before" => query.before = Some(day(value)?),
         "newer_than" | "newer" => query.after = Some(span(value)?),

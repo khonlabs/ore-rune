@@ -212,12 +212,20 @@ impl SettingsHost for App {
         App::change_shortcuts(self, changes);
     }
 
+    fn restore_shortcuts(&mut self) {
+        App::restore_shortcuts(self);
+    }
+
     fn store(&self) -> &MailStore {
         &self.store
     }
 
     fn edit_account(&mut self, id: AccountId, edit: AccountEdit) {
         App::edit_account(self, id, edit);
+    }
+
+    fn unblock(&mut self, id: AccountId, email: &str) {
+        self.block_sender(id, email, false);
     }
 
     fn filter_existing(&mut self, id: AccountId, filter: &Filter) {
@@ -280,6 +288,10 @@ impl SettingsHost for App {
         calendar::settings_page(self, k, layer)
     }
 
+    fn close_calendar_settings(&mut self) {
+        self.calendar.half.close_settings();
+    }
+
     fn ai_setup(&self) -> &ore_ai::Setup {
         self.assistant.setup()
     }
@@ -288,12 +300,12 @@ impl SettingsHost for App {
         App::change_ai(self, change)
     }
 
-    fn keep_key(&mut self, provider: ore_ai::Provider, key: ore_core::Secret) -> AskId {
-        self.assistant.keep(provider, key)
+    fn keep_key(&mut self, provider: ore_ai::Provider, key: ore_core::Secret) {
+        self.assistant.keep(provider, key);
     }
 
-    fn forget_key(&mut self, provider: ore_ai::Provider) -> AskId {
-        self.assistant.forget(provider)
+    fn forget_key(&mut self, provider: ore_ai::Provider) {
+        self.assistant.forget(provider);
     }
 
     fn learn_style(&mut self, id: AccountId) -> AskId {

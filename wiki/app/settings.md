@@ -8,16 +8,15 @@ sources:
 
 เกี่ยวข้อง: [คีย์ลัด](shortcuts.md), [Sidebar และ preferences](sidebar.md)
 
-- **`Choices`** — สิ่งที่ผู้ใช้เลือกสำหรับทั้ง app: `appearance` (System/Light/Dark), `panes` (`PaneStyle`: Separate/Joined,
-  แถว Panes ใต้ Theme), `remote_content` (Ask/Load), `renderer` (Ore/Web View/Automatic: [หน้าเมลใน web view](../mail/web-view.md);
-  ไม่มีแถวนี้ที่ที่ระบบไม่มี web view ให้ใช้), `sender_logos`
-  (ดู [Avatars](../mail/avatars.md)),
-  `undo_send` (`Duration` จาก `UNDO_SEND_CHOICES`: 0, 5, 10, 20, 30 s), `single_keys`, `unread_badge`, `notify_new_mail`
-  (ดู [เมลใหม่](../sync/new-mail.md)), `inbox_tabs` (ดู [แท็บของ Inbox](../mail/inbox-tabs.md)); เปลี่ยนทีละ `Choice`
-  ผ่าน `SettingsHost::make_choice` → `App::make_choice` เปลี่ยนค่าแล้วส่ง `Preference::Choice` ให้ worker เก็บ;
-  มีผลทันทีที่ที่ใช้มัน (reader อ่าน `remote_content`/`single_keys` ผ่าน `ReaderHost`, outbox อ่าน `undo_send` ตอนส่ง)
+- **`Choices`** — สิ่งที่ผู้ใช้เลือกสำหรับทั้ง app เปลี่ยนทีละ `Choice` ผ่าน `SettingsHost::make_choice` → `App::make_choice`
+  เปลี่ยนค่าแล้วส่ง `Preference::Choice` ให้ worker เก็บ; มีผลทันทีที่ที่ใช้มัน แม้กับสิ่งที่เปิดอยู่แล้ว. อยู่สองหน้า แบ่งตามสิ่งที่มันเปลี่ยน:
+  - **General** — Ore ในฐานะ app บนเครื่อง: หน้าตาของหน้าต่าง (ธีม, pane, แท็บ), สิ่งที่บอกนอกหน้าต่าง ([เมลใหม่](../sync/new-mail.md),
+    [เตือนก่อน event](../calendar/alerts.md), เลขบนไอคอน), default mail app และ [Updates](updates.md)
+  - **Mail** — list, [แท็บของ Inbox](../mail/inbox-tabs.md), การอ่าน ([Chat](../mail/chat.md), [web view](../mail/web-view.md),
+    [รูปจากเว็บ](../mail/page.md), [logo](../mail/avatars.md)) และการส่ง
+  - แถวที่ไม่มีผลกับสิ่งที่เลือกอยู่ไม่แสดง: Newest message on top มีเฉพาะขณะอ่านเป็น Chat, Show designed mail with เฉพาะระบบที่มี web view
 - **ไอคอนของ app (`app/icon`)** — Dock บน Mac, taskbar บน Windows นับเมลที่ยังไม่อ่านใน inbox เท่ากับ All Inboxes ขณะ
-  `unread_badge` เปิด (หัวข้อ Dock/Taskbar ในหน้า General; Linux ไม่แสดงอะไรบนไอคอน จึงไม่มีหัวข้อนี้); `on_window` ส่ง
+  `unread_badge` เปิด (แถวใน Notifications ของ General; Linux ไม่แสดงอะไรบนไอคอน จึงไม่มีแถวนี้); `on_window` ส่ง
   `WindowHandle` ทุกครั้งที่ระบบสร้างหน้าต่าง แล้ว `App::poll` บอกไอคอน (`Taskbar`) เฉพาะเมื่อจำนวนเปลี่ยน พร้อมคำที่ screen reader อ่าน
 - **default mail app (`settings/mail_app`, `app/mail_app`)** — เฉพาะ Mac: แถว System › Default mail app บอก app ที่เปิดลิงก์
   `mailto:` และปุ่ม Make Ore Default
@@ -39,6 +38,7 @@ sources:
 - **theme** — `App::poll` บอกหน้าต่างด้วย `tx.set_color_scheme` เฉพาะเมื่อเปลี่ยน (`window_appearance`), ส่วน view ตัดสินเองว่ามืดไหม
   (`Appearance::is_dark(cx.system_dark())`) เพราะบาง platform บังคับ scheme แล้ว `system_dark` ไม่ตาม
 - **panel** — `Settings { state: Closed { last } | Open { page } }`: เปิดคืนที่หน้าเดิม, `show` ได้เฉพาะตอนเปิด; rune-kit `Dialog`
-  640×560 มี tab (`SegmentedControl::as_tabs`, `scrolls(false)`: สี่หน้าพอดี panel เสมอ จึงไม่เลื่อนข้าง และขอบของร่องไม่ถูก
-  clip) เหนือหน้าที่ scroll ได้ แต่ละหน้า key ของตัวเองจึงเปิดที่บนสุด; เปิดด้วยปุ่ม gear ที่ footer ของ sidebar หรือ ⌘,
+  640×560 มี tab (`SegmentedControl::as_tabs`, `scrolls(false)`: ทุกหน้าพอดี panel เสมอ จึงไม่เลื่อนข้าง และขอบของร่องไม่ถูก
+  clip) เหนือหน้าที่ scroll ได้ แต่ละหน้า และหน้าของแต่ละ account มี key ของตัวเองจึงเปิดที่บนสุด; ออกจากหน้าทางไหนก็ผ่าน
+  `leave_page` ที่เก็บสิ่งที่พิมพ์ค้างและปิดเมนูของหน้า Calendar; เปิดด้วยปุ่ม gear ที่ footer ของ sidebar หรือ ⌘,
   (`settings::OPEN`); ระหว่างเปิด คีย์ของหน้าต่างไม่ทำงาน

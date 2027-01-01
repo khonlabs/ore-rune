@@ -10,7 +10,7 @@
 use ore_core::adding::Reconnection;
 use ore_core::document::Href;
 use ore_core::sync::Status;
-use ore_core::{Account, AccountEdit, AccountId, MailStore, PendingWork, Revocation, SenderAlias};
+use ore_core::{Account, AccountEdit, AccountId, Filter, MailStore, PendingWork, Revocation, SenderAlias};
 use ore_ui::{format, icons, space, widgets};
 use rune::{El, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, TextInput};
@@ -66,10 +66,18 @@ pub(crate) struct Editor {
     signature: TextEdit,
     /// What was written in Also Send As that names no address, as the person left the field.
     invalid: Vec<String>,
-    /// Asking whether to remove the account, which would lose this.
-    removing: Option<PendingWork>,
-    /// The filter being written for it, over its page.
-    pub(crate) filter: Option<Box<Draft>>,
+    pub(crate) over: Option<Over>,
+}
+
+/// What lies over an account's page, one thing at a time.
+#[derive(Clone, Debug)]
+pub(crate) enum Over {
+    /// The question whether to remove the account, which would lose this.
+    Removal(PendingWork),
+    /// A filter being written for it.
+    Filter(Box<Draft>),
+    /// The question whether to delete this filter of its.
+    FilterDeletion(Filter),
 }
 
 impl Editor {
@@ -81,18 +89,12 @@ impl Editor {
             aliases: TextEdit::new(account.aliases_text()),
             signature: TextEdit::new(account.signature.clone()),
             invalid: Vec::new(),
-            removing: None,
-            filter: None,
+            over: None,
         }
     }
 
     pub(crate) fn id(&self) -> AccountId {
         self.id
-    }
-
-    /// The filter being written for the account.
-    pub(crate) fn filter(&self) -> Option<&Draft> {
-        self.filter.as_deref()
     }
 
     fn field(&self, field: Field) -> &TextEdit {
@@ -148,9 +150,18 @@ fn account_rows<H: SettingsHost>(account: &Account, k: &Kit) -> Vec<El> {
     vec![address(account, k), removal::<H>(k)]
 }
 
-/// The question before the account is removed, while it is asked.
-pub(crate) fn overlay<H: SettingsHost>(account: &Account, editor: &Editor, k: &Kit, layer: &mut Vec<El>) {
-    let Some(pending) = editor.removing else { return };
+/// What lies over the page of `account`.
+pub(crate) fn overlay<H: SettingsHost>(host: &H, account: &Account, editor: &Editor, k: &Kit, layer: &mut Vec<El>) {
+    match &editor.over {
+        Some(Over::Removal(pending)) => confirm_removal::<H>(account, *pending, k, layer),
+        Some(Over::Filter(draft)) => filters::dialog(host, account, draft, k, layer),
+        Some(Over::FilterDeletion(filter)) => filters::confirm_deletion::<H>(filter, k, layer),
+        None => {}
+    }
+}
+
+/// The question before the account is removed, which would lose `pending`.
+fn confirm_removal<H: SettingsHost>(account: &Account, pending: PendingWork, k: &Kit, layer: &mut Vec<El>) {
     let revocation = account.provider.revocation();
     let said = [
         Some(
@@ -184,19 +195,19 @@ pub(crate) fn overlay<H: SettingsHost>(account: &Account, editor: &Editor, k: &K
     let footer = footer.child(
         Button::new("Cancel")
             .variant(ButtonVariant::Submit)
-            .on_press(stop_asking::<H>)
+            .on_press(close_over::<H>)
             .build(k)
             .key("settings-remove-account-cancel")
             .default_button()
             .autofocus(),
     );
-    Dialog::new("settings-remove-account", format!("Remove {}?", account.email))
+    Dialog::new("settings-remove-account", widgets::dialog_title(&format!("Remove {}?", account.email)))
         .child(widgets::dialog_text(k, said))
         .footer(footer)
         .width(REMOVAL_WIDTH)
         .fit()
         .open(true)
-        .on_close(stop_asking::<H>)
+        .on_close(close_over::<H>)
         .build(k, layer);
 }
 
@@ -426,7 +437,7 @@ pub(crate) fn ask_removal<H: SettingsHost>(host: &mut H) {
     let Some(id) = host.settings().accounts().opened().map(Editor::id) else { return };
     let pending = host.store().pending_work(id);
     if let Some(editor) = host.settings_mut().accounts_mut().opened_mut() {
-        editor.removing = Some(pending);
+        editor.over = Some(Over::Removal(pending));
     }
 }
 
@@ -450,8 +461,9 @@ fn remove_and_open_permissions<H: SettingsHost>(host: &mut H, tx: &mut Tx) {
     }
 }
 
-fn stop_asking<H: SettingsHost>(host: &mut H) {
+/// Closes what lies over the account's page, keeping nothing of it.
+pub(crate) fn close_over<H: SettingsHost>(host: &mut H) {
     if let Some(editor) = host.settings_mut().accounts_mut().opened_mut() {
-        editor.removing = None;
+        editor.over = None;
     }
 }

@@ -1,4 +1,5 @@
 use jiff::civil::Weekday;
+use ore_calendar::time::zone_named;
 use ore_ui::{Contrast, PaneStyle};
 use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime, col};
 
@@ -58,7 +59,7 @@ fn the_page_groups_the_layout_the_second_zone_and_the_events_each_as_chosen() {
     for words in ["Working hours", "Second time zone", "Show declined events"] {
         assert!(shows(&rt, words), "{words}");
     }
-    for chosen in ["System Setting", "08:00", "18:00", "None"] {
+    for chosen in ["Automatic", "08:00", "18:00", "None"] {
         assert!(shows(&rt, chosen), "{chosen}, as chosen to begin with");
     }
 }
@@ -82,6 +83,8 @@ fn switches_turn_the_weekends_the_week_numbers_and_declined_events_off_and_on() 
 #[test]
 fn the_week_starts_on_the_day_picked_from_its_menu() {
     let mut rt = opened();
+    let automatic = "The first day of each week in the week, month and year views: Monday, as your region has it.";
+    assert!(shows(&rt, automatic), "the day it comes to is said");
     click(&mut rt, "calendar-week-start-trigger");
     assert_eq!(open_menu(&rt), Some(Menu::WeekStart));
     assert!(shown(&rt, "calendar-week-start-option-saturday"), "every day weeks can start on");
@@ -91,7 +94,7 @@ fn the_week_starts_on_the_day_picked_from_its_menu() {
     assert_eq!(open_menu(&rt), None, "closed by the choice");
     assert!(!shown(&rt, "calendar-week-start-content"));
     assert_eq!(rt.state.half.browsing().page().first().weekday(), Weekday::Sunday);
-    assert!(shows(&rt, "Sunday"));
+    assert!(shows(&rt, "Sunday") && !shows(&rt, automatic));
 }
 
 #[test]
@@ -144,6 +147,15 @@ fn the_second_zone_is_a_city_found_by_its_name_or_none() {
     assert_eq!(rt.state.choices.second_zone.as_deref(), Some("Asia/Bangkok"));
     assert!(!rt.state.half.settings.zones.is_open(), "closed by the choice");
     assert!(shows(&rt, "Bangkok"), "the city chosen, shown on its control");
+
+    let once = "The zone you’re in now, so the day and week views show its hours once.";
+    assert!(!shows(&rt, once));
+    rt.update(|host, _| {
+        let now = host.half.now();
+        host.half.keep_time(now, zone_named("Asia/Bangkok").unwrap());
+    });
+    settle(&mut rt);
+    assert!(shows(&rt, once), "the person travelled there");
 
     click(&mut rt, "calendar-second-zone-trigger");
     press(&mut rt, Key::Home);

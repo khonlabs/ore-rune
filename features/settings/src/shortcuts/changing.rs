@@ -1,7 +1,8 @@
 //! Changing a shortcut's keys: the person presses its line and then its new keys, and is asked first
 //! where another shortcut has them ([`Changing::step`]). A key on its own takes the place of the
 //! shortcut's single key, keys held together that of its chords, so each is changed without losing
-//! the other. No two shortcuts read in one place are ever left with the same key.
+//! the other. What they come with gives way by itself to what the person puts on another
+//! ([`ore_ui::keys::Keymap::settle`]); only a key they put there themselves is taken by a change.
 
 use ore_ui::keys::{Change, Keys, Reads, Shortcut, is_bare, typed_chord, typed_single};
 use rune::{Chord, ChordKey, ChordMod, KeyEvent, KeyPlatform, Tx};
@@ -85,9 +86,22 @@ pub(crate) struct Typed {
 }
 
 impl Typed {
-    pub(crate) fn of(event: &KeyEvent, tx: &Tx) -> Self {
-        Self { single: typed_single(event, tx), chord: typed_chord(event, tx), bare: is_bare(event) }
+    /// What `event` is to `shortcuts`. Its chord goes by the name one of them has for it, if any: two names
+    /// for one press, as - and 6 for a key of a French keyboard, would hide that both have it.
+    pub(crate) fn of(event: &KeyEvent, shortcuts: &[Shortcut], tx: &Tx) -> Self {
+        let named = shortcuts.iter().find_map(|shortcut| shortcut.keys.chord_of(event, tx));
+        let chord = named.or_else(|| typed_chord(event, tx));
+        Self { single: typed_single(event, tx), chord, bare: is_bare(event) }
     }
+}
+
+/// What the person's doing changes, for the caller to carry out.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Effect {
+    /// These, together.
+    Change(Vec<Change>),
+    /// Every shortcut, listed or not, goes back to the keys it comes with.
+    RestoreAll,
 }
 
 /// The shortcuts as they are.
@@ -117,39 +131,35 @@ impl Changing {
         }
     }
 
-    /// Takes in what the person did, on `board`; gives back the changes it makes to the shortcuts,
-    /// for the caller to carry out together.
-    pub(crate) fn step(&mut self, event: Event, board: &Board) -> Vec<Change> {
-        let (next, changes) = match (std::mem::take(self), event) {
-            (_, Event::Record(name)) => (Self::Recording { name, heard: Heard::Nothing }, Vec::new()),
-            (_, Event::RestoreAll) => (Self::RestoringAll, Vec::new()),
+    /// Takes in what the person did, on `board`; gives back what it changes of the shortcuts.
+    pub(crate) fn step(&mut self, event: Event, board: &Board) -> Option<Effect> {
+        let (next, effect) = match (std::mem::take(self), event) {
+            (_, Event::Record(name)) => (Self::Recording { name, heard: Heard::Nothing }, None),
+            (_, Event::RestoreAll) => (Self::RestoringAll, None),
             (Self::Recording { name, heard }, event) => match board.named(name) {
                 Some(shortcut) => recorded(shortcut, heard, event, board),
-                None => (Self::Idle, Vec::new()),
+                None => (Self::Idle, None),
             },
-            (Self::Asking(taking), Event::Agree) => (Self::Idle, taking.changes),
-            (Self::RestoringAll, Event::Agree) => {
-                let changed = board.shortcuts.iter().filter(|shortcut| shortcut.is_changed());
-                (Self::Idle, changed.map(|shortcut| Change { name: shortcut.name, keys: None }).collect())
-            }
-            (_, Event::Cancel) => (Self::Idle, Vec::new()),
-            (as_it_was, _) => (as_it_was, Vec::new()),
+            (Self::Asking(taking), Event::Agree) => (Self::Idle, Some(Effect::Change(taking.changes))),
+            (Self::RestoringAll, Event::Agree) => (Self::Idle, Some(Effect::RestoreAll)),
+            (_, Event::Cancel) => (Self::Idle, None),
+            (as_it_was, _) => (as_it_was, None),
         };
         *self = next;
-        changes
+        effect
     }
 }
 
 /// Where `event` leaves `shortcut`, which waits for its keys having `heard` some, and what changes.
-fn recorded(shortcut: &Shortcut, heard: Heard, event: Event, board: &Board) -> (Changing, Vec<Change>) {
+fn recorded(shortcut: &Shortcut, heard: Heard, event: Event, board: &Board) -> (Changing, Option<Effect>) {
     match event {
         Event::Typed(typed) => match read(shortcut, heard, typed, board) {
-            Ok(keys) => take(shortcut, beside(&shortcut.keys, keys), keys, false, board),
-            Err(heard) => (Changing::Recording { name: shortcut.name, heard }, Vec::new()),
+            Ok(keys) => take(shortcut, beside(&shortcut.own, keys), keys, false, board),
+            Err(heard) => (Changing::Recording { name: shortcut.name, heard }, None),
         },
         Event::Restore => take(shortcut, shortcut.built_in, shortcut.built_in, true, board),
-        Event::Remove => (Changing::Idle, vec![Change::new(shortcut, Keys::NONE)]),
-        _ => (Changing::Idle, Vec::new()),
+        Event::Remove => (Changing::Idle, Some(Effect::Change(vec![Change::new(shortcut, Keys::NONE)]))),
+        _ => (Changing::Idle, None),
     }
 }
 
@@ -171,39 +181,45 @@ fn read(shortcut: &Shortcut, heard: Heard, typed: Typed, board: &Board) -> Resul
         },
         (None, Some(chord)) => {
             let keys = Keys::chords(&[chord]);
-            if is_kept(&chord) && !shortcut.built_in.shares(&keys) { refused(Refusal::Kept(chord)) } else { Ok(keys) }
+            if is_kept(&chord, shortcut.reads) && !shortcut.built_in.shares(&keys) {
+                refused(Refusal::Kept(chord))
+            } else {
+                Ok(keys)
+            }
         }
         (None, None) => Err(heard),
     }
 }
 
-/// The keys a shortcut that has `now` is left with once `typed` are its: a single key takes the
+/// The keys a shortcut that is to have `now` has once `typed` are its: a single key takes the
 /// place of the single key, a chord that of the chords.
 fn beside(now: &Keys, typed: Keys) -> Keys {
     if typed.single.is_some() { Keys { chords: now.chords, ..typed } } else { Keys { chords: typed.chords, ..*now } }
 }
 
 /// Gives `shortcut` the keys `new`, asking first when others have any of those it `takes` with them:
-/// the ones just typed, or, `restoring` it, those it comes with.
-fn take(shortcut: &Shortcut, new: Keys, takes: Keys, restoring: bool, board: &Board) -> (Changing, Vec<Change>) {
-    if new == shortcut.keys {
-        return (Changing::Idle, Vec::new());
-    }
+/// the ones just typed, or, `restoring` it, those it comes with. What the others came with they give up as
+/// long as it has them; what the person put on them is changed to go.
+fn take(shortcut: &Shortcut, new: Keys, takes: Keys, restoring: bool, board: &Board) -> (Changing, Option<Effect>) {
     let from: Vec<&Shortcut> = board.shortcuts.iter().filter(|other| shortcut.clashes(&takes, other)).collect();
-    let lose = from.iter().map(|other| Change::new(other, other.keys.without(&takes)));
+    if new == shortcut.own && from.is_empty() {
+        return (Changing::Idle, None);
+    }
+    let put = from.iter().filter(|other| other.put().shares(&takes));
+    let lose = put.map(|other| Change::new(other, other.own.without(&takes)));
     let changes = std::iter::once(Change::new(shortcut, new)).chain(lose).collect();
     if from.is_empty() {
-        return (Changing::Idle, changes);
+        return (Changing::Idle, Some(Effect::Change(changes)));
     }
     let free = from.iter().fold(takes, |free, other| free.without(&other.keys));
     let from = from.into_iter().map(|other| other.name).collect();
     let taking = Taking { name: shortcut.name, restoring, keys: takes.without(&free), from, changes };
-    (Changing::Asking(taking), Vec::new())
+    (Changing::Asking(taking), None)
 }
 
-/// Whether `chord` is the system's or the text's own, in every app: a shortcut with it would take it
-/// from them, or never hear it.
-fn is_kept(chord: &Chord) -> bool {
+/// Whether `chord` is the system's or the text's own, in every app: a shortcut `reads` it where one with it
+/// would take it from them, or never hear it.
+fn is_kept(chord: &Chord, reads: Reads) -> bool {
     let platform = KeyPlatform::current();
     let own: &[Chord] = match platform {
         KeyPlatform::Mac => &[
@@ -224,7 +240,9 @@ fn is_kept(chord: &Chord) -> bool {
         ],
     };
     let text = [command('c'), command('x'), command('v'), command('z').with(ChordMod::Shift)];
-    own.iter().chain(&text).any(|kept| kept.same_keys(chord, platform))
+    // Away from a message being written these are Ore's, to choose every message and take a change back.
+    let writing: &[Chord] = if reads == Reads::Writing { &[command('a'), command('z')] } else { &[] };
+    own.iter().chain(&text).chain(writing).any(|kept| kept.same_keys(chord, platform))
 }
 
 /// `key` with ⌘ on a Mac, Ctrl elsewhere.

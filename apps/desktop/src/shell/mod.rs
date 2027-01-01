@@ -13,7 +13,7 @@ mod view;
 #[cfg(test)]
 mod wandering_tests;
 
-pub(crate) use keys::{asking, on_key, shortcuts};
+pub(crate) use keys::{asking, on_key, shortcuts, shortcuts_by_claim};
 #[cfg(test)]
 pub(crate) use menus::bar as menu_bar;
 pub(crate) use menus::{MenuBar, follow as follow_menu_bar};

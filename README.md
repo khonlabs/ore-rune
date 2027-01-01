@@ -97,8 +97,8 @@ sidebar folds away first, then the panes you used longest ago wait there too. �
 next. The last tab stays: ⌘W takes it back to your inboxes with no message open, and leaves Ore running. Ore opens next
 time with the tabs you left.
 
-Rather work without tabs? Right-click the tabs and choose **Turn Off Tabs…**: Settings › General opens at the **Tabs**
-switch, where you turn them off and, any time later, back on. Without tabs the window keeps the tab you were in, the
+Rather work without tabs? Right-click the tabs and choose **Turn Off Tabs…**: Settings › General opens at the **Window
+tabs** switch, where you turn them off and, any time later, back on. Without tabs the window keeps the tab you were in, the
 calendar opens beside the mail rather than in a tab of its own, and ⌘W closes the window.
 
 ## Sidebar
@@ -280,14 +280,16 @@ for good or its account is removed.
 
 ## Settings
 
-The gear at the foot of the sidebar, or ⌘,, opens Settings. General sets the theme (the system's, light or dark),
-whether pictures on the web load without asking (never in Junk: they tell senders when and where you opened their
-message), which new mail Ore notifies you of (none; what comes to Primary, as Gmail does, which is all of it while no
-inbox tabs are on; or all of it), how long a message you send can be taken back and, on a Mac or Windows, whether
-Ore's icon in the Dock or on the taskbar counts the mail unread in your inboxes, as All Inboxes does. Shortcuts turns
-the single keys off or on and lists every key Ore has, from the same tables the keys are read by. Click one there, then
-press the keys you want for it: if they do something else, Ore says what and asks before it moves them, and Restore puts
-back the ones Ore came with, for one shortcut or for all. Each choice holds at once and from one launch to the next.
+The gear at the foot of the sidebar, or ⌘,, opens Settings. General sets how the window looks (the system's theme,
+light or dark; its panes set apart or joined; its tabs), which new mail Ore notifies you of (none; what comes to
+Primary, as Gmail does, which is all of it while no inbox tabs are on; or all of it) and, on a Mac or Windows, whether
+Ore's icon in the Dock or on the taskbar counts the mail unread in your inboxes, as All Inboxes does. Mail sets how the
+message list shows, which tabs your inboxes have, how messages read, whether their pictures on the web load without
+asking (never in Junk: they tell senders when and where you opened their message) and how long a message you send can be
+taken back. Calendar sets how weeks and days are laid out. Shortcuts turns the single keys off or on and lists every key
+Ore has, from the same tables the keys are read by. Click one there, then press the keys you want for it: if they do
+something else, Ore says what and asks before it moves them, and Restore puts back the ones Ore came with, for one
+shortcut or for all. Each choice holds at once and from one launch to the next.
 
 On a Mac, on Windows and in Linux's AppImage, General ends with Updates: which Ore this is, and whether a newer one is
 out. Ore looks a little after it opens and every hour, downloads a newer Ore on its own (the row shows how far the
