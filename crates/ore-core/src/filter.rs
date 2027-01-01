@@ -4,7 +4,7 @@
 //! mail as it arrives ([`crate::MailStore::apply_filters`]); a filter may also run on the mail
 //! already there ([`crate::MailStore::filter_existing`]).
 
-use crate::search::{Field, SearchQuery, Term};
+use crate::search::{Field, SearchQuery, Term, is_word_char};
 use crate::{Action, MailboxId, Organization};
 
 /// One filter: which mail, and what happens to it.
@@ -47,20 +47,32 @@ impl Criteria {
         Self { from: email.to_owned(), ..Self::default() }
     }
 
-    /// The search the criteria stand for; None when they ask nothing, as a filter must ask
-    /// something.
-    pub fn query(&self) -> Option<SearchQuery> {
-        let mut query = SearchQuery::parse(&self.words);
+    /// What the criteria look for, `own` being the person's addresses, for `me` to stand for; None
+    /// when they ask nothing, as a filter must ask something.
+    pub fn sought(&self, own: &[&str]) -> Option<Sought> {
+        let read = |query: SearchQuery| {
+            let mut query = query.read_by(own);
+            query.clauses.iter_mut().flatten().for_each(typed_to_the_end);
+            query
+        };
+        let mut asked = vec![SearchQuery::parse(&self.words)];
         for (typed, field) in [(&self.from, Field::From), (&self.to, Field::To), (&self.subject, Field::Subject)] {
-            query.clauses.extend(in_field(typed, field));
+            asked.push(in_field(typed, field));
         }
-        // "Doesn't have" leaves out each of its words, whichever groups they were typed in.
-        let without = SearchQuery::parse(&self.without);
-        query.clauses.extend(without.terms().map(|term| vec![Term { negated: !term.negated, ..term.clone() }]));
-        if self.has_attachment {
-            query.attachment = Some(true);
-        }
-        (!query.is_empty()).then_some(query)
+        asked.push(SearchQuery { attachment: self.has_attachment.then_some(true), ..SearchQuery::default() });
+        asked.retain(|query| !query.is_empty());
+        let without = SearchQuery::parse_each(&self.without).into_iter().map(|mut query| {
+            // A word left out stands for itself: "plan" leaves "plans" in.
+            query.clauses.iter_mut().flatten().for_each(|term| term.phrase = true);
+            read(query)
+        });
+        let sought = Sought { without: without.collect(), asked: asked.into_iter().map(read).collect() };
+        (!sought.asked.is_empty() || !sought.without.is_empty()).then_some(sought)
+    }
+
+    /// Whether they ask anything at all.
+    pub fn is_empty(&self) -> bool {
+        self.sought(&[]).is_none()
     }
 
     /// The criteria as search words, as the person reads them in the list of filters.
@@ -88,13 +100,43 @@ impl Criteria {
     }
 }
 
-/// The terms `typed` holds, each in `field`; a term typed with a field of its own keeps it.
-fn in_field(typed: &str, field: Field) -> Vec<Vec<Term>> {
-    let mut clauses = SearchQuery::parse(typed).clauses;
-    for term in clauses.iter_mut().flatten().filter(|term| term.field == Field::Any) {
+/// What a filter's criteria look for: mail every one of `asked` finds, and none of `without` does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sought {
+    pub asked: Vec<SearchQuery>,
+    pub without: Vec<SearchQuery>,
+}
+
+/// What `typed` asks, each of its words in `field`; a word typed with a field of its own keeps it.
+fn in_field(typed: &str, field: Field) -> SearchQuery {
+    let mut query = SearchQuery::parse(typed);
+    for term in query.clauses.iter_mut().flatten().filter(|term| term.field == Field::Any) {
         term.field = field;
     }
-    clauses
+    query
+}
+
+/// Reads `term` as one the person is done typing, where a search takes it for the start of more: an
+/// address is that address and no longer one, and what is more than a word, or less, as `x` and `!!!`
+/// are, stands for itself.
+fn typed_to_the_end(term: &mut Term) {
+    let is_who = matches!(term.field, Field::From | Field::To | Field::Cc | Field::Bcc);
+    let address = term.value.trim_matches(['<', '>', ',', ';']);
+    match address.split_once('@') {
+        // As people are looked in, the address after the name, between the two.
+        Some((name, domain)) if is_who && !domain.is_empty() => {
+            term.value = if name.is_empty() { format!("{address}>") } else { format!("<{address}>") };
+            term.phrase = true;
+        }
+        _ if term.phrase || term.field == Field::Filename => {}
+        _ => {
+            let word = term.value.trim_matches(|c| !is_word_char(c));
+            term.phrase = word.chars().count() < 2 || !word.chars().all(is_word_char);
+            if !word.is_empty() {
+                term.value = word.to_owned();
+            }
+        }
+    }
 }
 
 impl Actions {
@@ -103,34 +145,9 @@ impl Actions {
         *self == Self::default()
     }
 
-    /// The actions, in the order they are taken, for an account that keeps mail as `organization`
-    /// does: what marks the mail first, then where it goes.
-    pub fn taken(&self, organization: Organization) -> Vec<Action> {
-        let mut actions = Vec::new();
-        if self.mark_read {
-            actions.push(Action::MarkRead(true));
-        }
-        if self.star {
-            actions.push(Action::Flag(true));
-        }
-        if let Some(label) = self.label {
-            actions.push(match organization {
-                Organization::Labels => Action::Labels { add: vec![label], remove: Vec::new() },
-                Organization::Folders => Action::Move { to: label, from: None },
-            });
-        }
-        if self.delete {
-            actions.push(Action::Trash);
-        } else if self.skip_inbox && !(self.label.is_some() && organization == Organization::Folders) {
-            // A folder moved into is out of the inbox already.
-            actions.push(Action::Archive);
-        }
-        actions
-    }
-
-    /// What it does, in the words of Gmail's form, `label` naming the label it gives, where that is
-    /// there still.
-    pub fn summary(&self, label: Option<&str>) -> String {
+    /// What it does, in the words of Gmail's form, for an account that keeps mail as `organization`
+    /// does, `label` naming the label it gives, where that is there still.
+    pub fn summary(&self, organization: Organization, label: Option<&str>) -> String {
         let mut said: Vec<String> = Vec::new();
         if self.skip_inbox {
             said.push("Skip the Inbox".to_owned());
@@ -141,16 +158,47 @@ impl Actions {
         if self.star {
             said.push("Star it".to_owned());
         }
-        match (self.label, label) {
-            (Some(_), Some(label)) => said.push(format!("Apply the label “{label}”")),
-            (Some(_), None) => said.push("Apply a label that is gone".to_owned()),
-            (None, _) => {}
+        if self.label.is_some() {
+            said.push(match (organization, label) {
+                (Organization::Labels, Some(label)) => format!("Apply the label “{label}”"),
+                (Organization::Labels, None) => "Apply a label that is gone".to_owned(),
+                (Organization::Folders, Some(folder)) => format!("Move to “{folder}”"),
+                (Organization::Folders, None) => "Move to a folder that is gone".to_owned(),
+            });
         }
         if self.delete {
             said.push("Delete it".to_owned());
         }
         said.join(", ")
     }
+}
+
+/// What `filters`, each of which found a message, do to it together, in the order it is done, for an
+/// account that keeps mail as `organization` does: what marks it first, then where it goes. A label
+/// `is_there` doesn't know is gone: the rest of what its filter does stands.
+pub fn taken_together(
+    filters: &[&Actions],
+    organization: Organization,
+    is_there: impl Fn(MailboxId) -> bool,
+) -> Vec<Action> {
+    let any = |does: fn(&Actions) -> bool| filters.iter().any(|actions| does(actions));
+    let labels: Vec<MailboxId> =
+        filters.iter().filter_map(|actions| actions.label).filter(|id| is_there(*id)).collect();
+    let (delete, skip_inbox) = (any(|actions| actions.delete), any(|actions| actions.skip_inbox));
+    let filed = match organization {
+        Organization::Labels if !labels.is_empty() => Some(Action::Labels { add: labels, remove: Vec::new() }),
+        // One folder holds it: the last filter's, or Trash.
+        Organization::Folders if !delete => labels.last().map(|&folder| Action::Move { to: folder, from: None }),
+        _ => None,
+    };
+    // A folder moved into is out of the inbox already.
+    let is_moved = matches!(filed, Some(Action::Move { .. }));
+    let leaves = if delete { Some(Action::Trash) } else { (skip_inbox && !is_moved).then_some(Action::Archive) };
+    let marks = [
+        any(|actions| actions.mark_read).then_some(Action::MarkRead(true)),
+        any(|actions| actions.star).then_some(Action::Flag(true)),
+    ];
+    marks.into_iter().chain([filed, leaves]).flatten().collect()
 }
 
 #[cfg(test)]

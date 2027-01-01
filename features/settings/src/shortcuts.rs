@@ -14,7 +14,7 @@ use rune::{Chord, El, Key, KeyEvent, KeyPlatform, Transition, Tx, col, row, text
 use rune_kit::{Button, ButtonVariant, ControlSize, Keybind, KeybindVariant, Kit};
 
 use crate::{Choice, SettingsHost};
-use changing::{Board, Event, Heard, Refusal, Taking, Typed};
+use changing::{Board, Effect, Event, Heard, Refusal, Taking, Typed};
 
 pub(crate) use changing::Changing;
 
@@ -24,7 +24,6 @@ const RECORDER: &str = "settings-shortcut-recorder";
 pub(crate) fn view<H: SettingsHost>(host: &H, k: &Kit) -> El {
     let single_keys = host.choices().single_keys;
     let groups = host.shortcuts();
-    let changed = groups.iter().flat_map(|group| &group.shortcuts).any(Shortcut::is_changed);
     let changing = host.settings().changing();
     let lists = groups.iter().map(|group| {
         let lines = group.shortcuts.iter().map(|shortcut| match changing {
@@ -35,7 +34,7 @@ pub(crate) fn view<H: SettingsHost>(host: &H, k: &Kit) -> El {
         });
         section(k, group.title, lines.collect())
     });
-    let keyboard = vec![single_keys_switch::<H>(single_keys, k), own_keys::<H>(changed, k)];
+    let keyboard = vec![single_keys_switch::<H>(single_keys, k), own_keys::<H>(host.keyboard().keymap.is_changed(), k)];
     col().w_full().gap(space::LG).child(section(k, "Keyboard", keyboard)).children(lists)
 }
 
@@ -58,17 +57,12 @@ fn own_keys<H: SettingsHost>(changed: bool, k: &Kit) -> El {
     setting(k, "Your own keys", "Click a shortcut below, then press the keys you want for it.", restore)
 }
 
-/// What `shortcut` does, over the keys it came with where the person changed them, beside those it
-/// has. Pressing it changes them.
+/// What `shortcut` does, over what became of the keys it came with where it hasn't those, beside the
+/// keys it has. Pressing it changes them.
 fn line<H: SettingsHost>(shortcut: &Shortcut, single_keys: bool, k: &Kit) -> El {
     let name = shortcut.name;
     let mut says = col().child(does(shortcut, k));
-    if shortcut.is_changed() {
-        let was = if shortcut.built_in.is_none() {
-            "Yours, where there was none".to_owned()
-        } else {
-            format!("Yours, in place of {}", spoken(&shortcut.built_in))
-        };
+    if let Some(was) = was(shortcut) {
         let was = text(was).key(format!("{}-was", key(name))).font(k.ty.caption()).color(k.c.text_muted);
         says = says.child(was.truncate());
     }
@@ -80,6 +74,19 @@ fn line<H: SettingsHost>(shortcut: &Shortcut, single_keys: bool, k: &Kit) -> El 
         .role("button")
         .label(format!("{}, {has}", shortcut.does))
         .on_press(move |host: &mut H, tx: &mut Tx| step(host, Event::Record(name), tx))
+}
+
+/// What became of the keys `shortcut` came with, when it hasn't those.
+fn was(shortcut: &Shortcut) -> Option<String> {
+    if !shortcut.is_changed() {
+        let gone = shortcut.built_in.without(&shortcut.keys);
+        return (!gone.is_none()).then(|| format!("{} went to another shortcut", spoken(&gone)));
+    }
+    Some(if shortcut.built_in.is_none() {
+        "Yours, where there was none".to_owned()
+    } else {
+        format!("Yours, in place of {}", spoken(&shortcut.built_in))
+    })
 }
 
 /// The line of `shortcut`: what it `says`, beside its keys or the field for new ones. One takes the
@@ -95,6 +102,10 @@ fn lined(shortcut: &Shortcut, says: El, keys: El) -> El {
         .px(space::MD)
         .py(space::SM)
         .clip_soft(0.0)
+        // The line that waits closes as it loses the keyboard. A press leaves it there until the button
+        // comes up, so that what it went down on, a button of that line or a line under it, is still
+        // under the pointer then.
+        .preserve_focus_on_press(true)
         .child(row().key(format!("{key}-line")).w_full().gap(space::MD).center_y().child(says).child(keys))
         .key(key)
 }
@@ -157,7 +168,7 @@ fn recording<H: SettingsHost>(shortcut: &Shortcut, heard: Heard, single_keys: bo
         .grow(1.0)
         .min_w(0.0);
     let mut ways = row().gap(space::XS).center_y();
-    if shortcut.is_changed() {
+    if shortcut.keys != shortcut.built_in {
         ways = ways.child(way::<H>("Restore", Event::Restore, k));
     }
     if !shortcut.keys.is_none() {
@@ -165,7 +176,14 @@ fn recording<H: SettingsHost>(shortcut: &Shortcut, heard: Heard, single_keys: bo
     }
     ways = ways.child(way::<H>("Cancel", Event::Cancel, k));
     let under = row().key(format!("{RECORDER}-under")).w_full().gap(space::MD).center_y().child(says).child(ways);
-    lined(shortcut, col().child(does(shortcut, k)), field).on_focus_within_change(left::<H>).child(under)
+    let name = shortcut.name;
+    lined(shortcut, col().child(does(shortcut, k)), field)
+        .on_focus_within_change(move |host: &mut H, within, _| {
+            if !within {
+                left(host, name);
+            }
+        })
+        .child(under)
 }
 
 /// What `shortcut` does, as its line names it.
@@ -259,19 +277,25 @@ fn question(taking: &Taking, groups: &[ShortcutGroup]) -> Option<(String, String
 /// Takes in what the person did on the page: carries out what it changes, and gives the keyboard to
 /// the field of new keys while a shortcut waits for them, then back to its line once that is over.
 fn step<H: SettingsHost>(host: &mut H, event: Event, tx: &mut Tx) {
-    let shortcuts = host.shortcuts().into_iter().flat_map(|group| group.shortcuts).collect();
-    let board = Board { shortcuts, single_keys: host.choices().single_keys };
+    let board = Board { shortcuts: listed(host), single_keys: host.choices().single_keys };
     let changing = host.settings_mut().changing_mut();
     let about = changing.name();
-    let changes = changing.step(event, &board);
+    let effect = changing.step(event, &board);
     match (event, about, &*changing) {
         (Event::Record(_), _, _) => tx.focus(RECORDER, false),
         (_, Some(name), Changing::Idle) => tx.focus(key(name), matches!(event, Event::Typed(_))),
         _ => {}
     }
-    if !changes.is_empty() {
-        host.change_shortcuts(changes);
+    match effect {
+        Some(Effect::Change(changes)) => host.change_shortcuts(changes),
+        Some(Effect::RestoreAll) => host.restore_shortcuts(),
+        None => {}
     }
+}
+
+/// Every shortcut on the page.
+fn listed<H: SettingsHost>(host: &H) -> Vec<Shortcut> {
+    host.shortcuts().into_iter().flat_map(|group| group.shortcuts).collect()
 }
 
 /// A key pressed for the shortcut that waits. Escape, on its own, leaves it as it was, and Tab goes
@@ -282,16 +306,19 @@ fn typed<H: SettingsHost>(host: &mut H, event: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Escape if is_bare(event) => step(host, Event::Cancel, tx),
         // The key that pressed the line, still held, is none of the new ones.
         _ if tx.key_repeat() => {}
-        _ => step(host, Event::Typed(Typed::of(event, tx)), tx),
+        _ => {
+            let typed = Typed::of(event, &listed(host), tx);
+            step(host, Event::Typed(typed), tx);
+        }
     }
     true
 }
 
-/// The keyboard went somewhere else than the line that waits, or came to it: gone, the shortcut
-/// waits no more.
-fn left<H: SettingsHost>(host: &mut H, within: bool, _: &mut Tx) {
+/// The keyboard went somewhere else than the line of shortcut `name`: it waits no more. Another may
+/// wait by then, when its line is where the keyboard went.
+fn left<H: SettingsHost>(host: &mut H, name: &str) {
     let changing = host.settings_mut().changing_mut();
-    if !within && matches!(changing, Changing::Recording { .. }) {
+    if matches!(changing, Changing::Recording { name: waits, .. } if *waits == name) {
         *changing = Changing::Idle;
     }
 }

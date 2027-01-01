@@ -131,13 +131,70 @@ fn a_filter_can_meet_the_mail_already_there() {
         actions: Actions { skip_inbox: true, star: true, ..Actions::default() },
     };
 
-    assert_eq!(store.filter_existing(HOME, &filter, at(100)), Ok(2));
+    let filtered = store.filter_existing(HOME, &filter, at(100));
+    assert_eq!(filtered.found, 2);
     let (one, two, three) = (named(&store, HOME, "1"), named(&store, HOME, "2"), named(&store, HOME, "3"));
     assert_eq!(filed_in(&store, HOME, one), ["Archive"]);
     assert!([one, two].iter().all(|id| store.message(*id).unwrap().flags.contains(Flags::FLAGGED)));
     assert_eq!(filed_in(&store, HOME, three), ["INBOX"]);
     assert!(store.messages_in(Scope::AllMail).contains(&three));
-    assert_eq!(store.filter_existing(WORK, &filter, at(100)), Ok(0), "another account's mail is its own");
+    assert_eq!(store.filter_existing(WORK, &filter, at(100)).found, 0, "another account's mail is its own");
+
+    store.undo(&filtered.undo, at(101));
+    assert_eq!(filed_in(&store, HOME, one), ["INBOX"], "taken back whole");
+    assert!([one, two].iter().all(|id| !store.message(*id).unwrap().flags.contains(Flags::FLAGGED)));
+}
+
+/// What a filter takes out of the inbox is what lies there: what the person filed stays where they
+/// filed it, and what they wrote never came in.
+#[test]
+fn a_filter_run_on_mail_already_there_leaves_what_was_filed_and_written_where_it_is() {
+    let mut store = store();
+    let headers = [("in", "INBOX"), ("filed", "Projects"), ("written", "Drafts")];
+    let headers = headers.map(|(remote, folder)| header(remote, &[folder], 1)).to_vec();
+    store.apply_changes(HOME, upserts(inbox(), headers)).unwrap();
+    let filter = |actions: Actions| Filter { criteria: Criteria::from("ploy@example.com"), actions };
+
+    let skipping = filter(Actions { skip_inbox: true, mark_read: true, ..Actions::default() });
+    assert_eq!(store.filter_existing(HOME, &skipping, at(100)).found, 2);
+    let place = |store: &MailStore, remote: &str| filed_in(store, HOME, named(store, HOME, remote));
+    assert_eq!(place(&store, "in"), ["Archive"]);
+    assert_eq!(place(&store, "filed"), ["Projects"]);
+
+    store.filter_existing(HOME, &filter(Actions { delete: true, ..Actions::default() }), at(100));
+    assert_eq!(place(&store, "filed"), ["Trash"]);
+    assert_eq!(place(&store, "written"), ["Drafts"]);
+}
+
+/// Each of these once found every message that came in.
+#[test]
+fn a_filter_finds_only_what_its_criteria_say() {
+    let finds = |criteria: Criteria, header: Header| {
+        let mut store = store();
+        let filter = Filter { criteria, actions: Actions { star: true, ..Actions::default() } };
+        edit(&mut store, WORK, AccountEdit::Filters(vec![filter]));
+        arrive(&mut store, WORK, vec![header]);
+        store.message(named(&store, WORK, "1")).unwrap().is_flagged()
+    };
+    let sender = |email: &str| from("1", "Someone", email);
+    let about = |subject: &str| Header { subject: subject.to_owned(), ..sender("an@ore.example") };
+    let words = |words: &str| Criteria { words: words.to_owned(), ..Criteria::default() };
+    let subject = |subject: &str| Criteria { subject: subject.to_owned(), ..Criteria::default() };
+    let without = |without: &str| Criteria { without: without.to_owned(), ..Criteria::from("ore.example") };
+
+    assert!(finds(Criteria::from("an@ore.example"), sender("An@Ore.example")));
+    for other in ["an@ore.example.org", "dean@ore.example", "an.b@ore.example"] {
+        assert!(!finds(Criteria::from("an@ore.example"), sender(other)), "{other}");
+    }
+    assert!(finds(subject("!!!"), about("Sale!!!")) && !finds(subject("!!!"), about("Sale")));
+    assert!(finds(subject("🎉"), about("🎉 Friday")) && !finds(subject("🎉"), about("Friday")));
+    assert!(finds(subject("x"), about("Project X")) && !finds(subject("x"), about("Project")));
+
+    let labelled = Header { mailboxes: header("1", &["INBOX", "Label_1"], 10).mailboxes, ..about("Plans") };
+    assert!(finds(words("label:design"), labelled.clone()) && !finds(words("label:design"), about("Plans")));
+    assert!(finds(words("-label:design"), about("Plans")) && !finds(words("-label:design"), labelled.clone()));
+    assert!(finds(without("label:design"), about("Plans")) && !finds(without("label:design"), labelled));
+    assert!(finds(without("urgent asap"), about("Plans")) && !finds(without("urgent asap"), about("Asap, please")));
 }
 
 #[test]

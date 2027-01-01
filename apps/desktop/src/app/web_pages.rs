@@ -265,8 +265,8 @@ impl WebPages {
         let mut changed = self.step(bodies, message, Event::Wanted(look), heard);
         changed |= self.step(bodies, message, Event::Scaled(reading.scale), heard);
         let loaded = self.pages.get_mut(&message).map(|kept| std::mem::replace(&mut kept.loads_web, loads_web));
-        if loads_web && loaded == Some(false) {
-            changed |= self.step(bodies, message, Event::WebLoads, heard);
+        if loaded.is_some_and(|loaded| loaded != loads_web) {
+            changed |= self.step(bodies, message, Event::WebTurned, heard);
         }
         changed
     }

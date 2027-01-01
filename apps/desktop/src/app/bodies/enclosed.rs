@@ -58,12 +58,12 @@ impl Bodies {
     }
 
     /// Brings the pages the composers show up to date with `shown`, what each encloses: reads
-    /// each that is new or changed, loads its pictures (from the web only where `allows_web`),
-    /// and lets go of the rest. True when anything the composers draw changed.
+    /// each that is new or changed, loads its pictures (from the web only where `allows_web` says
+    /// so), and lets go of the rest. True when anything the composers draw changed.
     pub(crate) fn refresh_enclosed<'e>(
         &mut self,
         shown: impl Iterator<Item = (ComposerId, &'e Enclosure)>,
-        allows_web: bool,
+        allows_web: impl Fn(ComposerId) -> bool,
     ) -> bool {
         let mut changed = false;
         let mut wanted = Vec::new();
@@ -71,7 +71,7 @@ impl Bodies {
             let Some(html) = enclosure.html.as_deref() else { continue };
             wanted.push(composer);
             changed |= self.enclose(composer, html, &enclosure.images);
-            changed |= self.load_enclosed_pictures(composer, allows_web);
+            changed |= self.load_enclosed_pictures(composer, allows_web(composer));
         }
         let fetcher = &self.loader.fetcher;
         self.enclosed.retain(|composer, _| {
@@ -103,8 +103,8 @@ impl Bodies {
     }
 
     /// Asks for each picture of the page composer `composer` encloses not asked for yet, those
-    /// on the web only when `allows_web` (the rest can't be shown), and notes those that finished
-    /// decoding. True when one changed how it is drawn.
+    /// on the web only when `allows_web`, and notes those that finished decoding. True when one
+    /// changed how it is drawn.
     fn load_enclosed_pictures(&mut self, composer: ComposerId, allows_web: bool) -> bool {
         let Some(Enclosed { document: Some(document), images, pictures, .. }) = self.enclosed.get_mut(&composer) else {
             return false;
@@ -114,8 +114,8 @@ impl Bodies {
             let slot = match pictures.entry(id) {
                 Entry::Occupied(asked) => asked.into_mut(),
                 Entry::Vacant(unasked) => {
-                    let slot = self.loader.ask(images, Of::Enclosure(composer), id, source, allows_web);
-                    let slot = slot.unwrap_or(Slot::Missing);
+                    let asked = self.loader.ask(images, Of::Enclosure(composer), id, source, allows_web);
+                    let Some(slot) = asked else { continue };
                     changed |= matches!(slot, Slot::Missing);
                     unasked.insert(slot)
                 }

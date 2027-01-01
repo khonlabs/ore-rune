@@ -513,6 +513,14 @@ pub(crate) fn shortcuts(s: &App) -> Vec<ShortcutGroup> {
     groups
 }
 
+/// Every shortcut that works in `s`, first the one that has a key the person put on two. The tabs' come
+/// last: while the window has none they aren't listed, so nobody asks before their keys go to another.
+pub(crate) fn shortcuts_by_claim(s: &App) -> Vec<Shortcut> {
+    let mut shortcuts: Vec<Shortcut> = shortcuts(s).into_iter().flat_map(|group| group.shortcuts).collect();
+    shortcuts.sort_by_key(|shortcut| TABS.iter().any(|binding| binding.name == shortcut.name));
+    shortcuts
+}
+
 /// Does `action`. False when it does nothing.
 pub(super) fn run(s: &mut App, action: Action, tx: &mut Tx) -> bool {
     match action {

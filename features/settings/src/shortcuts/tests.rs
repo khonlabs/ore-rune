@@ -1,8 +1,8 @@
-use ore_ui::keys::{Keymap, Keys, single_chord};
+use ore_ui::keys::{Change, Keymap, Keys, single_chord};
 use rune::{Chord, ChordKey, ChordMod, Key, KeyEvent, KeyPlatform, Mods, PhysicalInput, PhysicalKeyCode, Runtime};
 
-use crate::tests::{Host, REPLY, element, opened, pick, press, settle, shown};
-use crate::{Choice, Page};
+use crate::tests::{Host, REPLY, element, opened, pick, press, reach, settle, shown};
+use crate::{Choice, Page, SettingsHost};
 
 const RECORDER: &str = "settings-shortcut-recorder";
 
@@ -162,6 +162,23 @@ fn tab_reaches_the_buttons_under_the_field_and_going_elsewhere_ends_it() {
 }
 
 #[test]
+fn a_line_under_the_one_that_waits_is_pressed_where_it_was_when_the_button_went_down() {
+    let mut rt = on_shortcuts();
+    record(&mut rt, "answer.reply");
+    let [x, y, w, h] = reach(&mut rt, "the line", |e| e.key.as_deref() == Some(&line("message.mark-read")));
+    let (x, y) = (x + w / 2.0, y + h - 4.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    // A hand holds the button down for some frames, in which whatever closes has closed.
+    settle(&mut rt);
+    rt.pointer_move(x + 1.0, y);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    assert_eq!(rt.state.settings.changing().name(), Some("message.mark-read"));
+    assert_eq!(rt.presented_focus_key(), Some(RECORDER));
+}
+
+#[test]
 fn a_key_another_shortcut_has_is_asked_for_first() {
     let mut rt = on_shortcuts();
     record(&mut rt, "message.mark-read");
@@ -177,6 +194,31 @@ fn a_key_another_shortcut_has_is_asked_for_first() {
     type_key(&mut rt, 'r');
     press(&mut rt, "settings-take-shortcut-go");
     assert_eq!((single(&rt, "message.mark-read"), single(&rt, "answer.reply")), (Some('r'), None));
+    let was = element(&rt, |element| element.key.as_deref() == Some("settings-shortcut-answer.reply-was"));
+    assert_eq!(was.and_then(|was| was.text).as_deref(), Some("R went to another shortcut"));
+
+    // It asks for it back from there.
+    record(&mut rt, "answer.reply");
+    press(&mut rt, "settings-shortcut-recorder-restore");
+    press(&mut rt, "settings-take-shortcut-go");
+    assert_eq!(rt.state.keymap.keys(&crate::tests::MESSAGES[0]), crate::tests::MESSAGES[0].keys);
+}
+
+#[test]
+fn a_press_another_shortcut_has_by_another_name_is_asked_for_all_the_same() {
+    let mut rt = on_shortcuts();
+    let minus = Chord::new(ChordKey::Char('-')).with(ChordMod::Primary);
+    rt.state.change_shortcuts(vec![Change { name: "window.undo", keys: Some(Keys::chords(&[minus])) }]);
+    settle(&mut rt);
+    record(&mut rt, "answer.reply");
+    // A French keyboard has - where others have 6, and the press answers to both.
+    let (key, mods) = (PhysicalKeyCode::Digit6, Mods::CMD);
+    let physical =
+        PhysicalInput::Key { key, mods, pressed: true, repeat: false, text: None, consumed_mods: Mods::NONE };
+    rt.physical_key_input(physical, KeyEvent { key: Key::Command('-'), mods }, Some('-'));
+    settle(&mut rt);
+    let asks = format!("Use {} for Reply?", minus.label());
+    assert!(rt.elements().iter().any(|element| element.text.as_deref() == Some(&*asks)), "{asks}");
 }
 
 #[test]

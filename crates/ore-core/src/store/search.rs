@@ -12,7 +12,7 @@ use std::thread;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
-use crate::search::{self, BodyIndex};
+use crate::search::BodyIndex;
 use crate::server_search::{PAGE, Reached, SearchArea, SearchHits, ServerHits, ServerSearch};
 use crate::thread_search::ThreadSearch;
 use crate::{
@@ -60,20 +60,30 @@ impl MailStore {
 
     /// What the person looks for by typing `typed`, `me` being any address of an account of theirs.
     pub fn read_search(&self, typed: &str) -> SearchQuery {
-        let own: Vec<&str> = self.accounts.iter().flat_map(Account::own_addresses).collect();
-        SearchQuery::parse(typed).read_by(&own)
+        SearchQuery::parse(typed).read_by(&self.own_addresses())
+    }
+
+    /// Every address of the person's, in any of their accounts.
+    pub(super) fn own_addresses(&self) -> Vec<&str> {
+        self.accounts.iter().flat_map(Account::own_addresses).collect()
     }
 
     /// The messages a search for `query` from `scope` looks among, newest first.
     pub fn looked_in(&self, query: &SearchQuery, scope: Scope) -> Vec<MessageId> {
         match &query.location {
             None => self.messages_in(scope),
-            Some(Location::Role(role)) => self.in_any_of(self.with_role(*role)),
             Some(Location::Snoozed) => self.messages_in(Scope::Snoozed),
             Some(Location::Anywhere) => self.everything(),
-            Some(Location::Label(label)) => {
-                self.in_any_of(self.mailboxes.iter().filter(|mailbox| search::names(label, mailbox)))
-            }
+            Some(place) => self.in_any_of(self.mailboxes.iter().filter(|mailbox| place.is(mailbox))),
+        }
+    }
+
+    /// Whether `message` is among what a search of `place` looks in.
+    pub(super) fn lies_at(&self, message: &Message, place: &Location) -> bool {
+        match place {
+            Location::Snoozed => self.snoozed_until(message.id).is_some(),
+            Location::Anywhere => true,
+            place => message.mailboxes.iter().filter_map(|id| self.mailbox(*id)).any(|mailbox| place.is(mailbox)),
         }
     }
 
@@ -102,12 +112,13 @@ impl MailStore {
     }
 
     /// Whether `message` is sorted, marked and muted as `query` asks (`category:`, `is:important`,
-    /// `is:muted`): what the store knows of mail beyond the message itself. Mail of an account that
-    /// marks no importance isn't important.
+    /// `is:muted`), and out of where it leaves out (`-label:`): what the store knows of mail beyond
+    /// the message itself. Mail of an account that marks no importance isn't important.
     pub fn stands(&self, query: &SearchQuery, message: &Message) -> bool {
         query.categories.is_none_or(|categories| categories.has(self.category_of(message)))
             && query.important.is_none_or(|important| important == (self.importance(message) == Some(true)))
             && query.muted.is_none_or(|muted| muted == self.is_muted(message.id))
+            && !query.outside.iter().any(|place| self.lies_at(message, place))
     }
 
     /// Where on `account`'s server a search for `query` from `scope` looks, as the store's own
@@ -129,14 +140,10 @@ impl MailStore {
         let area = match (&query.location, scope) {
             // Snoozing is known here alone.
             (Some(Location::Snoozed), _) | (None, Scope::Snoozed) => return None,
-            (Some(Location::Role(role)), _) => with_role(*role)?,
             (Some(Location::Anywhere), _) => SearchArea::Anywhere,
-            (Some(Location::Label(label)), _) => {
-                let ids: Vec<_> = self
-                    .mailboxes_of(account)
-                    .filter(|m| search::names(label, m))
-                    .filter_map(|m| m.remote.clone())
-                    .collect();
+            (Some(place), _) => {
+                let ids: Vec<_> =
+                    self.mailboxes_of(account).filter(|m| place.is(m)).filter_map(|m| m.remote.clone()).collect();
                 (!ids.is_empty()).then_some(SearchArea::Mailboxes(ids))?
             }
             (None, Scope::Mailbox(id)) => {
@@ -162,7 +169,8 @@ impl MailStore {
     }
 
     /// What `account`'s server can judge of `query`: its category and importance only where
-    /// the server sorts mail itself, and never muting, which is known here alone. Its hits are judged by the whole query here ([`stands`](Self::stands)). None when
+    /// the server sorts mail itself, and never muting, which is known here alone, nor the places it
+    /// leaves out. Its hits are judged by the whole query here ([`stands`](Self::stands)). None when
     /// its server has nothing that can meet it: muted mail, important mail of an account that marks
     /// none, or mail in no category.
     fn asked_of(&self, account: AccountId, query: &SearchQuery) -> Option<SearchQuery> {
@@ -174,6 +182,7 @@ impl MailStore {
         let sorts = self.account(account)?.provider.sorts_mail();
         Some(SearchQuery {
             muted: None,
+            outside: Vec::new(),
             important: query.important.filter(|_| sorts && marks),
             categories: query.categories.filter(|_| sorts),
             ..query.clone()

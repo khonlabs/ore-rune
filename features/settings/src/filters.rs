@@ -6,13 +6,15 @@
 //! This" opens it from a message ([`crate::Settings::new_filter`]).
 
 use ore_core::filter::{Actions, Criteria, Filter};
-use ore_core::{Account, AccountEdit, AccountId, MailStore, MailboxRole, Organization};
+use ore_core::{Account, AccountEdit, MailStore, MailboxRole, Organization};
 use ore_ui::settings::{section, setting};
-use ore_ui::{space, widgets};
+use ore_ui::space;
+use ore_ui::widgets::{self, Answer, Confirm};
 use rune::{El, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Checkbox, Dialog, Kit, Select, SelectOption, TextInput};
 
 use crate::SettingsHost;
+use crate::account::{Over, close_over};
 
 /// How wide the dialog is: room for a field's name beside it.
 const WIDTH: f32 = 70.0 * space::GRID;
@@ -58,8 +60,8 @@ impl Field {
 /// A filter being made or edited.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Draft {
-    /// The filter it takes the place of, by its place among the account's; none for a new one.
-    replacing: Option<usize>,
+    /// The filter of the account's it takes the place of; none for a new one.
+    replacing: Option<Filter>,
     from: TextEdit,
     to: TextEdit,
     subject: TextEdit,
@@ -72,18 +74,27 @@ pub(crate) struct Draft {
 }
 
 impl Draft {
-    pub(crate) fn new(criteria: &Criteria, actions: Actions, replacing: Option<usize>) -> Self {
+    /// A new filter, finding mail as `criteria` say.
+    pub(crate) fn new(criteria: &Criteria) -> Self {
         Self {
-            replacing,
+            replacing: None,
             from: TextEdit::new(criteria.from.clone()),
             to: TextEdit::new(criteria.to.clone()),
             subject: TextEdit::new(criteria.subject.clone()),
             words: TextEdit::new(criteria.words.clone()),
             without: TextEdit::new(criteria.without.clone()),
             has_attachment: criteria.has_attachment,
-            actions,
+            actions: Actions::default(),
             existing: false,
         }
+    }
+
+    /// `filter` of the account's, as `store` keeps it, to write anew.
+    fn editing(filter: Filter, store: &MailStore) -> Self {
+        // Kept as edited, it gives the label the dialog shows: none where the one it gave is gone.
+        let label = filter.actions.label.filter(|label| store.mailbox(*label).is_some());
+        let (draft, actions) = (Self::new(&filter.criteria), Actions { label, ..filter.actions.clone() });
+        Self { actions, replacing: Some(filter), ..draft }
     }
 
     fn field(&self, field: Field) -> &TextEdit {
@@ -121,8 +132,7 @@ impl Draft {
     /// The filter written, once it asks for some mail and does something to it.
     fn filter(&self) -> Option<Filter> {
         let criteria = self.criteria();
-        (criteria.query().is_some() && !self.actions.is_empty())
-            .then(|| Filter { criteria, actions: self.actions.clone() })
+        (!criteria.is_empty() && !self.actions.is_empty()).then(|| Filter { criteria, actions: self.actions.clone() })
     }
 }
 
@@ -135,17 +145,18 @@ pub(crate) fn sections<H: SettingsHost>(store: &MailStore, account: &Account, k:
         .enumerate()
         .map(|(place, filter)| {
             let label = filter.actions.label.and_then(|label| store.mailbox(label)).map(|m| m.title().to_owned());
-            let edit = Button::new("Edit")
-                .on_press(move |host: &mut H| edit(host, id, place))
-                .build(k)
-                .key(format!("settings-filter-{place}-edit"));
-            let delete = Button::new("Delete")
-                .on_press(move |host: &mut H| delete(host, id, place))
-                .build(k)
-                .key(format!("settings-filter-{place}-delete"));
-            let buttons = row().gap(space::SM).child(edit).child(delete);
-            setting(k, &filter.criteria.summary(), &filter.actions.summary(label.as_deref()), buttons)
-                .key(format!("settings-filter-{place}"))
+            let button = |says: &str, does: &str, press: fn(&mut H, Filter)| {
+                let filter = filter.clone();
+                let button = Button::new(says).on_press(move |host: &mut H| press(host, filter.clone()));
+                button.build(k).key(format!("settings-filter-{place}-{does}"))
+            };
+            let buttons = row().gap(space::SM).child(button("Edit…", "edit", edit)).child(button(
+                "Delete…",
+                "delete",
+                ask_deletion,
+            ));
+            let does = filter.actions.summary(account.organization, label.as_deref());
+            setting(k, &filter.criteria.summary(), &does, buttons).key(format!("settings-filter-{place}"))
         })
         .collect();
     let create = Button::new("Create Filter…").on_press(create::<H>).build(k).key("settings-filter-create");
@@ -163,7 +174,7 @@ pub(crate) fn sections<H: SettingsHost>(store: &MailStore, account: &Account, k:
             .map(|(place, email)| {
                 let unblocking = email.clone();
                 let unblock = Button::new("Unblock")
-                    .on_press(move |host: &mut H| unblock(host, id, &unblocking))
+                    .on_press(move |host: &mut H| host.unblock(id, &unblocking))
                     .build(k)
                     .key(format!("settings-blocked-{place}-unblock"));
                 setting(k, email, "Mail from them goes to Junk.", unblock).key(format!("settings-blocked-{place}"))
@@ -173,8 +184,23 @@ pub(crate) fn sections<H: SettingsHost>(store: &MailStore, account: &Account, k:
     vec![section(k, "Filters", filters), section(k, "Blocked Addresses", blocked)]
 }
 
-/// The dialog making or editing a filter, while one is.
-pub(crate) fn overlay<H: SettingsHost>(host: &H, account: &Account, draft: &Draft, k: &Kit, layer: &mut Vec<El>) {
+/// The question before `filter` is deleted.
+pub(crate) fn confirm_deletion<H: SettingsHost>(filter: &Filter, k: &Kit, layer: &mut Vec<El>) {
+    let says = format!("{}\n\nMail it has sorted already stays where it is.", filter.criteria.summary());
+    let deleting = filter.clone();
+    Confirm {
+        key: "settings-delete-filter",
+        title: "Delete this filter?".to_owned(),
+        body: Some(widgets::dialog_body(k, text(says).font(k.ty.ui).color(k.c.text_base).wrap_anywhere())),
+        go: Answer { says: "Delete Filter", key: "settings-delete-filter-confirm", variant: ButtonVariant::Danger },
+        stay: Answer { says: "Cancel", key: "settings-delete-filter-cancel", variant: ButtonVariant::Submit },
+        stay_first: false,
+    }
+    .build(k, move |host: &mut H| delete(host, &deleting), |host: &mut H, _: &mut Tx| close_over(host), layer);
+}
+
+/// The dialog making or editing a filter.
+pub(crate) fn dialog<H: SettingsHost>(host: &H, account: &Account, draft: &Draft, k: &Kit, layer: &mut Vec<El>) {
     let store = host.store();
     let mut over = Vec::new();
     let fields = Field::ALL.map(|field| {
@@ -233,15 +259,19 @@ pub(crate) fn overlay<H: SettingsHost>(host: &H, account: &Account, draft: &Draf
         .build(k)
         .key("settings-filter-keep")
         .default_button();
-    let cancel = Button::new("Cancel").on_press(close::<H>).build(k).key("settings-filter-cancel");
+    let cancel = Button::new("Cancel").on_press(close_over::<H>).build(k).key("settings-filter-cancel");
     let title = if draft.replacing.is_some() { "Edit Filter" } else { "New Filter" };
     Dialog::new("settings-filter", title)
         .child(widgets::dialog_body(k, body))
         .footer(row().gap(space::SM).child(cancel).child(keep))
         .width(WIDTH)
         .fit()
+        // Taller than Ore's smallest window: it scrolls under its title, its buttons held in view.
+        .body_scrollable(true)
+        // What is half written isn't lost to a click beside it.
+        .click_outside(false)
         .open(true)
-        .on_close(close::<H>)
+        .on_close(close_over::<H>)
         .build(k, layer);
     layer.extend(over);
 }
@@ -305,58 +335,51 @@ fn change<H: SettingsHost>(host: &mut H, edit: impl FnOnce(&mut Draft)) {
 }
 
 fn create<H: SettingsHost>(host: &mut H) {
-    host.settings_mut().accounts_mut().write_filter(Draft::new(&Criteria::default(), Actions::default(), None));
+    host.settings_mut().accounts_mut().write_filter(Draft::new(&Criteria::default()));
 }
 
-fn edit<H: SettingsHost>(host: &mut H, id: AccountId, place: usize) {
-    let store = host.store();
-    let Some(Filter { criteria, mut actions }) =
-        store.account(id).and_then(|account| account.filters.get(place)).cloned()
-    else {
-        return;
-    };
-    // Kept as edited, it gives the label the dialog shows: none where the one it gave is gone.
-    actions.label = actions.label.filter(|label| store.mailbox(*label).is_some());
-    host.settings_mut().accounts_mut().write_filter(Draft::new(&criteria, actions, Some(place)));
+fn edit<H: SettingsHost>(host: &mut H, filter: Filter) {
+    let draft = Draft::editing(filter, host.store());
+    host.settings_mut().accounts_mut().write_filter(draft);
 }
 
-fn delete<H: SettingsHost>(host: &mut H, id: AccountId, place: usize) {
-    let Some(account) = host.store().account(id) else { return };
-    let mut filters = account.filters.clone();
-    if place < filters.len() {
+fn ask_deletion<H: SettingsHost>(host: &mut H, filter: Filter) {
+    if let Some(editor) = host.settings_mut().accounts_mut().opened_mut() {
+        editor.over = Some(Over::FilterDeletion(filter));
+    }
+}
+
+fn delete<H: SettingsHost>(host: &mut H, filter: &Filter) {
+    close_over(host);
+    let opened = host.settings().opened_account();
+    let Some(account) = opened.and_then(|id| host.store().account(id)) else { return };
+    let (id, mut filters) = (account.id, account.filters.clone());
+    if let Some(place) = filters.iter().position(|each| each == filter) {
         filters.remove(place);
         host.edit_account(id, AccountEdit::Filters(filters));
     }
 }
 
-fn unblock<H: SettingsHost>(host: &mut H, id: AccountId, email: &str) {
-    let Some(account) = host.store().account(id) else { return };
-    let blocked = account.blocking(email, false);
-    host.edit_account(id, AccountEdit::Blocked(blocked));
-}
-
 /// Keeps the filter written for the account open, in place of the one it edits, and runs it on
 /// the mail already here when the person asked; then closes the dialog.
 fn keep<H: SettingsHost>(host: &mut H) {
-    let Some(editor) = host.settings().accounts().opened() else { return };
-    let id = editor.id();
-    let Some(draft) = editor.filter() else { return };
-    let (Some(filter), Some(account)) = (draft.filter(), host.store().account(id)) else { return };
-    let (replacing, existing) = (draft.replacing, draft.existing);
-    let mut filters = account.filters.clone();
-    match replacing.filter(|place| *place < filters.len()) {
+    let Some(draft) = host.settings_mut().accounts_mut().filter_mut().cloned() else { return };
+    let opened = host.settings().opened_account();
+    let (Some(filter), Some(account)) = (draft.filter(), opened.and_then(|id| host.store().account(id))) else {
+        return;
+    };
+    let (id, mut filters) = (account.id, account.filters.clone());
+    match draft.replacing.and_then(|edited| filters.iter().position(|each| *each == edited)) {
         Some(place) => filters[place] = filter.clone(),
+        // One filter made twice is one filter.
+        None if filters.contains(&filter) => {}
         None => filters.push(filter.clone()),
     }
     host.edit_account(id, AccountEdit::Filters(filters));
-    if existing {
+    if draft.existing {
         host.filter_existing(id, &filter);
     }
-    close(host);
-}
-
-fn close<H: SettingsHost>(host: &mut H) {
-    host.settings_mut().accounts_mut().stop_filter();
+    close_over(host);
 }
 
 #[cfg(test)]

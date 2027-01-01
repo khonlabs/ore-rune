@@ -424,7 +424,7 @@ impl App {
         }
         app.settings.ai_mut().load(app.assistant.setup());
         app.keep_to_one_tab();
-        app.give_way_to_chosen_keys();
+        app.settle_shortcuts();
         app
     }
 
@@ -513,18 +513,16 @@ impl App {
             }
             Choice::WindowTabs(_) => {
                 self.keep_to_one_tab();
-                self.give_way_to_chosen_keys();
+                self.settle_shortcuts();
             }
             _ => {}
         }
     }
 
-    /// Closes Settings, once what it has written is kept, and what its Calendar page has open:
-    /// Settings covers the window, and what comes forward (a composer, a notification's message, an
-    /// alert's event) mustn't sit behind it.
+    /// Closes Settings, once what it has written is kept: it covers the window, and what comes forward
+    /// (a composer, a notification's message, an alert's event) mustn't sit behind it.
     pub(crate) fn close_settings(&mut self) {
         ore_feature_settings::close(self);
-        self.calendar.half.close_settings();
     }
 
     /// Sets how large the person reads what messages say, and keeps it for the next launch. False

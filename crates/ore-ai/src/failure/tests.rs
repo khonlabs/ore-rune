@@ -11,6 +11,20 @@ fn what_the_provider_said_closes_the_sentence() {
 }
 
 #[test]
+fn what_went_wrong_with_a_key_is_named_for_what_was_tried() {
+    let locked = || "the keychain is locked".to_owned();
+    assert_eq!(Failure::KeyUnread(locked()).to_string(), "Ore couldn’t read your API key: the keychain is locked.");
+    assert_eq!(
+        Failure::KeyUnsaved(locked()).to_string(),
+        "Ore couldn’t save your API key: the keychain is locked. Paste it to try again."
+    );
+    assert_eq!(
+        Failure::KeyUnremoved(locked()).to_string(),
+        "Ore couldn’t remove your API key: the keychain is locked. It’s still there."
+    );
+}
+
+#[test]
 fn only_a_key_or_a_model_is_set_right_in_settings() {
     assert!(Failure::NotSetUp.needs_setup());
     assert!(Failure::NoKey.needs_setup());
@@ -26,7 +40,9 @@ fn every_failure_reads_as_a_sentence() {
     let failures = [
         Failure::NotSetUp,
         Failure::NoKey,
-        Failure::Keychain("locked".to_owned()),
+        Failure::KeyUnread("locked".to_owned()),
+        Failure::KeyUnsaved("locked.".to_owned()),
+        Failure::KeyUnremoved(String::new()),
         Failure::KeyRefused(String::new()),
         Failure::NoModel(String::new()),
         Failure::Limited(String::new()),

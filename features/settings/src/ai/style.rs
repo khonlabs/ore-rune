@@ -2,7 +2,8 @@
 //! do. A model learns it from the newest mail they sent from the account, when they ask
 //! ([`SettingsHost::learn_style`]), and answers with a short guide: theirs to read, to change and
 //! to remove, kept under the account's address ([`Change::Style`]). Nothing is learned unasked,
-//! and the section says what learning sends before the person asks.
+//! and the section says what learning sends, and to whom, before the person asks: should the
+//! provider change meanwhile, or the account go, the learning stops ([`stop`]).
 
 use ore_ai::{AskId, Change, Failure, Offer, Provider, style};
 use ore_core::{Account, AccountId};
@@ -20,21 +21,21 @@ const GUIDE_ROWS: usize = 8;
 /// What the page holds of the styles.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Styles {
-    pub(crate) learning: Learning,
+    learning: Learning,
     /// The guide open to read and change, if one is.
-    pub(crate) editing: Option<Editing>,
+    editing: Option<Editing>,
 }
 
 /// An account's guide, open to read and change.
 #[derive(Clone, Debug)]
-pub(crate) struct Editing {
-    pub(crate) account: AccountId,
-    pub(crate) guide: TextEdit,
+struct Editing {
+    account: AccountId,
+    guide: TextEdit,
 }
 
 /// Learning how the person writes from one account.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) enum Learning {
+enum Learning {
     #[default]
     Idle,
     /// The mail it sent is being read, or the model is describing it, as request `ask`.
@@ -54,20 +55,18 @@ pub enum Unlearned {
 
 /// What happens to a style being learned.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Event {
+enum Event {
     /// The person asked for `account`'s, which went as request `ask`.
     Asked { account: AccountId, ask: AskId },
     /// What came of request `ask`: the model's description, or why there is none.
     Came(AskId, Result<String, Unlearned>),
-    /// The person stopped waiting.
+    /// The person stopped waiting, or put what went wrong aside; or what was asked has gone.
     Stop,
-    /// The person put what went wrong aside.
-    Dismiss,
 }
 
 /// What the caller does.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Effect {
+enum Effect {
     None,
     /// Keep `guide` as how the person writes from `account`.
     Keep {
@@ -79,7 +78,7 @@ pub(crate) enum Effect {
 }
 
 /// Moves `state` on by `event`: the effect for the caller, and whether what shows changed.
-pub(crate) fn step(state: &mut Learning, event: Event) -> (Effect, bool) {
+fn step(state: &mut Learning, event: Event) -> (Effect, bool) {
     match (&*state, event) {
         // One at a time: the one at work is waited for, or stopped, first.
         (Learning::Working { .. }, Event::Asked { .. }) => (Effect::None, false),
@@ -102,11 +101,21 @@ pub(crate) fn step(state: &mut Learning, event: Event) -> (Effect, bool) {
             *state = Learning::Idle;
             (Effect::Stop(ask), true)
         }
-        (Learning::Failed { .. }, Event::Dismiss) => {
+        (Learning::Failed { .. }, Event::Stop) => {
             *state = Learning::Idle;
             (Effect::None, true)
         }
-        (_, Event::Came(..) | Event::Stop | Event::Dismiss) => (Effect::None, false),
+        (_, Event::Came(..) | Event::Stop) => (Effect::None, false),
+    }
+}
+
+impl Learning {
+    /// The account whose style it is, at work or failed.
+    fn account(&self) -> Option<AccountId> {
+        match *self {
+            Self::Idle => None,
+            Self::Working { account, .. } | Self::Failed { account, .. } => Some(account),
+        }
     }
 }
 
@@ -119,30 +128,53 @@ impl Styles {
     fn is_working(&self) -> bool {
         matches!(self.learning, Learning::Working { .. })
     }
+
+    /// The guide of `account` open, if it is the one.
+    fn editing(&self, account: AccountId) -> Option<&Editing> {
+        self.editing.as_ref().filter(|editing| editing.account == account)
+    }
 }
 
 /// What came of request `ask`, a style being learned: the model's description, kept as the
-/// account's guide and opened for the person to read, or why there is none. True when the page
-/// changed: an answer no longer waited for changes nothing.
+/// account's guide and opened for the person to read unless they have another open, which they may
+/// be writing in; or why there is none. True when the page changed: an answer no longer waited for
+/// changes nothing.
 pub fn style_learned<H: SettingsHost>(host: &mut H, ask: AskId, learned: Result<String, Unlearned>) -> bool {
     let (effect, changed) = step(&mut host.settings_mut().ai_mut().styles.learning, Event::Came(ask, learned));
     if let Effect::Keep { account, guide } = effect {
         keep(host, account, &guide);
-        open(host, account);
+        if host.settings().ai().styles.editing.is_none() {
+            open(host, account);
+        }
     }
     changed
 }
 
-/// Learns how the person writes from `account`, unless a style is being learned already.
+/// Learns how the person writes from `account`, unless a style is being learned already. The guide
+/// it has closes, if it is open: what is learned takes its place, and never under the person's hands.
 pub fn learn_style<H: SettingsHost>(host: &mut H, account: AccountId) {
     if host.settings().ai().styles.is_working() {
         return;
     }
     let ask = host.learn_style(account);
-    step(&mut host.settings_mut().ai_mut().styles.learning, Event::Asked { account, ask });
+    let styles = &mut host.settings_mut().ai_mut().styles;
+    step(&mut styles.learning, Event::Asked { account, ask });
+    if styles.editing(account).is_some() {
+        styles.close();
+    }
 }
 
-fn stop<H: SettingsHost>(host: &mut H) {
+/// Forgets how the person writes from `account`, just removed, and stops learning it.
+pub fn forget_style<H: SettingsHost>(host: &mut H, account: &Account) {
+    let styles = &host.settings().ai().styles;
+    if styles.learning.account() == Some(account.id) {
+        stop(host);
+    }
+    host.change_ai(Change::Style { address: account.email.clone(), guide: String::new() });
+}
+
+/// Stops learning a style, or puts aside why it wasn't learned.
+pub(super) fn stop<H: SettingsHost>(host: &mut H) {
     if let (Effect::Stop(ask), _) = step(&mut host.settings_mut().ai_mut().styles.learning, Event::Stop) {
         host.stop_learning(ask);
     }
@@ -200,7 +232,7 @@ fn account_rows<H: SettingsHost>(host: &H, account: &Account, k: &Kit) -> El {
     let key = |part: &str| format!("settings-ai-style-{}-{part}", id.0);
     let styles = &host.settings().ai().styles;
     let learned = !host.ai_setup().style(&account.email).is_empty();
-    let editing = styles.editing.as_ref().filter(|editing| editing.account == id);
+    let editing = styles.editing(id);
     let button = |label: &str| Button::new(label.to_owned()).control_size(ControlSize::Small);
     let learn = |label: &str, can: bool| {
         let learn = button(label).on_press(move |host: &mut H| learn_style(host, id));
@@ -216,13 +248,8 @@ fn account_rows<H: SettingsHost>(host: &H, account: &Account, k: &Kit) -> El {
             ("Reading how you write in the mail you sent…".to_owned(), false, vec![loader, stop])
         }
         Learning::Failed { account, why } if *account == id => {
-            let dismiss = button("OK")
-                .variant(ButtonVariant::GhostMuted)
-                .on_press(|host: &mut H| {
-                    step(&mut host.settings_mut().ai_mut().styles.learning, Event::Dismiss);
-                })
-                .build(k)
-                .key(key("dismiss"));
+            let dismiss =
+                button("OK").variant(ButtonVariant::GhostMuted).on_press(stop::<H>).build(k).key(key("dismiss"));
             (why.to_string(), true, vec![learn("Try Again", can_learn), dismiss])
         }
         _ if learned || editing.is_some() => {
@@ -247,7 +274,8 @@ fn account_rows<H: SettingsHost>(host: &H, account: &Account, k: &Kit) -> El {
     col().w_full().child(state).children(editing.map(|editing| editor::<H>(editing, k)))
 }
 
-/// The guide open: its lines to change, and the way to keep none.
+/// The guide open: its lines to change, and the way to keep none. It scrolls into view as it opens,
+/// as it may under the last row of the panel that shows.
 fn editor<H: SettingsHost>(editing: &Editing, k: &Kit) -> El {
     let id = editing.account;
     let area = writing_area(&editing.guide)
@@ -270,7 +298,16 @@ fn editor<H: SettingsHost>(editing: &Editing, k: &Kit) -> El {
         .key(format!("settings-ai-style-{}-remove", id.0));
     let foot =
         row().w_full().gap(space::MD).center_y().child(caption(k, detail, false).grow(1.0).min_w(0.0)).child(remove);
-    col().w_full().gap(space::SM).px(space::MD).pb(space::MD).child(area).child(foot)
+    let key = format!("settings-ai-style-{}-editor", id.0);
+    col()
+        .w_full()
+        .gap(space::SM)
+        .px(space::MD)
+        .pb(space::MD)
+        .child(area)
+        .child(foot)
+        .key(key.clone())
+        .on_mount(move |_: &mut H, tx: &mut Tx| tx.scroll_into_view(key.as_str()))
 }
 
 impl std::fmt::Display for Unlearned {

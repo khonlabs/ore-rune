@@ -38,7 +38,6 @@ fn a_filter_is_made_from_what_it_finds_and_what_it_does() {
     let mut rt = account(PERSONAL);
     press(&mut rt, "settings-filter-create");
     assert!(shown(&rt, "settings-filter-dialog"));
-    assert!(rt.state.settings.accounts().opened().and_then(|e| e.filter()).is_some());
     assert!(element_disabled(&rt, "settings-filter-keep"), "it asks for nothing yet");
 
     type_in(&mut rt, "settings-filter-from", "news@ore.example");
@@ -84,8 +83,7 @@ fn a_filter_is_edited_in_its_place_and_deleted() {
     assert!(shown(&rt, "settings-filter-0") && shown(&rt, "settings-filter-1"));
 
     press(&mut rt, "settings-filter-0-edit");
-    let draft = rt.state.settings.accounts().opened().and_then(|e| e.filter()).cloned();
-    assert!(draft.is_some());
+    assert!(shown(&rt, "settings-filter-dialog"));
     rt.click("settings-filter-star");
     settle(&mut rt);
     rt.click("settings-filter-keep");
@@ -94,7 +92,36 @@ fn a_filter_is_edited_in_its_place_and_deleted() {
     assert_eq!(filters(&rt, PERSONAL), [starred, other.clone()], "in its place");
 
     press(&mut rt, "settings-filter-0-delete");
+    rt.click("settings-delete-filter-cancel");
+    settle(&mut rt);
+    assert_eq!(filters(&rt, PERSONAL).len(), 2, "deleting asks first");
+    press(&mut rt, "settings-filter-0-delete");
+    rt.click("settings-delete-filter-confirm");
+    settle(&mut rt);
     assert_eq!(filters(&rt, PERSONAL), [other]);
+    assert!(!shown(&rt, "settings-delete-filter-dialog"));
+}
+
+#[test]
+fn a_filter_made_twice_is_one_and_a_click_beside_it_leaves_it_being_written() {
+    let mut rt = account(PERSONAL);
+    rt.update(move |host, _| host.edit_account(PERSONAL, AccountEdit::Filters(vec![news()])));
+    press(&mut rt, "settings-filter-create");
+    type_in(&mut rt, "settings-filter-from", "news@ore.example");
+    rt.click("settings-filter-skip-inbox");
+    settle(&mut rt);
+    rt.click("settings-filter-label-trigger");
+    settle(&mut rt);
+    rt.click(&format!("settings-filter-label-option-{}", RECEIPTS.0));
+    settle(&mut rt);
+    rt.pointer_move(4.0, 4.0);
+    rt.pointer_down(4.0, 4.0);
+    rt.pointer_up(4.0, 4.0);
+    settle(&mut rt);
+    assert!(shown(&rt, "settings-filter-dialog"), "only Cancel, Escape and its close button close it");
+    rt.click("settings-filter-keep");
+    settle(&mut rt);
+    assert_eq!(filters(&rt, PERSONAL), [news()]);
 }
 
 #[test]
@@ -103,7 +130,7 @@ fn a_filter_whose_label_went_says_so_until_it_is_edited() {
     let gone = Filter { actions: Actions { label: Some(MailboxId(900)), ..news().actions }, ..news() };
     rt.update(move |host, _| host.edit_account(PERSONAL, AccountEdit::Filters(vec![gone])));
     settle(&mut rt);
-    let said = element(&rt, |e| e.text.as_deref() == Some("Skip the Inbox, Apply a label that is gone"));
+    let said = element(&rt, |e| e.text.as_deref() == Some("Skip the Inbox, Move to a folder that is gone"));
     assert!(said.is_some());
 
     press(&mut rt, "settings-filter-0-edit");

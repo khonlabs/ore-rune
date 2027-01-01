@@ -10,6 +10,8 @@ use rune::{Key, KeyEvent, Mods};
 use super::*;
 use crate::testing::{click, reading, settle, shows, texts, window};
 
+mod settings;
+
 /// A provider answering every request as `answer` does, keeping each it was sent.
 struct Scripted {
     answer: fn(&Request) -> Result<Response, FetchError>,
@@ -59,28 +61,6 @@ fn openai_setup(keyed: bool) -> Setup {
     setup.apply(Change::Model(Provider::OpenAi, "gpt-new".to_owned()));
     setup.apply(Change::Key(Provider::OpenAi, keyed));
     setup
-}
-
-/// A credential store that keeps a key only once it is unlocked: until the guard on `locked` goes,
-/// keeping waits, as it does for a person asked to unlock their keychain.
-struct Unlocking {
-    keys: MemoryKeychain,
-    locked: Mutex<()>,
-}
-
-impl Vault for Unlocking {
-    fn secret(&self, name: &str) -> Result<Option<Secret>, ore_keychain::Error> {
-        self.keys.secret(name)
-    }
-
-    fn keep(&self, name: &str, secret: &Secret) -> Result<(), ore_keychain::Error> {
-        let _unlocked = self.locked.lock().unwrap();
-        self.keys.keep(name, secret)
-    }
-
-    fn forget(&self, name: &str) -> Result<(), ore_keychain::Error> {
-        self.keys.forget(name)
-    }
 }
 
 fn vault_with(provider: Provider, key: &str) -> Arc<MemoryKeychain> {
@@ -190,20 +170,19 @@ fn a_provider_out_of_reach_says_why() {
 fn keys_are_kept_and_forgotten_by_provider_and_the_models_listed_with_them() {
     let provider = Scripted::answering(openai);
     let vault = Arc::new(MemoryKeychain::new());
-    let mut assistant = Assistant::new(openai_setup(false), provider.clone(), vault.clone(), Wake::default());
-    let kept = assistant.keep(Provider::OpenAi, Secret::new("sk-new"));
-    let done = one(&mut assistant);
-    assert_eq!(done, Done::Keyed { ask: kept, provider: Provider::OpenAi, kept: true, done: Ok(()) });
+    let mut assistant = Assistant::new(openai_setup(true), provider.clone(), vault.clone(), Wake::default());
+    assistant.keep(Provider::OpenAi, Secret::new("sk-new"));
+    let keyed = |kept| Done::Keyed { provider: Provider::OpenAi, done: Ok(vec![Change::Key(Provider::OpenAi, kept)]) };
+    assert_eq!(one(&mut assistant), keyed(true));
     assert_eq!(vault.secret("openai").unwrap().map(|key| key.expose().to_owned()).as_deref(), Some("sk-new"));
 
     let endpoint = Endpoint::parse(Provider::OpenAi.base().unwrap()).unwrap();
-    let listed = assistant.list(Provider::OpenAi, endpoint);
-    let done = one(&mut assistant);
-    assert_eq!(done, Done::Listed { ask: listed, listed: Ok(vec!["gpt-new".to_owned(), "gpt-old".to_owned()]) });
+    let ask = assistant.list(Provider::OpenAi, endpoint);
+    let listed = Ok(vec!["gpt-new".to_owned(), "gpt-old".to_owned()]);
+    assert_eq!(one(&mut assistant), Done::Listed { ask, provider: Provider::OpenAi, listed });
 
-    let forgot = assistant.forget(Provider::OpenAi);
-    let done = one(&mut assistant);
-    assert_eq!(done, Done::Keyed { ask: forgot, provider: Provider::OpenAi, kept: false, done: Ok(()) });
+    assistant.forget(Provider::OpenAi);
+    assert_eq!(one(&mut assistant), keyed(false));
     assert!(vault.secret("openai").unwrap().is_none());
 }
 
@@ -226,50 +205,6 @@ fn summarize_sums_up_the_open_conversation_in_the_reader() {
     assert!(shows(&rt, "Nok sends the deck."));
     let [sent] = provider.sent().try_into().unwrap();
     assert!(String::from_utf8_lossy(&sent.body).contains("<conversation>"), "the conversation went, fenced");
-}
-
-#[test]
-fn a_key_the_store_no_longer_has_is_asked_for_again() {
-    let provider = Scripted::answering(openai);
-    let (mut app, _) = reading(Scope::AllInboxes);
-    app.assistant = Assistant::new(openai_setup(true), provider, Arc::new(MemoryKeychain::new()), app.wake.clone());
-    let (mut rt, woken) = window(app);
-    click(&mut rt, &woken, "reader-summarize");
-    assert!(shows(&rt, &Failure::NoKey.to_string()));
-    assert!(!rt.state.assistant.setup().has_key(Provider::OpenAi), "Settings asks for a key again");
-    click(&mut rt, &woken, "reader-summary-settings");
-    assert_eq!(rt.state.settings.page(), Some(Page::Ai));
-}
-
-#[test]
-fn a_key_saved_in_settings_lists_the_models_and_the_one_chosen_readies_the_assistant() {
-    let provider = Scripted::answering(openai);
-    let (mut app, _) = reading(Scope::AllInboxes);
-    let vault = Arc::new(Unlocking { keys: MemoryKeychain::new(), locked: Mutex::new(()) });
-    app.assistant = Assistant::new(Setup::default(), provider.clone(), vault.clone(), app.wake.clone());
-    let (mut rt, woken) = window(app);
-    rt.update(|app, _| {
-        assert!(app.change_ai(Change::Provider(Some(Provider::OpenAi))));
-        app.set_up_assistant();
-    });
-    settle(&mut rt, &woken);
-    assert_eq!(rt.state.assistant.setup().offer(), Offer::Unready);
-
-    click(&mut rt, &woken, "settings-ai-key");
-    rt.key(KeyEvent { key: Key::Text("sk-test".to_owned()), mods: Mods::default() });
-    // The store keeps the key a while after the press, as a busy one does: the models are listed
-    // in the same look that takes the key in, with nothing left for a later one.
-    let locked = vault.locked.lock().unwrap();
-    rt.click("settings-ai-key-save");
-    drop(locked);
-    settle(&mut rt, &woken);
-    assert!(rt.state.assistant.setup().has_key(Provider::OpenAi));
-    assert!(vault.keys.secret("openai").unwrap().is_some(), "kept in the store, not the preferences");
-    assert!(rt.find("settings-ai-model-trigger").is_some(), "the models listed with the key");
-    assert!(provider.sent().iter().any(|sent| sent.url.ends_with("/models")));
-
-    rt.update(|app, _| assert!(app.change_ai(Change::Model(Provider::OpenAi, "gpt-new".to_owned()))));
-    assert_eq!(rt.state.assistant.setup().offer(), Offer::Ready);
 }
 
 #[test]
@@ -609,56 +544,6 @@ fn the_person_reads_in_the_language_they_chose_else_their_computers_else_english
     assert_eq!(app.reads_in(), Language::Thai);
     assert!(app.change_ai(Change::Language(Some(Language::Japanese))));
     assert_eq!(app.reads_in(), Language::Japanese);
-}
-
-/// Scrolls Settings' page until `key` shows whole, as the person would, then clicks it.
-fn click_in_settings(rt: &mut rune::Runtime<App>, woken: &std::sync::mpsc::Receiver<()>, key: &str) {
-    let rect = |rt: &rune::Runtime<App>, found: &dyn Fn(&str) -> bool| {
-        let element = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref().is_some_and(found));
-        element.unwrap_or_else(|| panic!("{key} shows in Settings")).rect
-    };
-    for _ in 0..24 {
-        let [px, top, pw, ph] = rect(rt, &|found| found.starts_with("settings-page-"));
-        let [_, y, _, h] = rect(rt, &|found| found == key);
-        if y >= top && y + h <= top + ph {
-            break;
-        }
-        rt.wheel(px + pw / 2.0, top + ph / 2.0, if y < top { 60.0 } else { -60.0 });
-        settle(rt, woken);
-    }
-    click(rt, woken, key);
-}
-
-#[test]
-fn a_style_is_learned_from_the_mail_an_account_sent_and_kept_as_its_own() {
-    use ore_core::fixture::{PERSONAL, WORK};
-    let provider = Scripted::answering(openai);
-    let (mut rt, woken) = reading_with(provider.clone());
-    rt.update(|app, _| app.set_up_assistant());
-    settle(&mut rt, &woken);
-    assert!(shows(&rt, "Too little mail sent from this account"), "the personal account sent one message");
-    click_in_settings(&mut rt, &woken, &format!("settings-ai-style-{}-learn", PERSONAL.0));
-    // The page lists the provider's models as it opens: no mail goes with that.
-    let asked = |provider: &Scripted| -> Vec<Request> {
-        provider.sent().into_iter().filter(|sent| !sent.url.ends_with("/models")).collect()
-    };
-    assert!(asked(&provider).is_empty(), "nothing goes for it");
-
-    click_in_settings(&mut rt, &woken, &format!("settings-ai-style-{}-learn", WORK.0));
-    let [sent] = asked(&provider).try_into().unwrap();
-    let asked = String::from_utf8_lossy(&sent.body).into_owned();
-    assert!(asked.contains("<emails>\\n"), "the mail sent went, fenced: {asked}");
-    assert!(asked.contains("The sync engine now resumes"), "read off the disk, whole: {asked}");
-    assert!(asked.contains("Rune migration plan") || asked.contains("moving Ore to Rune"), "{asked}");
-    assert!(!asked.contains("Chiang Mai"), "another account's mail stays out: {asked}");
-
-    let work = rt.state.store.account(WORK).unwrap().email.clone();
-    let personal = rt.state.store.account(PERSONAL).unwrap().email.clone();
-    let setup = rt.state.assistant.setup();
-    assert_eq!(setup.style(&work), "- They met on Friday.\n- Nok sends the deck.");
-    assert_eq!(setup.style(&personal), "");
-    assert!(on_screen(&rt, &format!("settings-ai-style-{}-guide", WORK.0)), "the guide opens to read");
-    assert!(shows(&rt, "The assistant writes this way from this account."));
 }
 
 /// Ore on the mail file at `path`, once its mail is open, the assistant reaching `provider` with
