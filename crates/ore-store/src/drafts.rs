@@ -175,7 +175,7 @@ fn draft(row: &Row<'_>) -> Result<Draft, Error> {
 /// Keeps in `table` the pictures of the original that `draft` encloses, held by the row `key`. An
 /// enclosure never changes in a draft's life, so they are written once, with its first save, and all taken
 /// away once it encloses none.
-fn save_enclosed(tx: &Transaction<'_>, table: &str, key: i64, draft: &Draft) -> Result<(), Error> {
+fn save_enclosed(tx: &Transaction<'_>, table: &'static str, key: i64, draft: &Draft) -> Result<(), Error> {
     let images = draft.enclosure.as_ref().map_or(&[][..], |enclosure| &enclosure.images);
     if images.is_empty() {
         return remove(tx, table, &[("message", &key)]);
@@ -187,7 +187,12 @@ fn save_enclosed(tx: &Transaction<'_>, table: &str, key: i64, draft: &Draft) -> 
 }
 
 /// Has `table` hold `pictures`, a list inside the record `key`, and no others.
-pub(crate) fn put_pictures(tx: &Transaction<'_>, table: &str, key: i64, pictures: &[InlineImage]) -> Result<(), Error> {
+pub(crate) fn put_pictures(
+    tx: &Transaction<'_>,
+    table: &'static str,
+    key: i64,
+    pictures: &[InlineImage],
+) -> Result<(), Error> {
     let list: Vec<_> = pictures
         .iter()
         .enumerate()
@@ -207,7 +212,7 @@ pub(crate) fn put_pictures(tx: &Transaction<'_>, table: &str, key: i64, pictures
 /// Keeps in `table` the pictures the person set in `draft`'s text, held by the row `key`: those it holds
 /// now, in its order, and no others. A picture never changes under its Content-ID, so only those new since
 /// the last save are written.
-fn save_set(tx: &Transaction<'_>, table: &str, key: i64, draft: &Draft) -> Result<(), Error> {
+fn save_set(tx: &Transaction<'_>, table: &'static str, key: i64, draft: &Draft) -> Result<(), Error> {
     let held: Vec<String> = tx
         .prepare_cached(&format!("SELECT content_id FROM {table} WHERE message = ?"))?
         .query_map([key], |row| row.get(0))?

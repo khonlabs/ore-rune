@@ -23,7 +23,7 @@ use rusqlite::{OptionalExtension, Transaction, params};
 
 use crate::codec::{Field, IMAP, SMTP, Tagged, key, list, micros, provider_tag, scope};
 use crate::drafts::{self, Holder};
-use crate::rows::{Record, put, put_list, remove};
+use crate::rows::{Ready, Record, put, put_list, remove};
 use crate::{Error, chats, deeds, filters, mutes, outbox, requests, scrub, search, secrets, snoozes, sorted};
 
 pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error> {
@@ -38,13 +38,14 @@ pub(crate) fn changes(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Err
     for record in changes.accounts() {
         account(tx, record)?;
     }
+    let ready = Ready::on(tx);
     for message in changes.messages() {
         let id = key(message.id.0)?;
         let read_the_same = is_read_the_same(tx, id, &message.preview)?;
         if read_the_same != Some(true) {
             read_anew.insert(id);
         }
-        let record = Record { tx, id, is_new: read_the_same.is_none() };
+        let record = Record { tx, ready: &ready, id, is_new: read_the_same.is_none() };
         self::message(&record, message)?;
         filings(&record, "filed", &message.mailboxes)?;
         addresses(&record, message)?;
@@ -189,9 +190,8 @@ fn is_read_the_same(tx: &Transaction<'_>, id: i64, preview: &str) -> Result<Opti
         .optional()?)
 }
 
-fn message(record: &Record<'_>, message: &Message) -> Result<(), Error> {
-    put(
-        record.tx,
+fn message(record: &Record<'_, '_>, message: &Message) -> Result<(), Error> {
+    record.ready.put(
         "message",
         &[("id", &record.id)],
         &[
@@ -224,14 +224,14 @@ fn unlisted_files(attachments: &Attachments) -> Option<bool> {
 }
 
 /// The mailboxes that the message is filed in, as `table` keeps them: here, or on its server.
-fn filings(record: &Record<'_>, table: &str, mailboxes: &[MailboxId]) -> Result<(), Error> {
+fn filings(record: &Record<'_, '_>, table: &'static str, mailboxes: &[MailboxId]) -> Result<(), Error> {
     let mut mailboxes: Vec<_> = mailboxes.iter().map(|id| Ok([Integer(key(id.0)?)])).collect::<Result<_, Error>>()?;
     mailboxes.sort_unstable_by_key(|[mailbox]| mailbox.as_i64().ok());
     record.put_list(table, ["mailbox"], &mailboxes)?;
     Ok(())
 }
 
-fn addresses(record: &Record<'_>, message: &Message) -> Result<(), Error> {
+fn addresses(record: &Record<'_, '_>, message: &Message) -> Result<(), Error> {
     let fields: [(Field, &[Address]); 5] = [
         (Field::From, std::slice::from_ref(&message.from)),
         (Field::To, &message.to),
@@ -255,7 +255,7 @@ fn addresses(record: &Record<'_>, message: &Message) -> Result<(), Error> {
 }
 
 /// The files the message lists, those of the `draft` it is filed for by the names the person gave them too.
-fn attachments(record: &Record<'_>, message: &Message, draft: Option<&Draft>) -> Result<(), Error> {
+fn attachments(record: &Record<'_, '_>, message: &Message, draft: Option<&Draft>) -> Result<(), Error> {
     let mut list: Vec<[ValueRef<'_>; 9]> = Vec::new();
     for (position, a) in message.attachments.listed().iter().enumerate() {
         let given = draft.and_then(|draft| draft.files.get(position)).map(|file| file.name.as_str());
@@ -282,7 +282,7 @@ fn attachments(record: &Record<'_>, message: &Message, draft: Option<&Draft>) ->
 }
 
 /// The draft that the message is filed for as it now stands, or none when it is no draft.
-fn draft(record: &Record<'_>, draft: Option<&Draft>) -> Result<(), Error> {
+fn draft(record: &Record<'_, '_>, draft: Option<&Draft>) -> Result<(), Error> {
     match draft {
         Some(draft) => drafts::save(record.tx, Holder::Drafts, record.id, draft, &[("id", &draft.id.as_str())]),
         None => record.remove("draft"),
@@ -290,7 +290,7 @@ fn draft(record: &Record<'_>, draft: Option<&Draft>) -> Result<(), Error> {
 }
 
 /// The message's copy on its server as it now stands, or none when it is known here alone.
-fn server_copy(record: &Record<'_>, copy: Option<&ServerCopy>) -> Result<(), Error> {
+fn server_copy(record: &Record<'_, '_>, copy: Option<&ServerCopy>) -> Result<(), Error> {
     let Some(copy) = copy else { return record.remove("server_copy") };
     record.put(
         "server_copy",

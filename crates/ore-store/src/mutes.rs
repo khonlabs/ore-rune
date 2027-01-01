@@ -9,7 +9,7 @@ use crate::rows::Record;
 use crate::{Error, rows};
 
 /// Whether the message is muted with its conversation.
-pub(crate) fn save(record: &Record<'_>, muted: bool) -> Result<(), Error> {
+pub(crate) fn save(record: &Record<'_, '_>, muted: bool) -> Result<(), Error> {
     if muted { record.put("mute", &[]) } else { record.remove("mute") }
 }
 
