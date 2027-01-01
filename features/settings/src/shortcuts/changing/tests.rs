@@ -23,13 +23,26 @@ impl Page {
         Self { keymap: Keymap::default(), single_keys: true, changing: Changing::Idle }
     }
 
-    fn step(&mut self, event: Event) {
-        let shortcuts = [ARCHIVE, REPLY, GO, UNDO, REFRESH, COPY, BOLD]
+    fn shortcuts(&self) -> Vec<Shortcut> {
+        [ARCHIVE, REPLY, GO, UNDO, REFRESH, COPY, BOLD]
             .map(|binding| self.keymap.shortcut(&binding, binding.name, binding.command))
-            .to_vec();
-        for change in self.changing.step(event, &Board { shortcuts, single_keys: self.single_keys }) {
-            self.keymap.change(change);
+            .to_vec()
+    }
+
+    fn step(&mut self, event: Event) {
+        let board = Board { shortcuts: self.shortcuts(), single_keys: self.single_keys };
+        match self.changing.step(event, &board) {
+            Some(Effect::Change(changes)) => changes.into_iter().for_each(|change| self.keymap.change(change)),
+            Some(Effect::RestoreAll) => self.keymap = Keymap::default(),
+            None => {}
         }
+        let shortcuts = self.shortcuts();
+        self.keymap.settle(&shortcuts);
+    }
+
+    /// The shortcuts the person has keys of their own for.
+    fn changed(&self) -> Vec<String> {
+        self.keymap.written().into_keys().map(str::to_owned).collect()
     }
 
     /// Presses the line of `name`, then types `keys` for it.
@@ -109,6 +122,34 @@ fn keys_another_shortcut_has_go_to_the_new_one_only_when_the_person_agrees() {
     page.step(Event::Agree);
     assert_eq!(page.keymap.keys(&ARCHIVE).single, Some('r'));
     assert!(page.keymap.keys(&REPLY).is_none());
+    assert_eq!(page.changed(), ["archive"], "the person chose nothing for the one that lost it");
+
+    page.give("archive", &[key('e')]);
+    assert_eq!(page.keymap, Keymap::default(), "and it has it back once it is free");
+}
+
+#[test]
+fn a_key_the_person_put_on_one_shortcut_goes_from_it_to_the_next_they_put_it_on() {
+    let mut page = Page::new();
+    page.give("archive", &[key('y')]);
+    page.give("reply", &[key('y')]);
+    assert_eq!(page.asks_about(), ["archive"]);
+    page.step(Event::Agree);
+    assert_eq!(page.keymap.keys(&REPLY), Keys::single('y'));
+    assert_eq!(page.keymap.keys(&ARCHIVE), Keys { single: None, ..ARCHIVE.keys });
+}
+
+#[test]
+fn a_key_that_leads_others_is_the_mails_alone_to_wait_by_and_taken_from_them_when_it_is_put_on_what_works_in_both() {
+    let mut page = Page::new();
+    page.give("undo", &[key('g')]);
+    assert_eq!(page.asks_about(), ["go"]);
+    page.step(Event::Agree);
+    assert_eq!(page.keymap.keys(&UNDO).single, Some('g'));
+    assert!(page.keymap.keys(&GO).is_none(), "no g waits for an i any more");
+    page.give("undo", &[]);
+    page.step(Event::Restore);
+    assert_eq!(page.keymap, Keymap::default());
 }
 
 #[test]
@@ -169,6 +210,8 @@ fn keys_a_shortcut_cant_have_are_refused_and_it_waits_for_others() {
     };
     assert_eq!(refused(&mut page, "archive", key(' ')), Refusal::Presses);
     assert_eq!(refused(&mut page, "archive", held(command('c'))), Refusal::Kept(command('c')));
+    assert_eq!(refused(&mut page, "bold", held(command('a'))), Refusal::Kept(command('a')));
+    assert_eq!(refused(&mut page, "bold", held(command('z'))), Refusal::Kept(command('z')));
     assert_eq!(refused(&mut page, "bold", key('b')), Refusal::Types);
     assert_eq!(refused(&mut page, "bold", alone(ChordKey::Enter)), Refusal::Types);
     page.single_keys = false;
@@ -177,6 +220,13 @@ fn keys_a_shortcut_cant_have_are_refused_and_it_waits_for_others() {
 
     page.step(Event::Typed(held(command('k'))));
     assert_eq!(page.keymap.keys(&ARCHIVE), Keys::single('e').or(&[command('k')]), "the next keys are its");
+}
+
+#[test]
+fn what_every_field_of_text_has_is_free_for_what_no_message_being_written_hears() {
+    let mut page = Page::new();
+    page.give("archive", &[held(command('a'))]);
+    assert_eq!(page.keymap.keys(&ARCHIVE).chords[0], command('a'));
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! The keys as the person has them: those Ore comes with (`shell::keys` and each feature's own
 //! tables), but where they chose others in Settings, kept for the next launch.
 
-use ore_ui::keys::{Change, Keyboard, Shortcut};
+use ore_ui::keys::{Change, Keyboard, Keymap};
 
 use super::prefs::Preference;
 use crate::{App, shell};
@@ -12,20 +12,30 @@ impl App {
         Keyboard { keymap: &self.keymap, single_keys: self.choices.single_keys }
     }
 
-    /// Takes in `changes` to the shortcuts, made in Settings, together: a key that goes from one to
-    /// another is never both's. Kept for the next launch.
+    /// Takes in `changes` to the shortcuts, made in Settings, together. Kept for the next launch.
     pub(crate) fn change_shortcuts(&mut self, changes: Vec<Change>) {
         for change in changes {
             self.keymap.change(change);
         }
+        self.keep_shortcuts();
+    }
+
+    /// Gives every shortcut back the keys it comes with, the tabs' too while the window has none. Kept for
+    /// the next launch.
+    pub(crate) fn restore_shortcuts(&mut self) {
+        self.keymap = Keymap::default();
+        self.keep_shortcuts();
+    }
+
+    fn keep_shortcuts(&mut self) {
+        self.settle_shortcuts();
         self.preferences.keep(Preference::Keymap(self.keymap.clone()));
     }
 
-    /// Has the shortcuts the person never changed give up the keys they gave to others: as Ore
-    /// starts, one new since they chose; as they turn tabs on, the tabs'.
-    pub(super) fn give_way_to_chosen_keys(&mut self) {
-        let listed: Vec<Shortcut> = shell::shortcuts(self).into_iter().flat_map(|group| group.shortcuts).collect();
-        self.keymap.give_way(&listed);
+    /// Leaves each key to one shortcut: as Ore starts, which may come with one for something new that is
+    /// the person's already, as they change one, and as they turn tabs, which have their own, on or off.
+    pub(super) fn settle_shortcuts(&mut self) {
+        self.keymap.settle(&shell::shortcuts_by_claim(self));
     }
 }
 

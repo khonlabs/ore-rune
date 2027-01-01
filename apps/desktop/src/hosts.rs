@@ -212,6 +212,10 @@ impl SettingsHost for App {
         App::change_shortcuts(self, changes);
     }
 
+    fn restore_shortcuts(&mut self) {
+        App::restore_shortcuts(self);
+    }
+
     fn store(&self) -> &MailStore {
         &self.store
     }

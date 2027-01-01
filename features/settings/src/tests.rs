@@ -98,6 +98,12 @@ impl SettingsHost for Host {
         for change in changes {
             self.keymap.change(change);
         }
+        let listed: Vec<_> = self.shortcuts().into_iter().flat_map(|group| group.shortcuts).collect();
+        self.keymap.settle(&listed);
+    }
+
+    fn restore_shortcuts(&mut self) {
+        self.keymap = Keymap::default();
     }
 
     fn store(&self) -> &MailStore {
@@ -242,7 +248,9 @@ const fn command(key: char) -> Chord {
     Chord::new(ChordKey::Char(key)).with(ChordMod::Primary)
 }
 
-fn view(host: &Host, _: &mut Cx<Host>) -> El {
+fn view(host: &Host, cx: &mut Cx<Host>) -> El {
+    // As the app's window: a click presses a button without taking the keyboard.
+    cx.keyboard_focus_only();
     let scheme = host.theme.scheme(false, Contrast::Standard, PaneStyle::Separate);
     let mut layer = Vec::new();
     overlay(host, scheme, &mut layer);

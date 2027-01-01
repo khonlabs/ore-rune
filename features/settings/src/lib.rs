@@ -68,6 +68,9 @@ pub trait SettingsHost: 'static {
     fn keyboard(&self) -> Keyboard<'_>;
     /// Takes in `changes` to the shortcuts, together, and keeps them for the next launch.
     fn change_shortcuts(&mut self, changes: Vec<Change>);
+    /// Gives every shortcut back the keys it comes with, those [`Self::shortcuts`] doesn't list now too,
+    /// and keeps that for the next launch.
+    fn restore_shortcuts(&mut self);
     /// The mail, whose accounts the Accounts page lists and edits.
     fn store(&self) -> &MailStore;
     /// Takes `edit` for account `id`, and keeps it.

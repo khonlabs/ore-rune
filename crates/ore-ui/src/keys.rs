@@ -18,6 +18,7 @@ use rune::{Chord, ChordKey, ChordMod, KeyEvent, KeyPlatform, Tx};
 
 pub use browser::from_browser;
 pub use keymap::{Binding, Change, Keyboard, Keymap};
+pub use latin::follow_input_source;
 pub use paging::Paging;
 pub use typed::{is_bare, typed_chord, typed_single};
 
@@ -69,9 +70,21 @@ impl Keys {
             ((Some(first), _), (Some(theirs), _)) => first == theirs,
             _ => false,
         };
-        let kept = |chord: &Chord| !other.chords.iter().any(|theirs| typed::same_press(chord, theirs));
+        self.less(same_single, &other.chords)
+    }
+
+    /// Those of these keys that `other` doesn't have as its own: unlike [`Self::without`], g is none of the
+    /// keys of g then i.
+    fn not_in(&self, other: &Self) -> Self {
+        self.less(self.typed() == other.typed(), &other.chords)
+    }
+
+    /// These keys less their single key, when `single` says so, and the chords the same press types as
+    /// one of `chords`.
+    fn less(&self, single: bool, chords: &[Chord]) -> Self {
+        let kept = |chord: &Chord| !chords.iter().any(|gone| typed::same_press(chord, gone));
         let chords = self.chords.iter().copied().filter(kept).collect();
-        if same_single { Self { chords, ..Self::NONE } } else { Self { chords, ..*self } }
+        if single { Self { chords, ..Self::NONE } } else { Self { chords, ..*self } }
     }
 
     /// The one key typed on its own, or the two typed one after the other.
@@ -91,7 +104,12 @@ impl Keys {
     /// of its chords.
     pub fn matches(&self, press: Press<'_>, tx: &Tx) -> bool {
         press.single.is_some_and(|typed| self.single == Some(typed) && self.lead == press.led)
-            || self.chords.iter().any(|chord| chord.matches_tx(press.event, tx))
+            || self.chord_of(press.event, tx).is_some()
+    }
+
+    /// The chord of these keys that `event` is a press of.
+    pub fn chord_of(&self, event: &KeyEvent, tx: &Tx) -> Option<Chord> {
+        self.chords.iter().copied().find(|chord| typed::is_press_of(chord, event, tx))
     }
 
     /// The key a tooltip or a menu item names: the single key while single-key shortcuts are on,
@@ -284,8 +302,10 @@ pub struct Shortcut {
     /// The name its keys are kept under ([`Binding::name`]).
     pub name: &'static str,
     pub does: &'static str,
-    /// Its keys now, the person's own where they changed them.
+    /// The keys that do it now: its `own`, but those it gave up to another ([`Keymap::settle`]).
     pub keys: Keys,
+    /// The keys it is to have: the person's for it, or those it comes with.
+    pub own: Keys,
     /// The keys it comes with.
     pub built_in: Keys,
     pub reads: Reads,
@@ -295,15 +315,25 @@ pub struct Shortcut {
 }
 
 impl Shortcut {
-    /// Whether the person changed its keys.
+    /// Whether the person gave it keys of their own.
     pub fn is_changed(&self) -> bool {
-        self.keys != self.built_in
+        self.own != self.built_in
+    }
+
+    /// The keys the person put on it, which it didn't come with.
+    pub fn put(&self) -> Keys {
+        self.own.not_in(&self.built_in)
     }
 
     /// Whether a press of one of `keys`, were they this shortcut's, would be `other`'s too.
     pub fn clashes(&self, keys: &Keys, other: &Self) -> bool {
+        self.meets(other) && keys.shares(&other.keys)
+    }
+
+    /// Whether one press could be this shortcut's and `other`'s, had they the same keys.
+    fn meets(&self, other: &Self) -> bool {
         let apart = self.name == other.name || self.over == Some(other.name) || other.over == Some(self.name);
-        !apart && self.reads.meets(other.reads) && keys.shares(&other.keys)
+        !apart && self.reads.meets(other.reads)
     }
 }
 

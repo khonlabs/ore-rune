@@ -424,7 +424,7 @@ impl App {
         }
         app.settings.ai_mut().load(app.assistant.setup());
         app.keep_to_one_tab();
-        app.give_way_to_chosen_keys();
+        app.settle_shortcuts();
         app
     }
 
@@ -513,7 +513,7 @@ impl App {
             }
             Choice::WindowTabs(_) => {
                 self.keep_to_one_tab();
-                self.give_way_to_chosen_keys();
+                self.settle_shortcuts();
             }
             _ => {}
         }

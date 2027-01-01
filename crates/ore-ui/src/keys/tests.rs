@@ -136,8 +136,9 @@ fn a_key_that_leads_others_shares_with_them_as_they_wait_for_each_other() {
 
 #[test]
 fn shortcuts_clash_where_a_press_would_be_both_and_neither_gives_way() {
+    let keys = Keys::single('c');
     let shortcut =
-        |name, reads, over| Shortcut { name, does: name, keys: Keys::single('c'), built_in: Keys::NONE, reads, over };
+        |name, reads, over| Shortcut { name, does: name, keys, own: keys, built_in: Keys::NONE, reads, over };
     let clash = |one: Shortcut, other: Shortcut| {
         let both = (one.clashes(&one.keys, &other), other.clashes(&other.keys, &one));
         assert_eq!(both.0, both.1, "either way round");
