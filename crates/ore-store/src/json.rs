@@ -148,7 +148,7 @@ impl<'a> Fields<'a> {
         Ok(self.written(name)?.map(str::to_owned))
     }
 
-    /// A text its record shares with others that say the same.
+    /// A text that is never edited, for its record and others to hold together.
     pub(crate) fn shared_text(&self, name: &str) -> Result<Arc<str>, Error> {
         Ok(self.some_shared_text(name)?.unwrap_or_default())
     }

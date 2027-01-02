@@ -87,24 +87,26 @@ impl Drawn {
         self.days[place].iter().map(|&event| &self.events[event])
     }
 
-    /// The event `steps` on (back, when negative) from `picked` among those the page `shows`, in
-    /// the order the keyboard goes through them: with none of them picked, the first, or the last
-    /// going back. None past either end.
-    pub(crate) fn step_from(
+    /// The event `steps` on (back, when negative) from `picked` among those that have a `place` on the
+    /// page, and that place, in the order the keyboard goes through them: with none of them picked,
+    /// the first, or the last going back. None past either end.
+    pub(crate) fn step_from<P>(
         &self,
         picked: Option<&EventId>,
         steps: isize,
-        shows: impl Fn(&EventId) -> bool,
-    ) -> Option<&EventId> {
-        let picked = picked.filter(|id| shows(id)).and_then(|id| self.order.iter().position(|event| event == id));
+        place: impl Fn(&EventId) -> Option<P>,
+    ) -> Option<(&EventId, P)> {
+        let picked =
+            picked.filter(|id| place(id).is_some()).and_then(|id| self.order.iter().position(|event| event == id));
         let (before, after) = match picked {
             Some(at) => (&self.order[..at], &self.order[at + 1..]),
             None => (&self.order[..], &self.order[..]),
         };
+        let placed = |id| Some((id, place(id)?));
         let nth = steps.unsigned_abs().saturating_sub(1);
         match steps < 0 {
-            true => before.iter().rev().filter(|id| shows(id)).nth(nth),
-            false => after.iter().filter(|id| shows(id)).nth(nth),
+            true => before.iter().rev().filter_map(placed).nth(nth),
+            false => after.iter().filter_map(placed).nth(nth),
         }
     }
 }

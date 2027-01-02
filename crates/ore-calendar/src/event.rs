@@ -2,9 +2,9 @@
 //! changed or cancelled on its own. Shaped after Google Calendar's events, which carry the most of
 //! the calendars Ore talks to; what another calendar lacks stays at its default.
 //!
-//! What a person writes of an event is a `String`; what it is told apart, named or reached by, and
-//! never edited a letter at a time, is an `Arc<str>`: to say it again costs nothing, and the store
-//! keeps once what events by the thousand say alike.
+//! What a person writes of an event is a `String`; its ids, zones, people, colour and link, never edited
+//! a letter at a time, are each an `Arc<str>`: to say it again costs nothing, and the store keeps once
+//! what events by the thousand say alike.
 
 use std::iter;
 use std::sync::Arc;

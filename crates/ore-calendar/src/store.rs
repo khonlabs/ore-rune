@@ -270,8 +270,8 @@ impl CalendarStore {
     }
 
     /// Every copy shown of the event with this UID, on any calendar: how an invitation in mail
-    /// finds the event it is about. Looked for among them all, as only an invitation shown asks, once
-    /// each time the calendars change.
+    /// finds the event it is about. Looked for among them all, as only the few invitations at hand ask,
+    /// each once every time anything here changes.
     pub fn copies<'a>(&'a self, uid: &'a str) -> impl Iterator<Item = &'a Arc<Event>> {
         self.shown_rows().filter(move |row| row.uid.as_deref() == Some(uid))
     }

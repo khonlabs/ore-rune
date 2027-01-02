@@ -150,6 +150,7 @@ impl CalendarStore {
             self.take_copy(event, &mut changed);
         }
         self.remove_copies(&page.removed, &mut changed);
+        let read_through = page.listing.is_some();
         if let Some(listing) = page.listing {
             match (rereading, &listing) {
                 (Some(since), Listing::Read { .. }) => self.sweep_unlisted(page.calendar, since, &mut changed),
@@ -161,7 +162,11 @@ impl CalendarStore {
                 self.journal.calendars.insert(page.calendar);
             }
         }
+        let forgets = read_through && !changed.is_empty();
         self.rebuild(changed);
+        if forgets {
+            self.names.forget_unsaid();
+        }
     }
 
     /// Takes a service's copy of an event, noting its family in `changed`. A single event or a

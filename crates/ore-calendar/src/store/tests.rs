@@ -307,6 +307,20 @@ fn reading_again_whole_takes_out_what_isnt_listed_again_but_what_was_over_before
 }
 
 #[test]
+fn a_guest_no_event_has_any_more_is_forgotten_as_the_calendar_was_read_through() {
+    let mut store = store();
+    let guest: Arc<str> = "ploy@ore.example".into();
+    let review = meeting(WORK, "review", "2026-12-07T09:00:00Z", "2026-12-07T10:00:00Z");
+    let held = Arc::downgrade(&guest);
+    let invited = Event { attendees: vec![Attendee::new(guest)], ..review.clone() };
+    store.apply_events(page(WORK, vec![invited]));
+    assert!(held.strong_count() > 0);
+    let listing = Some(Listing::Read { token: "next".into() });
+    store.apply_events(EventPage { listing, ..page(WORK, vec![review]) });
+    assert_eq!(held.strong_count(), 0, "the store holds on to it");
+}
+
+#[test]
 fn copies_of_one_event_are_found_by_its_uid_across_calendars() {
     let mut store = store();
     let invite = |calendar| Event {
