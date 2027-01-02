@@ -366,6 +366,11 @@ fn a_pages_pictures_come_from_its_message_and_from_the_web_only_where_that_loads
     s.until(&[message], |s| s.bodies.is_settled() && s.pages.waiting.is_empty());
     assert_eq!(answered(&hero), Served::Picture { mime_type: "image/gif", bytes: GIF.to_vec() });
     assert_eq!(answered(&dot), Served::Missing, "the web had none there");
+
+    s.loads_web = false;
+    s.until(&[message], |s| s.log().opened[0].shown.len() == 3);
+    let without = s.log().opened[0].page().id();
+    assert_eq!(answered(&s.ask(message, 0, without, 1)), Served::Missing, "the person loads them no more");
 }
 
 #[test]

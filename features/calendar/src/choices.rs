@@ -98,7 +98,7 @@ impl WeekStart {
     /// What Settings calls it.
     pub fn title(self) -> &'static str {
         match self {
-            Self::System => "System Setting",
+            Self::System => "Automatic",
             Self::Sunday => "Sunday",
             Self::Monday => "Monday",
             Self::Saturday => "Saturday",
@@ -171,8 +171,8 @@ fn region_week_start(region: &str) -> Weekday {
     }
 }
 
-/// The hours of the working day, which the day and week views open at and leave unshaded: from
-/// the start of one hour, 00:00 to 23:00, up to the start of a later one, 01:00 to 24:00.
+/// The hours of the working day, which the day and week views leave unshaded: from the start of one
+/// hour, 00:00 to 23:00, up to the start of a later one, 01:00 to 24:00.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct WorkingHours {
     start: u8,

@@ -51,6 +51,17 @@ fn what_is_no_web_address_is_refused() {
 }
 
 #[test]
+fn a_server_is_its_scheme_host_and_port_whatever_the_path_and_the_case() {
+    let server = |written: &str| Endpoint::parse(written).unwrap().server();
+    assert_eq!(server("https://openrouter.ai/api/v1"), "https://openrouter.ai");
+    assert_eq!(server("HTTPS://OpenRouter.ai"), "https://openrouter.ai");
+    assert_eq!(server("http://localhost:11434/v1"), "http://localhost:11434");
+    assert_ne!(server("http://localhost:1234/v1"), server("http://localhost:11434/v1"), "another port, another server");
+    assert_ne!(server("https://localhost/v1"), server("http://localhost/v1"));
+    assert_ne!(server("https://api.example.com.evil.example/v1"), server("https://api.example.com/v1"));
+}
+
+#[test]
 fn a_port_is_no_part_of_the_host() {
     assert_eq!(host("localhost:11434"), Some("localhost"));
     assert_eq!(host("[::1]:8080"), Some("::1"));

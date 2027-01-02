@@ -447,10 +447,13 @@ fn open_tab(kit: &Kit, panes: PaneStyle) -> Color {
 }
 
 /// Has every control of `kit` filled with one flat colour: no sheen on a solid button, a switch or
-/// a radio, what slides in them plain white, and `over` the fill of one that is on.
+/// a radio, and `over` the fill of one that is on. What slides in a switch that is off is white in
+/// the light; in the dark, where the fill of one that is on is as good as white, it is a quiet grey,
+/// so the bright switches of a page are those that are on.
 fn flat(kit: &mut Kit, over: Color) {
     kit.c.submit_highlight = Color::TRANSPARENT;
-    (kit.c.knob, kit.c.knob_on) = (Color::WHITE, over);
+    let off = if kit.dark { kit.c.text_muted } else { Color::WHITE };
+    (kit.c.knob, kit.c.knob_on) = (off, over);
     kit.metrics.switch_look = Some(SwitchLook::flat(kit));
     kit.metrics.radio_look = Some(RadioLook::flat(kit));
 }

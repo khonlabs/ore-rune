@@ -69,8 +69,8 @@ fn new_mail_choice<H: SettingsHost>(chosen: Notify, k: &Kit) -> El {
     let new_mail = Setting {
         key: "settings-notify-new-mail",
         name: "Notify about new mail",
-        detail: "A notification for each new message in an inbox, with buttons to mark it read, archive, \
-                 trash or reply. Primary leaves out what the other inbox tabs take.",
+        detail: "A notification for each new message in an inbox, or one for many at once. Primary leaves out \
+                 what the other inbox tabs take.",
     };
     new_mail.picker(k, &Notify::ALL, Notify::title, chosen, |host: &mut H, notify| {
         host.make_choice(Choice::NotifyNewMail(notify));

@@ -5,6 +5,7 @@
 
 use std::sync::LazyLock;
 
+use ore_calendar::describe::weekday_name;
 use ore_calendar::zones::{city, region, world_zones};
 use ore_ui::settings::{Setting, section, setting};
 use ore_ui::space;
@@ -107,13 +108,21 @@ pub fn settings_page<H: CalendarHost>(host: &H, k: &Kit, layer: &mut Vec<El>) ->
 
 fn week_start<H: CalendarHost>(host: &H, k: &Kit, layer: &mut Vec<El>) -> El {
     let options = WeekStart::ALL.map(|start| SelectOption::new(start.name(), start.title()));
-    let chosen = host.calendar_choices().week_start.name();
-    let control = menu(host, Menu::WeekStart, &options, chosen, k, layer, |host: &mut H, id| {
+    let chosen = host.calendar_choices().week_start;
+    let control = menu(host, Menu::WeekStart, &options, chosen.name(), k, layer, |host: &mut H, id| {
         if let Some(start) = WeekStart::named(id) {
             host.make_calendar_choice(CalendarChoice::WeekStart(start));
         }
     });
-    setting(k, Menu::WeekStart.label(), "The first day of each week in the week, month and year views.", control)
+    let detail = "The first day of each week in the week, month and year views";
+    let detail = match chosen {
+        WeekStart::System => {
+            let first = weekday_name(host.calendar_half().browsing().weeks().first);
+            format!("{detail}: {first}, as your region has it.")
+        }
+        WeekStart::Sunday | WeekStart::Monday | WeekStart::Saturday => format!("{detail}."),
+    };
+    setting(k, Menu::WeekStart.label(), &detail, control)
 }
 
 /// The start and the end of the working day, each on the hour, the end after the start.
@@ -124,7 +133,7 @@ fn working_hours<H: CalendarHost>(host: &H, k: &Kit, layer: &mut Vec<El>) -> El 
     let start = hour_menu(host, Menu::DayStarts, &starts, hours.start(), WorkingHours::starting, k, layer);
     let end = hour_menu(host, Menu::DayEnds, &ends, hours.end(), WorkingHours::ending, k, layer);
     let control = row().gap(space::XS).center_y().child(start).child(text("–").color(k.c.text_muted)).child(end);
-    setting(k, "Working hours", "The day and week views open at the start and shade the hours outside them.", control)
+    setting(k, "Working hours", "The day and week views shade the hours outside them.", control)
 }
 
 fn hour_option(at: u8) -> SelectOption {
@@ -185,7 +194,8 @@ fn switch<H: CalendarHost>(k: &Kit, words: (&str, &str), on: bool, choice: fn(bo
     Setting { key: &key, name, detail }.switch(k, on, move |host: &mut H, on| host.make_calendar_choice(choice(on)))
 }
 
-/// The second zone: none, or a city's, found by searching the world's.
+/// The second zone: none, or a city's, found by searching the world's. The person's own, as they may
+/// travel to, adds no hours to theirs, and the page says so.
 fn second_zone<H: CalendarHost>(host: &H, k: &Kit, layer: &mut Vec<El>) -> El {
     let label = "Second time zone";
     let chosen = host.calendar_choices().second_zone.as_deref();
@@ -203,7 +213,12 @@ fn second_zone<H: CalendarHost>(host: &H, k: &Kit, layer: &mut Vec<El>) -> El {
             host.make_calendar_choice(CalendarChoice::SecondZone(zone));
         })
         .build(k, layer);
-    setting(k, label, "Its hours beside yours in the day and week views, for working across zones.", control)
+    let detail = if chosen.is_some() && chosen == host.calendar_half().zone().iana_name() {
+        "The zone you’re in now, so the day and week views show its hours once."
+    } else {
+        "Its hours beside yours in the day and week views, for working across zones."
+    };
+    setting(k, label, detail, control)
 }
 
 /// The zones the search goes through: none, then each city's, its region beside it.

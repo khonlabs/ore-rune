@@ -39,6 +39,10 @@ const MODELS: &str = r#"{"data":[
     {"id":"claude-fable-5-2"},{"id":"claude-opus-5-5"},{"id":"claude-sonnet-5-5"},{"id":"claude-haiku-5-5"}
 ]}"#;
 
+/// Where a server on this computer is, and the models it offers.
+const LOCAL: &str = "http://localhost:11434/v1";
+const LOCAL_MODELS: &str = r#"{"data":[{"id":"llama3.3"},{"id":"qwen3"},{"id":"gemma3"}]}"#;
+
 /// The demo's provider, in memory: it lists its models, sums up any conversation as it does the
 /// design one, translates any text as it does that one's messages, answers any question of the
 /// chat's with a reply to it, and describes any mail sent as the work account's style.
@@ -53,6 +57,7 @@ impl Http for DemoProvider {
         let asked = String::from_utf8_lossy(&request.body);
         let works_on = |tag: &str| asked.contains(&format!("<{tag}>\\n"));
         let body = match request.method {
+            Method::Get if request.url.starts_with(LOCAL) => LOCAL_MODELS,
             Method::Get => MODELS,
             _ if works_on("mail") => DRAFT,
             _ if works_on("emails") => STYLE,
@@ -102,7 +107,7 @@ fn compatible(s: &mut App) {
         s,
         &[
             Change::Provider(Some(Provider::Compatible)),
-            Change::Endpoint("http://localhost:11434/v1".to_owned()),
+            Change::Endpoint(LOCAL.to_owned()),
             Change::Model(Provider::Compatible, "llama3.3".to_owned()),
         ],
     );
@@ -145,7 +150,7 @@ pub(super) fn message_summed(s: &mut App) {
 }
 
 /// Settings on AI, how the person writes from the work account learned from the mail it sent,
-/// its guide open to read and change.
+/// its guide open to read and change, which scrolls into view as it opens.
 pub(super) fn styled(s: &mut App) {
     claude(s);
     s.set_up_assistant();

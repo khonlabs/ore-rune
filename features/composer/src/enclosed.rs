@@ -94,8 +94,7 @@ impl<H: ComposerHost> Source<H> for Page {
         host.enclosed_picture(self.0, source)
     }
 
-    /// The host fetches those it will and says the rest are unavailable.
-    fn loads_remote_images(self, _host: &H) -> bool {
-        true
+    fn loads_remote_images(self, host: &H) -> bool {
+        host.loads_enclosed_from_web(self.0)
     }
 }

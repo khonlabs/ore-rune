@@ -40,7 +40,7 @@ domain ที่เขาเขียนมามี logo ที่ Ore แส�
   ส่วนใหญ่ทำมาบนพื้นขาว) ขอบ 1 pt `border_muted`, เว้นขอบใน 18 % ของขนาด face, `SurfaceFit::Fit`; ไม่งั้น initials บนวงกลมสีเรียบของ `Tint` ของคนนั้น; ซ่อนจาก
   assistive technology ทั้งคู่ (ชื่ออยู่ข้าง ๆ); feature ขอ `logo(email)` จาก host (`MessageListHost` / `ReaderHost`) จึงไม่รู้จัก
   เว็บหรือ disk
-- **ปิด** — General › Reading › Show sender logos (`Choices::sender_logos`, default เปิด, `reading.sender-logos`): ปิด →
+- **ปิด** — Settings › Mail › Reading › Show sender logos (`Choices::sender_logos`, default เปิด, `reading.sender-logos`): ปิด →
   `Forget` (ลืมทั้งใน memory และบน disk) ไม่มี domain ไหนถูกถามอีก face เป็น initials ทันที; เปิดอีกครั้ง → ถามใหม่ตั้งแต่ต้น
 - **ลบ account** — `Forget` เช่นกัน: domain ที่ account นั้นได้ยินไม่ควรอยู่เกินมัน และ logo ไม่ได้เก็บตาม account จึงไปทั้งหมด
   (ที่ยังแสดงอยู่ถูกถามใหม่)

@@ -4,12 +4,21 @@
 
 use jiff::Timestamp;
 
-use crate::filter::Filter;
-use crate::search::BodyTexts;
+use crate::filter::{Actions, Filter, Sought, taken_together};
+use crate::search::{BodyTexts, Matcher};
 use crate::{
-    AccountId, Action, Applied, MailIntent, MailStore, MailboxRole, Message, MessageId, SearchQuery, StoreError,
-    TimeZone,
+    AccountId, Action, Applied, MailIntent, MailStore, MailboxRole, Message, MessageId, Scope, SearchQuery, TimeZone,
+    Undo,
 };
+
+/// What came of running a filter on the mail already there.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Filtered {
+    /// How many messages it found.
+    pub found: usize,
+    /// What takes back what it did to them.
+    pub undo: Undo,
+}
 
 impl MailStore {
     /// Runs each account's blocked addresses and filters on the mail `applied` brought to its
@@ -28,8 +37,7 @@ impl MailStore {
                 continue;
             }
             for action in actions {
-                // An action its account can't take (a label since removed) is passed over; the rest
-                // stand.
+                // What its account can't do is passed over; the rest stands.
                 self.apply(&MailIntent::one(action, id), now).ok();
             }
             if self.message(id).is_none_or(|m| m.is_read() || !self.lies_in(m, MailboxRole::Inbox)) {
@@ -41,30 +49,28 @@ impl MailStore {
         Applied { inserted, arrived }
     }
 
-    /// Runs `filter` on the mail `account` already holds, out of Trash and Junk, at `now`: what
-    /// "Also apply filter to matching conversations" does. How many messages it found.
-    pub fn filter_existing(
-        &mut self,
-        account: AccountId,
-        filter: &Filter,
-        now: Timestamp,
-    ) -> Result<usize, StoreError> {
-        let organization = self.account(account).ok_or(StoreError::UnknownAccount(account))?.organization;
-        let Some(query) = filter.criteria.query() else { return Ok(0) };
-        let found: Vec<MessageId> = self
-            .messages_in(crate::Scope::AllMail)
-            .iter()
-            .filter_map(|&id| self.message(id))
-            .filter(|message| message.account == account && self.finds(&query, message, now))
-            .map(|message| message.id)
-            .collect();
-        if found.is_empty() {
-            return Ok(0);
+    /// Runs `filter` on the mail `account` already holds, out of Trash and Junk, at `now`, as it
+    /// would have met it coming in: what "Also apply filter to matching conversations" does. What the
+    /// person wrote to others never came in, and only what is in the inbox still is taken out of it.
+    pub fn filter_existing(&mut self, account: AccountId, filter: &Filter, now: Timestamp) -> Filtered {
+        let found: Vec<MessageId> = {
+            let Some(sought) = filter.criteria.sought(&self.own_addresses()) else { return Filtered::default() };
+            let finds = self.finder(&sought, now);
+            let held = self.messages_in(Scope::AllMail);
+            let held = held.iter().filter_map(|&id| self.message(id)).filter(|message| message.account == account);
+            held.filter(|message| !self.is_own_outside_inbox(message, now) && finds(message)).map(|m| m.id).collect()
+        };
+        let mut undo = Undo::default();
+        for action in self.taken(account, &[&filter.actions]) {
+            let in_inbox = |id: &MessageId| self.message(*id).is_some_and(|m| self.lies_in(m, MailboxRole::Inbox));
+            let meets = found.iter().copied().filter(|id| action != Action::Archive || in_inbox(id));
+            let intent = MailIntent::new(action.clone(), meets);
+            // What its account can't do is passed over, as with mail coming in.
+            if let Ok(done) = self.apply(&intent, now) {
+                undo.join(done);
+            }
         }
-        for action in filter.actions.taken(organization) {
-            self.apply(&MailIntent::new(action, found.iter().copied()), now)?;
-        }
-        Ok(found.len())
+        Filtered { found: found.len(), undo }
     }
 
     /// What `message`, arriving, gets from its account's blocked addresses and filters.
@@ -73,27 +79,36 @@ impl MailStore {
         if account.blocks(&message.from.email) {
             return vec![Action::MarkJunk];
         }
-        let mut actions: Vec<Action> = Vec::new();
-        for filter in &account.filters {
-            if filter.criteria.query().is_some_and(|query| self.finds(&query, message, now)) {
-                for action in filter.actions.taken(account.organization) {
-                    if !actions.contains(&action) {
-                        actions.push(action);
-                    }
-                }
-            }
-        }
-        // Trash or Junk last: a message there is past being archived or labelled.
-        actions.sort_by_key(|action| matches!(action, Action::Trash | Action::MarkJunk));
-        actions
+        let own = self.own_addresses();
+        let finds =
+            |filter: &&Filter| filter.criteria.sought(&own).is_some_and(|sought| self.finder(&sought, now)(message));
+        let found: Vec<&Actions> = account.filters.iter().filter(finds).map(|filter| &filter.actions).collect();
+        self.taken(account.id, &found)
     }
 
-    /// Whether `query` finds `message` at `now`, its preview read as its body: what a filter sees
-    /// of mail as it arrives, before its body is fetched.
-    fn finds(&self, query: &SearchQuery, message: &Message, now: Timestamp) -> bool {
-        let mut bodies = BodyTexts::default();
-        bodies.insert(message.id, &message.preview);
-        self.stands(query, message) && query.matcher(now, &TimeZone::UTC).matches(message, &bodies)
+    /// What `filters` do together to mail of `account` that each of them found.
+    fn taken(&self, account: AccountId, filters: &[&Actions]) -> Vec<Action> {
+        let Some(account) = self.account(account) else { return Vec::new() };
+        taken_together(filters, account.organization, |label| self.mailbox(label).is_some())
+    }
+
+    /// Says of a message whether `sought` finds it at `now`, its preview read as its body: what a
+    /// filter sees of mail as it arrives, before its body is fetched.
+    fn finder<'a>(&'a self, sought: &'a Sought, now: Timestamp) -> impl Fn(&Message) -> bool + 'a {
+        let ready = |queries: &'a [SearchQuery]| -> Vec<(&'a SearchQuery, Matcher)> {
+            queries.iter().map(|query| (query, query.matcher(now, &TimeZone::UTC))).collect()
+        };
+        let (asked, without) = (ready(&sought.asked), ready(&sought.without));
+        move |message| {
+            let mut bodies = BodyTexts::default();
+            bodies.insert(message.id, &message.preview);
+            let finds = |(query, matcher): &(&SearchQuery, Matcher)| {
+                query.location.as_ref().is_none_or(|place| self.lies_at(message, place))
+                    && self.stands(query, message)
+                    && matcher.matches(message, &bodies)
+            };
+            asked.iter().all(finds) && !without.iter().any(finds)
+        }
     }
 }
 

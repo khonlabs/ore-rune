@@ -351,6 +351,11 @@ impl Dock {
         })
     }
 
+    /// The message composer `composer` answers or forwards, if it does.
+    pub fn answered(&self, composer: ComposerId) -> Option<MessageId> {
+        self.composers.iter().find(|open| open.id == composer)?.answers()
+    }
+
     /// The pictures the person set in the open composers' messages, for the host to make ready to
     /// show ([`ComposerHost::picture`](crate::ComposerHost::picture)).
     pub fn pictures(&self) -> impl Iterator<Item = (ComposerId, &InlineImage)> {

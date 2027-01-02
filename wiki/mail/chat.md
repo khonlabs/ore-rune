@@ -10,8 +10,8 @@ sources:
 
 อ่าน conversation ได้สองแบบ (`ConversationView`): **Thread** (ทุกข้อความเต็ม ตาม [Conversation](conversation.md) — ค่าเริ่มต้น) หรือ **Chat**
 (bubble ของสิ่งที่แต่ละข้อความพูดเอง) สลับได้ด้วยปุ่มคู่บน toolbar (`reader-view-thread` / `reader-view-chat`, icon `THREAD` /
-`CHAT`, อันที่ใช้อยู่ `pressed`) หรือ Read as Thread / Read as Chat ใน More เมื่อปุ่มถูกพับ; ที่เลือกคือ `Choices::conversation_view` (Settings → General → Reading → Default conversation
-view ก็ตัวเดียวกัน) host เก็บผ่าน `make_choice` ใน prefs (`reading.conversation-view` = `"thread"`/`"chat"`) จึงเป็นของทุก
+`CHAT`, อันที่ใช้อยู่ `pressed`) หรือ Read as Thread / Read as Chat ใน More เมื่อปุ่มถูกพับ; ที่เลือกคือ `Choices::conversation_view` (Settings › Mail › Conversations as
+ก็ตัวเดียวกัน) host เก็บผ่าน `make_choice` ใน prefs (`reading.conversation-view` = `"thread"`/`"chat"`) จึงเป็นของทุก
 conversation ต่อจากนั้นและหลังเปิด Ore ใหม่
 
 - **`fresh(document)`** (core) — สิ่งที่ผู้ส่งเขียนเอง: ตัดประวัติ = quote ที่ปิดท้ายพร้อมบรรทัดนำ ("On … wrote:", บรรทัด

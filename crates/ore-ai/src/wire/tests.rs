@@ -7,7 +7,7 @@ const KEY: &str = "sk-test-key";
 
 fn ready(provider: Provider, model: &str) -> Ready {
     let endpoint = Endpoint::parse(provider.base().unwrap_or("http://localhost:11434/v1")).unwrap();
-    Ready { provider, model: model.to_owned(), endpoint }
+    Ready { provider, model: model.to_owned(), endpoint, keyed: provider.needs_key() }
 }
 
 fn prompt() -> Prompt {

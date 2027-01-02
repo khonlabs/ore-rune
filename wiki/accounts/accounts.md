@@ -41,7 +41,8 @@ sources:
   its access to … until you remove Ore from that account’s app permissions, …"); ปิด panel หรือเปลี่ยนหน้า → กลับไปที่รายการ, account ที่หายไป →
   แสดงรายการ
 - **app** — `App::remove_account(id, removal, now)`: จำที่ที่ list จะอยู่ต่อ (นับเฉพาะแถวที่อยู่ต่อ + แถวที่เลือก) → `composer::account_removed`
-  (ที่เขียนจากมันย้ายไป account ที่เหลือ, ที่เตรียมตอบ/แก้เมลของมันปิด — ดู [Composer](../writing/composer.md)) ก่อนลบจาก store → `CalendarStore::remove_account`
+  (ที่เขียนจากมันย้ายไป account ที่เหลือ, ที่เตรียมตอบ/แก้เมลของมันปิด — ดู [Composer](../writing/composer.md)) ก่อนลบจาก store → `settings::forget_style`
+  (วิธีเขียนที่[ผู้ช่วย](../app/assistant.md)เรียนจากมัน และการเรียนที่ค้างอยู่) → `CalendarStore::remove_account`
   ทันที (ปฏิทินออกจากไฟล์ใน save เดียวกับเมล และ save นั้นทำให้ disk thread `scrub`) → ลืม secret (`Revoking` →
   `Keys::forget_and_revoke`, ดู [รหัสผ่าน](passwords.md); id อยู่ในรายการ secret ที่ต้องลืมแล้วตั้งแต่ store ลบ) → logo ทั้งหมด → `History::forget`
   การเปลี่ยนที่ไม่เหลืออะไรให้เอาคืน แล้วปิด notice ของมัน → `Arrangement::forget` (ว่า account เคยปิดไว้) → refresh Outbox →

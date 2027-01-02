@@ -174,6 +174,10 @@ impl ComposerHost for Host {
         Picture::Pending
     }
 
+    fn loads_enclosed_from_web(&self, _composer: ComposerId) -> bool {
+        true
+    }
+
     fn picture(&self, _composer: ComposerId, content_id: &str) -> Picture<'_> {
         self.pictures.get(content_id).map_or(Picture::Pending, Picture::Loaded)
     }

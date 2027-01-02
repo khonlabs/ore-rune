@@ -95,8 +95,8 @@ pub use selection::{Carried, Selection};
 pub use server::{Protocol, Security, Server, Servers};
 pub use server_search::{Reached, SearchArea, SearchHits, SearchPage, ServerHits, ServerSearch};
 pub use store::{
-    AccountRecord, Changes, Deed, DeedId, Gathered, Gathering, MailStore, PendingWork, Saved, SavedMessage, Seen,
-    SoughtDeletion, StoreError, TabCounts, Undo, normalize_message_id,
+    AccountRecord, Changes, Deed, DeedId, Filtered, Gathered, Gathering, MailStore, PendingWork, Saved, SavedMessage,
+    Seen, SoughtDeletion, StoreError, TabCounts, Undo, normalize_message_id,
 };
 pub use subject::{base_subject, display_subject, forward_subject, reply_subject};
 pub use sync::{ServerError, TurnedDown};

@@ -1,7 +1,7 @@
 use ore_core::{MessageId, Scope, fixture};
 use ore_feature_settings::{Choice, Page};
 use ore_ui::keys::{Change, Keys};
-use rune::{Chord, ChordKey, ChordMod, Key, Mods, Runtime};
+use rune::{Chord, ChordKey, ChordMod, Env, InputSource, Key, KeyEvent, Mods, PhysicalInput, PhysicalKeyCode, Runtime};
 
 use crate::app::{App, Half};
 use crate::testing::{click, command, press, reading, scene, settle, shift_command, type_key, typing, window};
@@ -94,6 +94,72 @@ fn without_tabs_their_keys_are_free_and_tabs_turned_on_give_way_to_whom_they_wen
     assert!(offered(&rt, "New Tab").is_none());
     press(&mut rt, Key::Command('t'), command());
     assert_eq!(rt.state.workspace.tabs().len(), 1, "the key is still theirs");
+}
+
+const TAKEN: Keys = Keys::chords(&[held('k')]);
+
+/// Ore as [`with_keys`] starts it, the person having put ⌘K on New Tab, turned tabs off and then put it on
+/// Archive, where nobody could ask them about the tabs'.
+fn with_a_key_put_on_two() -> (Runtime<App>, MessageId) {
+    let (mut rt, _woken, open) = with_keys(&[("tabs.new", TAKEN)]);
+    rt.update(|app, _| {
+        app.make_choice(Choice::WindowTabs(false));
+        app.change_shortcuts(vec![Change { name: "message.archive", keys: Some(TAKEN) }]);
+    });
+    (rt, open)
+}
+
+#[test]
+fn a_key_put_on_a_tabs_shortcut_and_while_there_were_no_tabs_on_another_is_the_others() {
+    let (mut rt, open) = with_a_key_put_on_two();
+    rt.update(|app, _| app.make_choice(Choice::WindowTabs(true)));
+    assert!(offered(&rt, "New Tab").is_none());
+    press(&mut rt, Key::Command('k'), command());
+    assert!(is_archived(&rt, open));
+    assert_eq!(rt.state.workspace.tabs().len(), 1);
+
+    rt.update(|app, _| app.change_shortcuts(vec![Change { name: "message.archive", keys: None }]));
+    assert_eq!(offered(&rt, "New Tab"), TAKEN, "theirs still, for when it is free");
+}
+
+#[test]
+fn every_shortcut_given_back_its_keys_has_them_listed_or_not() {
+    let (mut rt, _) = with_a_key_put_on_two();
+    rt.update(|app, _| {
+        app.restore_shortcuts();
+        app.make_choice(Choice::WindowTabs(true));
+    });
+    assert_eq!(offered(&rt, "New Tab"), Keys::chords(&[held('t')]));
+}
+
+#[test]
+fn what_gives_way_to_the_persons_keys_is_not_kept_as_theirs() {
+    let (rt, _woken, _) = with_keys(&[("message.archive", Keys::single('r'))]);
+    assert_eq!(offered(&rt, "Reply").single, None);
+    assert_eq!(rt.state.keymap.written().into_keys().collect::<Vec<_>>(), ["message.archive"]);
+}
+
+#[test]
+fn on_a_thai_keyboard_every_key_is_the_one_a_us_keyboard_has_there() {
+    let (app, open) = reading(Scope::Mailbox(fixture::PERSONAL_INBOX));
+    let env = Env { system_dark: false, scale: 2.0 };
+    let mut rt = crate::hearing(rune::App::new(crate::spec()).init(move || app)).headless_runtime(crate::SIZE, env);
+    rt.frame(0.0);
+    rt.set_input_source(InputSource::new().with_language("th").with_ascii_capable(false));
+    let type_at = |rt: &mut Runtime<App>, key, mods, typed: &str, base| {
+        let text = Some(typed.to_owned());
+        let physical = PhysicalInput::Key { key, mods, pressed: true, repeat: false, text, consumed_mods: mods };
+        rt.physical_key_input(physical, KeyEvent { key: Key::Text(typed.to_owned()), mods }, Some(base));
+        rt.frame(1.0 / 60.0);
+    };
+    type_at(&mut rt, PhysicalKeyCode::Digit2, Mods::NONE, "/", '/');
+    assert!(!typing(&mut rt), "the 2 key types / there, and opens no search");
+    type_at(&mut rt, PhysicalKeyCode::Digit3, Mods::SHIFT, "๒", '-');
+    let trashed = rt.state.store.message(open).is_some_and(|m| m.is_filed_in(fixture::PERSONAL_TRASH));
+    assert!(trashed, "its # is where a US keyboard has it");
+    type_at(&mut rt, PhysicalKeyCode::Slash, Mods::NONE, "ฝ", 'ฝ');
+    assert!(typing(&mut rt));
+    rt.set_input_source(InputSource::UNKNOWN);
 }
 
 #[test]

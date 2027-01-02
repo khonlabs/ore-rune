@@ -2,7 +2,8 @@
 //! content beside the composers in the corner, each with what it offers and a close button: what a
 //! change did and a message being sent, with Undo, one that went, with View, one that hasn't, with the
 //! way to the Outbox or to sign in again, a file that is ready, with Open, and what went wrong. The
-//! newest sits lowest. Their time stands still while the pointer rests on them.
+//! newest sits lowest. Their time stands still while the pointer rests on them. What is done in
+//! Settings is told over it.
 
 use ore_feature_accounts as accounts;
 use ore_feature_composer as composer;
@@ -41,6 +42,8 @@ pub(crate) fn layer(s: &App, scheme: &Scheme) -> Option<El> {
             .pin(Some(0.0), None, Some(beside_composers), Some(space::LG))
             .min_w(MIN_WIDTH)
             .items_center()
+            // Over a dialog, what a notice offers is pressed there, and leaves the dialog open.
+            .modal_exempt(true)
             .child(stack),
     )
 }
