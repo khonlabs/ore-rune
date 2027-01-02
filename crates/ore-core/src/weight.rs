@@ -51,6 +51,11 @@ fn quoted(text: &str) -> u64 {
     (text.len() + 2 * beyond) as u64
 }
 
+/// The most [`quoted`] says of `text`, told by its length alone.
+fn quoted_at_most(text: &str) -> u64 {
+    3 * text.len() as u64
+}
+
 fn len(data: &[u8]) -> u64 {
     data.len() as u64
 }
@@ -105,14 +110,14 @@ impl OutgoingMessage {
             enclosure: self.enclosure.as_ref(),
             files: &self.attachments,
         };
-        carried.sent_size()
+        carried.sent_size(quoted)
     }
 }
 
 impl Draft {
     /// About how many bytes it comes to as it is sent ([`OutgoingMessage::sent_size`]).
     pub fn sent_size(&self) -> u64 {
-        self.carried().sent_size()
+        self.carried().sent_size(quoted)
     }
 
     /// How many bytes its files and pictures are, as they are on disk: what the person sees each of
@@ -131,8 +136,14 @@ impl Draft {
 
     /// The most `account`'s service takes in one message, when it is more than that; none while it
     /// is within it, and where the server alone can say.
+    ///
+    /// A composer asks with every letter typed, so what the draft says, and the page it encloses, is read
+    /// through only where its length leaves that in doubt.
     pub fn past_limit(&self, account: &Account) -> Option<MessageLimit> {
-        account.provider.message_limit().filter(|limit| self.sent_size() > limit.sent)
+        let limit = account.provider.message_limit()?;
+        let carried = self.carried();
+        let is_past = carried.sent_size(quoted_at_most) > limit.sent && carried.sent_size(quoted) > limit.sent;
+        is_past.then_some(limit)
     }
 
     fn carried(&self) -> Carried<'_> {
@@ -165,10 +176,11 @@ struct Carried<'a> {
 }
 
 impl<'a> Carried<'a> {
-    fn sent_size(&self) -> u64 {
+    /// What it comes to, each text in it as much as `comes_to` says.
+    fn sent_size(&self, comes_to: fn(&str) -> u64) -> u64 {
         let files = self.files.iter().map(OutgoingAttachment::sent_size);
         let pictures = self.shown().map(|picture| encoded(len(&picture.data)));
-        HEADERS + self.words() + files.chain(pictures).sum::<u64>()
+        HEADERS + self.words(comes_to) + files.chain(pictures).sum::<u64>()
     }
 
     /// The pictures its HTML shows, its own and those of the message it encloses.
@@ -182,11 +194,11 @@ impl<'a> Carried<'a> {
     }
 
     /// What it says, as plain text and once more as HTML.
-    fn words(&self) -> u64 {
-        let own = quoted(self.text);
-        let enclosed = self.enclosure.map_or(0, |enclosure| quoted(&enclosure.head) + quoted(&enclosure.said));
-        let html = self.html.map_or(own, quoted)
-            + self.enclosure.map_or(0, |enclosure| enclosure.html.as_deref().map_or(enclosed, quoted));
+    fn words(&self, comes_to: fn(&str) -> u64) -> u64 {
+        let own = comes_to(self.text);
+        let enclosed = self.enclosure.map_or(0, |enclosure| comes_to(&enclosure.head) + comes_to(&enclosure.said));
+        let html = self.html.map_or(own, comes_to)
+            + self.enclosure.map_or(0, |enclosure| enclosure.html.as_deref().map_or(enclosed, comes_to));
         own + enclosed + html
     }
 }
