@@ -213,9 +213,9 @@ impl Alerts {
 
 impl App {
     /// Posts the alerts gone off by the clock, and takes back those that no longer stand; none before
-    /// the calendars there are have loaded.
+    /// the calendars there are have loaded, and the system has said whether Ore may.
     pub(super) fn poll_alerts(&mut self) {
-        if self.mail != Mail::Open {
+        if self.mail != Mail::Open || self.notifications.is_yet_to_say() {
             return;
         }
         let followed = self.alerts.follow(&self.calendars, self.choices.event_alerts, format::now(), &format::zone());
