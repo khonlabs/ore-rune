@@ -3,6 +3,7 @@ sources:
   - crates/ore-core/src/selection.rs
   - apps/desktop/src/app/choosing.rs
   - features/reader/src/several.rs
+  - features/reader/src/chosen.rs
   - features/reader/src/menu.rs
 ---
 
@@ -15,7 +16,8 @@ sources:
 - **Event** — `Choose` (คลิก) · `Toggle` (⌘-คลิก: เพิ่มหรือเอาออก แล้วเป็น anchor) · `ExtendTo` (⇧-คลิก: วาดช่วงจาก anchor
   ใหม่แทนช่วงเดิม แต่คงแถวที่ ⌘ เลือกไว้) · `Step(±1)` (↑/↓; จากหลายแถวไปใต้แถวล่างสุดหรือเหนือแถวบนสุด) · `ExtendBy(±1)`
   (⇧↑/⇧↓ ขยับปลายช่วง) · `All` (⌘A) · `These` (undo เลือกสิ่งที่เอาคืนมา) · `Changed { stood, cause }` (หลังเมลเปลี่ยน: ทิ้งที่ออกจาก
-  list; ไม่เหลือเลยก็ดูข้อถัดไป) · `Relisted` (list แสดงชุดใหม่ เช่นค้นหา: หลายแถวเหลือเฉพาะที่แสดง แต่ข้อความที่เปิดคงเปิด) ·
+  list; ไม่เหลือเลยก็ดูข้อถัดไป) · `Relisted` (list แสดงชุดใหม่ เช่นค้นหา: หลายแถวเหลือเฉพาะที่แสดง แต่ข้อความที่เปิดคงเปิด; ส่งโดย
+  `message_list::keep_to_rows` เฉพาะเมื่อแถวหรือสิ่งที่เลือกเปลี่ยน) ·
   `Close` (Escape: ปิดข้อความที่เปิด หรือปล่อยหลายแถวโดยจำปลายช่วงที่ ⇧ วาดล่าสุด) · `Clear` (เปิด scope อื่น)
 - **คีย์ของ Gmail ที่ check แถวโดยไม่เปิด** — `Check` (x: แถวที่ keyboard อยู่เข้าหรือออก, ข้อความที่เปิดเป็นอันแรก; เอาอันสุดท้ายออก →
   `Closed` ที่แถวนั้น) · `Cursor(±1)` (j/k: ขณะ `Several` ขยับ `focus` โดยคงที่ check ไว้ ไม่งั้นเป็น `Step`) · `Pick(ids)` (* ตามด้วย

@@ -17,7 +17,7 @@ use rune::{El, col, el, row};
 use rune_kit::{Button, ControlSize, Kit};
 
 use crate::row::face_size;
-use crate::{MessageListHost, list, newer, row_height, rows};
+use crate::{MessageListHost, newer, on_screen, row_height, rows};
 
 /// How many rows past those on screen are to be here. A server answers for a batch of fifty in about
 /// a second, in which a fling passes some forty rows: three batches, so that a fling meets mail, and
@@ -48,11 +48,8 @@ pub(crate) fn ask<H: MessageListHost>(host: &mut H) -> bool {
         return false;
     }
     let rows = rows(host);
-    let shown = host.message_list();
-    if !rows.is_empty() && shown.seen_in != Some(list(host)) {
-        return false;
-    }
-    let wanted: Option<Timestamp> = rows.get(shown.visible.end + LEAD).and_then(|row| newer::dated(host.store(), *row));
+    let Some(end) = on_screen(host).map(|shown| shown.end).or(rows.is_empty().then_some(0)) else { return false };
+    let wanted: Option<Timestamp> = rows.get(end + LEAD).and_then(|row| newer::dated(host.store(), *row));
     host.load_older(wanted)
 }
 

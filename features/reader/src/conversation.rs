@@ -160,7 +160,7 @@ pub(crate) fn header<H: ReaderHost>(host: &H, open: &Message, count: usize, sche
         .role("heading");
     let mut subject = row().w_full().gap(space::SM).child(widgets::selectable(k, subject));
     let store = host.store();
-    let whole = host.whole_rows(&[open.id]).concat();
+    let whole = host.rows().marked_together(store, [open.id]);
     let any = |is: &dyn Fn(&Message) -> bool| whole.iter().any(|id| store.message(*id).is_some_and(is));
     if any(&Message::is_flagged) {
         // Level with the subject's first line.

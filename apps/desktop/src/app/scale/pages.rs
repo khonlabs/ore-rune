@@ -4,12 +4,13 @@
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
+use ore_core::chat::ConversationView;
 use ore_core::document::{RemoteContent, SourceId};
 use ore_core::{
     Address, Answer, Attachments, Body, Category, Flags, InlineImage, MessageId, NewMessage, Prefill, Scope, fixture,
 };
 use ore_feature_composer::{self as composer, Command, Field};
-use ore_feature_reader::{self as reader, Picture};
+use ore_feature_reader::{self as reader, Picture, ReaderHost as _};
 use ore_feature_sidebar::SidebarHost as _;
 use rune::Runtime;
 
@@ -47,10 +48,7 @@ fn scale_of_pages() {
             rt.update(|app, _| app.open_message(message));
             settle(rt, woken);
         });
-        times(rt, "scroll it", |rt, nth| {
-            rt.wheel(1000.0, 500.0, if nth % 12 < 6 { -900.0 } else { 900.0 });
-            rt.frame(1.0 / 60.0);
-        });
+        scroll(rt);
         times(rt, "point at it", |rt, nth| {
             rt.pointer_move(800.0 + nth as f32 * 7.0, 300.0 + nth as f32 * 11.0);
             rt.frame(1.0 / 60.0);
@@ -64,6 +62,11 @@ fn scale_of_pages() {
             write(rt, woken);
         }
     }
+    once("read it as a chat", || {
+        rt.update(|app, _| app.choose_conversation_view(ConversationView::Chat));
+        settle(rt, woken);
+    });
+    scroll(rt);
     let body = format!("{}\n\n", words(60)).repeat(60);
     once("open a long draft", || {
         rt.update(|app, _| app.write(Prefill { body, ..Prefill::default() }));
@@ -103,11 +106,23 @@ fn scale_of_pictures() {
         );
         tell("one of the frames", &took);
         tell("all of them", &[took.iter().sum()]);
-        times(rt, "scroll it", |rt, nth| {
-            rt.wheel(1000.0, 500.0, if nth % 12 < 6 { -900.0 } else { 900.0 });
-            rt.frame(1.0 / 60.0);
-        });
+        scroll(rt);
     }
+}
+
+/// Scrolls the page open in the reader: a page at a time, and as a hand does.
+fn scroll(rt: &mut Runtime<App>) {
+    let way = |nth: usize| if nth % 12 < 6 { -1.0 } else { 1.0 };
+    times(rt, "scroll it", |rt, nth| {
+        rt.wheel(1000.0, 500.0, way(nth) * 900.0);
+        rt.frame(1.0 / 60.0);
+    });
+    times(rt, "scroll it half a second", |rt, nth| {
+        for _ in 0..30 {
+            rt.wheel(1000.0, 500.0, way(nth) * 20.0);
+            rt.frame(1.0 / 60.0);
+        }
+    });
 }
 
 /// Draws a frame each time something the window asked for comes, until all of it is here: how long each took.

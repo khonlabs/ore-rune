@@ -129,6 +129,12 @@ impl Notifications {
         self.jobs.is_none() || self.consent.permission().is_some()
     }
 
+    /// Whether the system has yet to say for the first time whether it lets Ore notify: what Ore would show
+    /// until then is lost.
+    pub(super) fn is_yet_to_say(&self) -> bool {
+        self.jobs.is_some() && self.consent == Consent::Reading
+    }
+
     /// Ore's window took focus: Ore reads again what the system lets it do, as the person may have
     /// changed it meanwhile.
     pub(crate) fn returned(&mut self) {

@@ -423,12 +423,17 @@ fn new_mail_is_searched_once_its_text_is_in() {
     assert_eq!(rows(&host)[0], new);
 }
 
+/// Has every row of the list be on screen, with no window to lay them out.
+fn see_every_row(host: &mut Host) {
+    host.list.seen = Some(Seen { list: list(host), top: 0.0, height: 100_000.0 });
+}
+
 #[test]
 fn rows_on_screen_show_where_their_bodies_have_the_words() {
     let mut host = host(Scope::AllInboxes);
     search_for(&mut host, "providers");
     host.answer_finds();
-    host.list.visible = 0..rows(&host).len();
+    see_every_row(&mut host);
     ask_excerpts(&mut host);
     let asked: Vec<MessageId> = host.excerpts.iter().flat_map(|r| r.messages().to_vec()).collect();
     assert_eq!(asked, rows(&host).rows());
@@ -452,7 +457,7 @@ fn rows_are_drawn_again_for_a_file_to_name_and_not_for_nothing_found() {
         let mut host = host(Scope::AllInboxes);
         search_for(&mut host, typed);
         host.answer_finds();
-        host.list.visible = 0..rows(&host).len();
+        see_every_row(&mut host);
         ask_excerpts(&mut host);
         assert!(!host.excerpts.is_empty(), "{typed:?} finds mail");
         assert_eq!(host.answer_excerpts(), redraws, "{typed:?}");
@@ -648,6 +653,22 @@ fn a_search_keeps_several_chosen_rows_to_those_it_shows() {
     assert_eq!(kept, expected, "the chosen rows the search shows, and none it doesn't");
 }
 
+/// A tab of the window taken up again may have rows chosen that left the list while another showed.
+#[test]
+fn rows_chosen_anew_are_kept_to_the_list_though_it_stands() {
+    let mut host = host(Scope::AllInboxes);
+    assert!(choose_all(&mut host));
+    let inboxes = host.selection.clone();
+    host.scope = Scope::Mailbox(fixture::WORK_INBOX);
+    refresh(&mut host, 0.0);
+    let kept = host.selection.clone();
+    assert!(!kept.is_empty() && kept.len() < inboxes.len());
+
+    host.selection = inboxes;
+    refresh(&mut host, 0.0);
+    assert!(kept.messages().eq(host.selection.messages()));
+}
+
 pub(crate) fn right_click_row(rt: &mut Runtime<Host>, message: MessageId) {
     let [x, y, w, h] = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(&row::key(message))).unwrap().rect;
     rt.secondary_down(x + w / 2.0, y + h / 2.0);
@@ -797,7 +818,7 @@ fn older(rt: &mut Runtime<Host>, stands: OlderMail) {
 }
 
 /// `count` more messages in the work account's Inbox, all older than the rest, a minute apart.
-fn many_older(rt: &mut Runtime<Host>, count: usize) {
+pub(crate) fn many_older(rt: &mut Runtime<Host>, count: usize) {
     rt.update(|s, _| {
         for n in 0..count {
             let new = NewMessage {
@@ -837,6 +858,21 @@ fn older_mail_is_asked_for_once_the_end_of_the_list_is_near_and_its_places_follo
     assert!(!has(&rt, "message-older"), "each server gave all it holds");
 }
 
+/// A list shorter than the screen is scrolled nowhere, however many rows come to it.
+#[test]
+fn rows_that_come_to_a_short_list_are_on_screen_at_once() {
+    let mut rt = window(Scope::Flagged);
+    let before = rows(&rt.state).len();
+    assert_eq!(faces(&rt.state).len(), before, "all of them on screen");
+    rt.update(|s, _| {
+        let others: Vec<MessageId> = s.store.messages_in(Scope::AllInboxes).into_iter().take(3).collect();
+        s.store.apply(&MailIntent::new(Action::Flag(true), others), Timestamp::UNIX_EPOCH).unwrap();
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(rows(&rt.state).len() > before);
+    assert_eq!(faces(&rt.state).len(), rows(&rt.state).len(), "and those that came");
+}
+
 /// Its end seen while the list held a few rows, then many older ones came below them, as an
 /// account's first pass brings them: the end is far from the rows on screen, and older mail waits
 /// until it comes near.
@@ -847,7 +883,7 @@ fn rows_that_came_since_the_end_was_seen_put_it_out_of_reach() {
     rt.update(|s, _| s.read_to = Some(minutes(0)));
     older(&mut rt, OlderMail::Coming);
     assert!(rt.state.loads.is_empty(), "the end is far below");
-    assert_eq!(rt.state.list.visible.start, 0, "the rows on screen are the newest, at the top");
+    assert_eq!(on_screen(&rt.state).unwrap().start, 0, "the rows on screen are the newest, at the top");
 }
 
 /// One account of several was read back less far than the rest: what it lacks lies among the rows.

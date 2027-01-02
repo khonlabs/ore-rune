@@ -241,7 +241,7 @@ fn the_menu_forwards_its_messages_as_files() {
     assert_eq!(rt.state.forwarded_attached.len(), 1);
     let mut forwarded = rt.state.forwarded_attached[0].clone();
     forwarded.sort_unstable();
-    let mut chosen = crate::stood_for(&rt.state, rows[..2].to_vec());
+    let mut chosen = crate::chosen::stood_for(&rt.state, rows[..2].to_vec());
     chosen.sort_unstable();
     assert_eq!(forwarded, chosen, "every chosen message");
     assert!(rt.find("reader-menu").is_none(), "and the menu closes");

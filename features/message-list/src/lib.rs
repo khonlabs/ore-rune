@@ -76,14 +76,14 @@ use ore_core::{
 use ore_ui::format::Period;
 use ore_ui::keys::Paging;
 use ore_ui::{Scheme, format, space};
-use rune::{El, GrowthSpec, Image, PointerPress, ScrollSpec, Selector, TextEdit, Tx, col};
+use rune::{El, GrowthSpec, Image, PointerPress, ScrollPos, ScrollSpec, Selector, TextEdit, Tx, col};
 
 pub use checking::{Pick, check, move_on, open, pick};
 pub use excerpts::ExcerptRequest;
 use excerpts::Excerpts;
 pub use hover::RowAct;
 pub use lines::HEADER_HEIGHT;
-use lines::{Line, Lines};
+use lines::{Held, Line, Lines};
 pub use motion::{Shown, shown};
 use newer::Place;
 pub use newer::came;
@@ -177,6 +177,10 @@ pub struct MessageList {
     rows: Selector<Gathering>,
     /// The rows under the headers of their periods, kept until the rows or the day change.
     lines: Selector<Lines>,
+    /// The header held over each list: another's is its own, as both show while one fades into the other.
+    held: Selector<Held>,
+    /// Several chosen, and the rows they were last kept to, by their revision ([`keep_to_rows`]).
+    kept_to: Option<(u64, Selection)>,
     /// What the search field holds.
     field: TextEdit,
     search: Search,
@@ -184,11 +188,8 @@ pub struct MessageList {
     /// Where a search looks; back to All Mail when the search ends.
     within: Within,
     excerpts: Excerpts,
-    /// The rows on screen, by index among the rows (not the lines, headers among them), as they
-    /// were last seen.
-    visible: Range<usize>,
-    /// What the list showed when its rows on screen were last seen.
-    seen_in: Option<List>,
+    /// What of the list is on screen, as it was last laid out or scrolled.
+    seen: Option<Seen>,
     /// When the servers are asked for what the field holds, on the window's clock: once typing
     /// has paused on a query worth their time.
     servers_due: Option<f64>,
@@ -209,12 +210,20 @@ pub struct MessageList {
 
 /// Which list shows. Each scrolls on its own, and another crossfades in: the end seen of one is
 /// not the end of the next.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum List {
     /// The open scope's mail, or the tab of it shown.
     Scope(Scope, Option<Category>),
     /// A search's results, wherever it looks.
     Search,
+}
+
+/// What of `list` is on screen: `height` of it, from `top` down.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Seen {
+    list: List,
+    top: f32,
+    height: f32,
 }
 
 /// Where a search looks, short of what its `in:` says.
@@ -508,21 +517,50 @@ fn listing<H: MessageListHost>(host: &H, scheme: &Scheme) -> El {
             None => (!is_search && older == older::Foot::Places).then(|| row_height(host.density())),
         })
         .virtual_row_heights_version(density)
-        .virtual_sticky_headers(laid_out.headers().to_vec())
         .reveal_selected(true)
-        .virtual_selected_row(focus.as_deref())
-        .on_visible_rows(|host: &mut H, visible| {
-            let visible = lines(host).rows_among(visible);
-            seen(host, visible);
-            ask_excerpts(host);
-            older::ask(host) | servers::ask_more(host)
-        })
-        .on_fully_visible_rows(|host: &mut H, whole| {
-            let whole = lines(host).rows_among(whole);
-            newer::in_view(host, whole)
-        });
+        .virtual_selected_row(focus.as_deref());
+    let held = host.message_list().held.get_or_compute(list(host), Held::default);
+    let header = held.view(&scheme.kit);
 
-    col().key(scroll_key(host)).w_full().grow(1.0).min_h(0.0).px(space::SM).scroll(ScrollSpec::default()).child(rows_el)
+    col()
+        .key(scroll_key(host))
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .px(space::SM)
+        .scroll(ScrollSpec::default())
+        // A row brought into view comes out from under the header held over it.
+        .scroll_padding_sides([HEADER_HEIGHT, 0.0, 0.0, 0.0])
+        .on_scroll_offset(move |at: ScrollPos| held.follow(&laid_out, at.offset[1], row_height(density)))
+        .on_scroll_offset_state(|host: &mut H, at: ScrollPos, tx: &mut Tx| {
+            if !scrolled(host, at) {
+                tx.live_only();
+            }
+        })
+        .child(header)
+        .child(rows_el)
+}
+
+/// The list is scrolled `at` now: asks for what the rows that come on screen need. True when what
+/// it shows changed, but for where its rows are.
+fn scrolled<H: MessageListHost>(host: &mut H, at: ScrollPos) -> bool {
+    let moved = newer::scrolled(host, at.offset[1]);
+    let before = on_screen(host);
+    let seen = Seen { list: list(host), top: at.offset[1], height: at.viewport[1] };
+    host.message_list_mut().seen = Some(seen);
+    if on_screen(host) == before {
+        return moved;
+    }
+    ask_excerpts(host);
+    moved | older::ask(host) | servers::ask_more(host)
+}
+
+/// The rows on screen, by index among the rows, as many as the list holds now: none for a list yet to be
+/// laid out.
+fn on_screen<H: MessageListHost>(host: &H) -> Option<Range<usize>> {
+    let Seen { top, height, .. } = host.message_list().seen.filter(|seen| seen.list == list(host))?;
+    let lines = lines(host);
+    Some(lines.rows_among(lines.between(top, top + height, row_height(host.density()))))
 }
 
 /// What the rows' scroll is known by: a search's results', or the open scope's, and its tab's when
@@ -667,21 +705,11 @@ fn typed<H: MessageListHost>(host: &mut H, now: f64) {
     servers::typed(host, now);
 }
 
-/// The rows `visible` are on screen, in what the list shows now.
-fn seen<H: MessageListHost>(host: &mut H, visible: Range<usize>) {
-    let shown = list(host);
-    let list = host.message_list_mut();
-    list.visible = visible;
-    list.seen_in = Some(shown);
-}
-
-/// Whether a search's results show their end or come near it: there are none, or the rows last seen on
-/// screen, in what the list shows now, are near the end of those it holds now, any that came since
-/// among them.
+/// Whether a search's results show their end or come near it: there are none, or the rows on screen are
+/// near the last.
 fn near_end<H: MessageListHost>(host: &H) -> bool {
-    let message_list = host.message_list();
     let count = rows(host).len();
-    count == 0 || (message_list.seen_in == Some(list(host)) && message_list.visible.end + AHEAD >= count)
+    count == 0 || on_screen(host).is_some_and(|rows| rows.end + AHEAD >= count)
 }
 
 /// Moves the search on by `event`, has the host find what that asks, keeps what is chosen to the
@@ -698,14 +726,28 @@ fn run<H: MessageListHost>(host: &mut H, event: Event) {
         Effect::None => {}
         Effect::Find(asked) => host.find_in_bodies(asked),
     }
-    host.choose(Choice::Relisted);
+    keep_to_rows(host);
     ask_excerpts(host);
+}
+
+/// Keeps several chosen to the rows the list shows, once those are others or they are: what else is
+/// chosen stands whatever the list shows.
+pub(crate) fn keep_to_rows<H: MessageListHost>(host: &mut H) {
+    if host.selection().cursor().is_none() {
+        return;
+    }
+    rows(host);
+    let standing = |host: &H| Some((host.message_list().rows.revision(), host.selection().clone()));
+    if host.message_list().kept_to != standing(host) {
+        host.choose(Choice::Relisted);
+        host.message_list_mut().kept_to = standing(host);
+    }
 }
 
 /// Searches `within`, from now on: the servers too.
 fn search_within<H: MessageListHost>(host: &mut H, within: Within) {
     host.message_list_mut().within = within;
-    host.choose(Choice::Relisted);
+    keep_to_rows(host);
     ask_excerpts(host);
     servers::moved(host);
 }
@@ -714,15 +756,13 @@ fn search_within<H: MessageListHost>(host: &mut H, within: Within) {
 /// logos ready ([`MessageListHost::logo`]).
 pub fn faces<H: MessageListHost>(host: &H) -> Vec<&str> {
     let store = host.store();
-    on_screen(host).into_iter().filter_map(|id| store.message(id)).map(|message| message.from.email.as_str()).collect()
+    let shown = messages_on_screen(host).into_iter().filter_map(|id| store.message(id));
+    shown.map(|message| message.from.email.as_str()).collect()
 }
 
-/// The messages of the rows on screen, as the list last laid them out.
-fn on_screen<H: MessageListHost>(host: &H) -> Vec<MessageId> {
-    let ids = rows(host);
-    let visible = &host.message_list().visible;
-    // The rows on screen may run on to a footer row past the last message's.
-    ids.get(visible.start.min(ids.len())..visible.end.min(ids.len())).unwrap_or_default().to_vec()
+/// The messages of the rows on screen.
+fn messages_on_screen<H: MessageListHost>(host: &H) -> Vec<MessageId> {
+    on_screen(host).map_or_else(Vec::new, |shown| rows(host)[shown].to_vec())
 }
 
 /// Asks for the excerpts of the rows on screen that haven't been asked for, while a search with
@@ -733,7 +773,7 @@ fn ask_excerpts<H: MessageListHost>(host: &mut H) {
     if marks.body.is_empty() {
         return;
     }
-    let on_screen = on_screen(host);
+    let on_screen = messages_on_screen(host);
     if let Some(request) = host.message_list_mut().excerpts.ask(&marks.body, text, on_screen) {
         host.cut_excerpts(request);
     }

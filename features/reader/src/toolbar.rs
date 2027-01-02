@@ -18,12 +18,11 @@ use ore_ui::{Scheme, format, icons, space, widgets};
 use rune::{El, Tx, el, row};
 use rune_kit::{Kit, Menu, MenuEntry, MenuItem};
 
+use crate::chosen::{chosen, whole_rows};
 use crate::menu::{self, Submenu};
 use crate::translation::Whole;
 use crate::triage::Extent;
-use crate::{
-    Asking, ReaderHost, chosen, conversation, labeling, snoozing, summary, transcript, translation, triage, whole_rows,
-};
+use crate::{Asking, ReaderHost, conversation, labeling, snoozing, summary, transcript, translation, triage};
 
 /// The toolbar's key: the room it is laid out in is the room it has.
 const ACTIONS: &str = "reader-actions";

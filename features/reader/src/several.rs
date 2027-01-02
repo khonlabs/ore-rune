@@ -7,8 +7,9 @@ use ore_ui::{Scheme, format, space, widgets};
 use rune::{El, col, el, row, text};
 use rune_kit::{Button, ControlSize, Kit};
 
+use crate::ReaderHost;
+use crate::chosen::{chosen, whole_rows};
 use crate::triage::{self, Command};
-use crate::{ReaderHost, chosen};
 
 /// How many cards the stack draws: more would only thicken its edge.
 const DEPTH: usize = 3;
@@ -91,7 +92,7 @@ fn actions<H: ReaderHost>(host: &H, chosen: &[&Message], k: &Kit) -> El {
         .gap(space::SM)
         .center()
         .child(line(&mut ends.into_iter()))
-        .child(line(&mut triage::marking(&crate::whole_rows(host, chosen)).into_iter()))
+        .child(line(&mut triage::marking(&whole_rows(host, chosen)).into_iter()))
 }
 
 fn button<H: ReaderHost>(k: &Kit, key: &str, glyph: &'static rune::Icon, label: &str, command: Command) -> El {

@@ -10,7 +10,7 @@ use ore_core::open_conversation::Held;
 use ore_core::{Action, Attachments, Gathering, MailStore, NewMessage, Scope, Selection, Unsubscribe, fixture};
 use ore_ui::{Contrast, PaneStyle, Theme, prose};
 use rune::memo::MemoVerifyMode;
-use rune::{Cx, Env, ImageCache, Key, KeyEvent, Mods, Runtime};
+use rune::{Cx, Env, ImageCache, Key, KeyEvent, Mods, Runtime, Selector};
 
 use super::*;
 use crate::summary::Summed;
@@ -41,6 +41,8 @@ pub(crate) struct Host {
     pub(crate) conversation_view: ConversationView,
     pub(crate) chat_order: ChatOrder,
     pub(crate) reader: Reader,
+    /// The rows of the list beside it, the same for as long as what they come from, as the app's are.
+    rows: Selector<Gathering>,
     /// Each body that came, read or found unreadable; the rest are on their way.
     pub(crate) bodies: HashMap<MessageId, Option<Document>>,
     pictures: HashMap<(MessageId, SourceId), Image>,
@@ -118,14 +120,6 @@ pub(crate) struct Host {
     pub(crate) filters_like: Vec<MessageId>,
 }
 
-impl Host {
-    /// The rows the list shows of the open scope, as the app's list gathers them.
-    fn rows(&self) -> Gathering {
-        let listed = self.store.messages_in(self.scope);
-        if self.conversations { self.store.gather(&listed) } else { self.store.gather_by_message(&listed) }
-    }
-}
-
 impl ReaderHost for Host {
     fn store(&self) -> &MailStore {
         &self.store
@@ -155,12 +149,11 @@ impl ReaderHost for Host {
         self.tabs
     }
 
-    fn stood_for(&self, chosen: &[MessageId]) -> Vec<MessageId> {
-        self.rows().stood_for(&self.store, chosen.iter().copied())
-    }
-
-    fn whole_rows(&self, chosen: &[MessageId]) -> Vec<Vec<MessageId>> {
-        self.rows().whole_rows(&self.store, chosen.iter().copied())
+    fn rows(&self) -> Rc<Gathering> {
+        self.rows.get_or_compute((self.store.revision(), self.scope, self.conversations), || {
+            let listed = self.store.messages_in(self.scope);
+            if self.conversations { self.store.gather(&listed) } else { self.store.gather_by_message(&listed) }
+        })
     }
 
     fn text_scale(&self) -> TextScale {
@@ -473,6 +466,7 @@ pub(crate) fn reading_sized(
         conversation_view: ConversationView::Thread,
         chat_order: ChatOrder::NewestFirst,
         reader: Reader::default(),
+        rows: Selector::new(),
         bodies: HashMap::from([(open, Some(document))]),
         pictures: HashMap::new(),
         settled: false,

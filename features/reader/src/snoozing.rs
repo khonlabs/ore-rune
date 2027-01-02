@@ -12,8 +12,9 @@ use ore_ui::{Scheme, format, icons};
 use rune::{El, PointerPress, el};
 use rune_kit::{Kit, Menu, MenuItem};
 
+use crate::chosen::{newest_first, stood_for};
 use crate::triage::{self, Command, Extent};
-use crate::{Asking, ReaderHost, newest_first};
+use crate::{Asking, ReaderHost};
 
 /// Snooze, as the toolbar has it: a button that opens the times the chosen messages can be snoozed until,
 /// with nothing in it yet.
@@ -26,7 +27,7 @@ pub(crate) fn menu<H: ReaderHost>(host: &H, k: &Kit) -> Menu {
 /// Opens the times `row`'s messages, what it stands for, can be snoozed until, in a menu at `at`:
 /// under the row's own Snooze button.
 pub fn open_at<H: ReaderHost>(host: &mut H, row: MessageId, at: PointerPress) {
-    let messages = crate::stood_for(host, vec![row]);
+    let messages = stood_for(host, [row]);
     host.reader_mut().asking = Some(Asking::SnoozeAt(messages, at));
 }
 

@@ -33,11 +33,9 @@ use ore_ui::{Scheme, format, icons, widgets};
 use rune::{El, PointerPress, Tx, el};
 use rune_kit::{ControlSize, Kit, Menu, MenuEntry, MenuItem};
 
+use crate::chosen::{newest_first, stood_for};
 use crate::triage::{self, Command, Extent, Filing};
-use crate::{
-    Asking, ReaderHost, answer, blocking, files, labeling, newest_first, snoozing, sorting, summary, toolbar,
-    translation,
-};
+use crate::{Asking, ReaderHost, answer, blocking, files, labeling, snoozing, sorting, summary, toolbar, translation};
 
 /// The menu, open where the person pressed, on the messages it acts on.
 #[derive(Clone, Debug, PartialEq)]
@@ -119,7 +117,7 @@ pub(crate) fn toolbar_open<H: ReaderHost>(host: &H) -> bool {
 /// Opens the context menu of the list's row `row` where the person pressed it, `at`: on what every
 /// chosen row stands for when `row` is one of them, else on what `row` alone does.
 pub fn open_menu<H: ReaderHost>(host: &mut H, row: MessageId, at: PointerPress) {
-    let messages = crate::stood_for(host, host.selection().menu_targets(row));
+    let messages = stood_for(host, host.selection().menu_targets(row));
     let menu = MessagesMenu { messages, at: Some(at), submenu: None, on: Opened::Rows, picture: None };
     host.reader_mut().asking = Some(Asking::Menu(menu));
 }

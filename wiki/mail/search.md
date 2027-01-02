@@ -46,7 +46,7 @@ Escape ล้างช่อง ถ้าว่างแล้วก็ออก
 - **ค้นที่ไหน** — All Mail เป็นค่าเริ่ม; เปิด scope อื่นอยู่ก็เลือก "Search in" (SegmentedControl) เป็น scope นั้นได้; `in:` ใน
   คำค้นชนะเสมอ; เลือก scope ใน sidebar คือไปที่ scope นั้น จึงจบการค้นหา; ไม่เจอ → "No Results" (ค้นแค่ scope ก็บอกให้ลอง All Mail;
   ระหว่างที่ server ยังค้นอยู่เป็น "Searching…" แทน)
-- **excerpt** — แถวที่อยู่บนจอ (`on_visible_rows`) ขอ excerpt รอบคำแรกที่เจอ (`ore_core::search::excerpt`: ย้อนไม่เกิน 24
+- **excerpt** — แถวที่อยู่บนจอ (`message_list::scrolled`) ขอ excerpt รอบคำแรกที่เจอ (`ore_core::search::excerpt`: ย้อนไม่เกิน 24
   grapheme ไปต้นคำ, ยาวไม่เกิน 200, ขึ้นต้น "…" เมื่อเริ่มกลางข้อความ) แทน preview; `Excerpts` จำต่อชุดคำ ขอแต่ละเมลครั้งเดียว
   (body ที่ไม่มีคำนั้น หาอีกครั้งเมื่อ text ของเมลเปลี่ยน: ตอนถามครั้งแรก body อาจยังไม่มา) และทิ้งคำตอบของชุดคำเก่า; คำที่เจอเป็นตัวหนา (`widgets::marked_text`) ทั้งผู้ส่ง หัวเรื่อง และบรรทัดสุดท้าย ด้วย `Needle` ตัวเดียวกับที่ใช้หา
   (`SearchQuery::shown_words`) สิ่งที่หนาจึงคือสิ่งที่เจอ

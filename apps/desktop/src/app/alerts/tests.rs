@@ -376,6 +376,24 @@ fn ore_opened_once_an_event_is_under_way_tells_of_it_after_its_calendars_have_lo
     notifier.take_asked_once(posted);
 }
 
+#[test]
+fn alerts_wait_for_the_system_to_say_whether_ore_may_notify() {
+    let notifier = MemoryNotifier::allowing(rune_notify::Permission::Allowed);
+    let mut app = demo().notifying_with(Arc::new(notifier.clone()));
+    let now = format::now();
+    list(&mut app.calendars, true);
+    let workshop = meeting("Workshop", &(now - SignedDuration::from_mins(5)).to_string());
+    put(&mut app.calendars, vec![workshop], Vec::new());
+    let left = Following::Left { looked: now - SignedDuration::from_mins(20) };
+    app.alerts.following = left.clone();
+    app.poll_alerts();
+    assert_eq!(app.alerts.following, left, "what goes off is not counted as told while it can’t be shown");
+
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    notifier.take_asked_once(|asked| asked.iter().any(|asked| matches!(asked, Asked::Post(_))));
+}
+
 /// The demo, alerting through notifications in memory the person lets Ore post, an event on its
 /// calendars with a video call.
 fn alerting() -> (Runtime<App>, Receiver<()>, MemoryNotifier, EventId) {

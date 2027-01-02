@@ -14,13 +14,12 @@
 
 use std::borrow::Cow;
 
-use ore_core::selection::Event as Choice;
 use ore_core::{Carried, Category, MailboxRole, MessageId, Scope, TabCounts, Tabs};
 use ore_ui::{Scheme, icons, space, surface};
 use rune::{El, Icon, PayloadHover, PointerEvent, Tx, icon, row, text};
 use rune_kit::headless::{TabItem, Tabs as TabList};
 
-use crate::{MessageListHost, ask_excerpts};
+use crate::{MessageListHost, ask_excerpts, keep_to_rows};
 
 /// A tab's height: shorter than the search field over it, on the 8 pt grid.
 const HEIGHT: f32 = 3.5 * space::GRID;
@@ -210,7 +209,7 @@ pub fn choose<H: MessageListHost>(host: &mut H, tab: Option<Category>) {
         return;
     }
     host.message_list_mut().tab = tab;
-    host.choose(Choice::Relisted);
+    keep_to_rows(host);
     ask_excerpts(host);
 }
 

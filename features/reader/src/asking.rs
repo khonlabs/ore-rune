@@ -8,8 +8,8 @@ use rune::PointerPress;
 
 use crate::files::{FileCheck, FileMenu};
 use crate::menu::MessagesMenu;
-use crate::triage::{self, Command};
-use crate::{ReaderHost, chosen, whole_rows};
+use crate::triage::Command;
+use crate::{ReaderHost, chosen};
 
 /// What the reader asks of the person, one thing at a time.
 #[derive(Clone, Debug, PartialEq)]
@@ -46,9 +46,9 @@ impl Asking {
             Self::OpenLink(message, _) => held(&[*message]),
             Self::OpenFile(check) => check.file(store).is_some(),
             Self::FileMenu(menu) => menu.is_held(store),
-            Self::MoveTo => offered(host, Command::MoveTo),
-            Self::LabelAs => offered(host, Command::LabelAs),
-            Self::Snooze => offered(host, Command::Snooze),
+            Self::MoveTo => chosen::offer(host, Command::MoveTo).enabled,
+            Self::LabelAs => chosen::offer(host, Command::LabelAs).enabled,
+            Self::Snooze => chosen::offer(host, Command::Snooze).enabled,
             Self::SnoozeAt(messages, _) | Self::DeleteForever(messages) => held(messages),
             Self::Menu(menu) => held(menu.messages()),
             Self::Unsubscribe(message) => held(&[*message]) && host.unsubscribe(*message).is_some(),
@@ -69,12 +69,6 @@ impl Asking {
             Self::MoveTo | Self::LabelAs | Self::Snooze => {}
         }
     }
-}
-
-/// Whether `command`, whose menu is open, can still be run on the chosen messages.
-fn offered<H: ReaderHost>(host: &H, command: Command) -> bool {
-    let chosen = chosen(host);
-    triage::offer(host.store(), host.keyboard().keymap, command, &chosen, &whole_rows(host, &chosen)).enabled
 }
 
 /// Ends what the reader asks once what it is about is gone, as any change to the store may have

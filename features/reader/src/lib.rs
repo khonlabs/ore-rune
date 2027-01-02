@@ -46,6 +46,7 @@ mod body;
 mod bubble;
 mod card;
 mod chat;
+mod chosen;
 mod conversation;
 mod files;
 mod invitation;
@@ -66,8 +67,8 @@ mod unsubscribing;
 mod web_page;
 mod words;
 
-use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use jiff::tz::TimeZone;
 use ore_ai::{AskId, Language, Setup};
@@ -80,8 +81,8 @@ use ore_core::open_conversation::{self, Effect, Event};
 use ore_core::renderer::Renderer;
 use ore_core::selection::Rows;
 use ore_core::{
-    AccountId, Address, Answer, Document, MailIntent, MailStore, Message, MessageId, OpenConversation, Scope,
-    Selection, ServerError, Tabs, Unsubscribe,
+    AccountId, Address, Answer, Document, Gathering, MailIntent, MailStore, Message, MessageId, OpenConversation,
+    Scope, Selection, ServerError, Tabs, Unsubscribe,
 };
 use ore_ui::face::Face;
 use ore_ui::keys::{Keyboard, Keymap, Paging, Press, ShortcutGroup};
@@ -93,6 +94,7 @@ pub use ore_page::Picture;
 
 use asking::Asking;
 use chat::Chat;
+use chosen::Chosen;
 use summary::Summary;
 use transcript::Transcript;
 use translation::Translations;
@@ -125,14 +127,9 @@ pub trait ReaderHost: 'static {
     /// Which categories have tabs of their own over an inbox's rows: mail in an Inbox moves
     /// among them (Move to Tab).
     fn tabs(&self) -> Tabs;
-    /// The messages what is chosen in the list, `chosen`, stands for, each once: each message
-    /// alone, or, while the list is by conversation, every message the list shows of the
-    /// conversation each is of. What is done to them is done to all of these.
-    fn stood_for(&self, chosen: &[MessageId]) -> Vec<MessageId>;
-    /// What the rows of `chosen` show, each whole, each message once: each message alone, or, while
-    /// the list is by conversation, the whole conversation each lies in. A row reads unread, flagged
-    /// or important while any message it shows is.
-    fn whole_rows(&self, chosen: &[MessageId]) -> Vec<Vec<MessageId>>;
+    /// The rows the list shows, which say what each row chosen stands for: each message alone, or, while
+    /// the list is by conversation, every message the list shows of the conversation each is of.
+    fn rows(&self) -> Rc<Gathering>;
     /// Whether pictures on the web load before the person asks, as they chose in Settings.
     fn remote_content(&self) -> RemoteContent;
     /// The keyboard as the person set it up in Settings: their own keys, and whether single keys
@@ -301,6 +298,7 @@ impl<'a> Reading<'a> {
 /// The reader's own state.
 #[derive(Clone, Debug, Default)]
 pub struct Reader {
+    chosen: Chosen,
     /// Which messages of the open conversation are new to the person.
     conversation: OpenConversation,
     /// The messages of the open conversation the person opened up (true) or closed (false). The
@@ -559,15 +557,7 @@ pub fn faces<H: ReaderHost>(host: &H) -> Vec<&str> {
         Selection::One(open) => {
             conversation::messages(host, *open).into_iter().filter_map(|id| store.message(id)).collect()
         }
-        Selection::Several(_) => {
-            let chosen = stood_for(host, host.selection().messages());
-            chosen
-                .into_iter()
-                .filter_map(|id| store.message(id))
-                .max_by_key(|m| (m.received, m.id))
-                .into_iter()
-                .collect()
-        }
+        Selection::Several(_) => chosen::newest(host).into_iter().collect(),
     };
     messages.into_iter().map(|message| message.from.email.as_str()).collect()
 }
@@ -649,30 +639,6 @@ pub fn overlays<H: ReaderHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) {
     snoozing::overlay(host, scheme, layer);
     triage::overlays(host, scheme, layer);
     unsubscribing::dialog(host, scheme, layer);
-}
-
-/// The messages the chosen rows stand for ([`stood_for`]) still in the store, newest first, as the
-/// list shows them.
-pub(crate) fn chosen<H: ReaderHost>(host: &H) -> Vec<&Message> {
-    newest_first(host.store(), stood_for(host, host.selection().messages()))
-}
-
-/// The messages what is chosen, `chosen`, stands for ([`ReaderHost::stood_for`]).
-pub(crate) fn stood_for<H: ReaderHost>(host: &H, chosen: impl IntoIterator<Item = MessageId>) -> Vec<MessageId> {
-    host.stood_for(&chosen.into_iter().collect::<Vec<_>>())
-}
-
-/// What the rows of `messages` show, each whole ([`ReaderHost::whole_rows`]) and newest first.
-pub(crate) fn whole_rows<'a, H: ReaderHost>(host: &'a H, messages: &[&Message]) -> Vec<Vec<&'a Message>> {
-    let ids: Vec<MessageId> = messages.iter().map(|m| m.id).collect();
-    host.whole_rows(&ids).into_iter().map(|row| newest_first(host.store(), row)).collect()
-}
-
-/// Those of `messages` still in `store`, newest first, as the list shows them.
-pub(crate) fn newest_first(store: &MailStore, messages: impl IntoIterator<Item = MessageId>) -> Vec<&Message> {
-    let mut found: Vec<&Message> = messages.into_iter().filter_map(|id| store.message(id)).collect();
-    found.sort_unstable_by_key(|m| Reverse((m.received, m.id)));
-    found
 }
 
 #[cfg(test)]

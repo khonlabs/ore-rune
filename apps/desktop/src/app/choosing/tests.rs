@@ -69,6 +69,29 @@ fn a_message_further_down_comes_up_from_below_and_one_further_up_down_from_above
     assert_eq!(page(&rt, first).visible[1], reader[1], "within the reader, never over the toolbar");
 }
 
+/// The list goes along with the keyboard, and the header of a period held at its top covers no row the
+/// person comes to.
+#[test]
+fn a_row_the_keyboard_comes_to_shows_whole_under_the_header_held_at_the_top() {
+    let (app, _) = reading(Scope::AllMail);
+    let (mut rt, woken) = window(app);
+    settle(&mut rt, &woken);
+    let drawn = |rt: &Runtime<App>, key: &str| rt.presented(key).unwrap_or_else(|| panic!("{key} shows")).0;
+    let list = drawn(&rt, "message-list");
+    let mut scrolled = false;
+    let steps = rows(&rt.state).len() - 1;
+    for key in [Key::Down, Key::Up].into_iter().flat_map(|key| std::iter::repeat_n(key, steps)) {
+        press(&mut rt, key, Mods::default());
+        rest(&mut rt);
+        let row = drawn(&rt, &format!("message-{}", rt.state.selection.open().unwrap().0));
+        let held = drawn(&rt, "message-period-held");
+        assert!(row[1] >= held[1] + held[3] - 0.5, "the header at {held:?} covers the row at {row:?}");
+        assert!(row[1] + row[3] <= list[1] + list[3] + 0.5, "{row:?} goes past the foot of {list:?}");
+        scrolled |= drawn(&rt, "message-rows")[1] < held[1];
+    }
+    assert!(scrolled, "the list is longer than the window");
+}
+
 #[test]
 fn a_message_opening_where_one_was_filed_away_shows_at_once_and_coming_back_it_comes_from_above() {
     let (mut rt, _woken, first) = reading_inbox();
