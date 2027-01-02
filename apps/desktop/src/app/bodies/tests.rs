@@ -62,12 +62,13 @@ impl Setup {
         self.bodies.refresh(&mut self.disk, shown, &self.read, |_| None, |_| allows_web, self.renderer) | changed
     }
 
-    /// Refreshes until everything asked for has come, as the window does each time it's woken.
-    fn settle(&mut self, shown: &[MessageId], allows_web: bool) {
+    /// Refreshes until everything asked for has come, as the window does each time it's woken. True when the
+    /// last of it changed what the reader draws.
+    fn settle(&mut self, shown: &[MessageId], allows_web: bool) -> bool {
         loop {
-            self.refresh(shown, allows_web);
+            let changed = self.refresh(shown, allows_web);
             if self.bodies.is_settled() {
-                return;
+                return changed;
             }
             self.woken.recv_timeout(Duration::from_secs(10)).expect("finished work wakes the window");
         }
@@ -228,12 +229,12 @@ fn pictures_on_the_web_wait_for_the_person() {
     assert!(matches!(t.bodies.picture(open, SourceId(0)), Picture::Pending));
     assert!(t.asked().is_empty(), "nothing goes to the web before the person allows it");
 
-    t.settle(&[open], true);
+    assert!(t.settle(&[open], true), "the last to come has the page drawn with them all");
     assert!(is_drawn(t.bodies.picture(open, SourceId(0))));
     assert!(matches!(t.bodies.picture(open, SourceId(1)), Picture::Unavailable), "the web didn't give it");
     assert_eq!(t.asked(), [gone, logo]);
 
-    t.settle(&[open], true);
+    assert!(!t.settle(&[open], true), "nothing came since");
     assert_eq!(t.asked().len(), 2, "each picture is asked for once");
 }
 

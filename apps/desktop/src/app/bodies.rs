@@ -21,6 +21,8 @@
 //! The pictures the person sets among the words of what a composer writes decode the same way
 //! ([`drafted`]), and are let go once no composer holds them.
 //!
+//! The pictures of a message shown that come close together are drawn together ([`pace`]).
+//!
 //! The pictures of a message whose page a web view shows are kept as they came too, for it to
 //! decode itself ([`served`]).
 //!
@@ -51,10 +53,12 @@ use super::disk::Disk;
 use super::wake::Wake;
 use super::workers::Workers;
 use enclosed::Enclosed;
+use pace::Pace;
 use served::Served;
 
 mod drafted;
 mod enclosed;
+mod pace;
 mod served;
 
 pub(crate) use served::PictureBytes;
@@ -110,6 +114,8 @@ pub(crate) struct Bodies {
     drafted: Vec<((ComposerId, String), Slot)>,
     /// The messages shown last, the latest first.
     recent: VecDeque<MessageId>,
+    /// How far the messages shown have taken in the pictures that came.
+    pace: Pace,
     loader: Loader,
     /// Where workers send the bodies they read, and where those come in.
     read_out: Sender<ReadBody>,
@@ -206,6 +212,7 @@ impl Bodies {
             enclosed: HashMap::new(),
             drafted: Vec::new(),
             recent: VecDeque::new(),
+            pace: Pace::Drawn { at: rune::time::now() },
             loader: Loader { images: ImageCache::new(wake.waker()), fetcher: fetcher(web, wake.clone()) },
             read_out,
             read_in,
@@ -242,15 +249,13 @@ impl Bodies {
 
     /// Whether everything asked for has come: every body read, every picture fetched and decoded.
     pub(crate) fn is_settled(&self) -> bool {
-        let settled = |pictures: &HashMap<SourceId, Slot>| {
-            pictures.values().all(|slot| matches!(slot, Slot::Decoded(_) | Slot::Missing))
-        };
+        let settled = |pictures: &HashMap<SourceId, Slot>| pictures.values().all(Slot::is_settled);
         self.kept.values().all(|kept| {
             let stands =
                 matches!(kept.stage, Stage::Read(_) | Stage::Stale(..) | Stage::Unavailable | Stage::Failed(..));
             stands && settled(&kept.pictures) && kept.served.as_ref().is_none_or(Served::is_settled)
         }) && self.enclosed.values().all(|enclosed| enclosed.is_settled(settled))
-            && self.drafted.iter().all(|(_, slot)| matches!(slot, Slot::Decoded(_) | Slot::Missing))
+            && self.drafted.iter().all(|(_, slot)| slot.is_settled())
     }
 
     /// Brings the bodies of the `shown` messages up to date, and those of the messages `read`
@@ -267,17 +272,26 @@ impl Bodies {
         allows_web: impl Fn(MessageId) -> bool,
         renderer: Renderer,
     ) -> bool {
-        let mut changed = self.take_finished();
+        let changed = self.take_read();
+        let mut came = self.take_fetched();
+        let mut more = false;
         for &message in shown {
             self.remember(message);
             self.ask(disk, message, version(message));
-            changed |= self.load_pictures(message, allows_web(message), renderer);
+            came |= self.load_pictures(message, allows_web(message), renderer);
+            more |= self.kept.get(&message).is_some_and(|kept| !kept.pictures.values().all(Slot::is_settled));
         }
         for &message in read {
             self.ask(disk, message, version(message));
         }
         self.let_go(|message| shown.contains(&message) || read.contains(&message));
-        changed
+        changed | self.pace.step(came, more, rune::time::now())
+    }
+
+    /// When pictures that came are next to be drawn, by the window's clock at `now`.
+    pub(crate) fn next_due(&self, now: f64) -> Option<f64> {
+        let due = self.pace.next_due()?;
+        Some(now + due.saturating_duration_since(rune::time::now()).as_secs_f64())
     }
 
     /// Asks `disk` for `message`'s body, unless it is kept or on its way as the `version` it is now.
@@ -394,9 +408,8 @@ impl Bodies {
         shows
     }
 
-    /// Takes in the bodies read and the pictures fetched since the last look. True when one
-    /// changed what the reader draws.
-    fn take_finished(&mut self) -> bool {
+    /// Takes in the bodies read since the last look. True when one changed what the reader draws.
+    fn take_read(&mut self) -> bool {
         let mut changed = false;
         while let Ok(ReadBody { of, document }) = self.read_in.try_recv() {
             changed |= match of {
@@ -410,6 +423,12 @@ impl Bodies {
                 Of::Enclosure(composer) => self.enclosed.get_mut(&composer).is_some_and(|e| e.read(document)),
             };
         }
+        changed
+    }
+
+    /// Takes in the pictures fetched since the last look. True when one changed how its page is drawn.
+    fn take_fetched(&mut self) -> bool {
+        let mut changed = false;
         for fetched in self.loader.fetcher.finished() {
             let pictures = match fetched.of {
                 Of::Message(message) => self.kept.get_mut(&message).map(|kept| {
@@ -653,6 +672,11 @@ impl Slot {
             Some(Self::Decoding(image) | Self::Decoded(image)) => Picture::Loaded(image),
             Some(Self::Missing) => Picture::Unavailable,
         }
+    }
+
+    /// Whether it has come, to be drawn or not.
+    fn is_settled(&self) -> bool {
+        matches!(self, Self::Decoded(_) | Self::Missing)
     }
 
     /// Done decoding, it is drawn, or its words are. True when that happened just now.
