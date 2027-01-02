@@ -109,11 +109,11 @@ fn row<'a>(call: &'a Call, target: &EventId) -> Option<&'a Event> {
 /// Google Calendar's id for the event or instance `target`: `row`'s, when it has one; else, for an
 /// instance its series makes, the one Google Calendar has for it. Gone when it has none.
 fn remote_id(api: &Api, calendar: &str, target: &EventId, row: Option<&Event>) -> Result<String, CallError> {
-    if let Some(remote) = row.map(|row| row.remote.as_str()).filter(|remote| !remote.is_empty()) {
+    if let Some(remote) = row.map(|row| &*row.remote).filter(|remote| !remote.is_empty()) {
         return Ok(remote.to_owned());
     }
     match target.instance {
-        None => Ok(target.event.clone()),
+        None => Ok(target.event.to_string()),
         Some(start) => api.instance(calendar, &target.event, start)?.map(|instance| instance.id).ok_or(CallError::Gone),
     }
 }
@@ -251,7 +251,7 @@ fn split(
     };
     let mut removed = Vec::new();
     let later = call.rows.iter().filter(|row| {
-        row.series_remote() == Some(series.event.as_str())
+        row.series_remote() == Some(&*series.event)
             && row.series.instance_start().is_some_and(|start| start >= at)
             && !row.remote.is_empty()
     });

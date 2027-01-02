@@ -361,7 +361,7 @@ impl Run {
         };
         let said = format!("{on} at {}: {}", self.now, asked(&intent));
         if let CalendarIntent::Move { occurrence, .. } = &intent {
-            self.moved.insert(occurrence.event.clone());
+            self.moved.insert(occurrence.event.to_string());
         }
         let mut drawn = self.drawn;
         let done = self.devices[on].store.apply(intent, self.now, || {
@@ -426,7 +426,7 @@ impl Run {
             3 | 4 => EventChanges { time: Some(moved(&shown.time, dice)), ..same },
             5 => EventChanges { time: Some(other_kind(&shown.time)), ..same },
             6 => {
-                let color = dice.one_of(&[ColorChange::Calendar, ColorChange::Palette("11".to_owned())]).clone();
+                let color = dice.one_of(&[ColorChange::Calendar, ColorChange::Palette("11".into())]).clone();
                 EventChanges { color: Some(color), ..same }
             }
             7 => {
@@ -572,9 +572,9 @@ fn play_one(seed: u64, steps: usize, devices: usize, service: Arc<dyn Service>) 
         assert!(run.setbacks.is_empty(), "{}", run.history(seed));
         // One whose move went through with the answer lost shows nowhere from the read of the calendar
         // it left to that of the one it is on.
-        let showed = |event: &str| before.iter().any(|one| one.id().event == event);
+        let showed = |event: &str| before.iter().any(|one| one.id().event == event.into());
         let mut after = run.devices[0].shown();
-        after.retain(|one| showed(&one.id().event) || !run.moved.contains(&one.id().event));
+        after.retain(|one| showed(&one.id().event) || !run.moved.contains(&*one.id().event));
         let [after, before] = [&after, &before].map(|shown| shown.iter().map(made).collect::<Vec<_>>());
         let apart = apart(&after, &before);
         assert!(after == before, "{}\nin the end here, and as it was made there:\n{apart}", run.history(seed));

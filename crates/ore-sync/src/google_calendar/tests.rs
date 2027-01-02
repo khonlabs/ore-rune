@@ -117,7 +117,7 @@ fn events_are_read_a_page_at_a_time_then_by_what_changed() {
     // A glimpse of the weeks around today ends with no token.
     let window = Window::new(at("2026-12-07T00:00:00Z"), at("2026-12-08T00:00:00Z"));
     let (events, removed, next) = page(session.events(&calendar, &EventRead::Between(window), None).unwrap());
-    assert_eq!(events.iter().map(|event| event.remote.as_str()).collect::<Vec<_>>(), ["review"]);
+    assert_eq!(events.iter().map(|event| &*event.remote).collect::<Vec<_>>(), ["review"]);
     assert!(removed.is_empty());
     assert_eq!(next, Next::End { token: None });
 
@@ -125,11 +125,11 @@ fn events_are_read_a_page_at_a_time_then_by_what_changed() {
     google.page_by(1);
     let since = EventRead::Since(at("2025-12-06T00:00:00Z"));
     let (events, _, next) = page(session.events(&calendar, &since, None).unwrap());
-    assert_eq!(events[0].remote, "review");
+    assert_eq!(events[0].remote, "review".into());
     assert_eq!(events[0].calendar, calendar.id);
     let Next::Page(second) = next else { panic!("one more page") };
     let (events, _, next) = page(session.events(&calendar, &since, Some(&second)).unwrap());
-    assert_eq!(events[0].remote, "lunch");
+    assert_eq!(events[0].remote, "lunch".into());
     let read = token(&next);
 
     // What changed since: an event changed, one deleted, an instance cancelled.
@@ -145,7 +145,7 @@ fn events_are_read_a_page_at_a_time_then_by_what_changed() {
     assert_eq!(events.len(), 2);
     assert_eq!(events[0].time, EventTime::timed(at("2026-12-07T03:00:00Z"), at("2026-12-07T04:00:00Z"), None));
     assert_eq!(events[1].status, Status::Cancelled);
-    assert_eq!(removed, [EventId { calendar: calendar.id, event: "lunch".to_owned(), instance: None }]);
+    assert_eq!(removed, [EventId { calendar: calendar.id, event: "lunch".into(), instance: None }]);
 
     google.forget_tokens();
     assert_eq!(session.events(&calendar, &EventRead::Changes(token(&next)), None).unwrap(), EventsRead::Expired);
@@ -172,7 +172,7 @@ fn a_calendar_shared_for_its_busy_times_is_read_no_further_ahead_than_a_year() {
     // What changed since is asked for by the token it ended with.
     google.put(dana, timed("dentist", "2027-02-01T02:00:00Z", "2027-02-01T03:00:00Z"));
     let (events, _, _) = page(session.events(&calendar, &EventRead::Changes(token(&next)), None).unwrap());
-    assert_eq!(events.iter().map(|event| event.remote.as_str()).collect::<Vec<_>>(), ["dentist"]);
+    assert_eq!(events.iter().map(|event| &*event.remote).collect::<Vec<_>>(), ["dentist"]);
 }
 
 #[test]

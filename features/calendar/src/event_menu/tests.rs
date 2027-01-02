@@ -8,7 +8,7 @@ use crate::tests::{HOLIDAYS, Host, OWN, click, host, settle, shown, window};
 use crate::{Kind, when};
 
 fn id(calendar: CalendarId, remote: &str) -> EventId {
-    EventId { calendar, event: remote.to_owned(), instance: None }
+    EventId { calendar, event: remote.into(), instance: None }
 }
 
 /// Secondary-presses the event drawn as `id` on `day`.

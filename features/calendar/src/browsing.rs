@@ -220,14 +220,15 @@ impl Browsing {
         changed
     }
 
-    /// Makes weeks as `weeks` says from now on, after the person chose so in Settings: a page of
-    /// weeks is made again, a day stays as it is.
+    /// Makes weeks as `weeks` says from now on, after the person chose so in Settings: a page it gives
+    /// other days is another one; what is picked and listed on any other stays.
     pub fn set_weeks(&mut self, weeks: Weeks) {
         if weeks != self.weeks() {
-            self.set_page(self.page.with_weeks(weeks));
-            if self.kind() != Kind::Day {
+            let page = self.page.with_weeks(weeks);
+            if page.days() != self.page.days() {
                 self.leave_page();
             }
+            self.set_page(page);
         }
     }
 

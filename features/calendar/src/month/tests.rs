@@ -14,7 +14,7 @@ use crate::tests::{
 };
 
 fn event(calendar: CalendarId, remote: &str) -> EventId {
-    EventId { calendar, event: remote.to_owned(), instance: None }
+    EventId { calendar, event: remote.into(), instance: None }
 }
 
 /// The month of `host`'s December, with Thursday 17th crowded by `count` meetings.

@@ -7,6 +7,8 @@
 //! colleagues' fill the day of the review, for Find a Time to work around.
 //! Everything is placed by the days of the week around today, read in the person's zone.
 
+use std::sync::Arc;
+
 use jiff::civil::{Date, Weekday};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan};
@@ -57,11 +59,11 @@ struct Someone {
 
 impl Someone {
     fn person(self) -> Person {
-        Person { email: Some(self.email.to_owned()), name: Some(self.name.to_owned()), is_self: false }
+        Person { email: Some(self.email.into()), name: Some(self.name.into()), is_self: false }
     }
 
     fn guest(self, response: Response) -> Attendee {
-        Attendee { name: Some(self.name.to_owned()), response, ..Attendee::new(self.email) }
+        Attendee { name: Some(self.name.into()), response, ..Attendee::new(self.email) }
     }
 }
 
@@ -96,7 +98,11 @@ impl Week {
     fn around(owner: &Account, now: Timestamp, zone: &TimeZone) -> Self {
         let today = zone.to_datetime(now).date();
         Self {
-            me: Person { email: Some(owner.email.clone()), name: Some(owner.display_name.clone()), is_self: true },
+            me: Person {
+                email: Some(owner.email.as_str().into()),
+                name: Some(owner.display_name.as_str().into()),
+                is_self: true,
+            },
             my_email: owner.email.clone(),
             today,
             monday: week_start(today, Weekday::Monday),
@@ -128,7 +134,13 @@ impl Week {
 
     /// The account itself among the guests.
     fn me_as(&self, response: Response, organizer: bool) -> Attendee {
-        Attendee { name: self.me.name.clone(), response, is_self: true, organizer, ..Attendee::new(&self.my_email) }
+        Attendee {
+            name: self.me.name.clone(),
+            response,
+            is_self: true,
+            organizer,
+            ..Attendee::new(self.my_email.as_str())
+        }
     }
 
     /// The account's own events: a review it called, invitations it answered each way and one it
@@ -136,7 +148,7 @@ impl Week {
     /// as the review, focus time, an absence, where it works each day, and a birthday.
     fn own(&self) -> Vec<Event> {
         let review = Event {
-            uid: Some("review@ore.example".to_owned()),
+            uid: Some("review@ore.example".into()),
             title: "Design review: Calendar".to_owned(),
             details: "<p>Agenda</p><ul><li>Week view</li><li>Drag to reschedule</li></ul>\
                       <p>Notes: <a href=\"https://ore.example/notes\">ore.example/notes</a></p>\
@@ -150,11 +162,11 @@ impl Week {
                 MIKA.guest(Response::Tentative),
                 ANAN.guest(Response::NeedsAction),
             ],
-            conference: Some(Conference::new_google_meet("review")),
+            conference: Some(Box::new(Conference::new_google_meet("review"))),
             ..Event::new(CalendarId::default(), "review", self.timed(1, (14, 0), 60))
         };
         let invited = |remote: &str, time: EventTime, title: &str, answer: Response| Event {
-            uid: Some(format!("{remote}@ore.example")),
+            uid: Some(format!("{remote}@ore.example").into()),
             title: title.to_owned(),
             organizer: Some(PLOY.person()),
             attendees: vec![Attendee { organizer: true, ..PLOY.guest(Response::Accepted) }, self.me_as(answer, false)],
@@ -169,7 +181,7 @@ impl Week {
         // When its invitation in the mail says, whichever week it is.
         let review_ends = SPRINT_REVIEW_AT.saturating_add(1.hour()).unwrap_or(SPRINT_REVIEW_AT);
         let sprint_review = Event {
-            uid: Some(SPRINT_REVIEW.to_owned()),
+            uid: Some(SPRINT_REVIEW.into()),
             location: "Room 4B".to_owned(),
             ..invited(
                 "sprint-review",
@@ -179,12 +191,12 @@ impl Week {
             )
         };
         let one_on_one = Event {
-            uid: Some("one-on-one@ore.example".to_owned()),
+            uid: Some("one-on-one@ore.example".into()),
             series: repeating("RRULE:FREQ=WEEKLY;BYDAY=TU"),
             title: "1:1 with Ploy".to_owned(),
             organizer: Some(self.me.clone()),
             attendees: vec![self.me_as(Response::Accepted, true), PLOY.guest(Response::Accepted)],
-            conference: Some(Conference::new_google_meet("one-on-one")),
+            conference: Some(Box::new(Conference::new_google_meet("one-on-one"))),
             ..Event::new(CalendarId::default(), "one-on-one", self.timed(-27, (10, 0), 30))
         };
         let focus = Event {
@@ -256,14 +268,14 @@ impl Week {
     /// offsite; lunch, a release check at the same time as the review, the offsite, and the kickoff
     /// of the project two years back.
     fn team(&self) -> Vec<Event> {
-        let team = Person { email: Some(TEAM.to_owned()), name: Some("Team".to_owned()), is_self: true };
+        let team = Person { email: Some(TEAM.into()), name: Some("Team".into()), is_self: true };
         let standup = Event {
-            uid: Some("standup@ore.example".to_owned()),
+            uid: Some("standup@ore.example".into()),
             series: repeating("RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"),
             title: "Daily standup".to_owned(),
             organizer: Some(team),
             reminders: Reminders::Own(vec![Reminder::popup(5)]),
-            conference: Some(Conference::new_google_meet("standup")),
+            conference: Some(Box::new(Conference::new_google_meet("standup"))),
             ..Event::new(CalendarId::default(), "standup", self.timed(-14, (9, 30), 15))
         };
         let instance = |offset: i32| Series::Instance {
@@ -274,14 +286,14 @@ impl Week {
             series: instance(2),
             title: "Daily standup (later today)".to_owned(),
             time: self.timed(2, (10, 0), 15),
-            remote: String::new(),
+            remote: Arc::default(),
             ..standup.clone()
         };
-        let off = Event { series: instance(4), status: Status::Cancelled, remote: String::new(), ..standup.clone() };
+        let off = Event { series: instance(4), status: Status::Cancelled, remote: Arc::default(), ..standup.clone() };
         let lunch = Event {
             title: "Team lunch".to_owned(),
             location: "Sukhumvit Soi 31".to_owned(),
-            color: Some("5".to_owned()),
+            color: Some("5".into()),
             ..Event::new(CalendarId::default(), "lunch", self.timed(4, (12, 0), 90))
         };
         let release = Event {

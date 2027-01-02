@@ -4,6 +4,8 @@
 //! kind of event sets, which reminders a calendar's give way to. Saving turns the edit into the
 //! change to make ([`Save`]), which the caller asks the person about and hands to the store.
 
+use std::sync::Arc;
+
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
@@ -181,7 +183,7 @@ impl Draft {
     }
 
     /// One of the calendar's event colours by its id in the palette; None for the calendar's own.
-    pub fn set_color(&mut self, color: Option<String>) {
+    pub fn set_color(&mut self, color: Option<Arc<str>>) {
         self.event.color = color;
     }
 
@@ -247,9 +249,8 @@ impl Draft {
     /// Gives the event a video call, the one it had when the editor opened or a new Google Meet
     /// call, or takes its call off. `random` draws the id a new call is asked for under.
     pub fn set_call(&mut self, on: bool, random: &mut impl FnMut() -> u128) {
-        self.event.conference = on.then(|| {
-            self.original.conference.clone().unwrap_or_else(|| Conference::new_google_meet(new_event_id(random())))
-        });
+        let new = || Box::new(Conference::new_google_meet(new_event_id(random())));
+        self.event.conference = on.then(|| self.original.conference.clone().unwrap_or_else(new));
     }
 
     /// What the person may change: everything on a new event, else what the event's calendar

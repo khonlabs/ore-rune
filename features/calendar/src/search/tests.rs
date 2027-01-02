@@ -7,24 +7,24 @@ use rune::{Cx, Env, Mods, Runtime};
 
 use super::*;
 use crate::tests::{Host, OWN, TEAM, click, element, host, meeting, settle, shown, shows, texts};
-use crate::{Kind, navigation};
+use crate::{Kind, toolbar};
 
 fn event(calendar: CalendarId, remote: &str) -> EventId {
-    EventId { calendar, event: remote.to_owned(), instance: None }
+    EventId { calendar, event: remote.into(), instance: None }
 }
 
 fn found(id: &EventId) -> String {
     format!("calendar-found-{}", when::event_key(id))
 }
 
-/// The arrows over the calendar's page, beside a sidebar the search field heads, as the window has them.
+/// The bar over the calendar's page, beside a sidebar the search field heads, as the window has them.
 pub(super) fn view(host: &Host, _: &mut Cx<Host>) -> El {
     let scheme = host.theme.scheme(host.dark, Contrast::Standard, PaneStyle::Separate);
     let mut layer = Vec::new();
     let side = col().w(30.0 * space::GRID).h_full().padding(space::SM).child(field(host, scheme, &mut layer));
-    let navigation = navigation(host, scheme, 0.0, &mut layer);
+    let toolbar = toolbar(host, scheme, &mut layer);
     let page = crate::view(host, scheme, &mut layer);
-    let main = col().grow(1.0).min_w(0.0).h_full().child(navigation).child(page);
+    let main = col().grow(1.0).min_w(0.0).h_full().child(toolbar).child(page);
     rune_kit::root(row().w_full().h_full().child(side).child(main), layer)
 }
 

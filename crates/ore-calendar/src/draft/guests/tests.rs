@@ -7,7 +7,7 @@ use crate::draft::tests::{
 use crate::event::{Event, GuestPermissions, Response};
 
 fn emails(draft: &Draft) -> Vec<&str> {
-    draft.event().attendees.iter().map(|attendee| attendee.email.as_str()).collect()
+    draft.event().attendees.iter().map(|attendee| &*attendee.email).collect()
 }
 
 #[test]

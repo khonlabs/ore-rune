@@ -17,7 +17,7 @@ use serde_json::{Map, Value, json};
 /// is the calendar it is made on; its UID, Google Calendar's to give.
 pub(super) fn event(event: &Event) -> Value {
     let mut body = whole(event);
-    body["id"] = event.remote.clone().into();
+    body["id"] = (*event.remote).into();
     body
 }
 
@@ -33,7 +33,7 @@ fn whole(event: &Event) -> Value {
         body.insert("recurrence".to_owned(), recurrence.lines.clone().into());
     }
     if let Some(color) = &event.color {
-        body.insert("colorId".to_owned(), color.clone().into());
+        body.insert("colorId".to_owned(), (**color).into());
     }
     body.insert("transparency".to_owned(), transparency(event.availability).into());
     body.insert("visibility".to_owned(), visibility(event.visibility).into());
@@ -42,7 +42,7 @@ fn whole(event: &Event) -> Value {
     }
     put_guest_permissions(&mut body, event.guest_permissions);
     body.insert("reminders".to_owned(), reminders(&event.reminders));
-    if let Some(request) = event.conference.as_ref().and_then(asked_for) {
+    if let Some(request) = event.conference.as_deref().and_then(asked_for) {
         body.insert("conferenceData".to_owned(), request);
     }
     if !event.attachments.is_empty() {
@@ -79,7 +79,7 @@ pub(super) fn changes(changes: &EventChanges, guests: Option<&[Attendee]>, insta
     if let Some(color) = &changes.color {
         let color = match color {
             ColorChange::Calendar => Value::Null,
-            ColorChange::Palette(id) => id.clone().into(),
+            ColorChange::Palette(id) => (**id).into(),
         };
         body.insert("colorId".to_owned(), color);
     }
@@ -237,9 +237,9 @@ fn attendees(guests: &[Attendee]) -> Value {
     guests
         .iter()
         .map(|guest| {
-            let mut written = json!({ "email": guest.email, "responseStatus": response_status(guest.response) });
+            let mut written = json!({ "email": &*guest.email, "responseStatus": response_status(guest.response) });
             if let Some(name) = &guest.name {
-                written["displayName"] = name.clone().into();
+                written["displayName"] = (**name).into();
             }
             if guest.optional {
                 written["optional"] = true.into();

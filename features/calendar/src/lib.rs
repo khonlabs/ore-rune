@@ -29,11 +29,11 @@ mod look;
 mod month;
 mod page;
 mod pen;
+mod place;
 mod quick_event;
 mod schedule;
 mod search;
 mod settings;
-mod shown;
 pub mod sidebar;
 mod strip;
 mod time_grid;
@@ -41,7 +41,7 @@ mod values;
 mod when;
 mod year;
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -67,7 +67,7 @@ use rune::{Edge, El, Selector, Transition, Tx, col, row};
 
 pub use browsing::{Aside, Browsing, Picked};
 pub use choices::{CalendarChoice, CalendarChoices, HourHeight, WeekStart, WorkingHours};
-pub use header::{heading, navigation, new_event_button, refresh_button};
+pub use header::{refresh_button, toolbar};
 pub use page::{Kind, Page, Weeks, month_and_year};
 pub use settings::settings_page;
 
@@ -176,9 +176,6 @@ pub struct CalendarHalf {
     day_press: Option<year::DayPress>,
     /// Whether the View menu is open, the views folded into it while the header is narrow.
     view_menu: bool,
-    /// Where the page drew each event when it was last drawn ([`CalendarHalf::drew`]): the
-    /// details hang from there, and the keyboard picks among those events.
-    shown: RefCell<shown::Shown>,
     /// The notes of the event whose details show, read, kept until they change.
     notes: Selector<Text>,
     /// The event whose guests the person asked to see all of in its details, which list the first few
@@ -221,7 +218,6 @@ impl CalendarHalf {
             quick_event: quick_event::QuickEvent::default(),
             day_press: None,
             view_menu: false,
-            shown: RefCell::default(),
             notes: Selector::new(),
             unfolded_guests: None,
             link_check: None,
@@ -629,7 +625,6 @@ fn shows<H: CalendarHost>(host: &H, id: &EventId) -> bool {
 pub fn view<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> El {
     let half = host.calendar_half();
     let searching = half.is_searching();
-    half.shown.borrow_mut().redraw((!searching).then(|| half.browsing.page()));
     let (page, aside) = if searching {
         (search::view(host, scheme), None)
     } else {

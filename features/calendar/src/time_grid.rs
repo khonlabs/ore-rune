@@ -13,20 +13,20 @@ use std::rc::Rc;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use ore_calendar::draft::work_place_title;
-use ore_calendar::event::WorkPlace;
-use ore_calendar::layout::{SpanItem, is_spanning, place_month_row, span_items};
-use ore_calendar::time::{start_of, zone_named};
+use ore_calendar::event::{EventId, WorkPlace};
+use ore_calendar::layout::{MonthRow, SpanItem, is_spanning, place_month_row, span_items};
+use ore_calendar::time::{EventTime, start_of, zone_named};
 use ore_ui::{Scheme, icons, space, widgets};
-use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
+use rune::{El, ScrollSpec, Tx, col, el, icon, memo, row, text};
 
 use crate::chips::{GAP, LANE};
 use crate::day::day_number;
 use crate::dragging::{self, Grip, Spot};
 use crate::drawn::Drawn;
 use crate::header::show_on;
-use crate::lanes::{Lanes, ghost_place, places};
+use crate::lanes::{self, Lanes, places};
 use crate::pen::Pen;
-use crate::shown::Place;
+use crate::place::Place;
 use crate::{CalendarHalf, CalendarHost, Kind, when};
 
 /// The ruler of hours beside the days, and the all-day lane's name.
@@ -61,6 +61,25 @@ pub(crate) fn view<H: CalendarHost>(host: &H, drawn: &Drawn, scheme: &Scheme) ->
         second.as_ref(),
         scheme,
     ))
+}
+
+/// Where the day or the week draws event `id` of `drawn` first: its bar in the all-day lane, or its
+/// block down the hours of the first of its days.
+pub(crate) fn place(half: &CalendarHalf, drawn: &Drawn, id: &EventId) -> Option<Place> {
+    let time = &drawn.find(id)?.time;
+    if !is_spanning(time, half.zone()) {
+        return hours::place(half, id, time);
+    }
+    let bars = AllDay::new(half, drawn);
+    places(&bars.layout, half.browsing().page().days()).find(|(bar, _)| bar == id).map(|(_, place)| place)
+}
+
+/// Where the day or the week lifts the ghost of an event at `time` first.
+pub(crate) fn ghost_place(half: &CalendarHalf, time: &EventTime) -> Option<Place> {
+    match is_spanning(time, half.zone()) {
+        true => lanes::ghost_place(LANE_NAME, half.browsing().page().days(), time, half.zone()),
+        false => hours::ghost_place(half, time),
+    }
 }
 
 /// Each day's weekday and date over its column, today's in a filled circle, and where the person
@@ -163,20 +182,36 @@ fn day_width(half: &CalendarHalf) -> f32 {
     half.seen.days_width.get().map_or(200.0, |width| width / days)
 }
 
-/// All-day events, and timed ones a day or longer, as bars across their days, and the bar a drag
-/// would land, or the quick editor's. A day of more than fit folds the rest away into "+N", until
-/// the lanes are opened, which scroll once there are more than fit. One lane at least, to draw new
-/// events of whole days in, while there is a calendar to put them on; else none while there are no
-/// such events.
+/// How the page's all-day events are laid out, and its timed ones a day or longer: as bars across
+/// their days. A day of more than fit folds the rest away into "+N", until the lanes are opened.
+struct AllDay<'a> {
+    /// The most bars any day has.
+    most: usize,
+    /// How many lanes the bars show in: one at least.
+    lanes: usize,
+    layout: MonthRow<'a>,
+}
+
+impl<'a> AllDay<'a> {
+    fn new(half: &CalendarHalf, drawn: &'a Drawn) -> Self {
+        let days = half.browsing().page().days();
+        let spans = span_items(drawn.spanning(), days, half.zone());
+        let most = (0..days.len()).map(|column| bars_on(&spans, column)).max().unwrap_or(0);
+        let lanes = if half.all_lanes { most } else { most.min(FOLDED_LANES) }.max(1);
+        Self { most, lanes, layout: place_month_row(spans, &vec![Vec::new(); days.len()], lanes) }
+    }
+}
+
+/// The all-day lane ([`AllDay`]), and in it the bar a drag would land, or the quick editor's; it
+/// scrolls once it is opened and there are more bars than fit. While there is a calendar to put new
+/// events on, it is there to draw them in though there are no bars; else there is none then.
 fn all_day_lane<H: CalendarHost>(host: &H, drawn: &Drawn, gutter: f32, scheme: &Scheme) -> Option<El> {
     let pen = Pen::new(host, scheme);
     let half = pen.half;
     let days = half.browsing().page().days();
-    let spans = span_items(drawn.spanning(), days, pen.zone);
+    let AllDay { most, lanes: count, layout } = AllDay::new(half, drawn);
     let draws = pen.store.default_calendar().is_some();
-    let most = (0..days.len()).map(|column| bars_on(&spans, column)).max().unwrap_or(0);
-    let count = if half.all_lanes { most } else { most.min(FOLDED_LANES) }.max(usize::from(draws));
-    if count == 0 {
+    if most == 0 && !draws {
         half.seen.all_day.set(None);
         return None;
     }
@@ -199,17 +234,10 @@ fn all_day_lane<H: CalendarHost>(host: &H, drawn: &Drawn, gutter: f32, scheme: &
         more: |hidden| format!("+{hidden}"),
         show_more: |host: &mut H, _| host.calendar_half_mut().all_lanes = true,
     };
-    let layout = place_month_row(spans, &vec![Vec::new(); days.len()], count);
     let ghost = half.ghost(drawn, pen.store).filter(|ghost| is_spanning(&ghost.time, pen.zone));
-    for (id, Place { key, hang, .. }) in places(&layout, days) {
-        half.drew(&id, &key, hang);
-    }
-    if let Some(Place { key, hang, .. }) =
-        ghost.as_ref().and_then(|ghost| ghost_place(LANE_NAME, days, &ghost.time, pen.zone))
-    {
-        half.drew_ghost(&key, hang);
-    }
-    let area = lanes.draw(area, &layout, ghost.as_ref());
+    let bars = memo("all-day-events", (pen.draws(drawn.spanning()), days, count), || lanes.events(&layout));
+    let ghost = ghost.as_ref().and_then(|ghost| lanes.ghost(ghost, || layout));
+    let area = area.child(bars).children(ghost);
     let seen = Rc::clone(&half.seen);
     let lane = col()
         .key("all-day")

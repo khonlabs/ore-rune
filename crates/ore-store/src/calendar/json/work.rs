@@ -198,7 +198,7 @@ fn color_change_of(value: &Value) -> Result<ColorChange, Error> {
     let fields = Fields::of(value, "change of colour")?;
     match fields.kind()? {
         "calendar" => Ok(ColorChange::Calendar),
-        "palette" => Ok(ColorChange::Palette(fields.text("id")?)),
+        "palette" => Ok(ColorChange::Palette(fields.shared_text("id")?)),
         kind => Err(fields.unknown(kind)),
     }
 }

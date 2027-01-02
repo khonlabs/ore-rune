@@ -4,6 +4,7 @@
 
 use std::cmp::Ordering;
 use std::fmt;
+use std::sync::Arc;
 
 use jiff::civil::{Date, DateTime};
 use jiff::tz::TimeZone;
@@ -50,7 +51,7 @@ pub enum EventTime {
     AllDay { start: Date, end: Date },
     /// From `start` up to `end`. The zones are the IANA ones the event was written in; None where
     /// its calendar gave none.
-    Timed { start: Timestamp, end: Timestamp, zone: Option<String>, end_zone: Option<String> },
+    Timed { start: Timestamp, end: Timestamp, zone: Option<Arc<str>>, end_zone: Option<Arc<str>> },
 }
 
 impl EventTime {
@@ -61,7 +62,7 @@ impl EventTime {
 
     /// From `start` to `end`, written in `zone`.
     pub fn timed(start: Timestamp, end: Timestamp, zone: Option<&str>) -> Self {
-        let zone = zone.map(str::to_owned);
+        let zone = zone.map(Arc::from);
         Self::Timed { start, end, end_zone: zone.clone(), zone }
     }
 
@@ -177,7 +178,7 @@ impl EventTime {
     pub fn written_in(self, zone: &TimeZone) -> Self {
         match self {
             Self::Timed { start, end, zone: None, end_zone } => {
-                let zone = zone.iana_name().unwrap_or("UTC").to_owned();
+                let zone: Arc<str> = zone.iana_name().unwrap_or("UTC").into();
                 Self::Timed { start, end, end_zone: end_zone.or_else(|| Some(zone.clone())), zone: Some(zone) }
             }
             written => written,

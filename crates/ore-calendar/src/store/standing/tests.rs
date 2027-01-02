@@ -45,7 +45,7 @@ fn store() -> CalendarStore {
 }
 
 fn id(calendar: CalendarId, event: &str) -> EventId {
-    EventId { calendar, event: event.to_owned(), instance: None }
+    EventId { calendar, event: event.into(), instance: None }
 }
 
 fn title(store: &CalendarStore, id: &EventId) -> Option<String> {

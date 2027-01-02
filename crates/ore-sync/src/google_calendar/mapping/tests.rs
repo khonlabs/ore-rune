@@ -56,7 +56,7 @@ fn an_event_reads_whole() {
         "eventType": "default",
     }));
     assert_eq!(event.calendar, WORK);
-    assert_eq!(event.id(), EventId { calendar: WORK, event: "review".to_owned(), instance: None });
+    assert_eq!(event.id(), EventId { calendar: WORK, event: "review".into(), instance: None });
     assert_eq!((event.uid.as_deref(), event.etag.as_deref()), (Some("review@google.com"), Some("\"31\"")));
     assert_eq!(event.updated, Some(at("2026-12-01T03:00:00Z")));
     assert_eq!(
@@ -64,8 +64,8 @@ fn an_event_reads_whole() {
         EventTime::Timed {
             start: at("2026-12-07T02:00:00Z"),
             end: at("2026-12-07T03:30:00Z"),
-            zone: Some("Asia/Bangkok".to_owned()),
-            end_zone: Some("Asia/Bangkok".to_owned()),
+            zone: Some("Asia/Bangkok".into()),
+            end_zone: Some("Asia/Bangkok".into()),
         }
     );
     assert_eq!(
@@ -76,7 +76,7 @@ fn an_event_reads_whole() {
     assert_eq!((event.availability, event.visibility), (Availability::Free, Visibility::Private));
     assert_eq!(
         event.organizer,
-        Some(Person { email: Some("ploy@example.com".to_owned()), name: Some("Ploy".to_owned()), is_self: false })
+        Some(Person { email: Some("ploy@example.com".into()), name: Some("Ploy".into()), is_self: false })
     );
     assert_eq!(event.attendees.len(), 4, "a guest without an address is no guest");
     let me = event.self_attendee().unwrap();
@@ -150,8 +150,8 @@ fn a_time_without_an_end_or_zone_is_the_shortest() {
         EventTime::Timed {
             start: at("2026-12-07T02:00:00Z"),
             end: at("2026-12-07T08:00:00Z"),
-            zone: Some("Asia/Bangkok".to_owned()),
-            end_zone: Some("Asia/Tokyo".to_owned()),
+            zone: Some("Asia/Bangkok".into()),
+            end_zone: Some("Asia/Tokyo".into()),
         }
     );
 }
@@ -176,9 +176,9 @@ fn a_series_and_its_instances_changed_on_their_own() {
         "end": { "dateTime": "2026-12-21T10:15:00+07:00", "timeZone": "Asia/Bangkok" },
     }));
     let start = InstanceStart::At(at("2026-12-21T02:30:00Z"));
-    assert_eq!(moved.series, Series::Instance { series: "standup".to_owned(), start });
-    assert_eq!(moved.remote, "standup_20261221T023000Z");
-    assert_eq!(moved.id(), EventId { calendar: WORK, event: "standup".to_owned(), instance: Some(start) });
+    assert_eq!(moved.series, Series::Instance { series: "standup".into(), start });
+    assert_eq!(moved.remote, "standup_20261221T023000Z".into());
+    assert_eq!(moved.id(), EventId { calendar: WORK, event: "standup".into(), instance: Some(start) });
 
     // A cancelled instance may say no more than where its series put it.
     let cancelled = mapped(json!({
@@ -194,7 +194,7 @@ fn a_series_and_its_instances_changed_on_their_own() {
     }));
     assert_eq!(
         day.series,
-        Series::Instance { series: "birthdays".to_owned(), start: InstanceStart::Day(date(2026, 12, 24)) }
+        Series::Instance { series: "birthdays".into(), start: InstanceStart::Day(date(2026, 12, 24)) }
     );
     assert_eq!(day.time, EventTime::day(date(2026, 12, 24)));
 }
@@ -221,7 +221,7 @@ fn what_is_cancelled_with_no_place_in_a_series_is_gone() {
         json!({ "id": "standup_20261221", "status": "cancelled", "recurringEventId": "standup" }),
     ] {
         let id = json["id"].as_str().unwrap().to_owned();
-        assert_eq!(read(json).unwrap(), Mapped::Removed(EventId { calendar: WORK, event: id, instance: None }));
+        assert_eq!(read(json).unwrap(), Mapped::Removed(EventId { calendar: WORK, event: id.into(), instance: None }));
     }
 }
 

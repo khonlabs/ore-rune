@@ -13,7 +13,7 @@ use crate::tests::{HOLIDAYS, Host, OWN, at, click, host, meeting, settle, window
 use crate::{Kind, editor};
 
 fn id(calendar: ore_calendar::calendar::CalendarId, remote: &str) -> EventId {
-    EventId { calendar, event: remote.to_owned(), instance: None }
+    EventId { calendar, event: remote.into(), instance: None }
 }
 
 /// Does `command`, as its key or the Event menu would.

@@ -9,22 +9,20 @@ use crate::Kind;
 use crate::sidebar::calendar_key;
 use crate::tests::{Host, TEAM, all_day, click, element, host, settle, shown, store, window};
 
-/// What day `day`'s circle holds: its number, and a dot when it has events.
-fn circle(rt: &Runtime<Host>, day: Date) -> (ElementInfo, Vec<ElementInfo>) {
+/// What day `day` is drawn as: its number in a circle, and a dot over it when it has events.
+fn drawn(rt: &Runtime<Host>, day: Date) -> Vec<ElementInfo> {
     let elements = rt.elements();
     let key = format!("mini-month-{day}");
     let cell = elements.iter().position(|element| element.key.as_deref() == Some(key.as_str())).expect("shown");
-    let circle = elements.iter().position(|element| element.parent == Some(cell)).expect("its circle");
-    let inside = elements.iter().filter(|element| element.parent == Some(circle)).cloned().collect();
-    (elements[circle].clone(), inside)
+    elements.iter().filter(|element| element.parent == Some(cell)).cloned().collect()
 }
 
 fn fill(rt: &Runtime<Host>, day: Date) -> Color {
-    circle(rt, day).0.fill
+    drawn(rt, day)[0].fill
 }
 
 fn has_dot(rt: &Runtime<Host>, day: Date) -> bool {
-    circle(rt, day).1.len() > 1
+    drawn(rt, day).len() > 1
 }
 
 fn title(rt: &Runtime<Host>) -> String {
@@ -68,7 +66,7 @@ fn today_is_in_the_signal_colour_and_the_weeks_days_are_banded() {
 #[test]
 fn the_pointer_on_a_day_shows_which_a_press_would_open() {
     let mut rt = window(host(Kind::Month));
-    let hovered = |rt: &Runtime<Host>| circle(rt, date(2026, 12, 15)).0.effective_fill.is_some_and(|fill| fill.a > 0.0);
+    let hovered = |rt: &Runtime<Host>| drawn(rt, date(2026, 12, 15))[0].effective_fill.is_some_and(|fill| fill.a > 0.0);
     assert!(!hovered(&rt));
     let [x, y, w, h] = element(&rt, "mini-month-2026-12-15").rect;
     rt.pointer_move(x + w / 2.0, y + h / 2.0);

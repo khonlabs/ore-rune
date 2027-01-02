@@ -28,7 +28,7 @@ fn events_marked_free_declined_ones_and_where_the_person_works_take_no_time() {
     let meeting = timed("2026-12-07T09:00:00Z", "2026-12-07T10:00:00Z");
     let free = Event { availability: Availability::Free, ..meeting.clone() };
     let declined = Event {
-        organizer: Some(Person { email: Some("ploy@example.com".to_owned()), ..Person::default() }),
+        organizer: Some(Person { email: Some("ploy@example.com".into()), ..Person::default() }),
         attendees: vec![Attendee { is_self: true, response: Response::Declined, ..Attendee::new("me@example.com") }],
         ..meeting.clone()
     };

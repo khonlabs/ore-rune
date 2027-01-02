@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
 use crate::calendar::CalendarId;
@@ -12,7 +13,7 @@ use crate::time::{EventTime, InstanceStart, Window};
 use crate::timeline::Timeline;
 
 /// One time an event happens.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Occurrence {
     /// The row it comes from: the single event, the series, or the instance's own row. Shared, as
     /// a year of a daily series is hundreds of occurrences of one row.
@@ -33,12 +34,17 @@ impl Occurrence {
     /// Which event this is, the same when the person changes one instance of a series and it gets
     /// a row of its own.
     pub fn id(&self) -> EventId {
-        EventId { calendar: self.event.calendar, event: self.remote().to_owned(), instance: self.instance }
+        EventId { instance: self.instance, ..self.event.id() }
     }
 
     /// Whether this is event `id`: [`Occurrence::id`] compared without making it.
     pub fn is(&self, id: &EventId) -> bool {
-        self.event.calendar == id.calendar && self.instance == id.instance && self.remote() == id.event
+        self.event.calendar == id.calendar && self.instance == id.instance && *self.remote() == *id.event
+    }
+
+    /// Whether it is over by `at`, its days read in `zone`.
+    pub fn has_ended(&self, at: Timestamp, zone: &TimeZone) -> bool {
+        self.time.window(zone).end <= at
     }
 
     /// What its service knows the event by, or the series it is of.

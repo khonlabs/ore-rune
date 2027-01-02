@@ -28,10 +28,12 @@ use rune::{
 /// Few enough that Rune takes in a new height of every row at once, as the window is resized: past
 /// 256 rows it does those out of sight later, and the page would no longer be where they put it.
 const BLOCK: i32 = 64;
-/// How far past what shows rows are built, in pages, and how close to the last one built a scroll
-/// comes before more are: these rows are large, and few pass at a time.
-const BUILT_AHEAD: [f32; 2] = [0.5, 0.25];
+/// How many rows past those in sight are built, either way, and how little is left of them once a
+/// scroll has more built: these rows are large, so one, and another when half of it is left.
+const BUILT_AHEAD: [f32; 2] = [1.0, 0.5];
 
+/// The key of the rows together, in their viewport.
+const ROWS: &str = "rows";
 /// How little past a whole row the turns of a wheel may add up to and still be at it, as they round.
 const ROUNDS: f32 = 0.001;
 
@@ -123,6 +125,8 @@ pub(crate) struct Strip {
     pub made: String,
     /// How tall each row is.
     pub height: f32,
+    /// How many of them fill the page.
+    pub in_sight: i32,
     /// The row at the top of the page.
     pub top: i32,
     /// The row to open at: the top one, unless what the person looks at wouldn't show there.
@@ -147,24 +151,28 @@ impl Strip {
     }
 
     /// The rows in their viewport, row `n` keyed `key(n)` and drawn by `draw`. `scrolled` hears which
-    /// row is at the top each time the person brings another there, for the page to follow; `kept`
-    /// says at any time where they are.
+    /// row is at the top each time the person brings another there, for the page to follow, and says
+    /// whether the window shows anything else for it than the rows; `kept` says at any time where they
+    /// are.
     pub(crate) fn view<H: 'static>(
         &self,
         kept: Rc<Scrolled>,
         key: impl Fn(i32) -> String + 'static,
         draw: impl Fn(&H, i32) -> El + 'static,
-        scrolled: impl Fn(&mut H, i32) + 'static,
+        scrolled: impl Fn(&mut H, i32) -> bool + 'static,
     ) -> El {
         let (rows, height, top) = (laid_out(self.top), self.height, self.top);
         kept.top.set(top);
+        let built_ahead = BUILT_AHEAD.map(|rows| rows / self.in_sight as f32);
         // By its path: rows made otherwise, on their way out, may hold one of the same key.
-        let (opening, opens_on) = (self.opening, format!("{}/{}", self.made, key(self.opening)));
+        let (opening, opens_on) = (self.opening, format!("{}/{ROWS}/{}", self.made, key(self.opening)));
         let first = rows.start;
         let scrolled = Rc::new(scrolled);
         let opened = Rc::clone(&scrolled);
+        // It hears nothing itself, nor draws anything: Rune then scrolls it as it is drawn already,
+        // instead of drawing every row in sight again for each step.
         let list = col()
-            .key(self.made.clone())
+            .key(ROWS)
             .w_full()
             .growth(GrowthSpec::default())
             .virtual_rows(
@@ -176,15 +184,15 @@ impl Strip {
             .virtual_rows_version((&self.made, first))
             .virtual_row_heights(move |_: &H, _| height)
             .virtual_row_heights_version(height.to_bits())
-            .virtual_overscan(BUILT_AHEAD[0], BUILT_AHEAD[1])
-            .on_mount(move |host: &mut H, tx: &mut Tx| {
-                tx.scroll_key_to(opens_on.clone(), 0.0);
-                if opening == top {
-                    tx.live_only();
-                } else {
-                    opened(host, opening);
-                }
-            });
+            .virtual_overscan(built_ahead[0], built_ahead[1]);
+        let list = col().key(self.made.clone()).w_full().child(list).on_mount(move |host: &mut H, tx: &mut Tx| {
+            tx.scroll_key_to(opens_on.clone(), 0.0);
+            if opening == top {
+                tx.live_only();
+            } else {
+                opened(host, opening);
+            }
+        });
         // Rune rests on the nearest of the rows built, which a glide may go past.
         let glides = kept.glides();
         let snap = if glides { ScrollSnapType::None } else { ScrollSnapType::y_proximity() };
@@ -215,10 +223,13 @@ impl Strip {
                 }
                 .round() as i32;
                 // Laid out again, the rows only settle where they were.
-                if pos.source != ScrollSource::None && goes_to != top {
+                let mut shows_else = false;
+                if pos.source != ScrollSource::None && goes_to != kept.top.get() {
                     kept.top.set(goes_to);
-                    scrolled(host, goes_to);
-                } else if kept.glides() == glides {
+                    shows_else = scrolled(host, goes_to);
+                }
+                // The same rows, moved, are as they were built.
+                if !shows_else && laid_out(kept.top.get()).start == first && kept.glides() == glides {
                     tx.live_only();
                 }
             })

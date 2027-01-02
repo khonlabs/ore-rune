@@ -11,8 +11,7 @@ use std::rc::Rc;
 use jiff::civil::{Date, Weekday};
 use ore_calendar::grid::{counted_month, is_weekend, month_count, month_start, six_weeks};
 use ore_ui::{Scheme, format, space};
-use rune::{El, PointerButton, PointerEvent, PointerPress, TextStyle, Tx, col, el, memo, row, text};
-use rune_kit::over;
+use rune::{Align, El, PointerButton, PointerEvent, PointerPress, TextStyle, Tx, col, memo, row, text};
 
 use crate::busyness::{Counts, Heat};
 use crate::day::DAY_NUMBER;
@@ -104,7 +103,7 @@ fn strip(browsing: &Browsing, layout: YearLayout) -> Strip {
         Aside::Nothing => top,
     };
     let made = format!("year-by-{}", layout.columns);
-    Strip { key: YEAR, made, height: layout.row_height(), top, opening }
+    Strip { key: YEAR, made, height: layout.row_height(), in_sight: layout.in_sight, top, opening }
 }
 
 /// The year page.
@@ -200,10 +199,10 @@ impl YearLayout {
         (self.cell[0].min(self.cell[1]) - DAY_GAP).clamp(0.0, DAY_NUMBER)
     }
 
-    /// How far a day's circle stands in from the edge of its column: where a month's name starts,
-    /// so the name lines up with the days under it.
-    fn inset(self) -> f32 {
-        (self.cell[0] - self.circle()) / 2.0
+    /// The room either side of a day's circle, across and down. A month's name starts as far in as
+    /// its first circle, so the name lines up with the days under it.
+    fn around_circle(self) -> [f32; 2] {
+        self.cell.map(|side| (side - self.circle()).max(0.0) / 2.0)
     }
 
     /// `style` set for a day's number: as it is while a day has room for it, smaller with the day
@@ -264,14 +263,11 @@ fn draw_month<H: CalendarHost>(month: Date, days: &Days, layout: YearLayout, sch
         name = name.child(text(month.year().to_string()).font(name_font).color(k.c.text_muted));
     }
     let name = k.interactive(name).on_press(move |host: &mut H| show_on(host, Kind::Month, month));
-    let heading = row().w_full().pl((layout.inset() - space::XS).max(0.0)).child(name);
+    let heading = row().w_full().pl((layout.around_circle()[0] - space::XS).max(0.0)).child(name);
     let weeks = six_weeks(month, first);
     let initials = weeks[0].iter().map(|day| {
-        row()
-            .grow(1.0)
-            .min_w(0.0)
-            .center()
-            .child(text(when::narrow_weekday(*day)).font(k.ty.small).color(k.c.text_muted))
+        let initial = text(when::narrow_weekday(*day)).font(k.ty.small).color(k.c.text_muted);
+        initial.align(Align::Center).grow(1.0).min_w(0.0)
     });
     let mut rows = col().w_full().grow(1.0);
     for week in &weeks {
@@ -287,7 +283,7 @@ fn draw_month<H: CalendarHost>(month: Date, days: &Days, layout: YearLayout, sch
             };
             day_view::<H>(day, stands, busy.get(&day).copied().unwrap_or(0), layout, scheme)
         });
-        rows = rows.child(row().w_full().grow(1.0).min_h(SMALLEST_WEEK).children(week_days));
+        rows = rows.child(row().w_full().grow(1.0).min_h(SMALLEST_WEEK).center_y().children(week_days));
     }
     col()
         .key(key)
@@ -319,13 +315,14 @@ enum Stands {
 
 /// A day of a month's weeks: a button with its number when it is one of the month's own days, on a
 /// shade as strong as its `events` make it, a faint number alone when it belongs to the month
-/// before or after.
+/// before or after. One element, as a year in sight is hundreds of them: the circle its number is in
+/// the middle of, pressed from anywhere in the room it has.
 fn day_view<H: CalendarHost>(day: Date, stands: Stands, events: u32, layout: YearLayout, scheme: &Scheme) -> El {
     let k = &scheme.kit;
-    let number = text(day.day().to_string());
-    let cell = el().grow(1.0).min_w(0.0).h_full().center();
+    let (side, [across, down]) = (layout.circle(), layout.around_circle());
+    let number = text(day.day().to_string()).align(Align::Center).align_y(Align::Center).size(side, side).mx(across);
     if stands == Stands::Outside {
-        return cell.a11y_hidden().child(number.font(layout.number(k.ty.ui)).color(k.c.text_faint));
+        return number.font(layout.number(k.ty.ui)).color(k.c.text_faint).a11y_hidden();
     }
     let shade = match stands {
         Stands::Today => None,
@@ -337,24 +334,22 @@ fn day_view<H: CalendarHost>(day: Date, stands: Stands, events: u32, layout: Yea
         _ if is_weekend(day) => (k.ty.ui, if shade.is_some() { k.c.text_base } else { k.c.text_muted }),
         _ => (k.ty.ui_medium, k.c.text_base),
     };
-    let side = layout.circle();
-    let circle = el().size(side, side).radius(side / 2.0).center().child(number.font(layout.number(font)).color(ink));
-    let circle = match (stands, shade) {
+    let circle = number.font(layout.number(font)).color(ink).radius(side / 2.0);
+    let mut circle = match (stands, shade) {
         (Stands::Today, _) => circle.fill(scheme.signal),
         (Stands::Listed, None) => circle.fill(k.c.pressed),
         (Stands::Listed, Some(shade)) => circle.fill(shade).border(LISTED_RING, k.c.text_base),
-        (_, None) => circle.group_fill(k.c.hover),
-        (_, Some(shade)) => circle.fill(shade).group_fill(over(k.c.hover, shade)),
+        (_, None) => circle,
+        (_, Some(shade)) => circle.fill(shade),
     };
-    let cell = match events {
-        0 => cell,
-        events => cell.a11y_value(format::counted(events as usize, "event", "events")),
-    };
-    cell.key(format!("year-{day}"))
-        .hover_group()
+    if events > 0 {
+        circle = circle.a11y_value(format::counted(events as usize, "event", "events"));
+    }
+    k.interactive(circle)
+        .key(format!("year-{day}"))
+        .hit_slop_xy(across, down)
         .role("button")
         .label(when::spoken_day(day, stands == Stands::Today))
-        .child(circle)
         .on_press(move |host: &mut H, tx: &mut Tx| {
             let half = host.calendar_half_mut();
             half.browsing_mut().list_day(day);

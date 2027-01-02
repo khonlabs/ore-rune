@@ -20,7 +20,7 @@ use ore_calendar::layout::{MonthRow, days_of, is_spanning, place_month_row, span
 use ore_calendar::occurrence::Occurrence;
 use ore_calendar::time::EventTime;
 use ore_ui::{Scheme, space};
-use rune::{DragAutoScroll, El, Tx, col, el, row, text};
+use rune::{DragAutoScroll, El, Tx, col, el, memo, row, text};
 
 use crate::chips::LANE;
 use crate::day::{DAY_NUMBER, month_day_number};
@@ -30,7 +30,7 @@ use crate::header::{scroll_page, show_on};
 use crate::lanes::{self, Lanes, places};
 use crate::page::{WEEKS_IN_SIGHT, days_from};
 use crate::pen::Pen;
-use crate::shown::Place;
+use crate::place::Place;
 use crate::strip::Strip;
 use crate::{CalendarHalf, CalendarHost, Kind, Page, when};
 
@@ -69,7 +69,8 @@ fn lanes_fitting(height: f32) -> usize {
 fn strip(page: &Page, height: f32) -> Strip {
     let first = page.weeks().first;
     let top = week_count(page.first(), first);
-    Strip { key: WEEKS, made: format!("weeks-from-{}", weekday_name(first)), height, top, opening: top }
+    let made = format!("weeks-from-{}", weekday_name(first));
+    Strip { key: WEEKS, made, height, in_sight: WEEKS_IN_SIGHT, top, opening: top }
 }
 
 /// Glides to where the page is, once it moved by itself.
@@ -97,7 +98,7 @@ pub(crate) fn view<H: CalendarHost>(host: &H, drawn: &Drawn, scheme: &Scheme) ->
         move |week| week_key(counted_week(week, first)),
         move |host: &H, week| month.week(host, &days_from(counted_week(week, first), 1)),
         move |host: &mut H, top| {
-            scroll_page(host, counted_week(top, first), counted_week(top + WEEKS_IN_SIGHT / 2, first));
+            scroll_page(host, counted_week(top, first), counted_week(top + WEEKS_IN_SIGHT / 2, first))
         },
     );
     // What is carried to the weeks' edge scrolls them on; a press there doesn't.
@@ -186,29 +187,14 @@ struct Month {
 }
 
 impl Month {
-    /// The week of the days `week`: its days with their numbers, and over them its bars, the events of
-    /// each single day, and the event a drag would land on them.
+    /// The week of the days `week`, kept drawn until what it is drawn by changes, and over it the event
+    /// a drag would land on it.
     fn week<H: CalendarHost>(&self, host: &H, week: &[Date]) -> El {
         let pen = Pen::new(host, &self.scheme);
+        let choices = host.calendar_choices();
         let browsing = pen.half.browsing();
         let (shown_month, today) = (browsing.anchor().first_of_month(), browsing.today());
-        let choices = pen.host.calendar_choices();
-        let numbered_week = choices.week_numbers.then(|| week_number(week)).flatten();
-        let draws = pen.store.default_calendar().is_some();
-        let mut days = row().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
-        for (column, &day) in week.iter().enumerate() {
-            let number = if column == 0 { numbered_week } else { None };
-            let edge = column + 1 < week.len();
-            let in_month = day.first_of_month() == shown_month;
-            days = days.child(day_cell::<H>(
-                Cell { day, today: day == today, in_month, week: number, edge },
-                draws,
-                &self.scheme,
-            ));
-        }
-        let area = el().w_full().border_sides([0.0, 0.0, LINE, 0.0], self.scheme.kit.c.border_muted).child(days);
         let drawn = pen.half.week(pen.store, week, choices.declined);
-        let layout = lay_out(&drawn, 0, week, self.lanes, pen.zone);
         let lanes = Lanes {
             pen: &pen,
             name: week[0].to_string(),
@@ -219,11 +205,33 @@ impl Month {
             more: |hidden| format!("{hidden} more"),
             show_more: |host: &mut H, day| host.calendar_half_mut().browsing_mut().list_day(day),
         };
-        lanes.draw(area, &layout, self.ghost.as_ref())
+        let layout = || lay_out(&drawn, 0, week, self.lanes, pen.zone);
+        let cells: Vec<Cell> = (0..)
+            .zip(week)
+            .map(|(column, &day)| Cell {
+                day,
+                today: day == today,
+                in_month: day.first_of_month() == shown_month,
+                week: week_number(week).filter(|_| column == 0 && choices.week_numbers),
+                edge: column + 1 < week.len(),
+                draws: pen.store.default_calendar().is_some(),
+            })
+            .collect();
+        let drawn_by = (pen.draws(drawn.events()), &cells, self.lanes, self.day_width.to_bits());
+        let drawn_week = memo(format!("{}-drawn", week_key(week[0])), drawn_by, || {
+            let days = row().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
+            let days = days.children(cells.iter().map(|cell| day_cell::<H>(cell, &self.scheme)));
+            el().w_full().h_full().child(days).child(lanes.events(&layout()))
+        });
+        el().w_full()
+            .border_sides([0.0, 0.0, LINE, 0.0], self.scheme.kit.c.border_muted)
+            .child(drawn_week)
+            .children(self.ghost.as_ref().and_then(|ghost| lanes.ghost(ghost, layout)))
     }
 }
 
 /// A day of the month's page, as its cell draws it.
+#[derive(Hash)]
 struct Cell {
     day: Date,
     today: bool,
@@ -233,27 +241,33 @@ struct Cell {
     week: Option<i8>,
     /// A line on its right, before the next day.
     edge: bool,
+    /// New events may be drawn on it: there is a calendar to put them on.
+    draws: bool,
 }
 
 /// A day of the week: its number, which shows the day on its own, and the week's number by the
 /// first when the person shows those. A press on the rest of it lets go of the event picked and,
 /// where it `draws`, places a new event of the day, and a drag draws one across the days.
-fn day_cell<H: CalendarHost>(cell: Cell, draws: bool, scheme: &Scheme) -> El {
-    let Cell { day, today, in_month, week, edge } = cell;
+fn day_cell<H: CalendarHost>(cell: &Cell, scheme: &Scheme) -> El {
+    let &Cell { day, today, in_month, week, edge, draws } = cell;
     let k = &scheme.kit;
-    let number = row()
+    let number = k
+        .interactive(month_day_number(day, today, in_month, scheme))
         .key(format!("day-{day}"))
-        .radius(DAY_NUMBER / 2.0)
+        .mx(space::XS)
+        .my(space::XS)
         .role("button")
         .label(when::spoken_day(day, today))
         .help(format!("Show {}", when::weekday_and_date(day)))
-        .child(month_day_number(day, today, in_month, scheme));
-    let number = k.interactive(number).on_press(move |host: &mut H| show_on(host, Kind::Day, day));
-    let mut head = row().w_full().h(NUMBERED).px(space::XS).gap(space::XS).center_y().child(number);
-    if let Some(week) = week {
-        head =
-            head.child(text(format!("W{week}")).font(k.ty.small).color(k.c.text_faint).label(format!("Week {week}")));
-    }
+        .on_press(move |host: &mut H| show_on(host, Kind::Day, day));
+    let head = match week {
+        Some(week) => row()
+            .w_full()
+            .center_y()
+            .child(number)
+            .child(text(format!("W{week}")).font(k.ty.small).color(k.c.text_faint).label(format!("Week {week}"))),
+        None => number.self_start(),
+    };
     let mut cell = col()
         .key(format!("cell-{day}"))
         .grow(1.0)

@@ -9,6 +9,8 @@
 //! Calendar doesn't say it in a way Ore reads. A value of a field Ore doesn't know is that field's
 //! default: Google Calendar may add kinds of values Ore has no word for yet.
 
+use std::sync::Arc;
+
 use ore_calendar::busy::{BusyTimes, FreeBusy};
 use ore_calendar::event::{
     Attachment, AutoDecline, Availability, ChatStatus, Conference, ConferenceStatus, EntryKind, EntryPoint,
@@ -37,10 +39,12 @@ pub(super) fn event(calendar: CalendarId, resource: resources::Event) -> Result<
     // Of an event deleted, Google Calendar promises no more than its id.
     let is_placed = resource.recurring_event_id.is_some() && resource.original_start_time.is_some();
     if status == Status::Cancelled && !is_placed {
-        return Ok(Mapped::Removed(EventId { calendar, event: resource.id, instance: None }));
+        return Ok(Mapped::Removed(EventId { calendar, event: resource.id.into(), instance: None }));
     }
     let series = match (&resource.recurring_event_id, &resource.original_start_time) {
-        (Some(series), Some(original)) => Series::Instance { series: series.clone(), start: instance_start(original)? },
+        (Some(series), Some(original)) => {
+            Series::Instance { series: series.as_str().into(), start: instance_start(original)? }
+        }
         (Some(_), None) => return Err(placeless()),
         (None, _) if resource.recurrence.is_empty() => Series::Single,
         (None, _) => Series::Recurring(recurrence(&resource.recurrence)),
@@ -56,9 +60,9 @@ pub(super) fn event(calendar: CalendarId, resource: resources::Event) -> Result<
     let kind = kind(&resource);
     Ok(Mapped::Event(Box::new(Event {
         calendar,
-        remote: resource.id,
-        uid: resource.ical_uid.filter(|uid| !uid.is_empty()),
-        etag: resource.etag,
+        remote: resource.id.into(),
+        uid: resource.ical_uid.filter(|uid| !uid.is_empty()).map(Arc::from),
+        etag: resource.etag.map(Arc::from),
         status,
         series,
         time,
@@ -95,7 +99,7 @@ pub(super) fn event(calendar: CalendarId, resource: resources::Event) -> Result<
             }
             _ => Reminders::CalendarDefault,
         },
-        conference: resource.conference_data.map(conference),
+        conference: resource.conference_data.map(conference).map(Box::new),
         attachments: resource.attachments.into_iter().filter_map(attachment).collect(),
         link: filled(resource.html_link),
         updated,
@@ -275,7 +279,7 @@ fn person(person: resources::Person) -> Person {
 
 fn attendee(guest: resources::Attendee) -> Attendee {
     Attendee {
-        email: guest.email,
+        email: guest.email.into(),
         name: filled(guest.display_name),
         response: match guest.response_status.as_str() {
             "accepted" => Response::Accepted,
@@ -354,8 +358,8 @@ fn attachment(file: resources::Attachment) -> Option<Attachment> {
 }
 
 /// `text`, when there is any.
-fn filled(text: Option<String>) -> Option<String> {
-    text.filter(|text| !text.trim().is_empty())
+fn filled<T: From<String>>(text: Option<String>) -> Option<T> {
+    text.filter(|text| !text.trim().is_empty()).map(T::from)
 }
 
 fn garbled(what: &str) -> ServerError {

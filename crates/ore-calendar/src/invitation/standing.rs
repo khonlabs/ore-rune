@@ -84,13 +84,12 @@ impl Invitation {
     /// A copy organized by someone else than the invitation says is another event under the same
     /// UID, which mail from anyone can name: an answer from the invitation must not reach it.
     fn copy(&self, store: &CalendarStore, account: AccountId) -> Option<Occurrence> {
-        let mut copies: Vec<Arc<Event>> = store
+        let mut copies: Vec<&Arc<Event>> = store
             .copies(&self.uid)
-            .into_iter()
             .filter(|copy| store.calendar(copy.calendar).is_some_and(|calendar| calendar.primary))
             .filter(|copy| self.organizes(copy))
             .collect();
-        let rank = |copy: &Arc<Event>| {
+        let rank = |copy: &&Arc<Event>| {
             let elsewhere = store.calendar(copy.calendar).is_none_or(|calendar| calendar.account != account);
             (elsewhere, copy.self_attendee().is_none())
         };

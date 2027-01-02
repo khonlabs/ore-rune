@@ -58,11 +58,11 @@ fn a_changed_instance_takes_the_place_of_the_one_its_series_would_make() {
     let window = Window::days(date(2026, 12, 7), date(2026, 12, 10), &TimeZone::UTC);
     let found = occurrences(&events, window, &TimeZone::UTC, none);
     assert_eq!(titles(&found), ["Standup", "Standup, later", "Standup"]);
-    assert_eq!(found[1].id(), EventId { calendar: WORK, event: "s".to_owned(), instance: Some(tuesday) });
+    assert_eq!(found[1].id(), EventId { calendar: WORK, event: "s".into(), instance: Some(tuesday) });
     assert_eq!(found[1].id().instance, Some(tuesday), "the moved one is still Tuesday's");
     assert!(found[1].is(&found[1].id()), "an occurrence is the event its id names");
     assert!(!found[1].is(&found[0].id()), "and not another instance of its series");
-    assert!(!found[1].is(&EventId { calendar: WORK, event: "s".to_owned(), instance: None }), "nor the series");
+    assert!(!found[1].is(&EventId { calendar: WORK, event: "s".into(), instance: None }), "nor the series");
     assert_eq!(found[2].time.instance_start(), InstanceStart::At(at("2026-12-10T09:00:00Z")));
 }
 
@@ -132,8 +132,8 @@ fn one_invitation_on_two_calendars_shows_once_the_organizers_copy_or_the_first_c
     let time = hour_at("2026-12-07T09:00:00Z", "2026-12-07T10:00:00Z");
     let copy = |calendar: CalendarId, remote: &str, organizer: bool| {
         let mut event = Event::new(calendar, remote, time.clone());
-        event.uid = Some("party@example.com".to_owned());
-        event.organizer = Some(Person { email: Some("ploy@example.com".to_owned()), is_self: organizer, name: None });
+        event.uid = Some("party@example.com".into());
+        event.organizer = Some(Person { email: Some("ploy@example.com".into()), is_self: organizer, name: None });
         Occurrence::new(Arc::new(event), time.clone(), None)
     };
     let order = HashMap::from([(WORK, 0), (HOME, 1)]);
@@ -155,8 +155,8 @@ fn an_invitation_declined_from_one_calendar_and_accepted_from_another_shows_as_a
     let time = hour_at("2026-12-07T09:00:00Z", "2026-12-07T10:00:00Z");
     let copy = |calendar: CalendarId, response: Response| {
         let mut event = Event::new(calendar, "e", time.clone());
-        event.uid = Some("party@example.com".to_owned());
-        event.organizer = Some(Person { email: Some("ploy@example.com".to_owned()), is_self: false, name: None });
+        event.uid = Some("party@example.com".into());
+        event.organizer = Some(Person { email: Some("ploy@example.com".into()), is_self: false, name: None });
         event.attendees = vec![Attendee { is_self: true, response, ..Attendee::new("me@example.com") }];
         Occurrence::new(Arc::new(event), time.clone(), None)
     };

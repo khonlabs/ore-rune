@@ -109,7 +109,7 @@ fn one_event_of_a_series_that_says_more_than_the_sheet_shows_keeps_its_rule() {
     let mut rt = window(host);
     let december = EventId {
         calendar: OWN,
-        event: "Payday".to_owned(),
+        event: "Payday".into(),
         instance: Some(ore_calendar::time::InstanceStart::At(at("2026-12-31T09:00:00Z"))),
     };
     assert!(act(&mut rt, |host| actions::edit(host, &december)));

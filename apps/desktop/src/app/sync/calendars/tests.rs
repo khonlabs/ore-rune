@@ -234,7 +234,7 @@ fn add(rt: &mut Runtime<App>, woken: &Receiver<()>, id: &str) {
 /// The id of the event `id` on the account's calendar its service calls `remote`.
 fn event_id(rt: &Runtime<App>, remote: &str, id: &str) -> EventId {
     let calendar = rt.state.calendars.calendar_named(SYNCED, remote).expect("the calendar is listed").id;
-    EventId { calendar, event: id.to_owned(), instance: None }
+    EventId { calendar, event: id.into(), instance: None }
 }
 
 /// The time to take a change back runs out, and its service is asked for it.
@@ -413,7 +413,7 @@ fn a_change_that_stops_each_worker_keeps_nothing_new_from_the_person() {
 
     press(&mut rt, Key::Text("n".to_owned()), shift_command());
     settle(&mut rt, &woken);
-    let lunch = EventId { event: "lunch".to_owned(), ..review };
+    let lunch = EventId { event: "lunch".into(), ..review };
     assert!(rt.state.calendars.event(&lunch).is_some(), "read before the change stops this worker too");
 }
 
@@ -433,7 +433,7 @@ fn a_demo_account_keeps_its_calendars_with_the_demo_service() {
     let around = Window::new(now - fortnight, now + fortnight);
     let shown = rt.state.calendars.occurrences(around, &format::zone());
     let standup = shown.iter().find(|occurrence| occurrence.event.title == "Daily standup").unwrap();
-    assert!(standup.event.conference.as_ref().and_then(Conference::video_link).is_some());
+    assert!(standup.event.conference.as_deref().and_then(Conference::video_link).is_some());
     assert!(shown.iter().any(|occurrence| occurrence.event.title == "1:1 with Ploy"));
 }
 
@@ -442,7 +442,7 @@ fn setbacks_are_told_a_sentence_for_each_kind() {
     let refused =
         |work: Work| Setback::Refused { request: RequestId(1), work: Box::new(work), reason: "No.".to_owned() };
     let elsewhere = |request: u64| Setback::DeletedElsewhere { request: RequestId(request) };
-    let review = EventId { calendar: CalendarId(1), event: "review".to_owned(), instance: None };
+    let review = EventId { calendar: CalendarId(1), event: "review".into(), instance: None };
     let nothing = CalendarStore::new();
     assert!(told("Work", &nothing, &[]).is_empty());
     assert_eq!(

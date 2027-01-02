@@ -53,7 +53,7 @@ impl<H: CalendarHost> Details<'_, H> {
     /// files; then its calendar and its reminders.
     pub(super) fn sections(&self) -> Vec<El> {
         let mut sections: Vec<El> = [self.header()].into_iter().chain(self.unsaved()).collect();
-        if self.look.readable {
+        if self.look.may.see_details {
             let readable = [self.join(), self.location(), self.guests(), self.notes(), self.attachments()];
             sections.extend(readable.into_iter().flatten());
         }

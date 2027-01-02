@@ -60,7 +60,7 @@ pub(crate) fn alert_of(name: &str) -> Option<EventId> {
         SINGLE => None,
         key => Some(InstanceStart::from_key(key)?),
     };
-    Some(EventId { calendar: CalendarId(calendar.parse().ok()?), event: event.to_owned(), instance })
+    Some(EventId { calendar: CalendarId(calendar.parse().ok()?), event: event.into(), instance })
 }
 
 /// The alert of `occurrence` as of `now`: its title above when it happens and how soon, in

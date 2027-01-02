@@ -201,7 +201,7 @@ pub fn new_event(calendar: &Calendar, time: EventTime, random: &mut impl FnMut()
 /// The person whose calendar `calendar` is, as an event of theirs names them. A primary calendar's
 /// id is its owner's address; another calendar's names no one.
 pub fn owner(calendar: &Calendar) -> Person {
-    Person { email: calendar.primary.then(|| calendar.remote.clone()), name: None, is_self: true }
+    Person { email: calendar.primary.then(|| calendar.remote.as_str().into()), name: None, is_self: true }
 }
 
 /// A new event like `event` on `calendar` at `time`: what it says, its files and who comes, the
@@ -218,7 +218,7 @@ pub fn copy_of(event: &Event, calendar: &Calendar, time: EventTime, random: &mut
         })
         .collect();
     let conference = (event.conference.is_some() && calendar.can_add_google_meet())
-        .then(|| Conference::new_google_meet(new_event_id(random())));
+        .then(|| Box::new(Conference::new_google_meet(new_event_id(random()))));
     Event {
         title: event.title.clone(),
         details: event.details.clone(),

@@ -33,8 +33,8 @@ fn offsite() -> Invitation {
         details: String::new(),
         time: tuesday(),
         organizer: Some(Person {
-            email: Some("mika@ore.example".to_owned()),
-            name: Some("Mika Lindqvist".to_owned()),
+            email: Some("mika@ore.example".into()),
+            name: Some("Mika Lindqvist".into()),
             is_self: false,
         }),
         attendees: vec![Attendee::new("ploy@ore.example")],
@@ -47,7 +47,7 @@ fn offsite() -> Invitation {
 
 /// The offsite on the person's own calendar.
 fn on_calendar() -> EventId {
-    EventId { calendar: CalendarId(1), event: "offsite".to_owned(), instance: None }
+    EventId { calendar: CalendarId(1), event: "offsite".into(), instance: None }
 }
 
 fn standing(event: OnCalendar) -> Standing {
@@ -217,7 +217,7 @@ fn a_guests_answer_names_them_and_tells_no_organizer_or_clashes() {
     let mut invitation = offsite();
     invitation.method = Method::Reply;
     let mut nok = Attendee::new("nok@ore.example");
-    nok.name = Some("Nok Chaiyo".to_owned());
+    nok.name = Some("Nok Chaiyo".into());
     nok.response = Response::Declined;
     invitation.attendees = vec![nok];
     let mut held = standing(OnCalendar::Held(on_calendar()));

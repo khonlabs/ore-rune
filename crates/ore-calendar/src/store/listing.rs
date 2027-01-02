@@ -150,6 +150,7 @@ impl CalendarStore {
             self.take_copy(event, &mut changed);
         }
         self.remove_copies(&page.removed, &mut changed);
+        let read_through = page.listing.is_some();
         if let Some(listing) = page.listing {
             match (rereading, &listing) {
                 (Some(since), Listing::Read { .. }) => self.sweep_unlisted(page.calendar, since, &mut changed),
@@ -161,13 +162,17 @@ impl CalendarStore {
                 self.journal.calendars.insert(page.calendar);
             }
         }
+        let forgets = read_through && !changed.is_empty();
         self.rebuild(changed);
+        if forgets {
+            self.names.forget_unsaid();
+        }
     }
 
     /// Takes a service's copy of an event, noting its family in `changed`. A single event or a
     /// series cancelled is gone, with its instances; an instance cancelled stays, to keep its
     /// series from making it.
-    pub(super) fn take_copy(&mut self, event: Event, changed: &mut BTreeSet<EventId>) {
+    pub(super) fn take_copy(&mut self, mut event: Event, changed: &mut BTreeSet<EventId>) {
         let id = event.id();
         self.note_listed(&id);
         let gone = event.status == Status::Cancelled && !matches!(event.series, Series::Instance { .. });
@@ -175,6 +180,7 @@ impl CalendarStore {
             self.remove_server_family(&id, changed);
         } else if self.takes(&event) {
             self.journal.events.insert(id.clone());
+            self.names.share(&mut event);
             self.server.insert(Arc::new(event));
             changed.insert(id.whole());
         }
@@ -198,7 +204,7 @@ impl CalendarStore {
             return;
         }
         let instances = self.server.rows().filter(|row| row.series.instance_start().is_some());
-        let named = instances.filter(|row| unknown.contains(&(row.calendar, row.remote.as_str())));
+        let named = instances.filter(|row| unknown.contains(&(row.calendar, &*row.remote)));
         let named: Vec<EventId> = named.map(|row| row.id()).collect();
         for id in named {
             self.remove_server_row(&id, changed);

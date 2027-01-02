@@ -12,7 +12,7 @@ use crate::tests::{
 };
 
 fn event(calendar: CalendarId, remote: &str) -> EventId {
-    EventId { calendar, event: remote.to_owned(), instance: None }
+    EventId { calendar, event: remote.into(), instance: None }
 }
 
 #[test]
@@ -79,19 +79,15 @@ fn a_bar_says_when_it_starts_but_for_whole_days_as_all_day_out_of_office_is_kept
 }
 
 #[test]
-fn where_the_system_asks_for_more_contrast_events_keep_their_strength_and_are_outlined() {
+fn where_the_system_asks_for_more_contrast_events_keep_their_strength() {
     let mut rt = window(host(Kind::Week));
     let key = when::event_key_on(&event(OWN, "Standup"), date(2026, 12, 8));
     let past = element(&rt, &key);
-    let faded = past.fill;
     assert_eq!(past.opacity, 1.0, "Tuesday's standup is over: its colour steps back, not its words");
-    assert!(past.border_color.is_none(), "on the calendar, it has its edge but no outline");
 
     rt.set_system_increased_contrast(true);
     settle(&mut rt);
-    let past = element(&rt, &key);
-    assert_ne!(past.fill, faded, "fading would cost the contrast asked for");
-    assert!(past.border_color.is_some(), "its shape stands out from the grid");
+    assert_ne!(element(&rt, &key).fill, past.fill, "fading would cost the contrast asked for");
 }
 
 #[test]

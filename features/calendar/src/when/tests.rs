@@ -28,7 +28,7 @@ fn weekdays_are_written_whole_short_and_as_an_initial() {
 
 #[test]
 fn an_event_key_names_its_calendar_its_id_and_its_instance() {
-    let mut id = EventId { calendar: CalendarId(3), event: "standup".to_owned(), instance: None };
+    let mut id = EventId { calendar: CalendarId(3), event: "standup".into(), instance: None };
     assert_eq!(event_key(&id), "event-3-standup");
     id.instance = Some(InstanceStart::Day(date(2026, 12, 9)));
     assert_eq!(event_key(&id), "event-3-standup-20261209");

@@ -3,6 +3,8 @@
 //! notes, its guests, its notifications and how it shows to others; for one of a calendar's own
 //! kinds, what it does while it is on.
 
+use std::sync::Arc;
+
 use ore_calendar::draft::KindChoice;
 use ore_calendar::event::{AutoDecline, Availability, ChatStatus, Event as CalendarEvent, Kind, Visibility, WorkPlace};
 use ore_calendar::permissions::Permissions;
@@ -220,7 +222,7 @@ impl<H: CalendarHost> Sections<'_, H> {
         if !self.permissions().change_own_settings {
             return picker.build(k);
         }
-        let pick = |host: &mut H, id: Option<&str>| change(host, |draft, _| draft.set_color(id.map(str::to_owned)));
+        let pick = |host: &mut H, id: Option<&str>| change(host, |draft, _| draft.set_color(id.map(Arc::from)));
         picker.on_pick(pick).build(k)
     }
 
@@ -231,9 +233,9 @@ impl<H: CalendarHost> Sections<'_, H> {
         let mut parts = vec![self.words(Field::Location, "location", "Location", may)];
         if self.editor.draft.can_have_call(self.host.calendars()) {
             let on = self.event().conference.is_some();
-            let name = self.event().conference.as_ref().and_then(|call| call.solution_name.clone());
+            let name = self.event().conference.as_ref().and_then(|call| call.solution_name.as_deref());
             let call = Switch::new(on)
-                .label(name.unwrap_or_else(|| "Google Meet video call".to_owned()))
+                .label(name.unwrap_or("Google Meet video call"))
                 .disabled(!may)
                 .on_toggle(move |host: &mut H| {
                     change(host, |draft, host| draft.set_call(!on, &mut || host.random()));

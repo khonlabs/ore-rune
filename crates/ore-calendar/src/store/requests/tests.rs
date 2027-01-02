@@ -33,7 +33,7 @@ fn meeting(calendar: CalendarId, remote: &str) -> Event {
     let time = EventTime::timed(at("2026-12-07T09:00:00Z"), at("2026-12-07T10:00:00Z"), None);
     Event {
         title: remote.to_owned(),
-        etag: Some("1".to_owned()),
+        etag: Some("1".into()),
         updated: Some(at("2026-12-01T09:00:00Z")),
         ..Event::new(calendar, remote, time)
     }
@@ -52,7 +52,7 @@ fn store() -> CalendarStore {
 }
 
 fn id(calendar: CalendarId, event: &str) -> EventId {
-    EventId { calendar, event: event.to_owned(), instance: None }
+    EventId { calendar, event: event.into(), instance: None }
 }
 
 fn retitle(event: &str, title: &str) -> Work {
@@ -89,7 +89,7 @@ fn a_change_shows_at_once_and_its_service_is_asked_once_its_hold_is_over() {
     assert_eq!(call.rows[0].title, "Design review");
     assert!(store.claim(ACCOUNT, later(60)).is_empty(), "handed out once");
     assert_eq!(store.requests_due(ACCOUNT), None, "its answer is awaited");
-    let answered = Event { title: "Design review".to_owned(), etag: Some("2".to_owned()), ..meeting(WORK, "review") };
+    let answered = Event { title: "Design review".to_owned(), etag: Some("2".into()), ..meeting(WORK, "review") };
     assert_eq!(store.answer(&call, done_with(vec![answered.clone()]), later(6)), None);
     assert!(store.request(request).is_none());
     assert_eq!(store.event(&id(WORK, "review")).map(|row| (**row).clone()), Some(answered.clone()));
@@ -102,7 +102,7 @@ fn a_change_shows_at_once_and_its_service_is_asked_once_its_hold_is_over() {
 fn a_newer_copy_from_the_service_shows_with_the_change_on_its_way_still_made_over_it() {
     let mut store = store();
     store.queue(retitle("review", "Design review"), false, now() + HOLD);
-    let moved_room = Event { location: "Room 4".to_owned(), etag: Some("2".to_owned()), ..meeting(WORK, "review") };
+    let moved_room = Event { location: "Room 4".to_owned(), etag: Some("2".into()), ..meeting(WORK, "review") };
     store.apply_events(EventPage { calendar: WORK, events: vec![moved_room], removed: Vec::new(), listing: None });
     let shown = store.event(&id(WORK, "review")).unwrap();
     assert_eq!((shown.title.as_str(), shown.location.as_str()), ("Design review", "Room 4"));
@@ -251,7 +251,7 @@ fn a_later_answer_to_an_invitation_takes_the_place_of_one_not_sent_yet() {
     let mut store = store();
     let invited = Event {
         attendees: vec![Attendee { is_self: true, ..Attendee::new("me@example.com") }],
-        organizer: Some(Person { email: Some("ploy@example.com".to_owned()), ..Person::default() }),
+        organizer: Some(Person { email: Some("ploy@example.com".into()), ..Person::default() }),
         ..meeting(TEAM, "offsite")
     };
     store.apply_events(EventPage { calendar: TEAM, events: vec![invited], removed: Vec::new(), listing: None });
@@ -296,7 +296,7 @@ fn an_event_moved_shows_on_its_new_calendar_and_its_service_is_told_both() {
         call.calendars.values().map(String::as_str).collect::<Vec<_>>(),
         ["work@example.com", "team@example.com"]
     );
-    let moved = Event { etag: Some("2".to_owned()), ..meeting(TEAM, "lunch") };
+    let moved = Event { etag: Some("2".into()), ..meeting(TEAM, "lunch") };
     store.answer(&call, done_with(vec![moved]), later(5));
     assert!(store.event(&id(WORK, "lunch")).is_none());
     assert_eq!(store.event(&id(TEAM, "lunch")).and_then(|row| row.etag.clone()).as_deref(), Some("2"));
@@ -359,7 +359,7 @@ fn a_calendar_taken_off_its_list_goes_with_its_events_and_the_changes_on_their_w
 
 #[test]
 fn an_event_made_while_its_calendar_is_read_again_stays_when_the_reading_ends() {
-    let copy = Event { etag: Some("2".to_owned()), ..meeting(WORK, "standup") };
+    let copy = Event { etag: Some("2".into()), ..meeting(WORK, "standup") };
     for answer in [done_with(vec![copy]), done_with(Vec::new())] {
         let mut store = store();
         store.begin_rereading(WORK, now() - SignedDuration::from_hours(24 * 365));

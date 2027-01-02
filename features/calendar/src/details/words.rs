@@ -78,7 +78,7 @@ pub(crate) fn guests(people: &[&Attendee]) -> String {
 
 /// Who a guest is, in full: their name, and the address they are invited by on a line under it.
 pub(crate) fn who(person: &Attendee) -> String {
-    let (name, address) = (person.display_name(), person.email.as_str());
+    let (name, address) = (person.display_name(), &*person.email);
     if name == address || address.is_empty() { name.to_owned() } else { format!("{name}\n{address}") }
 }
 

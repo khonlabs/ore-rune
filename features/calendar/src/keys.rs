@@ -25,7 +25,7 @@ use rune::{Chord, ChordKey, ChordMod, Tx};
 
 use crate::actions::{self, Actions};
 use crate::header::{go_to_today, show, turn_page};
-use crate::shown::Place;
+use crate::place::Place;
 use crate::{CalendarHost, HourHeight, Kind, Page, clipboard, editor, go_to, quick_event, time_grid};
 
 /// What the calendar does from a key or from the menu bar.
@@ -475,15 +475,15 @@ fn pick_in_turn<H: CalendarHost>(host: &mut H, steps: isize, tx: &mut Tx) -> boo
     }
 }
 
-/// The event `steps` on (back, when negative) from the one picked among those the page drew when
-/// it was last drawn, and where it drew it first: with none of them picked, the first,
-/// or the last going back. None past either end, and while the page draws none: a search's finds
-/// show in its place, or the year shows no day's events beside it.
+/// The event `steps` on (back, when negative) from the one picked among those the page draws, and
+/// where it draws it first: with none of them picked, the first, or the last going back. None past
+/// either end, and while the page draws none: a search's finds show in its place, or the year shows
+/// no day's events beside it.
 fn next_pick<H: CalendarHost>(host: &H, steps: isize) -> Option<(EventId, Place)> {
     let half = host.calendar_half();
     let drawn = half.drawn(host.calendars(), host.calendar_choices().declined);
-    let id = drawn.step_from(half.browsing().picked(), steps, |id| half.place(&drawn, id).is_some())?;
-    Some((id.clone(), half.place(&drawn, id)?))
+    let (id, place) = drawn.step_from(half.browsing().picked(), steps, |id| half.place(&drawn, id))?;
+    Some((id.clone(), place))
 }
 
 /// Shows the details of the event picked, while they don't show, scrolling the event into view

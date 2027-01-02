@@ -173,7 +173,7 @@ fn region_week_start(region: &str) -> Weekday {
 
 /// The hours of the working day, which the day and week views leave unshaded: from the start of one
 /// hour, 00:00 to 23:00, up to the start of a later one, 01:00 to 24:00.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct WorkingHours {
     start: u8,
     end: u8,

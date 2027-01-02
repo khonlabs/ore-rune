@@ -10,12 +10,9 @@ use ore_feature_sidebar as sidebar;
 use ore_feature_workspace::{Face, Place, Shows, Tab, TabId, Workspace, WorkspaceHost};
 use ore_ui::face::Face as Person;
 use ore_ui::{Scheme, icons, space};
-use rune::{El, Icon, Tx, el, icon, row};
+use rune::{El, Icon, Tx, el, icon};
 
 use crate::App;
-
-/// The key of the room the calendar's bar has to spare between its two ends.
-const CALENDAR_SPARE: &str = "calendar-spare";
 
 impl WorkspaceHost for App {
     fn workspace(&self) -> &Workspace {
@@ -54,7 +51,7 @@ impl WorkspaceHost for App {
         match shows {
             Shows::Page => Some(reader::actions(self, scheme)),
             Shows::Chat => Some(assistant::tools(self, scheme, layer)),
-            Shows::Calendar => Some(self.calendar_tools(scheme, layer)),
+            Shows::Calendar => Some(calendar::toolbar(self, scheme, layer)),
             Shows::List => None,
         }
     }
@@ -135,23 +132,6 @@ impl App {
             .size(space::MD)
             .build(scheme);
         Some(Face { title: message.display_subject().to_owned(), mark: face, detail: None, named: true })
-    }
-
-    /// What the calendar puts in the bar over it: the buttons that refresh the calendars and add an
-    /// event in a sentence, its field hanging in `layer`, the page it shows, which opens Go to
-    /// Date…'s month in `layer`, then the way to the pages around it and the views.
-    fn calendar_tools(&self, scheme: &Scheme, layer: &mut Vec<El>) -> El {
-        // None to spare before its first layout.
-        let spare = rune::memo::layout_with(CALENDAR_SPARE, |rect| rect[2]).unwrap_or(0.0);
-        row()
-            .w_full()
-            .min_w(0.0)
-            .gap(space::SM)
-            .center_y()
-            .child(calendar::heading(self, scheme, layer))
-            .child(calendar::new_event_button(self, scheme, layer))
-            .child(el().key(CALENDAR_SPARE).grow(1.0).min_w(0.0).a11y_hidden())
-            .child(calendar::navigation(self, scheme, spare, layer))
     }
 }
 

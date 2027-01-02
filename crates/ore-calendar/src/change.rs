@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
+use std::sync::Arc;
 
 use crate::calendar::Calendar;
 use crate::event::{
@@ -38,7 +39,7 @@ pub enum ColorChange {
     /// Its calendar's.
     Calendar,
     /// One of the calendar's event colours, by its id in the [`Palette`](crate::Palette).
-    Palette(String),
+    Palette(Arc<str>),
 }
 
 /// The call an event carries.
@@ -114,7 +115,9 @@ impl EventChanges {
         }
         if let Some(conference) = &self.conference {
             changed.conference = match conference {
-                ConferenceChange::AddGoogleMeet { request_id } => Some(Conference::new_google_meet(request_id)),
+                ConferenceChange::AddGoogleMeet { request_id } => {
+                    Some(Box::new(Conference::new_google_meet(request_id)))
+                }
                 ConferenceChange::Remove => None,
             };
         }

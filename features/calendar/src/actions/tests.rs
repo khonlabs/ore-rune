@@ -12,7 +12,7 @@ use crate::tests::{HOLIDAYS, Host, OWN, at, click, host, invited, meeting, settl
 use crate::{Kind, when};
 
 fn id(calendar: CalendarId, remote: &str) -> EventId {
-    EventId { calendar, event: remote.to_owned(), instance: None }
+    EventId { calendar, event: remote.into(), instance: None }
 }
 
 /// Nok's daily sync, Monday 7 to Friday 11 December at 10:00, which Ploy and Mika are invited to.

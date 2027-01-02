@@ -79,7 +79,7 @@ impl Draft {
             if self.lists(&address.email) {
                 continue;
             }
-            let name = (!address.name.is_empty()).then_some(address.name);
+            let name = (!address.name.is_empty()).then(|| address.name.into());
             self.event.attendees.push(Attendee { name, ..Attendee::new(address.email) });
         }
         add_organizer(&mut self.event.attendees, calendar);
@@ -90,7 +90,7 @@ impl Draft {
             && adds_call
             && self.event.conference.is_none()
         {
-            self.event.conference = Some(Conference::new_google_meet(new_event_id(random())));
+            self.event.conference = Some(Box::new(Conference::new_google_meet(new_event_id(random()))));
         }
         Ok(())
     }

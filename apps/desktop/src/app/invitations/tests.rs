@@ -68,9 +68,9 @@ fn setup() -> Setup {
 fn offsite_copy() -> Event {
     let start: Timestamp = "2026-12-08T03:00:00Z".parse().unwrap();
     let time = EventTime::timed(start, start + SignedDuration::from_hours(1), Some("Asia/Bangkok"));
-    let mika = Person { email: Some("mika@ore.example".to_owned()), name: None, is_self: false };
+    let mika = Person { email: Some("mika@ore.example".into()), name: None, is_self: false };
     Event {
-        uid: Some(UID.to_owned()),
+        uid: Some(UID.into()),
         title: "Offsite".to_owned(),
         organizer: Some(mika),
         attendees: vec![Attendee { is_self: true, ..Attendee::new(ME) }],
@@ -125,7 +125,7 @@ fn an_invitation_is_read_off_the_window_and_stands_where_the_calendars_have_it()
     assert_eq!(invited.invitation.title, "Offsite");
     let start = invited.invitation.time.window(&TimeZone::UTC).start;
     assert_eq!(start, "2026-12-08T03:00:00Z".parse().unwrap(), "a time without a zone is the person's");
-    let target = ore_calendar::EventId { calendar: OWN, event: "offsite".to_owned(), instance: None };
+    let target = ore_calendar::EventId { calendar: OWN, event: "offsite".into(), instance: None };
     assert_eq!(setup.on_calendar(), Some(OnCalendar::Answerable { answer: Response::NeedsAction, target }));
     assert_eq!(setup.invitations.take_awaited(), [], "its calendar shows it");
 }
@@ -241,7 +241,7 @@ fn reading_the_invitation() -> (Runtime<App>, mpsc::Receiver<()>, MessageId) {
 
 /// The demo account's copy of the sprint review, as its calendar has it now.
 fn sprint_review(rt: &Runtime<App>) -> Arc<Event> {
-    let copies = rt.state.calendars.copies(SPRINT_REVIEW);
+    let copies: Vec<&Arc<Event>> = rt.state.calendars.copies(SPRINT_REVIEW).collect();
     let [copy] = copies.as_slice() else { panic!("one copy of the sprint review: {copies:?}") };
     Arc::clone(copy)
 }

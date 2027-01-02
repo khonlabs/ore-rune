@@ -112,11 +112,14 @@ fn past_and_declined_events_step_back_unless_picked() {
 }
 
 #[test]
-fn where_the_system_asks_for_more_contrast_nothing_steps_back() {
+fn where_the_system_asks_for_more_contrast_nothing_steps_back_and_every_event_is_outlined() {
     let store = store();
     for title in ["Standup", "Design review"] {
-        assert!(!look_at(&store, title, false, Contrast::Increased).steps_back(), "{title}");
+        let shown = look_at(&store, title, false, Contrast::Increased);
+        assert!(!shown.steps_back(), "{title}");
+        assert_eq!(shown.outline(), 1.0, "{title}");
     }
+    assert_eq!(look(&store, "Standup", false).outline(), 0.0, "else one on the calendar has its edge alone");
 }
 
 /// The colours Google gives calendars and events.
@@ -171,14 +174,14 @@ fn an_event_has_an_edge_once_it_is_on_the_calendar() {
 fn an_event_takes_its_own_colour_else_its_calendars() {
     let store = with(
         store(),
-        Event { color: Some("11".to_owned()), ..meeting(OWN, "Red", "2026-12-10T08:00:00Z", "2026-12-10T09:00:00Z") },
+        Event { color: Some("11".into()), ..meeting(OWN, "Red", "2026-12-10T08:00:00Z", "2026-12-10T09:00:00Z") },
     );
     assert_near(look(&store, "Red", false).tint, srgb(0xDC2127));
     assert_near(look(&store, "Late call", false).tint, srgb(0x9FE1E7));
     assert_near(look(&store, "Offsite", false).tint, srgb(0x7BD148));
 
     let unknown =
-        Event { color: Some("99".to_owned()), ..meeting(OWN, "Odd", "2026-12-10T08:00:00Z", "2026-12-10T09:00:00Z") };
+        Event { color: Some("99".into()), ..meeting(OWN, "Odd", "2026-12-10T08:00:00Z", "2026-12-10T09:00:00Z") };
     // A colour the palette lacks is its calendar's.
     assert_near(tint(&unknown, &store, true), srgb(0x9FE1E7));
 }

@@ -17,7 +17,7 @@ fn own_event() -> Event {
 
 fn invitation(guests: GuestPermissions) -> Event {
     Event {
-        organizer: Some(Person { email: Some("ploy@example.com".to_owned()), ..Person::default() }),
+        organizer: Some(Person { email: Some("ploy@example.com".into()), ..Person::default() }),
         attendees: vec![Attendee { is_self: true, ..Attendee::new("me@example.com") }],
         guest_permissions: guests,
         ..own_event()

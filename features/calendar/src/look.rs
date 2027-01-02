@@ -60,9 +60,9 @@ pub(crate) struct Look {
     /// It has ended.
     pub past: bool,
     pub picked: bool,
-    /// The person may read what it says besides when it is: its calendar shows them more than free
-    /// and busy times.
-    pub readable: bool,
+    /// What the person may do with it: nothing should its calendar be gone. What it says besides when
+    /// it is shows only where they may read it: some calendars show free and busy times alone.
+    pub may: Permissions,
     /// What its title says ([`words::titled`]), or "Busy" where only free and busy times can
     /// be seen.
     pub title: String,
@@ -87,14 +87,14 @@ impl Look {
     ) -> Self {
         let event = &occurrence.event;
         let calendar = store.calendar(event.calendar);
-        let readable = calendar.is_some_and(|calendar| Permissions::of(event, calendar).see_details);
-        let title = if readable { words::titled(&event.title) } else { "Busy" };
+        let may = calendar.map(|calendar| Permissions::of(event, calendar)).unwrap_or_default();
+        let title = if may.see_details { words::titled(&event.title) } else { "Busy" };
         Self {
             tint: tint(event, store, scheme.kit.dark),
             answer: Answer::of(event),
-            past: faded_before.is_some_and(|now| occurrence.time.window(zone).end <= now),
+            past: faded_before.is_some_and(|now| occurrence.has_ended(now, zone)),
             picked,
-            readable,
+            may,
             title: title.to_owned(),
             calendar: calendar.map(|calendar| calendar.title().to_owned()).unwrap_or_default(),
             symbol: symbol(&event.kind),
@@ -151,21 +151,27 @@ impl Look {
     /// the page for an invitation not answered yet, which has only its outline; the page striped
     /// with the tint for "maybe"; nothing for one declined, whose outline stands empty on the hours
     /// it leaves free. A picked event is filled more strongly, and outlined; so is every event,
-    /// more thinly, where the system asks for more contrast. All of it fainter once the event steps
-    /// back.
-    pub(crate) fn paint(&self, shape: El, page: Color) -> El {
+    /// more thinly, where the system asks for more contrast. Its left side is an edge at least `edge`
+    /// thick. All of it fainter once the event steps back.
+    pub(crate) fn paint(&self, shape: El, page: Color, edge: f32) -> El {
         let ground = over(page, self.tint, self.fill());
-        let mut shape = match self.answer {
+        let shape = match self.answer {
             Answer::Declined if !self.picked => shape,
             Answer::Maybe => striped(shape.fill(ground), self.tint.alpha(FILL * self.strength())),
             Answer::Confirmed | Answer::Awaiting | Answer::Declined => shape.fill(ground),
         };
-        if self.picked {
-            shape = shape.border(2.0, self.mark());
-        } else if matches!(self.answer, Answer::Awaiting | Answer::Declined) || self.contrast == Contrast::Increased {
-            shape = shape.border(1.0, self.mark());
+        let outline = self.outline();
+        shape.border_sides([outline, outline, outline, outline.max(edge)], self.mark())
+    }
+
+    /// How thick the line round it is.
+    fn outline(&self) -> f32 {
+        let outlined = matches!(self.answer, Answer::Awaiting | Answer::Declined);
+        match self.picked {
+            true => 2.0,
+            false if outlined || self.contrast == Contrast::Increased => 1.0,
+            false => 0.0,
         }
-        shape
     }
 }
 

@@ -401,7 +401,7 @@ fn review_picked() -> (Runtime<App>, mpsc::Receiver<()>) {
     rt.update(|app, _| {
         let owner = app.store.accounts().last().expect("the demo account").clone();
         let own = app.calendars.calendar_named(owner.id, &owner.email).expect("its own calendar is listed").id;
-        let review = EventId { calendar: own, event: "review".to_owned(), instance: None };
+        let review = EventId { calendar: own, event: "review".into(), instance: None };
         let occurrence = app.calendars.occurrence(&review).expect("the review is read");
         let zone = format::zone();
         let day = occurrence.time.window(&zone).start.to_zoned(zone).date();

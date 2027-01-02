@@ -106,6 +106,7 @@
 - [Google Calendar API](calendar/google-calendar.md) — การแปล event และคำขอไปมาระหว่าง Ore กับ Google Calendar
 - [หน้าของปฏิทิน](calendar/views.md) — Day, Week, Month, Year, Schedule, สีของ event และ header
 - [Month และ Year ที่เลื่อนไปไม่สิ้นสุด](calendar/scrolling.md) — `Strip`, หน้าที่ตามการเลื่อน, ล้อเมาส์แต่ละแบบ และการลากข้ามสัปดาห์ที่เลื่อนผ่าน
+- [ความเร็วของปฏิทิน](calendar/speed.md) — วาดเฉพาะส่วนที่เปลี่ยน, การเลื่อนที่แค่ขยับภาพเดิม, หน่วยความจำของ event และตัวเลขก่อนหลัง
 - [ค้น คีย์ และตั้งค่าของปฏิทิน](calendar/finding-and-settings.md) — ค้นที่นี่และที่ service, กฎของคีย์, Calendar Settings, Add Calendar และ Go to Date
 - [Event ในหน้าต่าง](calendar/event-details.md) — รายละเอียด, สิ่งที่ทำได้, เมนู, Copy/Paste, คำถามก่อนเปลี่ยน และการลาก
 - [Quick Event](calendar/quick-event.md) — event ใหม่จากประโยคเดียว: คำไหนบอกเวลา คำไหนอยู่ในชื่อ ทั้งอังกฤษและไทย

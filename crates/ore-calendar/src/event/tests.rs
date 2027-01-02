@@ -22,7 +22,7 @@ fn meeting() -> Event {
         "abc",
         EventTime::timed(at("2026-12-07T02:00:00Z"), at("2026-12-07T03:00:00Z"), Some("Asia/Bangkok")),
     );
-    event.organizer = Some(Person { email: Some("ploy@example.com".to_owned()), ..Person::default() });
+    event.organizer = Some(Person { email: Some("ploy@example.com".into()), ..Person::default() });
     event.attendees = vec![
         Attendee { is_self: true, ..Attendee::new("me@example.com") },
         Attendee::new("nok@example.com"),
@@ -35,11 +35,11 @@ fn meeting() -> Event {
 fn an_instance_is_the_same_event_whether_its_series_makes_it_or_it_has_a_row_of_its_own() {
     let mut series = meeting();
     series.series = Series::Recurring(Recurrence { lines: vec!["RRULE:FREQ=WEEKLY".to_owned()] });
-    assert_eq!(series.id(), EventId { calendar: WORK, event: "abc".to_owned(), instance: None });
+    assert_eq!(series.id(), EventId { calendar: WORK, event: "abc".into(), instance: None });
     let start = InstanceStart::At(at("2026-12-14T02:00:00Z"));
     let row = series.instance_row(start, &TimeZone::get("Asia/Bangkok").unwrap());
-    assert_eq!(row.id(), EventId { calendar: WORK, event: "abc".to_owned(), instance: Some(start) });
-    assert_eq!(row.remote, "", "its calendar names it later");
+    assert_eq!(row.id(), EventId { calendar: WORK, event: "abc".into(), instance: Some(start) });
+    assert_eq!(row.remote, "".into(), "its calendar names it later");
     assert_eq!(row.series_remote(), Some("abc"));
     assert_eq!(row.time.instance_start(), start);
 }
@@ -49,7 +49,7 @@ fn the_calendar_answers_an_invitation_someone_else_sent() {
     let invited = meeting();
     assert!(!invited.is_organizer());
     assert_eq!(invited.my_response(), Some(Response::NeedsAction));
-    let guests: Vec<&str> = invited.guests().map(|guest| guest.email.as_str()).collect();
+    let guests: Vec<&str> = invited.guests().map(|guest| &*guest.email).collect();
     assert_eq!(guests, ["nok@example.com"], "neither the calendar nor the room");
     let accepted = invited.responding(Response::Accepted, Some("See you".to_owned()));
     assert_eq!(accepted.my_response(), Some(Response::Accepted));

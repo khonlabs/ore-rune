@@ -270,7 +270,7 @@ impl App {
     /// Opens occurrence `id`'s video call. Says so when that fails.
     fn join_call(&mut self, id: &EventId, tx: &mut Tx) {
         let occurrence = self.calendars.occurrence(id);
-        let conference = occurrence.as_ref().and_then(|occurrence| occurrence.event.conference.as_ref());
+        let conference = occurrence.as_ref().and_then(|occurrence| occurrence.event.conference.as_deref());
         if let Some(link) = conference.and_then(Conference::video_link) {
             self.open_link(&link, tx);
         }

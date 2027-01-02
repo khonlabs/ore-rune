@@ -16,7 +16,7 @@ const ANAN: &str = "anan@ore.example";
 /// Planning, on the account's own calendar on Wednesday from 15:00 to 16:00: the account, Ploy and
 /// Anan, and a room.
 fn planning() -> CalendarEvent {
-    let guest = |email: &str, name: &str| Attendee { name: Some(name.to_owned()), ..Attendee::new(email) };
+    let guest = |email: &str, name: &str| Attendee { name: Some(name.into()), ..Attendee::new(email) };
     let me =
         Attendee { is_self: true, organizer: true, response: Response::Accepted, ..Attendee::new("nok@ore.example") };
     let room = Attendee { resource: true, ..guest("room-4@resource.example", "Room 4") };
@@ -25,7 +25,7 @@ fn planning() -> CalendarEvent {
 }
 
 fn planning_id() -> EventId {
-    EventId { calendar: OWN, event: "Planning".to_owned(), instance: None }
+    EventId { calendar: OWN, event: "Planning".into(), instance: None }
 }
 
 /// The window, Planning on the calendar and open in the editor.
@@ -206,7 +206,7 @@ fn find_a_time_is_offered_for_an_event_with_guests_whose_time_the_person_may_cha
         listing: None,
     });
     let mut rt = window(invitation);
-    let id = EventId { calendar: OWN, event: "Offsite".to_owned(), instance: None };
+    let id = EventId { calendar: OWN, event: "Offsite".into(), instance: None };
     rt.update(|host, _| {
         actions::edit(host, &id);
     });

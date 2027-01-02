@@ -9,6 +9,8 @@
 //! kind carrying more is an object that names its kind in `type`. What no Ore writes, a tag or a
 //! shape, is [`Error::Corrupt`], never a guess.
 
+use std::sync::Arc;
+
 use jiff::Timestamp;
 use serde_json::{Map, Value};
 
@@ -143,7 +145,20 @@ impl<'a> Fields<'a> {
     }
 
     pub(crate) fn some_text(&self, name: &str) -> Result<Option<String>, Error> {
-        self.get(name).map(|value| value.as_str().map(str::to_owned).ok_or_else(|| self.wrong(name))).transpose()
+        Ok(self.written(name)?.map(str::to_owned))
+    }
+
+    /// A text that is never edited, for its record and others to hold together.
+    pub(crate) fn shared_text(&self, name: &str) -> Result<Arc<str>, Error> {
+        Ok(self.some_shared_text(name)?.unwrap_or_default())
+    }
+
+    pub(crate) fn some_shared_text(&self, name: &str) -> Result<Option<Arc<str>>, Error> {
+        Ok(self.written(name)?.map(Arc::from))
+    }
+
+    fn written(&self, name: &str) -> Result<Option<&'a str>, Error> {
+        self.get(name).map(|value| value.as_str().ok_or_else(|| self.wrong(name))).transpose()
     }
 
     pub(crate) fn flag(&self, name: &str) -> Result<bool, Error> {
@@ -165,7 +180,7 @@ impl<'a> Fields<'a> {
     }
 
     pub(crate) fn some_tag<T: Tagged>(&self, name: &str) -> Result<Option<T>, Error> {
-        self.some_text(name)?.map(|tag| tagged(&tag)).transpose()
+        self.written(name)?.map(tagged).transpose()
     }
 
     /// The kind an object [`of_type`](Object::of_type) names.

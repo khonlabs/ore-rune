@@ -19,7 +19,7 @@ fn meeting() -> Event {
     Event {
         title: "Design review".to_owned(),
         location: "Room 4".to_owned(),
-        color: Some("5".to_owned()),
+        color: Some("5".into()),
         attendees: vec![Attendee::new("Ploy@Example.com"), Attendee::new("nok@example.com")],
         end_unspecified: true,
         ..Event::new(
@@ -48,7 +48,7 @@ fn an_edit_names_only_what_changed_and_makes_the_change_it_names() {
         color: None,
         availability: Availability::Free,
         reminders: Reminders::Own(vec![Reminder::popup(15)]),
-        conference: Some(Conference::new_google_meet("call-1")),
+        conference: Some(Box::new(Conference::new_google_meet("call-1"))),
         attendees: vec![optional(Attendee::new("ploy@example.com")), Attendee::new("mai@example.com")],
         series: Series::Recurring(weekly()),
         ..original.clone()
@@ -77,7 +77,7 @@ fn each_field_an_edit_changes_is_changed_as_said_and_put_back() {
         visibility: Visibility::Private,
         color: None,
         reminders: Reminders::Own(vec![Reminder::popup(15)]),
-        conference: Some(Conference::new_google_meet("call-1")),
+        conference: Some(Box::new(Conference::new_google_meet("call-1"))),
         guest_permissions: GuestPermissions { can_modify: true, ..GuestPermissions::default() },
         series: Series::Recurring(weekly()),
         ..original.clone()
@@ -148,7 +148,7 @@ fn guests_are_added_and_taken_off_whatever_list_the_calendar_holds_by_then() {
     let latest =
         [Attendee::new("ploy@example.com"), Attendee::new("NOK@example.com"), Attendee::new("dao@example.com")];
     let emails: Vec<(String, bool)> =
-        changes.applied_to(&latest).into_iter().map(|guest| (guest.email, guest.optional)).collect();
+        changes.applied_to(&latest).into_iter().map(|guest| (guest.email.to_string(), guest.optional)).collect();
     assert_eq!(
         emails,
         [
@@ -183,13 +183,13 @@ fn an_edit_is_taken_back_by_the_edit_that_puts_back_what_it_changed() {
     let changes = EventChanges {
         title: Some("Retro".to_owned()),
         time: Some(EventTime::day(date(2026, 12, 9))),
-        color: Some(ColorChange::Palette("11".to_owned())),
+        color: Some(ColorChange::Palette("11".into())),
         conference: Some(ConferenceChange::AddGoogleMeet { request_id: "call-2".to_owned() }),
         ..EventChanges::default()
     };
     let reverting = changes.reverting(&original).unwrap();
     assert_eq!(reverting.title.as_deref(), Some("Design review"));
-    assert_eq!(reverting.color, Some(ColorChange::Palette("5".to_owned())));
+    assert_eq!(reverting.color, Some(ColorChange::Palette("5".into())));
     assert_eq!(reverting.conference, Some(ConferenceChange::Remove));
     let back = reverting.applied_to(&changes.applied_to(&original));
     assert_eq!(back, Event { end_unspecified: false, ..original.clone() });
@@ -201,7 +201,7 @@ fn nothing_takes_back_an_edit_whose_loss_is_for_good() {
     let none = |changes: EventChanges, event: &Event| changes.reverting(event).is_none();
     let guests = GuestChanges { removed: ["nok@example.com".to_owned()].into(), ..GuestChanges::default() };
     assert!(none(EventChanges { guests: Some(guests), ..EventChanges::default() }, &original));
-    let with_call = Event { conference: Some(Conference::new_google_meet("call-0")), ..original.clone() };
+    let with_call = Event { conference: Some(Box::new(Conference::new_google_meet("call-0"))), ..original.clone() };
     assert!(none(EventChanges { conference: Some(ConferenceChange::Remove), ..EventChanges::default() }, &with_call));
     let another = ConferenceChange::AddGoogleMeet { request_id: "call-3".to_owned() };
     assert!(none(EventChanges { conference: Some(another), ..EventChanges::default() }, &with_call));

@@ -140,7 +140,8 @@ pub(crate) fn event<H: CalendarHost>(pen: &Pen<H>, occurrence: &Occurrence, day:
 
 /// The button that joins `occurrence`'s call by video, while it has one the person may read.
 fn join<H: CalendarHost>(occurrence: &Occurrence, look: &Look, k: &Kit) -> Option<El> {
-    let call = occurrence.event.conference.as_ref().filter(|call| look.readable && call.video_link().is_some())?;
+    let call =
+        occurrence.event.conference.as_ref().filter(|call| look.may.see_details && call.video_link().is_some())?;
     let id = occurrence.id();
     let button = widgets::quiet_button(&icons::VIDEO, words::join(call)).control_size(ControlSize::Small).on_press(
         move |host: &mut H, tx: &mut Tx| {

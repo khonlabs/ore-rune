@@ -25,11 +25,7 @@ fn mailed() -> Invitation {
         location: String::new(),
         details: String::new(),
         time: tuesday(10, 11),
-        organizer: Some(crate::event::Person {
-            email: Some("Mika@Ore.Example".to_owned()),
-            name: None,
-            is_self: false,
-        }),
+        organizer: Some(crate::event::Person { email: Some("Mika@Ore.Example".into()), name: None, is_self: false }),
         attendees: Vec::new(),
         recurrence: None,
         cancelled: false,
@@ -40,7 +36,7 @@ fn mailed() -> Invitation {
 
 /// Ploy's copy of the offsite on `calendar`, as `remote`, answered `response`.
 fn offsite_on(calendar: CalendarId, remote: &str, response: Response) -> Event {
-    let mut copy = Event { uid: Some(OFFSITE.to_owned()), remote: remote.to_owned(), calendar, ..invitation() };
+    let mut copy = Event { uid: Some(OFFSITE.into()), remote: remote.into(), calendar, ..invitation() };
     copy.attendees[1].response = response;
     copy
 }
@@ -51,7 +47,7 @@ fn busy(calendar: CalendarId, remote: &str, time: EventTime) -> Event {
 }
 
 fn id(calendar: CalendarId, event: &str, instance: Option<InstanceStart>) -> EventId {
-    EventId { calendar, event: event.to_owned(), instance }
+    EventId { calendar, event: event.into(), instance }
 }
 
 fn standing(events: Vec<Event>, invitation: &Invitation, account: AccountId) -> Standing {
@@ -84,7 +80,7 @@ fn the_copy_on_the_account_it_came_to_comes_first_then_another_of_the_persons_ow
 #[test]
 fn an_invitation_from_another_organizer_under_the_same_uid_is_not_answered_through_the_copy() {
     let copy = offsite_on(PLOY, "offsite", Response::NeedsAction);
-    let mallory = crate::event::Person { email: Some("mallory@evil.example".to_owned()), name: None, is_self: false };
+    let mallory = crate::event::Person { email: Some("mallory@evil.example".into()), name: None, is_self: false };
     let forged = Invitation { title: "Lunch?".to_owned(), organizer: Some(mallory), ..mailed() };
     assert_eq!(standing(vec![copy.clone()], &forged, HOME).event, OnCalendar::Missing);
     let unsigned = Invitation { organizer: None, ..mailed() };
@@ -120,8 +116,8 @@ fn among_the_persons_copies_one_they_are_a_guest_on_comes_before_one_they_are_no
 
 #[test]
 fn the_organizers_own_copy_holds_the_event_with_nothing_to_answer() {
-    let mine = Event { uid: Some(OFFSITE.to_owned()), ..review() };
-    let me = crate::event::Person { email: Some(ME.to_owned()), name: None, is_self: false };
+    let mine = Event { uid: Some(OFFSITE.into()), ..review() };
+    let me = crate::event::Person { email: Some(ME.into()), name: None, is_self: false };
     let sent = Invitation { organizer: Some(me), ..mailed() };
     assert_eq!(standing(vec![mine], &sent, HOME).event, OnCalendar::Held(id(PLOY, "review", None)));
 }
@@ -156,7 +152,7 @@ fn an_invitation_to_one_instance_is_answered_for_that_instance_as_its_series_or_
     assert_eq!(standing(vec![weekly(Response::NeedsAction)], &one, HOME).event, made_by_the_series);
 
     let mut changed = offsite_on(PLOY, "weekly_20261215", Response::Declined);
-    changed.series = Series::Instance { series: "weekly".to_owned(), start: the_fifteenth() };
+    changed.series = Series::Instance { series: "weekly".into(), start: the_fifteenth() };
     let own_row =
         OnCalendar::Answerable { answer: Response::Declined, target: id(PLOY, "weekly", Some(the_fifteenth())) };
     assert_eq!(standing(vec![weekly(Response::NeedsAction), changed.clone()], &one, HOME).event, own_row);
@@ -182,8 +178,7 @@ fn an_instance_kept_as_an_event_of_its_own_is_the_copy_of_that_instance() {
 fn clashes_are_the_persons_own_timed_events_then_that_take_their_time() {
     let declined = {
         let mut event = busy(PLOY, "declined", tuesday(10, 11));
-        event.organizer =
-            Some(crate::event::Person { email: Some("nok@ore.example".to_owned()), ..Default::default() });
+        event.organizer = Some(crate::event::Person { email: Some("nok@ore.example".into()), ..Default::default() });
         event.attendees = vec![Attendee { is_self: true, response: Response::Declined, ..Attendee::new(ME) }];
         event
     };

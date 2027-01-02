@@ -287,7 +287,7 @@ fn a_question_goes_with_its_event_but_for_one_about_what_was_written() {
         ..meeting(OWN, "daily", "2026-12-07T09:00:00Z", "2026-12-07T09:30:00Z")
     };
     let wednesday = InstanceStart::At(at("2026-12-09T09:00:00Z"));
-    let id = EventId { calendar: OWN, event: "daily".to_owned(), instance: Some(wednesday) };
+    let id = EventId { calendar: OWN, event: "daily".into(), instance: Some(wednesday) };
     for writes in [false, true] {
         let mut host = host(Kind::Week);
         let page = |events, removed| EventPage { calendar: OWN, events, removed, listing: None };

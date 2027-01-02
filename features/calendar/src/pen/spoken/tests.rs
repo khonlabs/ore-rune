@@ -10,7 +10,7 @@ use crate::tests::{HOLIDAYS, Host, OWN, TEAM, host, settle, window};
 use crate::{Kind, when};
 
 fn id(calendar: CalendarId, remote: &str) -> EventId {
-    EventId { calendar, event: remote.to_owned(), instance: None }
+    EventId { calendar, event: remote.into(), instance: None }
 }
 
 /// What a screen reader offers on the event drawn as `key`: each action's name and id.

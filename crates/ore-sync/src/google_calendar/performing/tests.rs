@@ -85,10 +85,10 @@ fn standup(google: &GoogleCalendar) {
 fn an_event_is_made_under_ores_id_with_the_call_it_asks_for() {
     let google = google();
     let mut event = review();
-    event.conference = Some(Conference::new_google_meet("req-1"));
+    event.conference = Some(Box::new(Conference::new_google_meet("req-1")));
     let answer = perform(&google, &call(Work::Create(event.clone()), Vec::new(), false)).unwrap();
     let made = &answer.events[0];
-    assert_eq!((made.remote.as_str(), made.title.as_str()), (event.remote.as_str(), "Design review"));
+    assert_eq!((&*made.remote, made.title.as_str()), (&*event.remote, "Design review"));
     assert_eq!(made.time, event.time);
     assert!(made.etag.is_some() && made.is_organizer());
     let call = made.conference.as_ref().unwrap();
@@ -106,7 +106,7 @@ fn an_event_whose_answer_was_lost_is_made_once() {
 
     let answer = perform(&google, &call(Work::Create(event.clone()), Vec::new(), true)).unwrap();
     assert_eq!(answer.events[0].remote, event.remote);
-    assert_eq!(google.ids(PRIMARY), std::slice::from_ref(&event.remote));
+    assert_eq!(google.ids(PRIMARY), [&*event.remote]);
     let posts = google.asked().iter().filter(|request| request.method == Method::Post).count();
     assert_eq!(posts, 1, "looked for before it was made again");
 
@@ -116,7 +116,7 @@ fn an_event_whose_answer_was_lost_is_made_once() {
     assert_eq!(google.ids(PRIMARY).len(), 1);
 
     // Made, and deleted elsewhere since.
-    google.put(PRIMARY, json!({ "id": event.remote, "status": "cancelled" }));
+    google.put(PRIMARY, json!({ "id": &*event.remote, "status": "cancelled" }));
     assert_eq!(perform(&google, &call(Work::Create(event), Vec::new(), true)), Err(CallError::Gone));
 }
 
@@ -128,7 +128,7 @@ fn an_edit_writes_only_what_it_changes() {
         json!({ "id": "review", "summary": "Review", "location": "Room 4", "start": { "date": "2026-12-07" } }),
     );
     let edited = EventChanges { title: Some("Design review".to_owned()), ..EventChanges::default() };
-    let target = EventId { calendar: MINE, event: "review".to_owned(), instance: None };
+    let target = EventId { calendar: MINE, event: "review".into(), instance: None };
     // Someone moves it to another room meanwhile.
     google.put(
         PRIMARY,
@@ -156,11 +156,11 @@ fn guests_change_over_the_latest_list_written_only_if_nobody_changed_it_since() 
         optional: BTreeMap::new(),
     };
     let edit = EventChanges { guests: Some(added), ..EventChanges::default() };
-    let target = EventId { calendar: MINE, event: "party".to_owned(), instance: None };
+    let target = EventId { calendar: MINE, event: "party".into(), instance: None };
     let update = call(Work::Update { target, changes: edit }, Vec::new(), false);
     google.answer_next(Method::Patch, refusing(412, "conditionNotMet", "Precondition Failed"));
     let answer = perform(&google, &update).unwrap();
-    let emails: Vec<&str> = answer.events[0].attendees.iter().map(|guest| guest.email.as_str()).collect();
+    let emails: Vec<&str> = answer.events[0].attendees.iter().map(|guest| &*guest.email).collect();
     assert_eq!(emails, ["ploy@example.com", "som@example.com", "anan@example.com"]);
     let patch = google.asked().into_iter().rfind(|request| request.method == Method::Patch).unwrap();
     assert!(patch.headers.iter().any(|(name, _)| *name == "If-Match"));
@@ -185,8 +185,8 @@ fn an_instance_with_no_id_here_is_found_where_its_series_puts_it() {
     let edit = EventChanges { title: Some("Standup with Ploy".to_owned()), ..EventChanges::default() };
     let answer = perform(&google, &call(Work::Update { target, changes: edit }, vec![row], false)).unwrap();
     let changed = &answer.events[0];
-    assert_eq!(changed.remote, "standup_20261214T023000Z");
-    assert_eq!(changed.series, Series::Instance { series: "standup".to_owned(), start });
+    assert_eq!(changed.remote, "standup_20261214T023000Z".into());
+    assert_eq!(changed.series, Series::Instance { series: "standup".into(), start });
     assert_eq!(kept(&google, PRIMARY, "standup_20261214T023000Z").title, "Standup with Ploy");
 }
 
@@ -194,7 +194,7 @@ fn an_instance_with_no_id_here_is_found_where_its_series_puts_it() {
 fn deleting_what_is_gone_says_so() {
     let google = google();
     google.put(PRIMARY, json!({ "id": "lunch", "start": { "date": "2026-12-08" } }));
-    let lunch = EventId { calendar: MINE, event: "lunch".to_owned(), instance: None };
+    let lunch = EventId { calendar: MINE, event: "lunch".into(), instance: None };
     assert_eq!(
         perform(&google, &call(Work::Delete { target: lunch.clone() }, Vec::new(), false)),
         Ok(Answer::default())
@@ -205,7 +205,7 @@ fn deleting_what_is_gone_says_so() {
     standup(&google);
     let instance = EventId {
         calendar: MINE,
-        event: "standup".to_owned(),
+        event: "standup".into(),
         instance: Some(InstanceStart::At(at("2026-12-21T02:30:00Z"))),
     };
     assert_eq!(perform(&google, &call(Work::Delete { target: instance }, Vec::new(), false)), Ok(Answer::default()));
@@ -254,15 +254,15 @@ fn an_answer_to_an_invitation_is_the_calendars_alone() {
 fn an_event_moves_to_another_calendar_once() {
     let google = google();
     google.put(PRIMARY, json!({ "id": "lunch", "summary": "Lunch", "start": { "date": "2026-12-08" } }));
-    let lunch = EventId { calendar: MINE, event: "lunch".to_owned(), instance: None };
+    let lunch = EventId { calendar: MINE, event: "lunch".into(), instance: None };
     let answer = perform(&google, &call(Work::Move { event: lunch.clone(), to: SHARED }, Vec::new(), false)).unwrap();
-    assert_eq!((answer.events[0].calendar, answer.events[0].remote.as_str()), (SHARED, "lunch"));
+    assert_eq!((answer.events[0].calendar, &*answer.events[0].remote), (SHARED, "lunch"));
     assert_eq!(answer.removed, [lunch]);
     assert_eq!(kept(&google, TEAM, "lunch").title, "Lunch");
     assert_eq!(google.event(PRIMARY, "lunch").unwrap()["status"], "cancelled");
 
     google.put(PRIMARY, json!({ "id": "dinner", "summary": "Dinner", "start": { "date": "2026-12-08" } }));
-    let dinner = EventId { calendar: MINE, event: "dinner".to_owned(), instance: None };
+    let dinner = EventId { calendar: MINE, event: "dinner".into(), instance: None };
     google.lose_answer_to(Method::Post);
     let moving = Work::Move { event: dinner, to: SHARED };
     assert!(perform(&google, &call(moving.clone(), Vec::new(), false)).is_err());
@@ -275,7 +275,7 @@ fn an_event_moves_to_another_calendar_once() {
 fn an_event_moves_back_to_a_calendar_it_left() {
     let google = google();
     google.put(PRIMARY, json!({ "id": "lunch", "summary": "Lunch", "start": { "date": "2026-12-08" } }));
-    let on = |calendar| EventId { calendar, event: "lunch".to_owned(), instance: None };
+    let on = |calendar| EventId { calendar, event: "lunch".into(), instance: None };
     perform(&google, &call(Work::Move { event: on(MINE), to: SHARED }, Vec::new(), false)).unwrap();
     // What it left behind is cancelled there: it says nothing of the move back.
     let back = perform(&google, &call(Work::Move { event: on(SHARED), to: MINE }, Vec::new(), true)).unwrap();
@@ -290,7 +290,7 @@ fn a_copy_an_invitation_put_on_a_calendar_isnt_an_event_moved_there() {
     let party = json!({ "id": "party", "summary": "Party", "start": { "date": "2026-12-24" } });
     google.put(PRIMARY, party.clone());
     google.put(TEAM, party.merged(json!({ "organizer": { "email": PRIMARY } })));
-    let party = EventId { calendar: MINE, event: "party".to_owned(), instance: None };
+    let party = EventId { calendar: MINE, event: "party".into(), instance: None };
     let moving = Work::Move { event: party, to: SHARED };
     google.answer_next(Method::Post, refusing(403, "forbidden", "Forbidden"));
     let refused = perform(&google, &call(moving, Vec::new(), true));
@@ -301,7 +301,7 @@ fn a_copy_an_invitation_put_on_a_calendar_isnt_an_event_moved_there() {
 fn an_event_stays_when_the_calendar_it_was_to_go_to_is_gone() {
     let google = google();
     google.put(PRIMARY, json!({ "id": "lunch", "summary": "Lunch", "start": { "date": "2026-12-08" } }));
-    let lunch = EventId { calendar: MINE, event: "lunch".to_owned(), instance: None };
+    let lunch = EventId { calendar: MINE, event: "lunch".into(), instance: None };
     let mut moving = call(Work::Move { event: lunch.clone(), to: SHARED }, Vec::new(), false);
     moving.calendars.insert(SHARED, "gone@group.calendar.google.com".to_owned());
     let refused = Err(CallError::Server(ServerError::Refused(NO_CALENDAR.to_owned())));
@@ -448,7 +448,7 @@ fn a_split_whose_answers_are_lost_is_done_once() {
 fn an_edit_of_an_event_deleted_meanwhile_finds_it_gone() {
     let google = google();
     google.put(PRIMARY, json!({ "id": "lunch", "summary": "Lunch", "start": { "date": "2026-12-08" } }));
-    let target = EventId { calendar: MINE, event: "lunch".to_owned(), instance: None };
+    let target = EventId { calendar: MINE, event: "lunch".into(), instance: None };
     let edit = EventChanges { title: Some("Late lunch".to_owned()), ..EventChanges::default() };
     let update = call(Work::Update { target, changes: edit }, Vec::new(), false);
     // Google Calendar may take an edit of what it keeps of an event deleted, and leave it so.
@@ -477,11 +477,8 @@ fn an_event_deleted_is_put_back() {
 fn an_event_google_calendar_has_no_copy_of_is_put_back_by_making_it() {
     let google = google();
     let answer = perform(&google, &call(Work::Restore(review()), Vec::new(), false)).unwrap();
-    assert_eq!(
-        (answer.events[0].remote.as_str(), answer.events[0].time.clone()),
-        (review().remote.as_str(), review().time)
-    );
-    assert_eq!(google.ids(PRIMARY), [review().remote]);
+    assert_eq!((&*answer.events[0].remote, answer.events[0].time.clone()), (&*review().remote, review().time));
+    assert_eq!(google.ids(PRIMARY), [&*review().remote]);
 }
 
 #[test]

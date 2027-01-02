@@ -5,38 +5,26 @@
 
 use std::rc::Rc;
 
-use jiff::tz::TimeZone;
 use ore_calendar::event::EventId;
-use ore_calendar::moving;
-use ore_calendar::occurrence::Occurrence;
 use ore_calendar::permissions::Permissions;
-use ore_calendar::store::CalendarStore;
+use ore_calendar::time::EventTime;
 use rune::El;
 
 use crate::CalendarHost;
 use crate::actions;
 use crate::keys::Nudge;
 
-/// `chip`, `occurrence`'s, offering what the person may do with it, read on the clocks of `zone`.
-pub(super) fn offered<H: CalendarHost>(
-    mut chip: El,
-    occurrence: &Occurrence,
-    store: &CalendarStore,
-    zone: &TimeZone,
-) -> El {
-    let Some(calendar) = store.calendar(occurrence.event.calendar) else { return chip };
-    let may = Permissions::of(&occurrence.event, calendar);
-    let id = Rc::new(occurrence.id());
-    if actions::edits(&may) {
+/// `chip` of event `id`, at `time`, offering what the person `may` do with it.
+pub(super) fn offered<H: CalendarHost>(mut chip: El, id: &EventId, time: &EventTime, may: &Permissions) -> El {
+    let id = Rc::new(id.clone());
+    if actions::edits(may) {
         chip = offer(chip, "edit", "Edit", &id, |host: &mut H, id| {
             actions::edit(host, id);
         });
     }
-    // Only the steps that move it: an event of whole days moves by days alone.
-    let moves = |nudge: &Nudge| {
-        let (days, minutes) = nudge.by();
-        actions::moves(&may) && moving::moved(&occurrence.time, days, minutes, zone) != occurrence.time
-    };
+    // An event of whole days moves by days alone.
+    let by_days = matches!(time, EventTime::AllDay { .. });
+    let moves = |nudge: &Nudge| actions::moves(may) && (!by_days || nudge.by().1 == 0);
     for nudge in Nudge::ALL.into_iter().filter(moves) {
         let (days, minutes) = nudge.by();
         chip = offer(chip, nudge.name(), nudge.title(), &id, move |host: &mut H, id| {

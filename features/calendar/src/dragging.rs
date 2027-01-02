@@ -269,9 +269,12 @@ pub(crate) enum Effect {
 }
 
 impl Dragging {
-    /// The event `id`, while it is the one being dragged: not when a copy of it is.
-    pub(crate) fn holds(&self, id: &EventId) -> bool {
-        matches!(self, Self::Carrying { grip: Grip::Event(held) | Grip::Edge(held, _), .. } if held == id)
+    /// The event being dragged: none when a copy of it is.
+    pub(crate) fn held(&self) -> Option<&EventId> {
+        match self {
+            Self::Carrying { grip: Grip::Event(id) | Grip::Edge(id, _), .. } => Some(id),
+            _ => None,
+        }
     }
 
     /// Whether something was lifted: carried, or drawn, rather than only pressed.

@@ -1,5 +1,7 @@
 //! What an event carries besides its time and people: reminders, a video call, attached files.
 
+use std::sync::Arc;
+
 use ore_core::document::{Destination, Href};
 
 /// How a reminder reaches the person.
@@ -62,10 +64,10 @@ impl Reminders {
 /// A video call or phone conference on the event (Google Meet, or an add-on's).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Conference {
-    pub solution_name: Option<String>,
+    pub solution_name: Option<Arc<str>>,
     /// `hangoutsMeet` for Google Meet.
-    pub solution_type: Option<String>,
-    pub icon: Option<String>,
+    pub solution_type: Option<Arc<str>>,
+    pub icon: Option<Arc<str>>,
     pub conference_id: Option<String>,
     pub status: Option<ConferenceStatus>,
     pub entry_points: Vec<EntryPoint>,
@@ -83,8 +85,8 @@ impl Conference {
     /// made it and given its link.
     pub fn new_google_meet(request_id: impl Into<String>) -> Self {
         Self {
-            solution_name: Some("Google Meet".to_owned()),
-            solution_type: Some(Self::GOOGLE_MEET.to_owned()),
+            solution_name: Some("Google Meet".into()),
+            solution_type: Some(Self::GOOGLE_MEET.into()),
             status: Some(ConferenceStatus::Pending),
             request_id: Some(request_id.into()),
             ..Self::default()

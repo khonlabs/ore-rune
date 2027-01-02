@@ -1,10 +1,12 @@
 //! Who an event is with: its organizer, its guests and their answers, and what guests may do.
 
+use std::sync::Arc;
+
 /// Someone named on an event: its organizer or its creator.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Person {
-    pub email: Option<String>,
-    pub name: Option<String>,
+    pub email: Option<Arc<str>>,
+    pub name: Option<Arc<str>>,
     /// The calendar this copy of the event is on.
     pub is_self: bool,
 }
@@ -29,8 +31,8 @@ pub enum Response {
 /// One guest of an event, a person or a room.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Attendee {
-    pub email: String,
-    pub name: Option<String>,
+    pub email: Arc<str>,
+    pub name: Option<Arc<str>>,
     pub response: Response,
     pub optional: bool,
     /// A room or other resource rather than a person.
@@ -45,7 +47,7 @@ pub struct Attendee {
 
 impl Attendee {
     /// A required guest who hasn't answered.
-    pub fn new(email: impl Into<String>) -> Self {
+    pub fn new(email: impl Into<Arc<str>>) -> Self {
         Self { email: email.into(), ..Self::default() }
     }
 
