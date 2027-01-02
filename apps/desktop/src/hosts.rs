@@ -14,7 +14,7 @@ use ore_calendar::event::{EventId, Response};
 use ore_calendar::request::RequestId;
 use ore_calendar::sync::Searched;
 use ore_calendar::{CalendarId, CalendarIntent, CalendarStore};
-use ore_core::adding::{Offer, Via};
+use ore_core::adding::Via;
 use ore_core::chat::{ChatOrder, ConversationView};
 use ore_core::density::Density;
 use ore_core::document::{Href, RemoteContent, SourceId};
@@ -245,7 +245,7 @@ impl SettingsHost for App {
     }
 
     fn add_account(&mut self) {
-        accounts::add(self, Offer::default());
+        accounts::choose(self);
     }
 
     fn sync_status(&self, id: AccountId) -> Option<Status> {

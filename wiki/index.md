@@ -69,6 +69,7 @@
 - [รหัสผ่าน](accounts/passwords.md) — secret ใน keychain ของระบบ และการลืมที่ต้องทำจนสำเร็จ
 - [Sign in ผ่านเว็บ](accounts/web-sign-in.md) — OAuth 2.0 + PKCE ผ่าน loopback, client ของ Ore ที่ Microsoft
 - [client ที่ Google](accounts/google-clients.md) — สามทางเข้า Gmail, client ของผู้ใช้เอง และของ founder ที่ปิดผนึกด้วย code
+- [ผู้ให้บริการที่ Ore รู้จัก](accounts/providers.md) — server และรหัสของ Yahoo, Zoho, GMX และรายอื่นที่ผู้ใช้ไม่ต้องกรอกเอง
 - [คุยกับ mail server](accounts/connections.md) — TLS, IMAP client และ SMTP client
 
 ## Storage

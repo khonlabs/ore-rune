@@ -96,19 +96,28 @@ const TILE_ROUNDING: f32 = 2.0 / 9.0;
 /// a welcome or a sheet is about, at a glance. Words beside it say so to assistive technology,
 /// so the tile says nothing itself.
 pub fn glyph_tile(k: &Kit, glyph: &'static Icon, side: f32, mark: f32) -> El {
-    el().size(side, side)
-        .radius(side * TILE_ROUNDING)
-        .fill(k.c.layer_02)
-        .center()
-        .a11y_hidden()
-        .child(icon(glyph, mark).color(k.c.icon_accent))
+    quiet_tile(k, side).child(icon(glyph, mark).color(k.c.icon_accent))
+}
+
+/// `letters`, three at most, where a [`glyph_tile`] has its glyph: what stands for something known by
+/// its name.
+pub fn letter_tile(k: &Kit, letters: &str, side: f32) -> El {
+    let size = if letters.chars().count() > 2 { LETTERS } else { FEW_LETTERS };
+    let letters = text(letters.to_owned()).font(TextStyle::new(side * size, LETTERS_WEIGHT));
+    quiet_tile(k, side).child(letters.color(k.c.icon_accent))
+}
+
+fn quiet_tile(k: &Kit, side: f32) -> El {
+    el().size(side, side).radius(side * TILE_ROUNDING).fill(k.c.layer_02).center().a11y_hidden()
 }
 
 /// The longest extension a [`file_tile`] spells out: a longer one, or none, shows the glyph of a
 /// file.
 const SPELLED: usize = 4;
-/// How large its letters are, for its side: four wide ones, as of "DOCX", stand within it.
+/// How large a tile's letters are, for its side: four wide ones, as of "DOCX", stand within it.
 const LETTERS: f32 = 0.28;
+/// How large one or two are, which have it to themselves.
+const FEW_LETTERS: f32 = 0.42;
 /// How heavy they are: as a face's initials, which stand on the same colours.
 const LETTERS_WEIGHT: f32 = 600.0;
 

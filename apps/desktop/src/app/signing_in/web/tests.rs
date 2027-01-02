@@ -124,7 +124,7 @@ fn until_page(rt: &mut Runtime<App>, woken: &Receiver<()>) {
 fn sign_in_to_gmail(rt: &mut Runtime<App>, woken: &Receiver<()>) {
     rt.update(|app, _| accounts::add(app, Offer::Web(Via::FounderGoogle)));
     rt.frame(1.0 / 60.0);
-    type_into(rt, "account-sheet-founder-code", CODE);
+    type_into(rt, "account-sheet-invite-code", CODE);
     click(rt, "account-sheet-submit");
     until_page(rt, woken);
 }
@@ -138,7 +138,7 @@ fn the_persons_own_client_is_read_from_the_file_they_choose_and_signs_in() {
     let (google, _back) = Google::new();
     let (mut rt, woken) = ore(MailStore::new(), google.clone(), Arc::new(Watched::default()));
     click(&mut rt, "welcome-add-gmail");
-    tap_choice(&mut rt, "OAuth JSON");
+    tap_choice(&mut rt, "Google Sign‑In");
     for (file, says) in [
         (folder.path().join("gone.json"), "Ore couldn’t read the file: "),
         (notes, "This isn’t an OAuth client’s JSON file"),
@@ -220,7 +220,7 @@ fn cancel_stops_waiting_for_the_person_on_googles_page() {
 }
 
 #[test]
-fn sign_in_required_signs_the_account_in_again_with_its_own_sign_in_only() {
+fn reconnect_signs_the_account_in_again_with_its_own_sign_in_only() {
     let keychain = Arc::new(Watched::default());
     keychain.write(fixture::WORK, &google::keep(&registered("1-own"), &Secret::new("ended"))).unwrap();
     let (google, back) = Google::new();
@@ -258,8 +258,8 @@ fn an_account_whose_client_ore_doesnt_keep_signs_in_again_through_one_the_person
     let (mut rt, woken) = ore(fixture::demo(), google.clone(), keychain);
     rt.update(|app, _| accounts::renew(app, fixture::WORK));
     settle(&mut rt, &woken);
-    tap_choice(&mut rt, "Founder Google");
-    type_into(&mut rt, "account-sheet-founder-code", CODE);
+    click(&mut rt, "account-sheet-invited");
+    type_into(&mut rt, "account-sheet-invite-code", CODE);
     click(&mut rt, "account-sheet-submit");
     until_page(&mut rt, &woken);
     let work = Renewal::of(fixture::demo().account(fixture::WORK).unwrap()).unwrap();
@@ -271,7 +271,7 @@ fn a_file_read_for_a_sheet_closed_meanwhile_is_let_go() {
     let (google, _back) = Google::new();
     let (mut rt, woken) = ore(MailStore::new(), google, Arc::new(Watched::default()));
     click(&mut rt, "welcome-add-gmail");
-    tap_choice(&mut rt, "OAuth JSON");
+    tap_choice(&mut rt, "Google Sign‑In");
     click(&mut rt, "account-sheet-client-file");
     rt.resolve_file_dialog(Some("/gone.json".into())).unwrap();
     click(&mut rt, "account-sheet-cancel");
@@ -286,7 +286,7 @@ fn a_run_that_reaches_no_service_offers_gmail_and_says_so_on_signing_in() {
     let (mut rt, woken) = ore(MailStore::new(), Arc::new(Nowhere), Arc::new(Watched::default()));
     rt.update(|app, _| accounts::add(app, Offer::Web(Via::FounderGoogle)));
     rt.frame(1.0 / 60.0);
-    type_into(&mut rt, "account-sheet-founder-code", CODE);
+    type_into(&mut rt, "account-sheet-invite-code", CODE);
     click(&mut rt, "account-sheet-submit");
     settle(&mut rt, &woken);
     let why = "This run of Ore doesn’t reach Google: its accounts last as long as it does.";
@@ -323,7 +323,8 @@ fn a_copy_that_came_with_no_client_offers_gmail_through_the_persons_own_alone() 
     let (mut rt, _) = ore(MailStore::new(), Arc::new(browser), Arc::new(Watched::default()));
     assert!(!shown(&rt, "welcome-add-outlook"));
     click(&mut rt, "welcome-add-gmail");
-    assert!(shows(&rt, "App Password") && shows(&rt, "OAuth JSON") && !shows(&rt, "Founder Google"));
+    tap_choice(&mut rt, "Google Sign‑In");
+    assert!(shown(&rt, "account-sheet-client-file") && !shown(&rt, "account-sheet-invited"));
 }
 
 #[test]
@@ -363,7 +364,7 @@ fn only_the_founders_code_opens_their_client() {
     let opened = |code: &str| page(&browser, &WebSignIn::Add(Access::FounderGoogle(Secret::new(code))));
     assert!(opened(CODE).unwrap().contains("client_id=1-founder&"));
     let refused = opened("open sesam");
-    assert_eq!(refused, Err("That isn’t the secret code. Check it with whoever gave it to you.".to_owned()));
+    assert_eq!(refused, Err("That isn’t a code Ore knows. Check it with whoever gave it to you.".to_owned()));
 }
 
 /// Microsoft as a sign-in meets it: a token server that trades any code, and Graph answering who

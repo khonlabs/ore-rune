@@ -1,362 +1,268 @@
-//! The sheet itself: Add Account, with the form for the kind of account picked; Password Required;
-//! or Sign In Required ([`page`]). Each opens on a guide: how the account signs in, beside a tile of
-//! its mark, with the link that helps. Where there are several ways to, they are picked among over it
-//! ([`ways`]). Labels stand in a column to the left of their fields, so a form of nine lines stays
-//! short; in a window too small for it, it scrolls between its title and its buttons. What to put
-//! right shows under its field, and what signing in came to above the buttons. The start of the
-//! buttons' row holds what Ore waits for while it does.
+//! The sheet itself: Add Account, on the providers to choose among ([`picker`](crate::picker)) or on
+//! the form for one; or Reconnect Account. A form is headed by whose mail it is, beside its mark. What
+//! it asks for stands in one column, each field under its label ([`fields`]), with what the person has
+//! to know first right where they need it; a page's sign-in asks for what lets Ore in on it ([`page`]).
+//! In a window too small for it, it scrolls between its title and its buttons. What the sign-in waits
+//! for, or came to, shows at its end.
 
+mod fields;
 mod page;
 
-use ore_core::adding::{Failure, Field, Kind, Offer, Remedy, Trial, Via};
-use ore_core::{Protocol, Security};
-use ore_ui::{icons, space, widgets};
-use rune::{Align, El, Icon, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, Callout, Dialog, Kit, Link, Loader, SegmentedControl, State, TextInput};
+use ore_core::Protocol;
+use ore_core::adding::{Failure, Kind, Offer, Remedy, Trial, Via};
+use ore_ui::{icons, space, surface, widgets};
+use rune::{El, Tx, col, el, row, text};
+use rune_kit::{
+    Button, ButtonVariant, Callout, ControlSize, Dialog, Kit, Link, LinkUnderline, LinkVariant, Loader,
+    SegmentedControl, State,
+};
 
-use crate::{AccountsHost, Browser, Event, Form, Phase, Purpose, act, submit};
+use crate::{AccountsHost, Browser, Event, Form, Phase, Purpose, Sheet, act, picker, provider, submit};
 
-/// The sheet's width: room for a label, and beside it the ways to sign in, each by its whole name.
-const WIDTH: f32 = 70.0 * space::GRID;
-/// The labels' column: room for the longest, App-Specific Password.
-const LABEL_WIDTH: f32 = 20.0 * space::GRID;
-/// A port's field: five digits and room to spare.
-const PORT_WIDTH: f32 = 10.0 * space::GRID;
-/// The tile a guide's mark sits on: as tall as its title and the first line of its words.
-const TILE: f32 = 5.0 * space::GRID;
-/// The mark on it.
-const MARK: f32 = 2.5 * space::GRID;
-/// Where an Apple Account makes app-specific passwords, under Sign-In and Security.
-const APP_SPECIFIC_PASSWORDS: &str = "https://account.apple.com/account/manage";
-/// Where a Google Account makes app passwords: the page is there once 2-Step Verification is on.
-const APP_PASSWORDS: &str = "https://myaccount.google.com/apppasswords";
+#[cfg(test)]
+pub(crate) use fields::key;
 
-/// The sheet of `host` open on `form`, laid in `layer`.
-pub(crate) fn view<H: AccountsHost>(host: &H, form: &Form, k: &Kit, layer: &mut Vec<El>) {
-    let (title, body) = match form.purpose() {
-        Purpose::Add(offer) => ("Add Account", adding(host, form, *offer, k)),
-        Purpose::Renew { trial, .. } => ("Password Required", renewing::<H>(form, trial, k)),
-        Purpose::SignInAgain { renewal, through } => {
-            ("Sign In Required", page::signing_in_again(host, form, renewal, *through, k))
+/// The sheet's width: two columns of providers, or a field as wide as an address is long.
+const WIDTH: f32 = 56.0 * space::GRID;
+/// The mark a form is headed by: as tall as the two lines beside it.
+const MARK: f32 = 5.0 * space::GRID;
+/// The loader beside what Ore waits for.
+const LOADER: f32 = 14.0;
+
+/// The sheet of `host`, laid in `layer` while it is open.
+pub(crate) fn view<H: AccountsHost>(host: &H, k: &Kit, layer: &mut Vec<El>) {
+    let (title, body, footer) = match host.sheet() {
+        Sheet::Closed => return,
+        Sheet::Choosing => ("Add Account", picker::view(host, k), None),
+        Sheet::Open(form) => {
+            let title = if form.offer().is_some() { "Add Account" } else { "Reconnect Account" };
+            (title, filled_in(host, form, k), Some(footer::<H>(form, k)))
         }
     };
-    let body = col().gap(space::MD).child(body).children(form.servers_said().map(|failure| said(failure, k)));
-    Dialog::new("account-sheet", title)
+    let mut dialog = Dialog::new("account-sheet", title)
         .width(WIDTH)
         .child(widgets::dialog_body(k, body))
-        .footer(footer::<H>(form, k))
         .fit()
         // Another server's form is taller than Ore's smallest window: it scrolls under its title,
         // its buttons held in view.
         .body_scrollable(true)
         .open(true)
-        .on_close(|host: &mut H| act(host, Event::Cancel))
-        .build(k, layer);
+        .on_close(|host: &mut H| act(host, Event::Cancel));
+    if let Some(footer) = footer {
+        dialog = dialog.footer(footer);
+    }
+    dialog.build(k, layer);
+}
+
+/// What `form` asks for, and at its end what its sign-in waits for or came to.
+fn filled_in<H: AccountsHost>(host: &H, form: &Form, k: &Kit) -> El {
+    let asked = match form.purpose() {
+        Purpose::Add(offer) => adding(host, form, *offer, k),
+        Purpose::Renew { trial, .. } => renewing::<H>(form, trial, k),
+        Purpose::SignInAgain { renewal, through } => page::signing_in_again(host, form, renewal, *through, k),
+    };
+    col().w_full().gap(space::MD).child(asked).children(notice(form, k)).key("account-sheet-form")
+}
+
+/// Add Account: whose mail it adds, the ways to where there are several, and what the one picked asks
+/// for.
+fn adding<H: AccountsHost>(host: &H, form: &Form, offer: Offer, k: &Kit) -> El {
+    let asked = match offer {
+        Offer::Password(kind) => with_password::<H>(form, kind, k),
+        Offer::Web(via) => page::adding(host, form, via, k),
+    };
+    col()
+        .w_full()
+        .gap(space::MD)
+        .child(heading(k, offer, offer.name(), provider::covers(offer)))
+        .children(ways(host, form, offer, k))
+        .child(asked)
+}
+
+/// Whose mail a form is about: `title` and `words` beside the mark of `offer`.
+fn heading(k: &Kit, offer: Offer, title: &str, words: &str) -> El {
+    let about = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .child(text(title.to_owned()).font(k.ty.ui_medium).color(k.c.text_base).wrap())
+        .child(text(words.to_owned()).font(k.ty.ui).color(k.c.text_muted).wrap());
+    row()
+        .w_full()
+        .gap(space::SM + space::XS)
+        .items_start()
+        .child(provider::mark(k, offer, MARK))
+        .child(about)
+        .key("account-sheet-heading")
+}
+
+/// The ways to add the mail of `offer`, to pick between, as far as `host` can add it. None when that is
+/// no choice.
+fn ways<H: AccountsHost>(host: &H, form: &Form, offer: Offer, k: &Kit) -> Option<El> {
+    let ways = crate::ways(host, offer);
+    if ways.len() < 2 {
+        return None;
+    }
+    // The founder's client is turned to from one of the person's own: both are on Google's page.
+    let on_the_page = |way: Offer| matches!((way, offer), (Offer::Web(_), Offer::Web(_)));
+    let picked = ways.iter().position(|&way| way == offer || on_the_page(way));
+    let names: Vec<&str> = ways.iter().map(|&way| way_name(way)).collect();
+    let mut choice = SegmentedControl::new(&names, picked)
+        .label("Sign in with")
+        .width(Some(WIDTH - 2.0 * widgets::dialog_inset(k)))
+        .on_pick(move |host: &mut H, picked, _: &mut Tx| {
+            if let Some(&way) = crate::ways(host, offer).get(picked) {
+                act(host, Event::Turn(way));
+            }
+        });
+    if form.phase().is_waiting() {
+        for other in (0..ways.len()).filter(|&way| Some(way) != picked) {
+            choice = choice.segment_state(other, State::Disabled);
+        }
+    }
+    Some(choice.build(k).key("account-sheet-way"))
+}
+
+/// What a way to add Gmail is called beside the other.
+fn way_name(way: Offer) -> &'static str {
+    match way {
+        Offer::Password(kind) => kind.passcode().name(),
+        Offer::Web(Via::Microsoft) => "Microsoft Sign‑In",
+        Offer::Web(Via::OwnGoogle | Via::FounderGoogle) => "Google Sign‑In",
+    }
+}
+
+/// The fields of an account of `kind`, and its servers, or where Ore knows them to be.
+fn with_password<H: AccountsHost>(form: &Form, kind: Kind, k: &Kit) -> El {
+    let fields = fields::account::<H>(form, kind, k);
+    let fields =
+        if kind == Kind::Imap {
+            fields
+                .child(fields::server::<H>(form, Protocol::Imap, "Incoming Mail (IMAP)", k))
+                .child(fields::server::<H>(form, Protocol::Smtp, "Outgoing Mail (SMTP)", k))
+        } else {
+            fields.children(known_servers::<H>(form, k))
+        };
+    fields.key("account-sheet-fields")
+}
+
+/// Where the servers of a provider Ore knows are, and the way to name others: a provider may keep an
+/// account elsewhere.
+fn known_servers<H: AccountsHost>(form: &Form, k: &Kit) -> Option<El> {
+    let servers = form.preset_servers()?;
+    let hosts = format!("{} and {}", servers.imap.host, servers.smtp.host);
+    let hosts = text(hosts).font(k.ty.caption()).color(k.c.text_faint).truncate().shrink().min_w(0.0);
+    let edit = aside::<H>(form, "Edit Servers", Event::EditServers, k).key("account-sheet-edit-servers");
+    let servers = row().w_full().gap(space::SM).center_y().justify_between().child(hosts).child(edit);
+    Some(servers.key("account-sheet-servers"))
+}
+
+/// Reconnect Account, for one that signs in with a password: which, and the password.
+fn renewing<H: AccountsHost>(form: &Form, trial: &Trial, k: &Kit) -> El {
+    let kind = trial.kind;
+    let refuses = if kind == Kind::Imap { "Its mail server" } else { kind.name() };
+    let passcode = match kind.passcode().name() {
+        "Password" => "its password again".to_owned(),
+        made => format!("a new {}", made.to_lowercase()),
+    };
+    let words = format!("{refuses} no longer lets Ore in. Enter {passcode} to keep its mail in step.");
+    col()
+        .w_full()
+        .gap(space::MD)
+        .child(heading(k, Offer::Password(kind), &trial.email, &words))
+        .child(fields::password_alone::<H>(form, kind, k))
+}
+
+/// A way on that few people need, said quietly under what most do: `says`, underlined, which moves the
+/// form on by `to`.
+fn aside<H: AccountsHost>(form: &Form, says: &str, to: Event<'static>, k: &Kit) -> El {
+    let mut link = Link::new(says)
+        .variant(LinkVariant::Muted)
+        .underline(LinkUnderline::Always)
+        .font(k.ty.caption())
+        .on_press(move |host: &mut H| act(host, to.clone()));
+    if form.phase().is_waiting() {
+        link = link.state(State::Disabled);
+    }
+    link.build(k)
+}
+
+/// A link that opens `page` in the person's browser, in the size of the words around it.
+fn outside(k: &Kit, says: impl Into<String>, page: &str) -> Link {
+    Link::new(says)
+        .href(page)
+        .control_size(ControlSize::Small)
+        .font(k.ty.caption())
+        .trailing_icon(&icons::OPEN_OUTSIDE)
+        .help("Opens the page in your browser")
+}
+
+/// What the person's sign-in on a page waits for, or what the last sign-in came to, where that is no
+/// field's to put right.
+fn notice(form: &Form, k: &Kit) -> Option<El> {
+    match form.phase() {
+        Phase::Entering(_) => form.servers_said().map(|failure| said(failure, k)),
+        Phase::SigningIn => None,
+        Phase::InBrowser(browser) => form.service().map(|service| in_browser(browser, service.name(), k)),
+    }
 }
 
 /// What signing in last came to, with the page where the person puts it right, where there is one.
 fn said(failure: &Failure, k: &Kit) -> El {
     let mut callout = Callout::danger().description(failure.why.clone());
     if let Some(Remedy { does, page }) = &failure.remedy {
-        let link = Link::new(does.clone()).href(page).help("Opens the page in your browser");
-        callout = callout.action(link.build(k).key("account-sheet-remedy"));
+        callout = callout.action(outside(k, does.clone(), page).build(k).key("account-sheet-remedy"));
     }
     callout.build(k).role("alert").key("account-sheet-servers-said")
 }
 
-/// Add Account: which kind of account, out of what `host` offers, in which of the ways it can add that,
-/// and what adding it takes.
-fn adding<H: AccountsHost>(host: &H, form: &Form, offer: Offer, k: &Kit) -> El {
-    let (offers, ways) = (crate::offers(host), crate::ways(host, offer));
-    let names: Vec<&str> = offers.iter().map(|offer| offer.name()).collect();
-    let picked = offers.iter().position(|each| offer.ways().contains(each));
-    let kinds = SegmentedControl::new(&names, picked).label("Kind of account").width(Some(across(k))).on_pick(
-        |host: &mut H, picked, _: &mut Tx| {
-            if let Some(&offer) = crate::offers(host).get(picked) {
-                act(host, Event::Pick(offer));
-            }
-        },
-    );
-    let kinds = waiting(kinds, form, names.len(), picked).build(k).key("account-sheet-kind");
-    let names: Vec<&str> = ways.iter().map(|&way| way_name(way)).collect();
-    let picked = ways.iter().position(|&way| way == offer);
-    let ways = self::ways(form, &names, picked, k, move |host: &mut H, picked| {
-        if let Some(&way) = crate::ways(host, offer).get(picked) {
-            act(host, Event::PickWay(way));
+/// Where the sign-in on the page of the service named `service` stands, and the way to open it again.
+fn in_browser(browser: &Browser, service: &str, k: &Kit) -> El {
+    let open = |says: &str, page: &str| outside(k, says, page).build(k).key("account-sheet-open-page");
+    let (words, again) = match browser {
+        Browser::Unopened { page, why } => {
+            return Callout::warning()
+                .description(format!("Your browser didn’t open {service}’s page: {why}."))
+                .action(open("Open the Page", page))
+                .build(k)
+                .role("alert")
+                .key("account-sheet-unopened");
         }
-    });
-    let about = match offer {
-        Offer::Password(kind) => with_password::<H>(form, kind, k),
-        Offer::Web(via) => page::adding::<H>(form, via, k),
+        Browser::Opening => (format!("Opening {service}’s page…"), None),
+        Browser::Opened(page) => ("Finish signing in, in your browser.".to_owned(), Some(open("Open Again", page))),
     };
-    col().w_full().gap(space::LG).child(kinds).children(ways).child(about)
-}
-
-/// How wide the sheet's body is: what a choice is given in points, so a long name takes the room it needs
-/// from shorter ones.
-fn across(k: &Kit) -> f32 {
-    WIDTH - 2.0 * widgets::dialog_inset(k)
-}
-
-/// The ways to sign in by their `names`, to pick among, in the form's own columns as what it asks for
-/// depends on it. None when there is no choice.
-fn ways<H: AccountsHost>(
-    form: &Form,
-    names: &[&str],
-    picked: Option<usize>,
-    k: &Kit,
-    pick: impl Fn(&mut H, usize) + Clone + 'static,
-) -> Option<El> {
-    const LABEL: &str = "Sign In With";
-    (names.len() > 1).then(|| {
-        let ways = SegmentedControl::new(names, picked)
-            .label(LABEL)
-            .width(Some(across(k) - LABEL_WIDTH - space::SM))
-            .on_pick(move |host: &mut H, picked, _: &mut Tx| pick(host, picked));
-        let ways = waiting(ways, form, names.len(), picked).build(k).key("account-sheet-way");
-        labelled(k, LABEL, ways, None)
-    })
-}
-
-/// `choice`, of `count` segments, all but the one `picked` waiting while Ore signs in.
-fn waiting(choice: SegmentedControl, form: &Form, count: usize, picked: Option<usize>) -> SegmentedControl {
-    if !form.phase().is_waiting() {
-        return choice;
-    }
-    let others = (0..count).filter(|&each| Some(each) != picked);
-    others.fold(choice, |choice, other| choice.segment_state(other, State::Disabled))
-}
-
-/// What a way to add Gmail is called beside the others.
-fn way_name(way: Offer) -> &'static str {
-    match way {
-        Offer::Password(_) => "App Password",
-        Offer::Web(via) => via_name(via),
-    }
-}
-
-/// What signing in through each client is called beside the others.
-fn via_name(via: Via) -> &'static str {
-    match via {
-        Via::Microsoft => "Microsoft",
-        Via::OwnGoogle => "OAuth JSON",
-        Via::FounderGoogle => "Founder Google",
-    }
-}
-
-/// What adding an account of `kind` takes: how it signs in, and its fields.
-fn with_password<H: AccountsHost>(form: &Form, kind: Kind, k: &Kit) -> El {
-    let about = match kind {
-        Kind::Icloud => guide(
-            k,
-            &icons::KEY,
-            "Sign in with an app-specific password",
-            "Make one for Ore in your Apple Account and enter it with your iCloud Mail address, never the \
-             account’s own password.",
-            Some(app_specific_passwords(k)),
-        ),
-        Kind::Gmail => guide(
-            k,
-            &icons::KEY,
-            "Sign in with an app password",
-            "Make one for Ore in your Google Account and enter it with your Gmail address, never the account’s \
-             own password. Google offers them once 2‑Step Verification is on.",
-            Some(app_passwords(k)),
-        ),
-        Kind::Imap => guide(
-            k,
-            &icons::MAIL,
-            "Sign in to your provider’s servers",
-            "Ore keeps your mail in step over IMAP and sends it through SMTP. Your provider’s help pages list its \
-             servers.",
-            None,
-        ),
-    };
-    let email = match kind {
-        Kind::Icloud => "you@icloud.com",
-        Kind::Gmail => "you@gmail.com",
-        Kind::Imap => "you@example.com",
-    };
-    let account = col()
+    let words = text(words).font(k.ty.ui).color(k.c.text_muted).wrap().grow(1.0).min_w(0.0);
+    let waiting = row()
         .w_full()
         .gap(space::SM)
-        .child(entry(form, Field::Name, input::<H>(form, Field::Name, "Your name as recipients see it").autofocus(), k))
-        .child(entry(form, Field::Email, input::<H>(form, Field::Email, email), k))
-        .child(entry(form, Field::Password, password::<H>(form), k));
-    let mut body = col().w_full().gap(space::LG).child(about).child(account);
-    if kind == Kind::Imap {
-        body = body.child(server::<H>(form, Protocol::Imap, "Incoming Mail (IMAP)", k)).child(server::<H>(
-            form,
-            Protocol::Smtp,
-            "Outgoing Mail (SMTP)",
-            k,
-        ));
-    }
-    body
-}
-
-/// Password Required: which account, why, and the password.
-fn renewing<H: AccountsHost>(form: &Form, trial: &Trial, k: &Kit) -> El {
-    let email = &trial.email;
-    let about = match trial.kind {
-        Kind::Icloud => guide(
-            k,
-            &icons::KEY,
-            email,
-            "Enter a new app-specific password. One stops working once you revoke it or change your Apple \
-             Account’s password.",
-            Some(app_specific_passwords(k)),
-        ),
-        Kind::Gmail => guide(
-            k,
-            &icons::KEY,
-            email,
-            "Enter a new app password. One stops working once you revoke it or change your Google Account’s \
-             password.",
-            Some(app_passwords(k)),
-        ),
-        Kind::Imap => guide(k, &icons::KEY, email, "Enter its password to keep its mail in step.", None),
-    };
-    col().w_full().gap(space::LG).child(about).child(entry(form, Field::Password, password::<H>(form).autofocus(), k))
-}
-
-/// What the sheet asks for, and how: `title` and `words` beside `glyph` on its tile, and the
-/// `link` that helps, if there is one.
-fn guide(k: &Kit, glyph: &'static Icon, title: &str, words: &str, link: Option<El>) -> El {
-    let about = col()
-        .grow(1.0)
-        .min_w(0.0)
-        .gap(space::XS)
-        .child(text(title.to_owned()).font(k.ty.ui_medium).color(k.c.text_base).wrap())
-        .child(text(words.to_owned()).font(k.ty.ui).color(k.c.text_muted).wrap())
-        .children(link.map(|link| row().pt(space::XS).child(link)));
-    row()
-        .w_full()
-        .gap(space::MD)
-        .items_start()
-        .child(widgets::glyph_tile(k, glyph, TILE, MARK))
-        .child(about)
-        .key("account-sheet-guide")
-}
-
-/// The password's text field: an app-specific password shows the shape of one.
-fn password<H: AccountsHost>(form: &Form) -> TextInput {
-    let placeholder = match form.kind() {
-        Some(Kind::Icloud) => "xxxx-xxxx-xxxx-xxxx",
-        Some(Kind::Gmail) => "xxxx xxxx xxxx xxxx",
-        Some(Kind::Imap) | None => "",
-    };
-    input::<H>(form, Field::Password, placeholder)
-}
-
-/// One of another kind's servers: where it is, how its connections are made private, and the
-/// username it takes.
-fn server<H: AccountsHost>(form: &Form, protocol: Protocol, title: &str, k: &Kit) -> El {
-    let security = form.security(protocol);
-    let host = input::<H>(form, Field::Host(protocol), &format!("{}.example.com", slug(protocol)));
-    let port = input::<H>(form, Field::Port(protocol), &security.usual_port(protocol).to_string());
-    let place = row()
-        .w_full()
-        .gap(space::SM)
+        .padding(space::SM + space::XS)
         .center_y()
-        .child(el().grow(1.0).min_w(0.0).child(host.build(k).key(key(Field::Host(protocol)))))
-        .child(el().w(PORT_WIDTH).child(port.build(k).key(key(Field::Port(protocol)))));
-    let problem = form.problem(Field::Host(protocol)).or_else(|| form.problem(Field::Port(protocol)));
-    let picked = Security::ALL.iter().position(|&each| each == security);
-    let securities = SegmentedControl::new(&Security::ALL.map(Security::name), picked)
-        .label(format!("{} security", protocol.name()))
-        .fit()
-        .on_pick(move |host: &mut H, picked, _: &mut Tx| {
-            if let Some(&security) = Security::ALL.get(picked) {
-                act(host, Event::Secure(protocol, security));
-            }
-        })
-        .build(k)
-        .key(format!("account-sheet-{}-security", slug(protocol)));
-    let email = form.field(Field::Email).text.trim();
-    let username = if email.is_empty() { "Your email address" } else { email };
-    col()
-        .w_full()
-        .gap(space::SM)
-        .child(text(title).font(k.ty.ui_medium).color(k.c.text_base))
-        .child(labelled(k, "Server", place, problem))
-        .child(labelled(k, "Security", securities, None))
-        .child(entry(form, Field::Username(protocol), input::<H>(form, Field::Username(protocol), username), k))
+        .child(Loader::new().size(LOADER).build(k))
+        .child(words)
+        .children(again);
+    surface::card(k, waiting).key("account-sheet-waiting")
 }
 
-/// `field`'s text field `input` with its label to its left, and what to put right in it under it.
-fn entry(form: &Form, field: Field, input: TextInput, k: &Kit) -> El {
-    labelled(k, label(field, form.kind()), input.build(k).key(key(field)), form.problem(field))
-}
-
-/// The text field for `field`, waiting while Ore signs in.
-fn input<H: AccountsHost>(form: &Form, field: Field, placeholder: &str) -> TextInput {
-    let problem = form.problem(field);
-    let mut input = TextInput::new(form.field(field))
-        .width(None)
-        .label(label(field, form.kind()))
-        .placeholder(placeholder)
-        .spellcheck(field == Field::Name)
-        .invalid(problem.is_some())
-        .read_only(form.phase().is_waiting())
-        .on_edit_opt(move |host: &mut H| host.sheet_mut().field_mut(field))
-        .on_change(|host: &mut H, _: &mut Tx| act(host, Event::Edited))
-        .on_submit(|host: &mut H, _: &mut Tx| submit(host));
-    if matches!(field, Field::Password | Field::FounderCode) {
-        input = input.secure();
-    }
-    if let Some(why) = problem {
-        input = input.description(why);
-    }
-    input
-}
-
-/// `control` beside its `label`, with `problem` under it.
-fn labelled(k: &Kit, label: &str, control: El, problem: Option<&str>) -> El {
-    let name =
-        text(label.to_owned()).font(k.ty.ui).color(k.c.text_muted).align(Align::End).w(LABEL_WIDTH).a11y_hidden();
-    let line = row().w_full().gap(space::SM).center_y().child(name).child(el().grow(1.0).min_w(0.0).child(control));
-    col().w_full().gap(space::XS).child(line).children(problem.map(|why| {
-        row()
-            .w_full()
-            .gap(space::SM)
-            .child(el().w(LABEL_WIDTH))
-            .child(text(why.to_owned()).font(k.ty.caption()).color(k.c.danger.fg).wrap().grow(1.0).min_w(0.0))
-    }))
-}
-
-fn app_specific_passwords(k: &Kit) -> El {
-    Link::new("Create an App-Specific Password…")
-        .href(APP_SPECIFIC_PASSWORDS)
-        .help("Opens your Apple Account’s Sign-In and Security page")
-        .build(k)
-        .key("account-sheet-app-specific-passwords")
-}
-
-fn app_passwords(k: &Kit) -> El {
-    Link::new("Create an App Password…")
-        .href(APP_PASSWORDS)
-        .help("Opens your Google Account’s App Passwords page")
-        .build(k)
-        .key("account-sheet-app-passwords")
-}
-
-/// At its start, what Ore waits for while it does; then Cancel, and Sign In or Save.
+/// Back to the providers, while an account is added; then Cancel, and the one that signs in.
 fn footer<H: AccountsHost>(form: &Form, k: &Kit) -> El {
-    let waiting = waiting_for(form).map(|words| {
-        row()
-            .gap(space::SM)
-            .center_y()
-            .child(Loader::new().size(14.0).build(k))
-            .child(text(words).font(k.ty.ui).color(k.c.text_muted))
-            .key("account-sheet-signing-in")
+    let back = form.goes_back().then(|| {
+        Button::new("Back")
+            .variant(ButtonVariant::GhostMuted)
+            .on_press(|host: &mut H| act(host, Event::Choose))
+            .build(k)
+            .key("account-sheet-back")
     });
-    let yes = match (form.service(), form.purpose()) {
-        (Some(service), _) => format!("Sign In with {}…", service.name()),
-        (None, Purpose::Renew { .. }) => "Save".to_owned(),
+    let signing_in = *form.phase() == Phase::SigningIn;
+    let says = match (form.service(), form.purpose()) {
+        _ if signing_in => "Signing In…".to_owned(),
+        (Some(service), _) => format!("Continue with {}", service.name()),
+        (None, Purpose::Renew { .. }) => "Reconnect".to_owned(),
         (None, _) => "Sign In".to_owned(),
     };
-    let mut submit_button = Button::new(yes).variant(ButtonVariant::Submit).on_press(|host: &mut H| submit(host));
+    let mut submit_button = Button::new(says).variant(ButtonVariant::Submit).on_press(|host: &mut H| submit(host));
+    if signing_in {
+        let k = k.clone();
+        submit_button = submit_button.leading_with(move |ink| Loader::new().size(LOADER).color(ink).build(&k));
+    }
     if !form.can_submit() {
         submit_button = submit_button.state(State::Disabled);
     }
@@ -364,7 +270,7 @@ fn footer<H: AccountsHost>(form: &Form, k: &Kit) -> El {
         .w_full()
         .gap(space::SM)
         .center_y()
-        .children(waiting)
+        .children(back)
         .child(el().grow(1.0))
         .child(
             Button::new("Cancel")
@@ -373,53 +279,4 @@ fn footer<H: AccountsHost>(form: &Form, k: &Kit) -> El {
                 .key("account-sheet-cancel"),
         )
         .child(submit_button.build(k).key("account-sheet-submit").default_button())
-}
-
-/// What Ore waits for, while it does.
-fn waiting_for(form: &Form) -> Option<String> {
-    match form.phase() {
-        Phase::Entering(_) => None,
-        Phase::SigningIn => Some("Signing in…".to_owned()),
-        Phase::InBrowser(Browser::Opening) => {
-            form.service().map(|service| format!("Opening {}’s page…", service.name()))
-        }
-        Phase::InBrowser(Browser::Opened(_) | Browser::Unopened { .. }) => {
-            Some("Waiting for you to sign in…".to_owned())
-        }
-    }
-}
-
-/// What `field` is called on a form for an account of `kind`.
-fn label(field: Field, kind: Option<Kind>) -> &'static str {
-    match field {
-        Field::Name => "Name",
-        Field::Email => "Email",
-        Field::Password if kind == Some(Kind::Icloud) => "App-Specific Password",
-        Field::Password if kind == Some(Kind::Gmail) => "App Password",
-        Field::Password => "Password",
-        Field::Host(_) => "Server",
-        Field::Port(_) => "Port",
-        Field::Username(_) => "Username",
-        Field::FounderCode => "Secret Code",
-    }
-}
-
-/// The element key of `field`'s text field.
-pub(crate) fn key(field: Field) -> String {
-    match field {
-        Field::Name => "account-sheet-name".to_owned(),
-        Field::Email => "account-sheet-email".to_owned(),
-        Field::Password => "account-sheet-password".to_owned(),
-        Field::Host(protocol) => format!("account-sheet-{}-host", slug(protocol)),
-        Field::Port(protocol) => format!("account-sheet-{}-port", slug(protocol)),
-        Field::Username(protocol) => format!("account-sheet-{}-username", slug(protocol)),
-        Field::FounderCode => "account-sheet-founder-code".to_owned(),
-    }
-}
-
-fn slug(protocol: Protocol) -> &'static str {
-    match protocol {
-        Protocol::Imap => "imap",
-        Protocol::Smtp => "smtp",
-    }
 }

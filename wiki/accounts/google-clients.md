@@ -15,8 +15,8 @@ Gmail เข้าได้สามทาง เพราะไม่มีท�
 | ทาง | ใช้ได้กับ | ใช้ไม่ได้เมื่อ |
 |---|---|---|
 | App Password | Gmail ส่วนตัวที่เปิด 2-Step Verification | account ของที่ทำงานหรือสถานศึกษา และ Advanced Protection [ไม่มีให้สร้าง](https://support.google.com/accounts/answer/185833?hl=en); ไปไม่ถึงปฏิทิน |
-| OAuth JSON: client ของผู้ใช้เอง | account ที่สร้าง client ใน Google Cloud ได้ | ผู้ดูแล Workspace ไม่ให้ app นอกเข้าถึง Gmail |
-| Founder Google: client ของ founder | คนที่ founder ให้ Secret Code | เต็มโควตาผู้ใช้ของ client หรือผู้ดูแล Workspace ไม่ให้ |
+| Google Sign‑In ด้วย client ของผู้ใช้เอง | account ที่สร้าง client ใน Google Cloud ได้ | ผู้ดูแล Workspace ไม่ให้ app นอกเข้าถึง Gmail |
+| Google Sign‑In ด้วย client ของ founder (ลิงก์ Have an invite code?) | คนที่ founder ให้ Invite Code | เต็มโควตาผู้ใช้ของ client หรือผู้ดูแล Workspace ไม่ให้ |
 
 `gmail.modify` เป็น restricted scope: client ที่ให้คนทั่วไปใช้ต้องผ่าน verification และ
 [security assessment ทุกปี](https://developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification).
@@ -29,7 +29,7 @@ Gmail เข้าได้สามทาง เพราะไม่มีท�
   key ของ service account, ไฟล์ที่ไม่มี secret. endpoint ใช้ของ Ore เสมอ ไม่ใช่ที่ไฟล์บอก: ไฟล์ที่แต่งขึ้นจึงส่งการ sign in ไปที่อื่นไม่ได้
 - **Google ให้ดาวน์โหลด JSON ตอนสร้างเท่านั้น** และลบ client ที่ไม่ถูกใช้ 6 เดือน ([Google](https://support.google.com/cloud/answer/15549257?hl=en));
   client ที่หายหรือ secret ที่เปลี่ยน → `ClientGone` ([Sign in ผ่านเว็บ](web-sign-in.md)) → Reconnect… แล้วเลือกไฟล์ใหม่
-- **ลิงก์ Make a Client in Google Cloud… ไปที่ [personal use](https://support.google.com/cloud/answer/15544987?hl=en)** — client ที่คนสร้างใช้ได้คนเดียว: ไม่ต้อง verify, ไม่มีหน้าเตือน,
+- **ลิงก์ Open Google Cloud ไปที่ [personal use](https://support.google.com/cloud/answer/15544987?hl=en)** — client ที่คนสร้างใช้ได้คนเดียว: ไม่ต้อง verify, ไม่มีหน้าเตือน,
   ไม่มีโควตา 100 คน และ token ไม่หมดอายุใน 7 วัน. ต้องสร้างด้วย account เดียวกับที่จะเพิ่ม. ลิงก์ขอให้เปิด API ให้ด้วย แต่ยังไม่ได้ลองกับหน้าจริงของ Google ซึ่งต้อง sign in
 - **API ที่ยังปิด รู้ก่อนเก็บอะไร** — หลัง sign in ถาม Gmail หนึ่งครั้ง (`gmail::shut_out`): API ปิด → บอกบน sheet พร้อมลิงก์เปิดใน project ของ client (เลข project คือส่วนหน้าของ
   client id), ผู้ดูแลไม่ให้ → บอก client id ที่ผู้ดูแลต้องอนุญาต; Gmail ตอบไม่ได้ชั่วคราว → เพิ่มตามปกติ
@@ -43,7 +43,7 @@ Ore ไม่มี server จึงไม่มีใครตรวจ code �
 - ที่มันกันไม่ได้: คนที่ได้ code ไปแล้วได้ client ไปด้วย และส่งต่อได้. ถอนรายคนไม่ได้; ถอนทุกคน = เปลี่ยน secret หรือลบ client ที่ Google (account ที่ใช้อยู่ได้ Reconnect…)
   แล้วออก release ด้วย client และ code ใหม่
 - โควตาและหน้าเตือนข้างบนเป็นของ client ตัวนี้ ทุกคนที่ใช้ code นับรวมกัน
-- `ORE_FOUNDER_CLIENT` = ผลของ example `seal` ตอนเริ่ม หรือตอน build ([release](../tooling/release.md)); ไม่มีหรืออ่านไม่ออก → ไม่ offer Founder Google
+- `ORE_FOUNDER_CLIENT` = ผลของ example `seal` ตอนเริ่ม หรือตอน build ([release](../tooling/release.md)); ไม่มีหรืออ่านไม่ออก → ไม่มีลิงก์ Have an invite code?
 
 ## เก็บ client ไว้กับ account
 

@@ -1,6 +1,6 @@
 [package]
 name = "ore-feature-accounts"
-description = "Ore's Add Account and Password Required sheets, and the welcome page before any account"
+description = "Ore's Add Account and Reconnect Account sheets, and the welcome page before any account"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
