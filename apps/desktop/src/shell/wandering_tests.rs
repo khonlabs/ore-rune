@@ -57,6 +57,8 @@ const CHORDS: [char; 13] = ['n', 'r', 'j', 't', 'z', 'a', ',', 'f', '1', '2', '3
 const SHIFTED: [char; 2] = ['b', 'n'];
 /// Panes that float over the others in a narrow window, carried in and out of it beside their layout.
 const FLOATING: [&str; 2] = ["sidebar-pane/pane-content", "calendar-details"];
+/// Of [`ElementInfo::live_intent`]: a live binding carries the element, or what holds it.
+const CARRIED: u32 = 1;
 
 /// Draws numbers from a seed, the same ones each time (xorshift).
 struct Dice(u64);
@@ -311,7 +313,9 @@ fn astray(elements: &[ElementInfo]) -> Vec<String> {
         // A scroll bar is put where its list is drawn, with no layout of its own.
         let is_laid_out = e.target[2] > 0.0 || e.target[3] > 0.0;
         let floats = FLOATING.iter().any(|pane| e.path.contains(pane));
-        if e.exiting || e.flying || e.scale != 1.0 || floats || !is_laid_out {
+        // The header held at the top of the list, say, which the scroll moves.
+        let carried = e.live_intent & CARRIED != 0;
+        if e.exiting || e.flying || e.scale != 1.0 || floats || carried || !is_laid_out {
             continue;
         }
         let laid =

@@ -66,6 +66,12 @@ fn scale_of_mail() {
         rt.wheel(x + w / 2.0, y + h / 2.0, -240.0);
         rt.frame(1.0 / 60.0);
     });
+    times(rt, "scroll it half a second", |rt, _| {
+        for _ in 0..30 {
+            rt.wheel(x + w / 2.0, y + h / 2.0, -20.0);
+            rt.frame(1.0 / 60.0);
+        }
+    });
     let first = message_list::rows(&rt.state)[0];
     rt.update(|app, _| app.open_message(first));
     settle(rt, &woken);

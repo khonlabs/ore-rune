@@ -6,8 +6,6 @@
 //! own. Neither opens nor chooses anything. Their own mail, such as a reply they sent, moves the
 //! list to stay at its top but brings no button and no glide.
 
-use std::ops::Range;
-
 use ore_core::newer::Reveal;
 use ore_core::{MailStore, MessageId, Timestamp};
 use ore_ui::{Scheme, icons, space, surface};
@@ -34,6 +32,9 @@ pub(crate) enum Place {
     /// top showed then, are new to the person.
     Behind { list: List, since: Timestamp },
 }
+
+/// How far down the list is at its top still, as where it is scrolled rounds, in points.
+const ROUNDS: f32 = 1.0;
 
 /// What moves the [`Place`] on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,14 +108,13 @@ pub fn came<H: MessageListHost>(host: &mut H, before: &Shown, after: &Shown, tx:
     follow(host, effect, tx);
 }
 
-/// The rows `whole` are wholly in view: the list is at its top while the first is. True when that
-/// moved its [`Place`] on. Rune reports them as soon as they change, frame by frame.
-pub(crate) fn in_view<H: MessageListHost>(host: &mut H, whole: Range<usize>) -> bool {
-    let at_top = whole.start == 0 && !whole.is_empty();
+/// The list is scrolled `down` from its top: at it while its first row is wholly in view. True when
+/// the [`button`] goes for it.
+pub(crate) fn scrolled<H: MessageListHost>(host: &mut H, down: f32) -> bool {
     let place = &mut host.message_list_mut().place;
-    let was = *place;
-    let _none = step(place, Event::AtTop(at_top));
-    *place != was
+    let behind = matches!(place, Place::Behind { .. });
+    let _none = step(place, Event::AtTop(down <= ROUNDS));
+    behind && !matches!(place, Place::Behind { .. })
 }
 
 /// The button floating at the foot of the list while mail newer than its top waits above the rows

@@ -29,8 +29,8 @@ sources:
 - **แถบ (`message-list/tabs`)** — แสดงเหนือ list เฉพาะ scope ที่เป็น inbox (All Inboxes หรือ mailbox `MailboxRole::Inbox`) และ
   ไม่ใช่ผลค้นหา; `MessageList::tab: Option<Category>` (None = All) เป็นของทุก inbox, เริ่มที่ All ทุกครั้งที่เปิด Ore;
   `rune_kit::headless::Tabs` (tablist, ←/→) แต่ละแท็บเป็นปุ่มมุมมน (`radius.sm`) ที่มีไอคอนของหมวด, ชื่อเมื่อเลือกหรือลากมาวาง (ไม่งั้นเป็น
-  tooltip) และจำนวนที่ยังไม่อ่าน; แคบเกินก็ scroll แนวนอน; แท็บว่างบอก "Promotions is empty"; เลือกแท็บ → `Choice::Relisted`
-  ของ selection (ข้อความที่เปิดคงเปิด); scroll จำต่อแท็บ
+  tooltip) และจำนวนที่ยังไม่อ่าน; แคบเกินก็ scroll แนวนอน; แท็บว่างบอก "Promotions is empty"; เลือกแท็บ → หลายแถวที่เลือกเหลือเฉพาะที่แท็บแสดง
+  (`keep_to_rows`; ข้อความที่เปิดคงเปิด); scroll จำต่อแท็บ
 - **ย้ายเมลข้ามแท็บ** — ลากแถวไปวางบนแท็บหมวด (`takes`) หรือคลิกขวา › Move to Tab ▸ (`reader/sorting`: เฉพาะเมลใน Inbox
   และเมื่อมีแท็บ; หมวดที่ทุกข้อความอยู่มีเครื่องหมายถูก) → `MessageListHost::sort` / `MailIntent` `Sort`
 - **ไปหาเมล** — ทุกทาง (notification, แชต) ผ่าน `App::go_to`: ไปที่ scope ก่อน แล้ว `message_list::reveal(host, message)` เลือกแท็บใน
