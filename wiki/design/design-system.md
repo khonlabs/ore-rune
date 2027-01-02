@@ -107,8 +107,8 @@ sources:
   เริ่มมาแบบช่องแชตซึ่ง Return คือส่ง ช่องที่ไม่มีอะไรให้ส่งจึงกด Return แล้วเงียบ; `TextArea::new` ตรง ๆ clippy ไม่ให้ เว้นช่องของ
   [แชตกับผู้ช่วย](../app/assistant-chat.md) ซึ่ง Return ถาม และ ⇧Return ขึ้นบรรทัดใหม่),
   empty state, unread dot, avatar (initials บนวงกลม `layer_02`, ซ่อนจาก assistive technology เพราะชื่ออยู่ข้าง ๆ),
-  `glyph_tile` (glyph สี accent บน tile `layer_02` มุมโค้ง 2/9 ของด้าน: mark ของ welcome และ guide ของ sheet account — ซ่อนจาก
-  assistive technology เพราะคำอยู่ข้าง ๆ), `file_tile` (ชนิดของไฟล์: นามสกุลไม่เกินสี่ตัวบนสีของมัน หรือ glyph ไฟล์ — ตัวอักษร
+  `glyph_tile` (glyph สี accent บน tile `layer_02` มุมโค้ง 2/9 ของด้าน: mark ของ welcome และหัวของ sheet account — ซ่อนจาก
+  assistive technology เพราะคำอยู่ข้าง ๆ), `letter_tile` (tile เดียวกันที่มีตัวอักษรไม่เกินสามตัวแทน glyph: ผู้ให้บริการเมลที่ไม่มี glyph ของตัวเอง), `file_tile` (ชนิดของไฟล์: นามสกุลไม่เกินสี่ตัวบนสีของมัน หรือ glyph ไฟล์ — ตัวอักษร
   และมุมเป็นสัดส่วนของด้าน จึงใช้ได้ทุกขนาด),
   `chip` (ป้ายเล็กปลายมนสูง `CHIP` 24: glyph + คำ), `marked_text` (คำที่ค้นเจอเป็นตัวหนา) และ `dialog_body` (เนื้อหาใน rune-kit `Dialog` เยื้องเท่า title/ปุ่ม
   ตาม `DialogMetrics::padding` เพราะ Dialog pad แค่ header กับ footer; `dialog_inset` คือระยะนั้น; `dialog_text` เมื่อเนื้อหา

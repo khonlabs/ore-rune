@@ -610,16 +610,20 @@ const ALL: &[Scene] = &[
     ("settings-reconnect", reconnecting::settings),
     // Before any account: the welcome, with the way to add each kind.
     ("welcome", |s: &mut App| s.store.replace(MailStore::new())),
-    // Add Account over the welcome, an iCloud Mail address and its app-specific password entered.
-    ("add-account", adding::icloud),
-    // Add Account for any other provider's servers, over the mail.
+    // Add Account over the mail, on the providers to choose among.
+    ("add-account", adding::choosing),
+    // …on iCloud Mail, over the welcome: an address and its app-specific password entered.
+    ("add-account-icloud", adding::icloud),
+    // …on a provider whose servers Ore knows.
+    ("add-account-preset", adding::preset),
+    // …on any other, its servers entered.
     ("add-account-other", adding::other),
     // …signing in with the iCloud Mail address.
     ("signing-in", adding::icloud_signing_in),
     // …and iCloud Mail turning the password down.
     ("sign-in-refused", adding::icloud_refused),
-    // Password Required for the personal account, whose servers turned its password down.
-    ("password-required", adding::password_required),
+    // Reconnect Account for the personal account, whose servers turned its password down.
+    ("reconnect-password", adding::password_again),
     // Add Account on Gmail, over the welcome: an address and its app password entered, as Google shows it.
     ("add-account-gmail", adding::gmail),
     // …and Google turning the password down.
@@ -634,14 +638,14 @@ const ALL: &[Scene] = &[
     ("gmail-in-browser", adding::in_browser),
     // …and signed in, the Gmail API off for the client.
     ("gmail-api-off", adding::api_off),
-    // …through the founder's client, the secret code entered.
+    // …through the founder's client, the invite code entered.
     ("add-account-gmail-founder", adding::founder),
     // Add Account on Outlook: the person signs in on Microsoft's page.
     ("add-account-outlook", adding::outlook),
-    // Sign In Required for the work account, whose sign-in Google took back…
-    ("sign-in-required", adding::sign_in_required),
+    // Reconnect Account for the work account, whose sign-in Google took back…
+    ("reconnect-google", adding::page_again),
     // …and whose client Ore doesn't keep: the person gives one.
-    ("sign-in-required-client", adding::client_required),
+    ("reconnect-google-client", adding::client_again),
 ];
 
 /// The mail file the `failed` and `start-over` scenes couldn't open.

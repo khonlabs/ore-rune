@@ -1,8 +1,8 @@
-//! The sheet that adds an account or renews its sign-in, as one state machine: closed, or open on
-//! a form the person fills in, which waits while Ore signs in with what they entered, or while the
-//! person signs in on their service's page in their browser. The file of a Google client they chose
-//! has a state of its own on it ([`ClientFile`]), as Ore reads it while they go on. [`step`] moves the
-//! sheet on and returns what the host is to do.
+//! The sheet that adds an account or renews its sign-in, as one state machine: closed, open on the
+//! providers the person chooses among, or open on a form they fill in, which waits while Ore signs in
+//! with what they entered, or while the person signs in on their service's page in their browser. The
+//! file of a Google client they chose has a state of its own on it ([`ClientFile`]), as Ore reads it
+//! while they go on. [`step`] moves the sheet on and returns what the host is to do.
 
 use std::path::PathBuf;
 
@@ -10,7 +10,7 @@ use ore_core::adding::{
     self, Access, Entered, EnteredServer, Failure, Field, GoogleClient, Kind, Offer, Problem, Reconnection, Renewal,
     Service, Trial, Via, WebSignIn,
 };
-use ore_core::{Account, AccountId, MailStore, Protocol, Secret, Security};
+use ore_core::{Account, AccountId, MailStore, Protocol, Secret, Security, Server, Servers};
 use rune::TextEdit;
 
 /// The sheet.
@@ -18,19 +18,21 @@ use rune::TextEdit;
 pub enum Sheet {
     #[default]
     Closed,
+    /// Add Account, before the person has chosen whose mail to add.
+    Choosing,
     Open(Box<Form>),
 }
 
 impl Sheet {
     pub fn is_open(&self) -> bool {
-        matches!(self, Self::Open(_))
+        !matches!(self, Self::Closed)
     }
 
-    /// The form open, if the sheet is.
+    /// The form, if the sheet is open on one.
     pub fn form(&self) -> Option<&Form> {
         match self {
             Self::Open(form) => Some(form),
-            Self::Closed => None,
+            Self::Closed | Self::Choosing => None,
         }
     }
 
@@ -47,7 +49,7 @@ impl Sheet {
     pub fn field_mut(&mut self, field: Field) -> Option<&mut TextEdit> {
         match self {
             Self::Open(form) => Some(form.field_mut(field)),
-            Self::Closed => None,
+            Self::Closed | Self::Choosing => None,
         }
     }
 }
@@ -136,6 +138,14 @@ impl ServerFields {
         Self { host: TextEdit::default(), port: TextEdit::default(), username: TextEdit::default(), security }
     }
 
+    /// Filled in with where `server` is. Its port is left to its security, and its username to the
+    /// address, as the form says.
+    fn at(server: &Server) -> Self {
+        let mut fields = Self::new(server.security);
+        fields.host.replace_text(&server.host);
+        fields
+    }
+
     fn entered(&self) -> EnteredServer {
         EnteredServer {
             host: self.host.text.clone(),
@@ -218,6 +228,15 @@ impl Form {
             Purpose::Add(Offer::Password(kind)) => Some(*kind),
             Purpose::Renew { trial, .. } => Some(trial.kind),
             Purpose::Add(Offer::Web(_)) | Purpose::SignInAgain { .. } => None,
+        }
+    }
+
+    /// The servers Ore knows for the address entered, while it adds an account of a provider whose servers
+    /// it knows ([`Kind::Preset`]).
+    pub fn preset_servers(&self) -> Option<Servers> {
+        match &self.purpose {
+            Purpose::Add(Offer::Password(Kind::Preset(preset))) => Some(preset.servers(self.email.text.trim())),
+            _ => None,
         }
     }
 
@@ -308,6 +327,12 @@ impl Form {
         }
     }
 
+    /// Whether the person may go back from it to the providers: while they add an account, and Ore
+    /// doesn't sign in to it.
+    pub fn goes_back(&self) -> bool {
+        matches!(self.purpose, Purpose::Add(_)) && !self.phase.is_waiting()
+    }
+
     /// Whether Ore can try what was entered: it waits for the person, and every field a sign-in
     /// can't do without has something in it. What they hold is read once the person tries. A
     /// sign-in on a service's page asks for no more than the client the person gives for it.
@@ -318,14 +343,9 @@ impl Form {
         let filled = |edit: &TextEdit| !edit.text.trim().is_empty();
         let password = |kind: Kind| !kind.password(&self.password.text).is_empty();
         match &self.purpose {
-            Purpose::Add(Offer::Password(kind @ (Kind::Icloud | Kind::Gmail))) => {
-                password(*kind) && self.email.text.contains('@')
-            }
-            Purpose::Add(Offer::Password(Kind::Imap)) => {
-                password(Kind::Imap)
-                    && self.email.text.contains('@')
-                    && filled(&self.imap.host)
-                    && filled(&self.smtp.host)
+            Purpose::Add(Offer::Password(kind)) => {
+                let named = *kind != Kind::Imap || filled(&self.imap.host) && filled(&self.smtp.host);
+                password(*kind) && self.email.text.contains('@') && named
             }
             Purpose::Renew { trial, .. } => password(trial.kind),
             Purpose::Add(Offer::Web(via)) | Purpose::SignInAgain { through: Again::Given { via, .. }, .. } => match via
@@ -382,7 +402,7 @@ impl Form {
         match (via, &self.client) {
             (Via::Microsoft, _) => Ok(Access::Microsoft),
             (Via::OwnGoogle, ClientFile::Read(client)) => Ok(Access::OwnGoogle(client.clone())),
-            (Via::OwnGoogle, _) => Err(Said::Servers("Choose your client’s JSON file first.".to_owned().into())),
+            (Via::OwnGoogle, _) => Err(Said::Servers("Choose your client file first.".to_owned().into())),
             (Via::FounderGoogle, _) => {
                 adding::founder_code(&self.founder_code.text).map(Access::FounderGoogle).map_err(Said::Field)
             }
@@ -403,16 +423,17 @@ pub enum Attempt {
 /// What happens to the sheet.
 #[derive(Clone, Debug)]
 pub enum Event<'a> {
-    /// Add Account: the sheet opens on the form for what is offered.
+    /// Add Account, or Back on one of its forms: the sheet shows the providers to choose among.
+    Choose,
+    /// What to add was chosen: the sheet opens on its form.
     Add(Offer),
     /// Reconnect…: the sheet opens on what `account` signs in with.
     Renew(&'a Account),
-    /// Another kind of account was picked, while one is added. Picking the mail added already keeps
-    /// the way the person chose to add it ([`Offer::ways`]).
-    Pick(Offer),
     /// Another way to add the same mail was picked, while one is added: Gmail on Google's page rather
-    /// than with an app password, say.
-    PickWay(Offer),
+    /// than with an app password, say ([`Offer::turns_to`]).
+    Turn(Offer),
+    /// The person is to name the servers of a provider themselves, starting from those Ore knows.
+    EditServers,
     /// Whether Ore kept the client `account` signed in through before.
     ClientKept { account: AccountId, kept: bool },
     /// Which client to sign in again through was picked: one the person gives, or none for the one
@@ -456,7 +477,19 @@ pub enum Effect {
 /// Moves the sheet on by `event`.
 pub fn step(sheet: &mut Sheet, event: Event<'_>) -> Effect {
     match (&mut *sheet, event) {
-        (Sheet::Closed, Event::Add(offer)) => open(sheet, Purpose::Add(offer)),
+        (Sheet::Closed, Event::Choose) => {
+            *sheet = Sheet::Choosing;
+            Effect::None
+        }
+        (Sheet::Open(form), Event::Choose) if form.goes_back() => {
+            *sheet = Sheet::Choosing;
+            Effect::None
+        }
+        (Sheet::Choosing, Event::Cancel) => {
+            *sheet = Sheet::Closed;
+            Effect::None
+        }
+        (Sheet::Closed | Sheet::Choosing, Event::Add(offer)) => open(sheet, Purpose::Add(offer)),
         (Sheet::Closed, Event::Renew(account)) => match renewal(account) {
             Some(purpose) => open(sheet, purpose),
             None => Effect::None,
@@ -522,20 +555,19 @@ fn open(sheet: &mut Sheet, purpose: Purpose) -> Effect {
 /// Moves on a form the person is filling in.
 fn enter(form: &mut Form, event: Event<'_>) -> Effect {
     match event {
-        Event::Pick(offer) => {
+        Event::Turn(way) => {
             if let Purpose::Add(added) = form.purpose
-                && !added.ways().contains(&offer)
+                && added.turns_to(way)
             {
-                form.purpose = Purpose::Add(offer);
+                form.purpose = Purpose::Add(way);
                 form.phase = Phase::Entering(None);
             }
         }
-        Event::PickWay(way) => {
-            if let Purpose::Add(added) = form.purpose
-                && added != way
-                && added.ways().contains(&way)
-            {
-                form.purpose = Purpose::Add(way);
+        Event::EditServers => {
+            if let Some(Servers { imap, smtp }) = form.preset_servers() {
+                form.imap = ServerFields::at(&imap);
+                form.smtp = ServerFields::at(&smtp);
+                form.purpose = Purpose::Add(Offer::OTHER);
                 form.phase = Phase::Entering(None);
             }
         }

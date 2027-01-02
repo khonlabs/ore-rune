@@ -1,14 +1,17 @@
 //! The window before Ore has any account: Ore's mark, a word of welcome, and the way in. Gmail,
-//! the mail most people add, is the one emphasised button, with how it signs in under it; every
-//! other kind of account Ore can add is a row in one list below. A line at the foot says where
+//! the mail most people add, is the one emphasised button, with how it signs in under it; the other
+//! mail most people have is a row each in one list below, which ends in the way to every other
+//! provider. A line at the foot says where
 //! the mail is kept. In a window too short for all of it, it scrolls.
 
-use ore_core::adding::{Kind, Offer, Via};
+use ore_core::adding::{Kind, Offer};
 use ore_ui::{Contrast, Scheme, icons, space, widgets};
-use rune::{Align, El, Icon, Image, ScrollSpec, SurfaceFit, TextStyle, col, el, icon, row, text};
+use rune::{Align, El, Image, ScrollSpec, SurfaceFit, TextStyle, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 
-use crate::{AccountsHost, add, offers};
+use crate::picker::apart;
+use crate::provider::{self, Choice};
+use crate::{AccountsHost, Event, add, offers};
 
 /// The column the welcome stands in: a comfortable line to read, and room for a row's name and
 /// what it says beside its tile.
@@ -23,11 +26,6 @@ const MARK_ROUNDING: f32 = 2.0 / 9.0;
 const TITLE: (f32, f32) = (28.0, 34.0);
 /// A title's weight: the medium every leading word in the window takes.
 const TITLE_WEIGHT: f32 = ore_ui::display::MEDIUM;
-/// A row's tile, and the glyph on it.
-const ROW_TILE: f32 = 4.0 * space::GRID;
-const ROW_GLYPH: f32 = 2.0 * space::GRID;
-/// The room around a row's tile and words, and between them.
-const ROW_INSET: f32 = space::SM + space::XS;
 /// The lines around the rows and between them.
 const LINE: f32 = 1.0;
 /// The glyph beside the line at the foot.
@@ -46,7 +44,7 @@ pub fn view<H: AccountsHost>(host: &H, scheme: &Scheme, mark: Option<&Image>) ->
         .child(mark_of(scheme, mark))
         .child(greeting(k).mt(space::LG))
         .child(first_choice::<H>(k, first).mt(space::XL))
-        .children((!others.is_empty()).then(|| other_choices::<H>(k, &others).mt(space::LG)))
+        .child(other_choices::<H>(k, &others).mt(space::LG))
         .child(foot(k).mt(space::XL));
     // Centred in the window while it fits, and from the top, scrolling, in one too short for it.
     let page = col().w_full().grow(1.0).center().padding(space::XL).child(content);
@@ -101,69 +99,29 @@ fn first_choice<H: AccountsHost>(k: &Kit, offer: Offer) -> El {
     col().w_full().gap(space::SM).items_center().child(button).child(how)
 }
 
-/// Every other kind of account, a row each in one list, under a line that sets them apart from
-/// the first choice.
+/// Every other choice, a row each in one list under a line that sets them apart from the first:
+/// `offers`, then the providers left, which Add Account lists.
 fn other_choices<H: AccountsHost>(k: &Kit, offers: &[Offer]) -> El {
-    let last = offers.len().saturating_sub(1);
     // Rows fill the list to its edge, their hover rounded as the list's corners are.
     let round = k.radius.lg - LINE;
     let mut list = col().w_full().border(LINE, k.c.border_muted).radius(k.radius.lg).key("welcome-others");
     for (at, &offer) in offers.iter().enumerate() {
-        if at > 0 {
-            // From where the words start, as a list's lines run.
-            let between = el().h(LINE).grow(1.0).fill(k.c.border_muted);
-            list = list.child(row().w_full().pl(ROW_INSET + ROW_TILE + ROW_INSET).child(between).a11y_hidden());
-        }
         let top = if at == 0 { round } else { 0.0 };
-        let bottom = if at == last { round } else { 0.0 };
-        list = list.child(other_choice::<H>(k, offer, [top, top, bottom, bottom]));
+        // From where the words start, as a list's lines run.
+        let between = el().h(LINE).grow(1.0).fill(k.c.border_muted);
+        list = list
+            .child(Choice::of(offer).row::<H>(k, [top, top, 0.0, 0.0]).key(key(offer)))
+            .child(row().w_full().pl(provider::ROW_WORDS).child(between).a11y_hidden());
     }
+    let another = Choice {
+        name: "Another Provider",
+        covers: "Yahoo, Zoho, Fastmail or any other mail server",
+        marked: Offer::OTHER,
+        does: Event::Choose,
+    };
+    let top = if offers.is_empty() { round } else { 0.0 };
+    list = list.child(another.row::<H>(k, [top, top, round, round]).key(key(Offer::OTHER)));
     col().w_full().gap(space::MD).child(apart(k, "or add another account")).child(list)
-}
-
-/// A line across the column, `says` in its middle.
-fn apart(k: &Kit, says: &str) -> El {
-    let line = || el().h(LINE).grow(1.0).fill(k.c.border_muted);
-    row()
-        .w_full()
-        .gap(space::SM)
-        .center_y()
-        .child(line())
-        .child(text(says.to_owned()).font(k.ty.caption()).color(k.c.text_faint))
-        .child(line())
-}
-
-/// A kind of account in the list: its glyph on a tile, its name and what it covers, and a chevron;
-/// pressed, Add Account opens on its form. `corners` round it where it meets the list's.
-fn other_choice<H: AccountsHost>(k: &Kit, offer: Offer, corners: [f32; 4]) -> El {
-    let (name, covers) = (offer.name(), covers(offer));
-    let tile = el()
-        .size(ROW_TILE, ROW_TILE)
-        .radius(k.radius.md)
-        .fill(k.c.layer_02)
-        .center()
-        .a11y_hidden()
-        .child(icon(glyph(offer), ROW_GLYPH).color(k.c.icon_base));
-    let words = col()
-        .grow(1.0)
-        .min_w(0.0)
-        .child(text(name).font(k.ty.ui_medium).color(k.c.text_base).truncate())
-        .child(text(covers).font(k.ty.caption()).color(k.c.text_muted).truncate());
-    let choice = row()
-        .w_full()
-        .gap(ROW_INSET)
-        .padding(ROW_INSET)
-        .center_y()
-        .corners(corners)
-        .focusable(true)
-        .role("button")
-        .label(format!("{name}, {covers}"))
-        .on_press(move |host: &mut H| add(host, offer))
-        .child(tile)
-        .child(words)
-        .child(icon(&icons::DISCLOSURE, ROW_GLYPH).color(k.c.icon_faint).a11y_hidden())
-        .key(key(offer));
-    k.interactive(choice)
 }
 
 /// Where the mail goes, at the foot: kept here, never on servers of Ore's own.
@@ -182,46 +140,18 @@ fn foot(k: &Kit) -> El {
         .key("welcome-foot")
 }
 
-/// How an account added as `offer` signs in, in a sentence or two, under the first choice.
+/// How an account added as `offer` signs in, in a sentence, under the first choice.
 fn signs_in(offer: Offer) -> String {
     match offer {
+        Offer::Password(Kind::Gmail) => "With an app password, or on Google’s own page.".to_owned(),
+        Offer::Password(kind) => format!("You’ll sign in with your {}.", kind.passcode().name().to_lowercase()),
         Offer::Web(via) => {
             format!("You’ll sign in on {}’s own page. Ore never sees your password.", via.service().name())
         }
-        Offer::Password(Kind::Gmail) => "With an app password, or on Google’s own page.".to_owned(),
-        Offer::Password(Kind::Icloud) => {
-            "You’ll sign in with an app-specific password from your Apple Account.".to_owned()
-        }
-        Offer::Password(Kind::Imap) => "You’ll enter your provider’s servers and your password.".to_owned(),
-    }
-}
-
-/// What a row of `offer` covers, in a few words beside its name.
-fn covers(offer: Offer) -> &'static str {
-    match offer {
-        Offer::Password(Kind::Gmail) | Offer::Web(Via::OwnGoogle | Via::FounderGoogle) => "Gmail and Google Workspace",
-        Offer::Password(Kind::Icloud) => "With an app-specific password",
-        Offer::Web(Via::Microsoft) => "Outlook.com and Microsoft 365",
-        Offer::Password(Kind::Imap) => "Any provider with IMAP and SMTP",
-    }
-}
-
-/// The glyph a row of `offer` shows.
-fn glyph(offer: Offer) -> &'static Icon {
-    match offer {
-        Offer::Password(Kind::Gmail) | Offer::Web(Via::OwnGoogle | Via::FounderGoogle) => &icons::MAIL,
-        Offer::Password(Kind::Icloud) => &icons::CLOUD,
-        Offer::Web(Via::Microsoft) => &icons::TILES,
-        Offer::Password(Kind::Imap) => &icons::SERVER,
     }
 }
 
 /// The element key of what adds what is offered: the first choice's button, or its row.
-pub(crate) fn key(offer: Offer) -> &'static str {
-    match offer {
-        Offer::Password(Kind::Icloud) => "welcome-add-icloud",
-        Offer::Password(Kind::Gmail) | Offer::Web(Via::OwnGoogle | Via::FounderGoogle) => "welcome-add-gmail",
-        Offer::Web(Via::Microsoft) => "welcome-add-outlook",
-        Offer::Password(Kind::Imap) => "welcome-add-imap",
-    }
+fn key(offer: Offer) -> String {
+    format!("welcome-add-{}", provider::slug(offer))
 }

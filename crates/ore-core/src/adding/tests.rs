@@ -81,6 +81,40 @@ fn a_gmail_account_added_with_an_app_password_files_with_labels_and_renews_it() 
 }
 
 #[test]
+fn a_known_providers_account_is_an_imap_one_whose_password_it_makes() {
+    let entered = |preset: Preset, email: &str| Entered {
+        email: email.to_owned(),
+        password: Secret::new("abcd efgh"),
+        ..Entered::new(Kind::Preset(preset))
+    };
+    let trial = read(&entered(Preset::Yahoo, "ploy@yahoo.com"), &MailStore::new()).unwrap();
+    let servers = Preset::Yahoo.servers("ploy@yahoo.com");
+    assert_eq!((tried(&trial.imap), tried(&trial.smtp)), (vec![servers.imap.clone()], vec![servers.smtp.clone()]));
+    assert_eq!(trial.kind.password("abcd efgh").expose(), "abcdefgh", "an app password");
+    assert_eq!(Kind::Preset(Preset::Gmx).password("abcd efgh").expose(), "abcd efgh", "the account's own");
+
+    let account = trial.account(AccountId(7), servers.clone());
+    assert_eq!((&account.provider, account.organization), (&Provider::Imap(servers), Organization::Folders));
+    let renewing = Trial::renewing(&account).unwrap();
+    assert_eq!(renewing.kind, Kind::Preset(Preset::Yahoo), "known again by its servers");
+
+    let error = || ServerError::SignInRefused("The server said: NO".to_owned());
+    let why = renewing.why_not(&NotSignedIn { protocol: Protocol::Imap, error: error() });
+    assert_eq!(
+        why,
+        "Yahoo Mail turned down the address or password. It takes an app password, not the account’s own password. \
+         IMAP may also be off in Yahoo Mail’s settings. The server said: NO"
+    );
+    let gmx = read(&entered(Preset::Gmx, "ploy@gmx.com"), &MailStore::new()).unwrap();
+    let why = gmx.why_not(&NotSignedIn { protocol: Protocol::Smtp, error: error() });
+    assert!(why.starts_with("GMX turned down the address or password. IMAP may"), "{why}");
+
+    let yandex = read(&entered(Preset::Yandex, "ploy@yandex.com"), &MailStore::new()).unwrap();
+    let usernames: Vec<String> = yandex.smtp.each().map(|server| server.username).collect();
+    assert_eq!(usernames, ["ploy@yandex.com", "ploy"]);
+}
+
+#[test]
 fn an_app_specific_password_loses_the_spaces_it_was_pasted_with_and_any_other_is_kept_whole() {
     assert_eq!(Kind::Icloud.password(" abcd efgh\nijkl-mnop ").expose(), "abcdefghijkl-mnop");
     assert_eq!(Kind::Gmail.password("abcd efgh ijkl mnop").expose(), "abcdefghijklmnop");

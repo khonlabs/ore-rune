@@ -1,7 +1,7 @@
-//! Signing in from the account sheet, before Ore keeps anything of it: Add Account, Password
-//! Required and Sign In Required. Each sign-in runs on a worker of its own. One with a password
-//! signs in to the account's servers; one on a service's page has the person's browser open the
-//! page, and waits for them to come back from it ([`web`]). Once that was taken, the worker keeps
+//! Signing in from the account sheet, before Ore keeps anything of it: Add Account and Reconnect
+//! Account. Each sign-in runs on a worker of its own. One with a password signs in to the account's
+//! servers; one on a service's page has the person's browser open the page, and waits for them to
+//! come back from it ([`web`]). Once that was taken, the worker keeps
 //! what signs the account in, in the system's credential store: the password, or the refresh token
 //! the service gave, with the client it gave it to where each account may have its own. The window then
 //! adds the account, or has the account it renewed sync again. What the sheet asks of those clients

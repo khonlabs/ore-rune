@@ -10,7 +10,7 @@
 use crate::address::same_email;
 use crate::{Account, AccountId, MailStore, Organization, Provider, Secret, single_line};
 
-use super::{Field, Kind, Problem, local_part};
+use super::{Field, Kind, Preset, Problem, local_part};
 
 /// A service whose accounts sign in on its own page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -107,8 +107,8 @@ impl Via {
         }
     }
 
-    /// What the person may give for an account on `service` to sign in again through, in place of the
-    /// client it signed in through before. Microsoft's is the same for all.
+    /// What the person may give for an account on `service` to sign in through, the one asked for first
+    /// before those they may turn to from it. Microsoft's is the same for all.
     pub fn to_give(service: Service) -> &'static [Self] {
         match service {
             Service::Google => &[Self::OwnGoogle, Self::FounderGoogle],
@@ -150,7 +150,7 @@ impl Access {
 /// was copied with. Or, when that is nothing, the field to fill in.
 pub fn founder_code(typed: &str) -> Result<Secret, Problem> {
     match typed.trim() {
-        "" => Err(Problem::new(Field::FounderCode, "Enter the secret code.")),
+        "" => Err(Problem::new(Field::FounderCode, "Enter your invite code.")),
         code => Ok(Secret::new(code)),
     }
 }
@@ -206,11 +206,10 @@ impl From<String> for Failure {
     }
 }
 
-/// What Add Account offers to add: an account that signs in to its servers with a password, or one
-/// that signs in on its service's page. Gmail is offered either way ([`Offer::ways`]).
+/// A way to add an account: one that signs in to its servers with a password, or one that signs in on
+/// its service's page. Gmail is offered either way ([`Offer::ways`]).
 ///
-/// Gmail comes first, and is the offer Ore starts from ([`Offer::default`]): it is the mail most
-/// people add.
+/// Gmail comes first ([`Offer::default`]): it is the mail most people add.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Offer {
     Password(Kind),
@@ -218,14 +217,16 @@ pub enum Offer {
 }
 
 impl Offer {
-    /// The mail offered, in the order the person is offered it, each the way it starts from: Gmail,
-    /// then the others.
-    pub const ALL: [Self; 4] = [
-        Self::Password(Kind::Gmail),
-        Self::Password(Kind::Icloud),
-        Self::Web(Via::Microsoft),
-        Self::Password(Kind::Imap),
-    ];
+    /// The mail most people have, in the order they are offered it, each the way it starts from.
+    pub const LEADING: [Self; 3] =
+        [Self::Password(Kind::Gmail), Self::Password(Kind::Icloud), Self::Web(Via::Microsoft)];
+    /// Mail anywhere else, on servers the person names.
+    pub const OTHER: Self = Self::Password(Kind::Imap);
+
+    /// The other providers whose servers Ore knows, in the order the person is offered them.
+    pub fn presets() -> impl Iterator<Item = Self> {
+        Preset::ALL.into_iter().map(|preset| Self::Password(Kind::Preset(preset)))
+    }
 
     /// What the person knows it by: a service's mail, rather than the service.
     pub fn name(self) -> &'static str {
@@ -236,19 +237,23 @@ impl Offer {
         }
     }
 
-    /// Every way to add the same mail, this one among them, in the order the person is offered them.
-    /// Gmail has three: with an app password, which takes nothing but the account; and, for an account
+    /// The ways to add the same mail the person picks among, in order; none where there is one alone.
+    /// Gmail has two: with an app password, which takes nothing but the account; and, for an account
     /// Google gives none (a school's or a workplace's) or a person who would rather not, on Google's
-    /// page, through a client of their own or the founder's.
+    /// page, through a client of their own; or, for the few with its code, the founder's, which they
+    /// turn to from there ([`Via::to_give`]).
     pub fn ways(self) -> &'static [Self] {
         match self {
             Self::Password(Kind::Gmail) | Self::Web(Via::OwnGoogle | Via::FounderGoogle) => {
-                &[Self::Password(Kind::Gmail), Self::Web(Via::OwnGoogle), Self::Web(Via::FounderGoogle)]
+                &[Self::Password(Kind::Gmail), Self::Web(Via::OwnGoogle)]
             }
-            Self::Password(Kind::Icloud) => &[Self::Password(Kind::Icloud)],
-            Self::Password(Kind::Imap) => &[Self::Password(Kind::Imap)],
-            Self::Web(Via::Microsoft) => &[Self::Web(Via::Microsoft)],
+            Self::Password(_) | Self::Web(Via::Microsoft) => &[],
         }
+    }
+
+    /// Whether the person may turn from this way to `other`, which adds the same mail.
+    pub fn turns_to(self, other: Self) -> bool {
+        self != other && self.name() == other.name()
     }
 }
 

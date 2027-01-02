@@ -62,20 +62,26 @@ fn a_sign_in_that_renews_takes_no_other_account_than_its_own_and_one_that_adds_t
 
 #[test]
 fn gmail_is_offered_first_and_is_where_adding_an_account_starts() {
-    assert_eq!(Offer::ALL.map(Offer::name), ["Gmail", "iCloud Mail", "Outlook", "Other Mail Server"]);
-    assert_eq!(Offer::default(), Offer::ALL[0]);
+    assert_eq!(Offer::LEADING.map(Offer::name), ["Gmail", "iCloud Mail", "Outlook"]);
+    assert_eq!(Offer::default(), Offer::LEADING[0]);
     assert_eq!(Offer::default(), Offer::Password(Kind::Gmail), "with an app password, unless they say otherwise");
-    assert_eq!(Kind::ALL.map(Kind::name), ["Gmail", "iCloud Mail", "Other Mail Server"]);
+    assert_eq!(Offer::OTHER.name(), "Other Mail Server");
+    assert_eq!(Offer::presets().next().map(Offer::name), Some("Yahoo Mail"));
 }
 
 #[test]
-fn gmail_is_added_three_ways_and_everything_else_one() {
-    let ways = [Offer::Password(Kind::Gmail), Offer::Web(Via::OwnGoogle), Offer::Web(Via::FounderGoogle)];
-    for way in ways {
-        assert_eq!((way.ways(), way.name()), (&ways[..], "Gmail"));
+fn gmail_is_picked_between_two_ways_with_the_founders_to_turn_to_and_everything_else_has_one() {
+    let (password, own, founder) =
+        (Offer::Password(Kind::Gmail), Offer::Web(Via::OwnGoogle), Offer::Web(Via::FounderGoogle));
+    for way in [password, own, founder] {
+        assert_eq!((way.ways(), way.name()), (&[password, own][..], "Gmail"));
     }
-    for one_way in [Offer::Password(Kind::Icloud), Offer::Web(Via::Microsoft), Offer::Password(Kind::Imap)] {
-        assert_eq!(one_way.ways(), [one_way], "{}", one_way.name());
+    assert!(own.turns_to(founder) && founder.turns_to(own) && founder.turns_to(password));
+    assert!(!own.turns_to(own) && !own.turns_to(Offer::Web(Via::Microsoft)));
+    for one_way in
+        [Offer::Password(Kind::Icloud), Offer::Web(Via::Microsoft), Offer::OTHER].into_iter().chain(Offer::presets())
+    {
+        assert!(one_way.ways().is_empty(), "{}", one_way.name());
     }
     let servers = crate::fixture::servers();
     assert_eq!(Service::of(&Provider::GmailImap(servers)), None, "signs in with a password, not on Google's page");
