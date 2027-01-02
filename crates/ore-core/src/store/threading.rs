@@ -8,6 +8,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use foldhash::HashMap;
+use smallvec::SmallVec;
 
 use crate::subject::base_subject;
 use crate::{AccountId, Message, MessageId, NewMessage, ThreadId};
@@ -15,6 +16,10 @@ use crate::{AccountId, Message, MessageId, NewMessage, ThreadId};
 /// Message ids beyond this many in a `References` header are ignored, except the root: a long
 /// list conversation names hundreds, and the root and the nearest ancestors decide it.
 const MAX_REFERENCES: usize = 20;
+
+/// Few of something, and mostly one, which is kept in place: most conversations are of one message, and most
+/// messages have an id of their own.
+type Few<T> = SmallVec<[T; 1]>;
 
 /// A `Message-ID` as conversations go by it: the same in any case.
 #[derive(Clone, Debug)]
@@ -58,9 +63,9 @@ struct Thread {
     subject: Box<str>,
     /// The provider's id of it.
     hint: Option<Arc<str>>,
-    members: Vec<MessageId>,
+    members: Few<MessageId>,
     /// The names that lead to it.
-    names: Vec<Name>,
+    names: Few<Name>,
     /// Whether two of them may have one `Message-ID`.
     may_hold_copies: bool,
 }
@@ -119,7 +124,7 @@ struct Known {
     /// The conversation the name leads to.
     thread: Option<ThreadId>,
     /// The messages that have it, rather than name it: those whose word on it counts, junk's left out.
-    carriers: Vec<MessageId>,
+    carriers: Few<MessageId>,
 }
 
 impl Names {
@@ -201,7 +206,7 @@ impl Threads {
             let is_own = own.as_ref() == Some(&name);
             let known = self.lead(message.account, name, winner, is_own && comes_first);
             if is_own {
-                push_exactly(&mut known.carriers, id);
+                known.carriers.push(id);
             }
         }
         if let Some(thread) = self.threads.get_mut(&winner) {
@@ -209,7 +214,7 @@ impl Threads {
                 self.names.entry(message.account).or_default().hints.insert(Arc::clone(&hint), winner);
                 thread.hint = Some(hint);
             }
-            push_exactly(&mut thread.members, id);
+            thread.members.push(id);
             thread.may_hold_copies |= message.message_id.is_some() && !comes_first;
         }
         Joined { thread: winner, moved }
@@ -225,7 +230,7 @@ impl Threads {
                 was.names.retain(|known| *known != name);
             }
             if let Some(thread) = self.threads.get_mut(&thread) {
-                push_exactly(&mut thread.names, name);
+                thread.names.push(name);
             }
         }
         known
@@ -272,23 +277,23 @@ impl Threads {
         self.next += 1;
         let id = ThreadId(self.next);
         let subject = subject.into_boxed_str();
-        let thread =
-            Thread { account, subject, hint: None, members: Vec::new(), names: Vec::new(), may_hold_copies: false };
+        let (members, names) = (Few::new(), Few::new());
+        let thread = Thread { account, subject, hint: None, members, names, may_hold_copies: false };
         self.threads.insert(id, thread);
         id
     }
 
     /// Moves every message and name of `from` into `into`; returns the moved messages.
-    fn merge(&mut self, from: ThreadId, into: ThreadId) -> Vec<MessageId> {
+    fn merge(&mut self, from: ThreadId, into: ThreadId) -> Few<MessageId> {
         if from == into || !self.threads.contains_key(&into) {
-            return Vec::new();
+            return Few::new();
         }
-        let Some(loser) = self.threads.remove(&from) else { return Vec::new() };
+        let Some(loser) = self.threads.remove(&from) else { return Few::new() };
         let names = self.names.entry(loser.account).or_default();
         loser.names.iter().for_each(|name| names.know(name, |known| known.thread = Some(into)));
         names.hints.extend(loser.hint.iter().map(|hint| (Arc::clone(hint), into)));
         if let Some(winner) = self.threads.get_mut(&into) {
-            winner.members.extend(&loser.members);
+            winner.members.extend_from_slice(&loser.members);
             winner.may_hold_copies |= loser.may_hold_copies;
             winner.names.extend(loser.names);
             winner.hint = winner.hint.take().or(loser.hint);
@@ -316,15 +321,6 @@ impl Named<'_> {
         }
         names
     }
-}
-
-/// Pushes `item`, making room for it alone where there is none: most conversations are of one message, and
-/// most messages have an id of their own.
-fn push_exactly<T>(items: &mut Vec<T>, item: T) {
-    if items.is_empty() {
-        items.reserve_exact(1);
-    }
-    items.push(item);
 }
 
 /// A `Message-ID` without the angle brackets and space around it, as its message wrote it.

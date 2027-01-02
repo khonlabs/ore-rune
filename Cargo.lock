@@ -1682,6 +1682,7 @@ dependencies = [
  "icu_normalizer",
  "icu_properties",
  "jiff",
+ "smallvec",
  "unicode-segmentation",
  "zeroize",
 ]
