@@ -26,6 +26,7 @@ use ore_keychain::{Keychain, MemoryKeychain};
 
 use super::dial::sign_in;
 use super::{Dial, ImapSession, Way};
+use crate::quota::testing::Stopwatch;
 use crate::session::known;
 use crate::{Credentials, Session};
 pub(crate) use connection::Connection;
@@ -51,6 +52,8 @@ const CAPABILITIES: [&str; 10] = [
 #[derive(Clone)]
 pub(crate) struct TestServer {
     state: Arc<Mutex<State>>,
+    /// Runs as long as connections wait in vain.
+    timer: Arc<Stopwatch>,
 }
 
 struct State {
@@ -265,7 +268,7 @@ impl TestServer {
             at_a_time: None,
             is_icloud: false,
         };
-        Self { state: Arc::new(Mutex::new(state)) }
+        Self { state: Arc::new(Mutex::new(state)), timer: Stopwatch::new() }
     }
 
     /// The same server, not offering `capability`.
@@ -323,7 +326,12 @@ impl TestServer {
     /// A connection to it, as anyone makes one, on which it greets.
     pub(crate) fn connect(&self) -> Connection {
         self.lock().connections += 1;
-        Connection::new(self.state.clone())
+        Connection::new(self.state.clone(), self.timer.clone())
+    }
+
+    /// What tells how long connections waited in vain.
+    pub(crate) fn timer(&self) -> Arc<Stopwatch> {
+        self.timer.clone()
     }
 
     /// The way every session, transport and watch reaches it.

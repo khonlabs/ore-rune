@@ -53,8 +53,10 @@ mod snoozes;
 mod sorted;
 
 use std::fmt;
-use std::io::Write;
+use std::io::{self, Write};
+use std::iter;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use ore_ai::{ChatChange, KeptChat};
@@ -181,7 +183,18 @@ impl Database {
     /// Copies the bytes of `message`'s file `part` to `to`, a little at a time, so a large file
     /// is never held whole; `false` when none were saved.
     pub fn write_file(&self, message: MessageId, part: &str, to: &mut impl Write) -> Result<bool, Error> {
-        load::file(&self.connection, message, part, to)
+        let Some(mut file) = load::file(&self.connection, message, part)? else { return Ok(false) };
+        io::copy(&mut file, to).map_err(Error::Output)?;
+        Ok(true)
+    }
+
+    /// The bytes of `message`'s file `part`, read straight to where they are kept, so they are never held
+    /// twice; `None` when none were saved.
+    pub fn file(&self, message: MessageId, part: &str) -> Result<Option<Arc<[u8]>>, Error> {
+        let Some(file) = load::file(&self.connection, message, part)? else { return Ok(None) };
+        let mut bytes: Arc<[u8]> = iter::repeat_n(0, file.len()).collect();
+        file.read_at_exact(Arc::make_mut(&mut bytes), 0)?;
+        Ok(Some(bytes))
     }
 
     /// The messages whose body, or preview while none was saved, holds each of `needles`: the

@@ -19,18 +19,22 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
   transaction เดียว (record update ที่เดิม ไม่ลบแล้วสร้างใหม่ — body และการ file ไม่หาย; เมลที่ถูกลบออกก่อน เมลที่ใหม่เข้าทีหลัง:
   draft ที่ถูก file ใหม่ใน save เดียวกันจึงไม่ชนกับแถวเดิมของมัน; account ที่ถูกลบออกหลังสุด: draft ที่ย้ายออกจากมันแล้วไม่ไปกับมัน),
   `load()` ให้ `MailStore` เลย: `MailStore::restore` รับทีละฉบับขณะที่อ่านจากไฟล์ (ตารางที่เป็นของเมล เช่น `filed`, `address`, อ่านคู่ไปตามลำดับ id เดียวกัน; แถวที่ไม่มีเมลเป็นเจ้าของ = ไฟล์เสีย)
-  เมลหลายปีจึงไม่เคยอยู่ใน memory สองชุด แล้วค่อยเรียงทุก list ครั้งเดียวตอนท้าย. `body(id)` อ่านทีละ body. ไฟล์ของ draft ที่ bytes หายไปถูกละไว้ตอน `load` (Ore
+  เมลหลายปีจึงไม่เคยอยู่ใน memory สองชุด แล้วค่อยเรียงทุก list ครั้งเดียวตอนท้าย. อ่านและสร้างบน thread เดียว:
+  ให้อีก thread สร้างขณะที่อ่านไม่เร็วขึ้น (50,000 ฉบับบน Linux 413 → 442 ms) แต่ใช้ CPU เกือบสองเท่า เพราะที่ที่ thread หนึ่งจองแล้วอีก thread คืนทำให้ทั้งสองรอกันที่ allocator. `body(id)` อ่านทีละ body. ไฟล์ของ draft ที่ bytes หายไปถูกละไว้ตอน `load` (Ore
   เปิดได้ draft เปิดได้) แล้ว `restore` list ไฟล์ที่เหลือใหม่ตามที่มันอยู่ตอนนี้ (`list_files_left`) เพราะไฟล์ของ draft หากันด้วยลำดับ
-  - save ต้องไม่ช้าลงตามขนาดของเมลที่มี (sync ครั้งแรกคือ save ยาวครั้งเดียว; วัดด้วย test `speed` ของ `ore-store`) ซึ่งขึ้นกับสามอย่าง:
+  - save ต้องไม่ช้าลงตามขนาดของเมลที่มี (sync ครั้งแรกคือ save ยาวครั้งเดียว; วัดด้วย test `speed` ของ `ore-store`) ซึ่งขึ้นกับสี่อย่าง:
     - record หนึ่งมาทั้งก้อนไม่ว่าอะไรของมันเปลี่ยน แต่ `rows::put` / `put_list` เขียนเฉพาะแถวที่ไม่เหมือนในไฟล์: เมลที่แค่อ่านแล้วแตะแถวเดียว.
       เมลที่ใหม่ต่อไฟล์ยังไม่มีอะไรห้อยกับมัน จึงมีแต่ใส่ลงไป ไม่หาและไม่ลบ (`rows::Record`)
     - search ถูก index ท้าย save ครั้งเดียว (`search::read_anew`): ก่อน statement ที่ย้อนตัวเองได้แต่ละอัน SQLite ให้ FTS5 เขียนสิ่งที่สะสมไว้ลงไฟล์ ถ้าสลับกัน
       จะได้ segment ละเมลแล้วต้อง merge ทีหลัง
-    - statement ถูก parse ครั้งเดียว: cache ของ rusqlite ต้องใหญ่กว่าจำนวน statement ที่มี (`STATEMENTS`; default 16 น้อยกว่าที่เมลฉบับเดียวใช้) และเปิด
+    - SQL ถูกเขียนครั้งเดียวต่อ save: เมลทุกฉบับใช้ statement ชุดเดียวกันที่ทำไว้ตอนฉบับแรก (`rows::Ready`) ไม่ต่อข้อความใหม่แล้วหาใน cache ด้วยข้อความนั้นทุกแถว
+      ซึ่งเป็นงานหนึ่งในห้าของ save
+    - และถูก parse ครั้งเดียวตลอดที่ไฟล์เปิดอยู่: cache ของ rusqlite ต้องใหญ่กว่าจำนวน statement ที่มี (`STATEMENTS`; default 16 น้อยกว่าที่เมลฉบับเดียวใช้) และเปิด
       `ENABLE_QPSG` ไม่อย่างนั้น SQLite ที่ build แบบ `STAT4` parse ใหม่ทุกครั้งที่ค่าใน `WHERE` เปลี่ยน
   - ไฟล์แนบ: ตาราง `file` (message, part → BLOB) เป็นที่เดียวที่ bytes อยู่ ไม่ว่ามากับเมลทั้งฉบับ (ore-mime
-    `Content::files`) หรือ provider ดึงทีละ part ภายหลัง; `write_file(id, part, &mut impl Write)` อ่านด้วย incremental
-    blob I/O ทีละช่วง ไฟล์ใหญ่จึงไม่เคยอยู่ใน memory ทั้งก้อน; ลบเมล → ไฟล์ไปด้วย (`ON DELETE CASCADE`)
+    `Content::files`) หรือ provider ดึงทีละ part ภายหลัง; อ่านออกด้วย incremental blob I/O
+    ทั้งสองทาง: `write_file` เขียนออกทีละช่วง ไฟล์ใหญ่จึงไม่เคยอยู่ใน memory ทั้งก้อน, `file` (ไฟล์ที่ไปกับ draft หรือที่หน้าจอแสดง)
+    อ่านลง `Arc` ที่มันจะอยู่เลย memory จึงไม่เคยถือมันสองชุด; ลบเมล → ไฟล์ไปด้วย (`ON DELETE CASCADE`)
   - แต่ละตารางเก็บอะไรและทำไม: [schema ของไฟล์เมล](schema.md)
   - `scrub()` (ไม่ใช้ `VACUUM`: มันต้องการที่ว่างเท่าไฟล์และถือ write ไว้นาน) — ร่องรอยที่ `secure_delete` ไม่ถึง: FTS5 `optimize` ของ `search_words` และ `search_thai` (index เก็บคำของแถวที่ลบ
     ไว้จนรวม segment) แล้ว `wal_checkpoint(TRUNCATE)` (WAL เก็บภาพของ page ก่อนลบ); มีโปรแกรมอื่นอ่านไฟล์อยู่ (checkpoint ไม่ครบ)
@@ -80,7 +84,7 @@ memory ถือสิ่งที่หน้าต่างวาด (account,
 - **ค้นหาใน body** — `MailStore::search` ตรวจ header ใน memory และถาม `BodyIndex` เรื่อง body; ความหมายของ
   "body มีคำนี้" นิยามครั้งเดียวที่ `ore-core` (`Folded` + `Reach`: Prefix/Whole ตามขอบคำ, ไทยหาได้ทุกที่ในคำ) และ
   `BodyTexts` (ใน memory) คือคำตอบอ้างอิง. บน disk `Database::search_bodies(query.body_needles())` → `BodyHits`
-  ต้องตอบเหมือนกันทุกกรณี (test เทียบทุก needle × ทุกเมล):
+  (bit ละเมล เพราะมันอยู่ใน memory ตลอดที่ค้นอยู่ และคำที่พบบ่อยอยู่ในเมลหลายหมื่นฉบับ) ต้องตอบเหมือนกันทุกกรณี (test เทียบทุก needle × ทุกเมล):
   - search text ของเมล = `body.plain` หรือ preview จนกว่า body จะมา; `save` จด id ของเมลที่ preview เปลี่ยน (ไม่มี body),
     body มาหรือถูกลืม หรือตัวเมลถูกลบ แล้วท้าย save อ่าน text ของมันจากตารางมา index ใหม่ (ไม่มีแล้วก็แค่ออกจาก index); v2 migration index เมลที่มีอยู่แล้ว
   - `IndexText::of` (core) ให้ 2 อย่าง: คำที่ fold แล้วคั่นด้วย space → `search_words` (FTS5 contentless,

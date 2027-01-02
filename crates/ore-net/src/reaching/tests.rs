@@ -4,7 +4,12 @@ use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use crate::{FetchError, Http as _, Request, Web};
+use rustls::{HandshakeKind, ServerConnection, StreamOwned};
+use ureq::Agent;
+use ureq::tls::TlsConfig;
+
+use crate::testing::private_server;
+use crate::{FetchError, Http as _, Request, Web, stream};
 
 /// A server on this computer that does `serve` with the one connection made to it: where it is.
 fn server(serve: impl FnOnce(TcpStream) + Send + 'static) -> (String, JoinHandle<()>) {
@@ -118,4 +123,42 @@ fn a_server_that_takes_a_request_before_it_has_it_all_is_given_the_rest() {
     });
     assert_eq!(post_large(format!("http://{at}/send"), SIZE), Ok(202));
     serving.join().unwrap();
+}
+
+#[test]
+fn every_connection_an_agent_makes_is_made_private_by_the_one_configuration() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = format!("https://localhost:{}/", listener.local_addr().unwrap().port());
+    let (tell, heard) = mpsc::channel();
+    thread::spawn(move || {
+        let config = private_server();
+        for stream in listener.incoming() {
+            let mut tls = StreamOwned::new(ServerConnection::new(config.clone()).unwrap(), stream.unwrap());
+            let mut asked = Vec::new();
+            while !asked.ends_with(b"\r\n\r\n") {
+                let mut next = [0];
+                tls.read_exact(&mut next).unwrap();
+                asked.extend(next);
+            }
+            tell.send(tls.conn.handshake_kind().unwrap()).unwrap();
+            tls.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 0\r\n\r\n").unwrap();
+            tls.conn.send_close_notify();
+            tls.flush().unwrap();
+        }
+    });
+    // The server's certificate, made for these tests, is taken as it is.
+    let tls = TlsConfig::builder()
+        .disable_verification(true)
+        .unversioned_rustls_crypto_provider(stream::cryptography())
+        .build();
+    let agent = super::agent(Agent::config_builder().tls_config(tls).build());
+    let shaken: Vec<HandshakeKind> = (1..=3)
+        .map(|patience| {
+            let request = agent.get(&at).config().timeout_per_read(Some(Duration::from_secs(10 * patience))).build();
+            request.call().unwrap();
+            heard.recv().unwrap()
+        })
+        .collect();
+    // The server is known again only by the configuration that met it.
+    assert_eq!(shaken, [HandshakeKind::Full, HandshakeKind::Resumed, HandshakeKind::Resumed]);
 }

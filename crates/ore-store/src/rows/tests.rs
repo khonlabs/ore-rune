@@ -40,6 +40,24 @@ fn a_row_is_written_only_where_it_holds_something_else() {
 }
 
 #[test]
+fn a_statement_made_for_one_row_writes_the_rest() {
+    let db = notes();
+    let ready = Ready::on(&db);
+    for (id, title, line) in [(1, "Lunch", "a"), (2, "Dinner", "b"), (1, "Supper", "c")] {
+        ready.put("note", &[("id", &id)], &[("title", &title)]).unwrap();
+        let line = [ValueRef::Integer(0), line.into()];
+        ready.put_list("line", ("note", id), ["position", "text"], &[line]).unwrap();
+    }
+    let held: Vec<(String, String)> =
+        read(&db, "SELECT title, text FROM note JOIN line ON note = id ORDER BY id", |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(held, [("Supper".to_owned(), "c".to_owned()), ("Dinner".to_owned(), "b".to_owned())]);
+    assert_eq!(ready.made.borrow().len(), 4, "a note put, its lines read, taken out and added");
+}
+
+#[test]
 fn a_list_is_written_afresh_only_where_it_changed() {
     let db = notes();
     let lines = |note: i64, lines: &[&str]| {

@@ -62,12 +62,13 @@ impl Setup {
         self.bodies.refresh(&mut self.disk, shown, &self.read, |_| None, |_| allows_web, self.renderer) | changed
     }
 
-    /// Refreshes until everything asked for has come, as the window does each time it's woken.
-    fn settle(&mut self, shown: &[MessageId], allows_web: bool) {
+    /// Refreshes until everything asked for has come, as the window does each time it's woken. True when the
+    /// last of it changed what the reader draws.
+    fn settle(&mut self, shown: &[MessageId], allows_web: bool) -> bool {
         loop {
-            self.refresh(shown, allows_web);
+            let changed = self.refresh(shown, allows_web);
             if self.bodies.is_settled() {
-                return;
+                return changed;
             }
             self.woken.recv_timeout(Duration::from_secs(10)).expect("finished work wakes the window");
         }
@@ -153,15 +154,56 @@ fn pictures_of_the_message_itself_show_at_once() {
     assert!(t.asked().is_empty());
 }
 
-#[test]
-fn a_photograph_larger_than_is_drawn_shows_scaled_down() {
-    // As a 24-megapixel camera takes one.
-    let photograph = InlineImage { data: photograph(6000, 4000).into(), ..picture("doi@x") };
+/// The picture `data` is, as a message carrying it shows it.
+fn carried(data: Vec<u8>) -> rune::Image {
     let mut t = setup(FakeWeb::default());
-    let open = t.open(Body { images: vec![photograph], ..page(r#"<img src="cid:doi@x" alt="Doi">"#) });
+    let carried = InlineImage { data: data.into(), ..picture("doi@x") };
+    let open = t.open(Body { images: vec![carried], ..page(r#"<img src="cid:doi@x" alt="Doi">"#) });
     t.settle(&[open], false);
     let Picture::Loaded(shown) = t.bodies.picture(open, SourceId(0)) else { panic!("it is there") };
-    assert_eq!(shown.size(), Some([2048, 1365]), "{:?}", shown.error());
+    shown.clone()
+}
+
+#[test]
+fn a_photograph_larger_than_is_drawn_is_decoded_smaller_and_keeps_its_size_on_the_page() {
+    // As a phone held either way and a 24-megapixel camera take one.
+    for ([wide, tall], decoded) in [([4032, 3024], 1536), ([3024, 4032], 2731), ([6000, 4000], 1365)] {
+        let shown = carried(photograph(wide, tall));
+        assert_eq!(shown.size(), Some([2048, decoded]), "{:?}", shown.error());
+        assert_eq!(shown.intrinsic_size(), Some([wide as f32, tall as f32]));
+    }
+    // One no larger is as it came, a newsletter's long one too.
+    for size @ [wide, tall] in [[1200, 800], [1200, 4000]] {
+        assert_eq!(carried(photograph(wide, tall)).size(), Some(size));
+    }
+}
+
+#[test]
+fn a_drawing_in_lines_is_made_no_larger_than_it_says() {
+    let shown = carried(PICTURE.to_vec());
+    assert_eq!(shown.intrinsic_size(), Some([4.0, 2.0]));
+    assert!(shown.size().is_some_and(|[wide, _]| wide < 64), "{:?}", shown.size());
+}
+
+#[test]
+fn a_moving_picture_goes_on_moving_however_large() {
+    for wide in [40, 3000] {
+        let shown = carried(moving(wide, 20));
+        assert!(shown.is_animated() && shown.frame_count() == 2, "{wide}: {:?}", shown.error());
+        assert_eq!(shown.size().map(|[across, _]| across), Some(u32::from(wide.min(2048))));
+        assert_eq!(shown.intrinsic_size(), Some([f32::from(wide), 20.0]));
+    }
+}
+
+/// A GIF `wide` by `tall` of two frames, a dot of each of its two colours.
+fn moving(wide: u16, tall: u16) -> Vec<u8> {
+    const TWO_COLOURS: [u8; 3] = [0x80, 0, 0];
+    const A_TENTH_OF_A_SECOND: [u8; 8] = [0x21, 0xf9, 4, 0, 10, 0, 0, 0];
+    const A_DOT: [u8; 10] = [0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0];
+    let frame = |dot: u8| [&A_TENTH_OF_A_SECOND[..], &A_DOT, &[2, 2, dot, 1, 0]].concat();
+    let size = [wide.to_le_bytes(), tall.to_le_bytes()].concat();
+    let colours = [0xff, 0, 0, 0, 0, 0xff];
+    [b"GIF89a", &size[..], &TWO_COLOURS, &colours, &frame(0x44), &frame(0x4c), &[0x3b]].concat()
 }
 
 #[test]
@@ -187,12 +229,12 @@ fn pictures_on_the_web_wait_for_the_person() {
     assert!(matches!(t.bodies.picture(open, SourceId(0)), Picture::Pending));
     assert!(t.asked().is_empty(), "nothing goes to the web before the person allows it");
 
-    t.settle(&[open], true);
+    assert!(t.settle(&[open], true), "the last to come has the page drawn with them all");
     assert!(is_drawn(t.bodies.picture(open, SourceId(0))));
     assert!(matches!(t.bodies.picture(open, SourceId(1)), Picture::Unavailable), "the web didn't give it");
     assert_eq!(t.asked(), [gone, logo]);
 
-    t.settle(&[open], true);
+    assert!(!t.settle(&[open], true), "nothing came since");
     assert_eq!(t.asked().len(), 2, "each picture is asked for once");
 }
 

@@ -8,7 +8,7 @@
 //! asks. That second reading takes in what Gmail counted before it showed it, which would otherwise
 //! wait for the next full pass.
 
-use std::time::Duration;
+use std::sync::Arc;
 
 use ore_core::{RemoteMailboxId, ServerError, SyncScope};
 use ore_imap::{Client, Error, Private, Selected, Status, Wait};
@@ -18,17 +18,18 @@ use super::super::failure::failure;
 use super::super::link::Dial;
 use super::super::watch::{STRETCH, is_news, watch_on};
 use super::places::{Folder, Places};
-use crate::{Unwatched, Watch, WatchHandle};
+use crate::{Timer, Unwatched, Watch, WatchHandle};
 
 /// A watch of a Gmail account on Gmail's IMAP server, reached through `D`.
 pub struct GmailImapWatch<D: Dial> {
     dial: D,
+    timer: Arc<dyn Timer>,
 }
 
 impl<D: Dial> GmailImapWatch<D> {
-    /// A watch that connects once it starts.
-    pub fn new(dial: D) -> Self {
-        Self { dial }
+    /// A watch that connects once it starts, and knows by `timer` how long ago it asked.
+    pub fn new(dial: D, timer: Arc<dyn Timer>) -> Self {
+        Self { dial, timer }
     }
 }
 
@@ -42,7 +43,7 @@ where
                 return Ok(Unwatched::Unsupported);
             }
             let places = Places::of(client.list().map_err(failure)?)?;
-            follow(client, &places.folders(), handle, &mut || news(SyncScope::Account))?;
+            follow(client, &places.folders(), handle, &*self.timer, &mut || news(SyncScope::Account))?;
             Ok(Unwatched::Stopped)
         })
     }
@@ -53,23 +54,21 @@ fn follow<S: Private + Wait>(
     client: &mut Client<S>,
     folders: &[(Folder, RemoteMailboxId)],
     handle: &WatchHandle,
+    timer: &dyn Timer,
     news: &mut dyn FnMut(),
 ) -> Result<(), ServerError> {
     let mut stood = standings(client, folders)?;
-    let mut waited = Duration::ZERO;
+    let mut asked_at = timer.elapsed();
+    let left = |asked_at| handle.left(timer.elapsed().saturating_sub(asked_at));
     news();
     while !handle.is_stopped() {
-        let said = client.idle_while(|| {
-            let stretch = handle.left(waited)?.min(STRETCH);
-            waited += stretch;
-            Some(stretch)
-        });
+        let said = client.idle_while(|| left(asked_at).map(|left| left.min(STRETCH)));
         let mut changed = said.map_err(failure)?.iter().any(is_news);
-        if handle.left(waited).is_none() && handle.ask() {
+        if left(asked_at).is_none() && handle.ask() {
             let stand = standings(client, folders)?;
             changed |= stand != stood;
             stood = stand;
-            waited = Duration::ZERO;
+            asked_at = timer.elapsed();
         }
         if changed {
             news();

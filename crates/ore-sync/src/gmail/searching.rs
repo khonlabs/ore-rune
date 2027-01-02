@@ -52,7 +52,7 @@ impl searching::Finder for Finder<'_> {
         let mut pairs = vec![("q", self.words.as_str()), ("includeSpamTrash", spam_and_trash), ("maxResults", LISTING)];
         pairs.extend(label.map(|label| ("labelIds", label)));
         pairs.extend(page.map(|token| ("pageToken", token)));
-        let listing = messages::list(self.api, &pairs)?;
+        let listing = messages::list_ids(self.api, &pairs)?;
         let found = listing.messages.into_iter().map(|message| Find { id: message.id, is_hit: true }).collect();
         Ok(Some(Finds { found, next: listing.next_page_token }))
     }

@@ -19,8 +19,9 @@ const LABELS: [(&str, Category); 4] = [
 ];
 
 /// The category Gmail has a message under `labels` in.
-pub(super) fn of(labels: &[String]) -> Category {
-    LABELS.iter().find(|(id, _)| labels.iter().any(|label| label == id)).map_or(Category::Primary, |&(_, named)| named)
+pub(super) fn of(labels: &[impl AsRef<str>]) -> Category {
+    let carried = |id: &str| labels.iter().any(|label| label.as_ref() == id);
+    LABELS.iter().find(|(id, _)| carried(id)).map_or(Category::Primary, |&(_, named)| named)
 }
 
 /// The labels that sort mail ([`sorts`]).

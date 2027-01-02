@@ -109,7 +109,7 @@ struct GoogleAccount {
 }
 
 /// What times an account's requests to an API that gives it a quota, or that wait for its service to
-/// do better, by a clock no one sets, and waits on the worker that asks.
+/// do better, and how long ago a watch asked, by a clock no one sets, and waits on the worker that asks.
 pub(crate) struct WorkerTimer {
     started: Instant,
 }
@@ -242,8 +242,8 @@ impl Servers for Providers {
     fn watch(&mut self, account: &Account) -> Option<Box<dyn Watch>> {
         let watch: Box<dyn Watch> = match self.reach(account)? {
             Reached::Demo(server) => Box::new(server.watch()),
-            Reached::Imap(servers) => Box::new(ImapWatch::new(servers.imap)),
-            Reached::GmailImap(servers) => Box::new(GmailImapWatch::new(servers.imap)),
+            Reached::Imap(servers) => Box::new(ImapWatch::new(servers.imap, Arc::new(WorkerTimer::start()))),
+            Reached::GmailImap(servers) => Box::new(GmailImapWatch::new(servers.imap, Arc::new(WorkerTimer::start()))),
             Reached::Gmail(account) => Box::new(account.watch()),
             Reached::Outlook(account) => Box::new(account.watch()),
         };

@@ -195,15 +195,9 @@ impl<K: Kind> Lines<K> {
         came
     }
 
-    /// Hands the workers what came due by `now`. Whether anything did.
-    pub(super) fn start_due(&mut self, store: &mut K::Store, now: Timestamp) -> bool {
-        let mut is_due = false;
-        self.step_each(store, now, |syncing, store| {
-            let job = syncing.wake(store, now);
-            is_due |= job.is_some();
-            job
-        });
-        is_due
+    /// Hands the workers what came due by `now`.
+    pub(super) fn start_due(&mut self, store: &mut K::Store, now: Timestamp) {
+        self.step_each(store, now, |syncing, store| syncing.wake(store, now));
     }
 
     /// Has `work` move `account`'s syncing on at `now`, with its worker, when it is kept up to date:

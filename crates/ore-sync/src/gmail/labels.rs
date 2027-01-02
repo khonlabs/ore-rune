@@ -12,7 +12,7 @@
 //! The labels come and go while Ore reads the mail that carries them, so each read is made against
 //! the labels Gmail lists by then ([`Labels`]).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use ore_core::{Change, Flags, MailboxRole, Refile, RemoteMailbox, RemoteMailboxId, ServerError};
 use serde::Deserialize;
@@ -153,18 +153,18 @@ pub(super) fn mailboxes(labels: &[Label]) -> Result<Vec<RemoteMailbox>, ServerEr
 /// person's labels. The rest are marks (superstars and the like).
 #[derive(Debug, Default)]
 pub(super) struct Places {
-    filing: HashSet<String>,
+    /// Each place's mailbox by its label, its name held once however many messages are filed in it.
+    filing: HashMap<String, RemoteMailboxId>,
 }
 
 impl Places {
     pub fn of(labels: &[Label]) -> Self {
-        Self { filing: filing(labels).map(str::to_owned).collect() }
+        Self { filing: filing(labels).map(|label| (label.to_owned(), RemoteMailboxId::new(label))).collect() }
     }
 
     /// The mailboxes `labels` file a message in.
-    pub fn filed(&self, labels: &[String]) -> Vec<RemoteMailboxId> {
-        let places = labels.iter().filter(|label| self.filing.contains(*label));
-        places.map(|label| RemoteMailboxId::new(label.as_str())).collect()
+    pub fn filed(&self, labels: &[impl AsRef<str>]) -> Vec<RemoteMailboxId> {
+        labels.iter().filter_map(|label| self.filing.get(label.as_ref())).cloned().collect()
     }
 }
 
@@ -197,7 +197,7 @@ pub(super) fn flagging() -> impl Iterator<Item = &'static str> {
 }
 
 /// The flags `labels`, all that a message carries, give it.
-pub(super) fn flags(labels: &[String]) -> Flags {
+pub(super) fn flags(labels: &[impl AsRef<str>]) -> Flags {
     FLAGS.iter().fold(Flags::empty(), |flags, &(flag, label, sets)| flags.with(flag, carried(labels, label) == sets))
 }
 
@@ -232,8 +232,8 @@ pub(super) fn flag_labels(set: Flags, clear: Flags) -> (Vec<&'static str>, Vec<&
     (labels(set, clear), labels(clear, set))
 }
 
-fn carried(labels: &[String], label: &str) -> bool {
-    labels.iter().any(|on| on == label)
+fn carried(labels: &[impl AsRef<str>], label: &str) -> bool {
+    labels.iter().any(|on| on.as_ref() == label)
 }
 
 #[cfg(test)]

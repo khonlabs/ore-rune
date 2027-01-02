@@ -28,7 +28,7 @@ use std::collections::btree_map::Entry;
 
 use ore_calendar::CalendarStore;
 use ore_core::sync::{Event, Status};
-use ore_core::{Account, AccountId, Body, MailStore, MessageId, ServerError, Timestamp};
+use ore_core::{Account, AccountId, Body, MailStore, MessageId, Scope, ServerError, Timestamp};
 use ore_feature_composer as composer;
 use ore_feature_reader as reader;
 use ore_sync::{Kept, Pace, Session, Syncing, Transport};
@@ -57,6 +57,7 @@ mod providers;
 mod reconnecting;
 mod refused;
 mod searching;
+mod shown;
 mod surveys;
 mod threads;
 mod watching;
@@ -94,7 +95,10 @@ pub(crate) struct Syncs {
 /// What moving the accounts' syncing on came to.
 #[derive(Debug, Default)]
 struct Polled {
-    /// Whether the mail changed, or where an account stands.
+    /// Whether any server answered, though nothing it said may show: what Ore knows of its copies, or
+    /// how far it was read, moved on.
+    answered: bool,
+    /// Whether what the window shows changed ([`shown`]).
     changed: bool,
     /// What to tell the person, each a sentence or two.
     problems: Vec<String>,
@@ -195,14 +199,16 @@ impl Syncs {
     }
 
     /// Follows the accounts in `store`, then takes in what their workers finished and starts what
-    /// came due by `now`.
-    fn poll(&mut self, store: &mut MailStore, now: Timestamp) -> Polled {
+    /// came due by `now`, the window's list showing `open`.
+    fn poll(&mut self, store: &mut MailStore, open: Scope, now: Timestamp) -> Polled {
         let mut polled = Polled::default();
+        let before = self.shown(store, open);
         self.follow(store, now);
         // Before each account's syncing moves on: it reads again what a survey found in doubt.
         self.take_surveys(store, now);
         let came = self.mail.take_finished(store, now);
-        polled.changed = self.mail.start_due(store, now) | !came.is_empty();
+        polled.answered = !came.is_empty();
+        self.mail.start_due(store, now);
         self.follow_watches(store, now);
         for (account, news) in came {
             polled.problems.extend(refused::told(title(store, account), &news));
@@ -213,16 +219,12 @@ impl Syncs {
                 polled.arrived.push((account, news.arrived));
             }
         }
-        let stopped = self.mail.take_problems(store);
-        polled.changed |= !stopped.is_empty();
-        polled.problems.extend(stopped);
-        let before = store.revision();
+        polled.problems.extend(self.mail.take_problems(store));
         let finished = self.take_downloads(store);
-        // What a message carries is learned as it is read whole.
-        polled.changed |= store.revision() != before;
         (polled.downloaded, polled.sourced) = (finished.downloaded, finished.sourced);
-        polled.changed |= self.take_search_answers(store);
+        let searched = self.take_search_answers(store);
         self.ask_surveys(store, now);
+        polled.changed = searched || self.shown(store, open) != before;
         polled
     }
 
@@ -401,16 +403,17 @@ impl App {
         if self.syncs.reads_again() {
             self.syncs.read_again_only(&reader::shown(self));
         }
-        let polled = self.syncs.poll(&mut self.store, at);
+        let polled = self.syncs.poll(&mut self.store, self.scope, at);
         self.tell_all(polled.problems);
         let read = self.finish_threads();
-        if polled.changed || read {
+        let moved = polled.changed || polled.answered;
+        if moved || read {
             self.follow_successors();
         }
         let calendared = self.poll_calendars(at, tx);
         // A server's list of an account's mailboxes may bring the Drafts a composer waits to be kept in,
         // and what it says of its Drafts take the draft one writes.
-        let followed = polled.changed && (composer::follow_accounts(self) | composer::follow_drafts(self));
+        let followed = moved && (composer::follow_accounts(self) | composer::follow_drafts(self));
         let mut changed = polled.changed | read | calendared | followed;
         for Downloaded { message, body } in polled.downloaded {
             let came = body.as_ref().map(|_| ()).map_err(ToString::to_string);

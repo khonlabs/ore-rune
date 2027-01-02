@@ -10,6 +10,7 @@ use crate::{Error, search};
 
 mod calendars;
 mod categories;
+mod previews;
 mod servers;
 
 /// A step that brings a file from one version to the next.
@@ -61,6 +62,8 @@ const STEPS: &[Step] = &[
     |c| Ok(c.execute_batch(servers::V40)?),
     |c| Ok(c.execute_batch(V41)?),
     |c| Ok(c.execute_batch(servers::V42)?),
+    |c| Ok(c.execute_batch(V43)?),
+    previews::take_out_padding,
 ];
 
 /// Every account, mailbox, message and body. What only follows from these (conversations, each
@@ -514,6 +517,15 @@ ALTER TABLE draft ADD COLUMN maybe_sent_as TEXT NOT NULL DEFAULT '';
 ALTER TABLE outbox ADD COLUMN left_out TEXT;
 ALTER TABLE outbox ADD COLUMN maybe_sent_as TEXT NOT NULL DEFAULT '';
 ALTER TABLE outbox ADD COLUMN untold_since INTEGER;
+";
+
+/// No message is looked for by its account or its mailbox here: the store in memory knows both. These
+/// indexes only found what goes with an account or a mailbox deleted, which is rare, and without them takes
+/// reading the table once; but each was written with every message.
+const V43: &str = "
+DROP INDEX message_account;
+DROP INDEX filed_mailbox;
+DROP INDEX server_filed_mailbox;
 ";
 
 /// The indexes search finds bodies' words in, filled from the mail already there.

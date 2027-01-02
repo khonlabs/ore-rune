@@ -92,6 +92,14 @@ fn a_draft_is_past_what_its_account_takes_by_its_files_and_pictures_together() {
 }
 
 #[test]
+fn a_long_draft_is_past_it_by_the_letters_it_is_written_in() {
+    // As plain text and as HTML: 20 MB in Latin letters, three times that in Thai ones.
+    let [latin, thai] = ["a".repeat(10_000_000), "ก".repeat(3_333_333)].map(|text| Draft { text, ..draft() });
+    assert_eq!(latin.past_limit(&account(Provider::Gmail)), None);
+    assert!(thai.past_limit(&account(Provider::Gmail)).is_some());
+}
+
+#[test]
 fn what_a_service_says_to_people_fits_in_what_its_servers_take() {
     for provider in [
         Provider::Gmail,

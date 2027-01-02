@@ -76,7 +76,7 @@ pub(crate) use alerts::Alerts;
 use assistant::Assistant;
 pub(crate) use assistant::Purpose;
 use avatars::Avatars;
-pub(crate) use bodies::Bodies;
+pub(crate) use bodies::{Bodies, keep_on_card};
 pub(crate) use calendar::{Calendar, Half};
 use compose::{Attaching, Originals, Pasting};
 pub(crate) use disk::Keeps;

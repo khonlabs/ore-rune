@@ -79,6 +79,9 @@ const UNDO: &[&str] = &[
      ALTER TABLE outbox DROP COLUMN maybe_sent_as; ALTER TABLE outbox DROP COLUMN left_out; \
      ALTER TABLE draft DROP COLUMN maybe_sent_as; ALTER TABLE draft DROP COLUMN left_out;",
     "ALTER TABLE sync_progress DROP COLUMN read_to;",
+    "CREATE INDEX message_account ON message (account); CREATE INDEX filed_mailbox ON filed (mailbox); \
+     CREATE INDEX server_filed_mailbox ON server_filed (mailbox);",
+    "",
 ];
 
 /// Leaves the file at `path` as the Ore at schema `version` left its mail: every later step
@@ -287,7 +290,9 @@ fn a_body_reads_back_with_its_pictures() {
 }
 
 #[test]
-fn a_preview_kept_with_a_newsletters_padding_reads_back_without_it() {
+fn a_preview_an_earlier_ore_kept_with_a_newsletters_padding_loses_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Mail.sqlite");
     let mut store = store();
     let previews = [
         ("Up to half off \u{34F} \u{200C}\u{A0} \u{34F}\u{200C} \u{FEFF} today", "Up to half off today"),
@@ -296,9 +301,10 @@ fn a_preview_kept_with_a_newsletters_padding_reads_back_without_it() {
         ("Two  spaces", "Two  spaces"),
     ];
     let messages = previews.map(|(kept, _)| store.ingest(padded(kept)).unwrap());
-    let mut db = Database::in_memory().unwrap();
-    db.save(&store.take_changes()).unwrap();
-    let restored = db.load().unwrap();
+    Database::open(&path).unwrap().save(&store.take_changes()).unwrap();
+    as_left_by(&path, 43);
+
+    let restored = Database::open(&path).unwrap().load().unwrap();
     for (message, (_, reads)) in messages.into_iter().zip(previews) {
         assert_eq!(restored.message(message).unwrap().preview, reads);
     }
@@ -331,10 +337,12 @@ fn it_says_which_messages_have_no_body_saved_in_the_order_asked() {
     assert_eq!(db.without_bodies(&[]).unwrap(), []);
 }
 
-/// The bytes of `message`'s file `part`, as the database writes them out.
+/// The bytes of `message`'s file `part`, as the database writes them out, which are those it gives.
 fn written(db: &Database, message: MessageId, part: &str) -> Option<Vec<u8>> {
     let mut out = Vec::new();
-    db.write_file(message, part, &mut out).unwrap().then_some(out)
+    let written = db.write_file(message, part, &mut out).unwrap().then_some(out);
+    assert_eq!(db.file(message, part).unwrap().as_deref(), written.as_deref());
+    written
 }
 
 #[test]

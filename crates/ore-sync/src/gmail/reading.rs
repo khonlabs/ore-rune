@@ -405,7 +405,7 @@ fn read_back(
         pairs.extend(among.label.map(|label| ("labelIds", label.as_str())));
         pairs.extend(span.as_deref().map(|span| ("q", span)));
         pairs.extend(page_token.as_deref().map(|token| ("pageToken", token)));
-        let page = messages::list(api, &pairs)?;
+        let page = messages::list_ids(api, &pairs)?;
         let mut left_over = false;
         for id in page.messages.into_iter().map(|named| named.id).filter(|id| !chats.contains(id)) {
             let message = RemoteRef::new(id.as_str());

@@ -130,6 +130,7 @@ impl App {
             self.dock.next_due(),
             message_list::next_due(self),
             self.notices.next_due(),
+            self.bodies.next_due(now),
             self.web_pages.next_due(now),
             self.syncs.next_lookup(now),
             self.progress_due(now),

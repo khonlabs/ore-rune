@@ -26,7 +26,7 @@ const OUT: &str = "out";
 const TRASHED: &str = "trashed";
 
 /// What the server of `message`, written as `record`, is yet to be asked of it, as `changes` say.
-pub(crate) fn save_of(record: &Record<'_>, message: MessageId, changes: &Changes) -> Result<(), Error> {
+pub(crate) fn save_of(record: &Record<'_, '_>, message: MessageId, changes: &Changes) -> Result<(), Error> {
     request(record, changes.request(message))?;
     match changes.waiting(message) {
         Some(since) => record.put("waiting", &[("since", &micros(since))])?,
@@ -83,7 +83,7 @@ pub(crate) fn save(tx: &Transaction<'_>, changes: &Changes) -> Result<(), Error>
 }
 
 /// The message's request as it now stands, or none when its server is asked nothing.
-fn request(record: &Record<'_>, request: Option<&Request>) -> Result<(), Error> {
+fn request(record: &Record<'_, '_>, request: Option<&Request>) -> Result<(), Error> {
     let Some(Request { change, stage }) = request else { return record.remove("request") };
     let (refile, filed_in, filed_out): (Option<&str>, &[MailboxId], &[MailboxId]) = match &change.refile {
         None => (None, &[], &[]),
@@ -115,7 +115,7 @@ fn request(record: &Record<'_>, request: Option<&Request>) -> Result<(), Error> 
 /// Where uploading the draft that the message is filed as now stands, or none when its server has the
 /// draft's latest save: an `upload` row while it is on its way, a `refused_draft` row once its
 /// server refused it.
-fn upload(record: &Record<'_>, upload: Option<&Upload>) -> Result<(), Error> {
+fn upload(record: &Record<'_, '_>, upload: Option<&Upload>) -> Result<(), Error> {
     match upload {
         Some(Upload::Going { stamp, hold: _, stage }) => {
             let (tag, at, tries) = columns(stage);

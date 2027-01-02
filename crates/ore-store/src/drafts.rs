@@ -2,15 +2,13 @@
 //! the outbox: columns of a row for what it says, and rows of their own for its pictures. Its files are
 //! the filed message's own, or the outbox's.
 
-use std::sync::Arc;
-
 use ore_core::{AccountId, Draft, DraftId, InlineImage, OutgoingAttachment, Signature};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, Row, Transaction, params};
 
 use crate::codec::{id, items, list};
 use crate::load::{place, places};
-use crate::rows::{self, Cell, put, put_list, remove};
+use crate::rows::{self, Bytes, Cell, put, put_list, remove};
 use crate::{Error, enclosures, formattings, left_out};
 
 /// Whose drafts: those filed in Drafts, or those sent and not yet gone.
@@ -120,8 +118,8 @@ pub(crate) fn load(connection: &Connection, holder: Holder) -> Result<Vec<(i64, 
     let places = places(drafts.iter().map(|(key, _)| *key));
     rows::each(connection, holder.files(), |row| {
         let place = place(&places, row.get(0)?, "a file")?;
-        if let Some(data) = row.get::<_, Option<Vec<u8>>>(3)? {
-            let file = OutgoingAttachment { name: row.get(1)?, mime_type: row.get(2)?, data: Arc::from(data) };
+        if let Some(Bytes(data)) = row.get(3)? {
+            let file = OutgoingAttachment { name: row.get(1)?, mime_type: row.get(2)?, data };
             drafts[place].1.files.push(file);
         }
         Ok(())
@@ -175,7 +173,7 @@ fn draft(row: &Row<'_>) -> Result<Draft, Error> {
 /// Keeps in `table` the pictures of the original that `draft` encloses, held by the row `key`. An
 /// enclosure never changes in a draft's life, so they are written once, with its first save, and all taken
 /// away once it encloses none.
-fn save_enclosed(tx: &Transaction<'_>, table: &str, key: i64, draft: &Draft) -> Result<(), Error> {
+fn save_enclosed(tx: &Transaction<'_>, table: &'static str, key: i64, draft: &Draft) -> Result<(), Error> {
     let images = draft.enclosure.as_ref().map_or(&[][..], |enclosure| &enclosure.images);
     if images.is_empty() {
         return remove(tx, table, &[("message", &key)]);
@@ -187,7 +185,12 @@ fn save_enclosed(tx: &Transaction<'_>, table: &str, key: i64, draft: &Draft) -> 
 }
 
 /// Has `table` hold `pictures`, a list inside the record `key`, and no others.
-pub(crate) fn put_pictures(tx: &Transaction<'_>, table: &str, key: i64, pictures: &[InlineImage]) -> Result<(), Error> {
+pub(crate) fn put_pictures(
+    tx: &Transaction<'_>,
+    table: &'static str,
+    key: i64,
+    pictures: &[InlineImage],
+) -> Result<(), Error> {
     let list: Vec<_> = pictures
         .iter()
         .enumerate()
@@ -207,7 +210,7 @@ pub(crate) fn put_pictures(tx: &Transaction<'_>, table: &str, key: i64, pictures
 /// Keeps in `table` the pictures the person set in `draft`'s text, held by the row `key`: those it holds
 /// now, in its order, and no others. A picture never changes under its Content-ID, so only those new since
 /// the last save are written.
-fn save_set(tx: &Transaction<'_>, table: &str, key: i64, draft: &Draft) -> Result<(), Error> {
+fn save_set(tx: &Transaction<'_>, table: &'static str, key: i64, draft: &Draft) -> Result<(), Error> {
     let held: Vec<String> = tx
         .prepare_cached(&format!("SELECT content_id FROM {table} WHERE message = ?"))?
         .query_map([key], |row| row.get(0))?
@@ -249,5 +252,6 @@ fn pictures(table: &str) -> String {
 
 /// The picture in a row that [`pictures`] found.
 fn picture(row: &Row<'_>) -> Result<InlineImage, Error> {
-    Ok(InlineImage { content_id: row.get(1)?, mime_type: row.get(2)?, data: Arc::from(row.get::<_, Vec<u8>>(3)?) })
+    let Bytes(data) = row.get(3)?;
+    Ok(InlineImage { content_id: row.get(1)?, mime_type: row.get(2)?, data })
 }

@@ -54,16 +54,16 @@ pub(super) fn standings(api: &Api, labels: &mut Labels) -> Result<Standings, Ser
         telling.insert(mark);
     }
     let every = messages::mail(api)?;
-    let mut carried: HashMap<String, Vec<String>> = every.iter().map(|id| (id.clone(), Vec::new())).collect();
+    let mut carried: HashMap<String, Vec<&str>> = every.iter().map(|id| (id.clone(), Vec::new())).collect();
     for label in telling {
         for id in messages::under(api, label)? {
             // One not among them came since they were listed: the history says so.
             if let Some(labels) = carried.get_mut(&id) {
-                labels.push(label.to_owned());
+                labels.push(label);
             }
         }
     }
-    let standing = |labels: &[String]| Standing {
+    let standing = |labels: &[&str]| Standing {
         mailboxes: places.filed(labels),
         flags: labels::flags(labels),
         category: Some(categories::of(labels)),

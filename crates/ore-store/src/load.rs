@@ -4,7 +4,6 @@
 
 use std::collections::HashMap;
 use std::hash::Hash;
-use std::io::{self, Write};
 use std::sync::Arc;
 
 use ore_core::{
@@ -12,6 +11,7 @@ use ore_core::{
     MessageId, NewMessage, Progress, RemoteMailboxId, RemoteRef, Saved, SavedMessage, SenderAlias, Server, ServerCopy,
     Servers, SyncCursor, SyncScope, Wording,
 };
+use rusqlite::blob::Blob;
 use rusqlite::fallible_streaming_iterator::FallibleStreamingIterator;
 use rusqlite::{Connection, MAIN_DB, OptionalExtension, Row, Rows, params};
 
@@ -207,7 +207,7 @@ fn message(row: &Row<'_>) -> Result<NewMessage, Error> {
     Ok(NewMessage {
         account: AccountId(id(row.get(1)?)?),
         subject: row.get(2)?,
-        preview: without_padding(row.get(3)?),
+        preview: row.get(3)?,
         received: timestamp(row.get(4)?)?,
         flags: flags(row.get(5)?)?,
         message_id: row.get(6)?,
@@ -224,17 +224,6 @@ fn message(row: &Row<'_>) -> Result<NewMessage, Error> {
         },
         ..NewMessage::default()
     })
-}
-
-/// `preview` without the characters no one sees that newsletters pad theirs with, standing as words
-/// of their own: Ore kept them up to 0.38.3, and a message's preview is made only once.
-fn without_padding(preview: String) -> String {
-    let unseen = |c| matches!(c, '\u{AD}' | '\u{34F}' | '\u{200B}'..='\u{200F}' | '\u{2060}' | '\u{FEFF}');
-    if preview.is_ascii() || !preview.contains(unseen) {
-        return preview;
-    }
-    let words: Vec<&str> = preview.split_whitespace().filter(|word| !word.chars().all(unseen)).collect();
-    words.join(" ")
 }
 
 /// Lists `files` as those of `message`.
@@ -295,22 +284,14 @@ fn progress(connection: &Connection) -> Result<Vec<(AccountId, SyncScope, Progre
     })
 }
 
-/// Copies the bytes of `message`'s file `part` to `to`, a little at a time; `false` when they
+/// The bytes of `message`'s file `part`, to read from where they lie in the database; `None` when they
 /// aren't saved.
-pub(crate) fn file(
-    connection: &Connection,
-    message: MessageId,
-    part: &str,
-    to: &mut impl Write,
-) -> Result<bool, Error> {
+pub(crate) fn file<'c>(connection: &'c Connection, message: MessageId, part: &str) -> Result<Option<Blob<'c>>, Error> {
     let row: Option<i64> = connection
         .prepare_cached("SELECT rowid FROM file WHERE message = ?1 AND part = ?2")?
         .query_row(params![key(message.0)?, part], |row| row.get(0))
         .optional()?;
-    let Some(row) = row else { return Ok(false) };
-    let mut data = connection.blob_open(MAIN_DB, "file", "data", row, true)?;
-    io::copy(&mut data, to).map_err(Error::Output)?;
-    Ok(true)
+    Ok(row.map(|row| connection.blob_open(MAIN_DB, "file", "data", row, true)).transpose()?)
 }
 
 pub(crate) fn without_bodies(connection: &Connection, messages: &[MessageId]) -> Result<Vec<MessageId>, Error> {

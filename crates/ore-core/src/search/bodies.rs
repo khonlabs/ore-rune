@@ -1,7 +1,7 @@
 //! Where search finds the words of bodies. The store keeps no bodies, so whatever keeps them
 //! answers for them: an index on disk, or texts in hand.
 
-use foldhash::{HashMap, HashSet};
+use foldhash::HashMap;
 
 use super::text::{Folded, Needle};
 use crate::MessageId;
@@ -39,7 +39,7 @@ impl BodyIndex for BodyTexts {
 /// [`Matcher`](super::Matcher) looks for in bodies, it answers as [`BodyTexts`] would.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BodyHits {
-    hits: HashMap<Needle, HashSet<MessageId>>,
+    hits: HashMap<Needle, Messages>,
 }
 
 impl BodyHits {
@@ -52,6 +52,33 @@ impl BodyHits {
 impl BodyIndex for BodyHits {
     /// A needle that wasn't looked up is in no body.
     fn has(&self, message: MessageId, needle: &Needle) -> bool {
-        self.hits.get(needle).is_some_and(|messages| messages.contains(&message))
+        self.hits.get(needle).is_some_and(|messages| messages.contains(message))
     }
 }
+
+/// A set of messages, a bit for each. Their ids are given out one after another, so the bits lie close
+/// together: 34,000 messages with a common word take 18 KB, where a set of their ids takes 590.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Messages {
+    /// The bits of 64 ids in a row, by `id / 64`; none where no message has one of them.
+    bits: HashMap<u64, u64>,
+}
+
+impl Messages {
+    fn contains(&self, MessageId(id): MessageId) -> bool {
+        self.bits.get(&(id / 64)).is_some_and(|bits| bits >> (id % 64) & 1 == 1)
+    }
+}
+
+impl FromIterator<MessageId> for Messages {
+    fn from_iter<T: IntoIterator<Item = MessageId>>(messages: T) -> Self {
+        let mut bits = HashMap::default();
+        for MessageId(id) in messages {
+            *bits.entry(id / 64).or_default() |= 1 << (id % 64);
+        }
+        Self { bits }
+    }
+}
+
+#[cfg(test)]
+mod tests;

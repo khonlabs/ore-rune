@@ -9,7 +9,7 @@ use crate::rows::Record;
 use crate::{Error, rows};
 
 /// When the message comes back, or that it isn't snoozed.
-pub(crate) fn save(record: &Record<'_>, until: Option<Timestamp>) -> Result<(), Error> {
+pub(crate) fn save(record: &Record<'_, '_>, until: Option<Timestamp>) -> Result<(), Error> {
     match until {
         Some(until) => record.put("snooze", &[("until", &micros(until))]),
         None => record.remove("snooze"),

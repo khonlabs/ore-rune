@@ -104,9 +104,17 @@ fn a_stand_in_hands_its_whole_answer_over_at_once() {
     assert_eq!(Web::new().listen(&Request::get("http://api.invalid/"), &mut |_| true), Err(FetchError::NotSecure));
 }
 
+/// 5000 letters, as gzip has them.
+const PACKED: &[u8] =
+    b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff\xed\xc11\x01\x00\x00\x00\xc2\xa0\xac\xeb_\xc2\x14~@\x01\x00\
+    \x00\x00\x00o\x03vY\xf4L\x88\x13\x00\x00";
+
 /// A service on this computer that takes a connection at a time and answers each request on it
-/// with an empty success, keeping it open for the next: where it is, and how many it took.
+/// with [`PACKED`], in chunks as Google does, keeping it open for the next: where it is, and how many it
+/// took.
 fn keeping_connections() -> (String, Arc<AtomicUsize>) {
+    let said = "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nTransfer-Encoding: chunked\r\n\r\n";
+    let answer = [format!("{said}{:x}\r\n", PACKED.len()).as_bytes(), PACKED, b"\r\n0\r\n\r\n"].concat();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let at = format!("http://{}/", listener.local_addr().unwrap());
     let taken = Arc::new(AtomicUsize::new(0));
@@ -114,6 +122,7 @@ fn keeping_connections() -> (String, Arc<AtomicUsize>) {
     thread::spawn(move || {
         for stream in listener.incoming() {
             counted.fetch_add(1, Ordering::SeqCst);
+            let answer = answer.clone();
             thread::spawn(move || {
                 let mut stream = stream.unwrap();
                 let mut asked = Vec::new();
@@ -122,7 +131,7 @@ fn keeping_connections() -> (String, Arc<AtomicUsize>) {
                     asked.extend_from_slice(&piece[..read]);
                     if asked.ends_with(b"\r\n\r\n") {
                         asked.clear();
-                        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n").unwrap();
+                        stream.write_all(&answer).unwrap();
                     }
                 }
             });
@@ -139,6 +148,8 @@ fn a_connection_is_kept_for_the_next_request_until_it_is_let_go() {
         assert!(web.send(&Request::get(&at)).unwrap().is_success());
     }
     assert_eq!(taken.load(Ordering::SeqCst), 1, "one connection for both");
+    let agents = web.agents();
+    assert!([agents.api, agents.local].iter().all(|agent| agent.config().max_idle_age() == KEPT));
     web.let_go();
     assert!(web.send(&Request::get(&at)).unwrap().is_success());
     assert_eq!(taken.load(Ordering::SeqCst), 2, "another: the first may have died with the way it went");
@@ -168,18 +179,24 @@ fn a_request_lets_its_service_keep_quiet_as_long_as_what_it_asks_takes() {
     assert_eq!(patient.body("message/rfc822", vec![b'a'; LIGHT + 1]).quiet, THINKING, "never less than it had");
 }
 
+/// What the request that comes over `stream` says before its body, in small letters.
+fn head(stream: &mut impl Read) -> String {
+    let mut asked = Vec::new();
+    while !asked.ends_with(b"\r\n\r\n") {
+        let mut next = [0];
+        stream.read_exact(&mut next).unwrap();
+        asked.extend(next);
+    }
+    String::from_utf8(asked).unwrap().to_ascii_lowercase()
+}
+
 /// A service on this computer that answers the one request made of it with `answer`: where it is.
 fn answering(answer: Vec<u8>) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let at = format!("http://{}/", listener.local_addr().unwrap());
     thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
-        let mut asked = Vec::new();
-        while !asked.ends_with(b"\r\n\r\n") {
-            let mut next = [0];
-            stream.read_exact(&mut next).unwrap();
-            asked.extend(next);
-        }
+        head(&mut stream);
         // Left off by whoever finds it too long.
         stream.write_all(&answer).ok();
     });
@@ -195,6 +212,33 @@ fn an_answer_is_read_up_to_what_its_request_takes() {
     assert_eq!(taking(4999, &long), Err(FetchError::TooLarge));
     assert_eq!(taking(4999, &said_long), Err(FetchError::TooLarge), "without a byte of it read");
     assert_eq!(Request::get("https://example.com/").takes, ANSWER);
+}
+
+#[test]
+fn an_answer_that_comes_compressed_is_read_up_to_what_its_request_takes_unpacked() {
+    let said = format!("HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\n\r\n", PACKED.len());
+    let taking = |most| Web::new().send(&Request::get(answering([said.as_bytes(), PACKED].concat())).taking(most));
+    assert_eq!(taking(5000).map(|answer| answer.body), Ok(vec![b'a'; 5000]));
+    assert_eq!(taking(4999), Err(FetchError::TooLarge), "however short it came");
+}
+
+#[test]
+fn an_answer_comes_compressed_but_where_it_is_listened_to() {
+    let asked_as = |ask: fn(&Web, &Request)| {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let request = Request::get(format!("http://{}/", listener.local_addr().unwrap()));
+        let asking = thread::spawn(move || ask(&Web::new(), &request));
+        let (mut stream, _) = listener.accept().unwrap();
+        let asked = head(&mut stream);
+        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n").unwrap();
+        asking.join().unwrap();
+        asked
+    };
+    let sent = asked_as(|web, request| assert!(web.send(request).is_ok()));
+    assert!(sent.contains("accept-encoding: gzip\r\n"), "{sent}");
+    assert!(sent.contains("user-agent: mozilla/5.0 (gzip)\r\n"), "Google looks for it here too: {sent}");
+    let listened = asked_as(|web, request| assert_eq!(web.listen(request, &mut |_| true), Ok(200)));
+    assert!(listened.contains("accept-encoding: identity\r\n"), "{listened}");
 }
 
 #[test]
@@ -240,14 +284,8 @@ fn a_request_with_nothing_to_send_says_so() {
         .header("Content-Range", "bytes */100");
     let asking = thread::spawn(move || Web::new().upload(&request));
     let (mut stream, _) = listener.accept().unwrap();
-    let mut asked = Vec::new();
-    while !asked.ends_with(b"\r\n\r\n") {
-        let mut next = [0];
-        stream.read_exact(&mut next).unwrap();
-        asked.extend(next);
-    }
+    let asked = head(&mut stream);
     stream.write_all(b"HTTP/1.1 308 Resume Incomplete\r\nContent-Length: 0\r\n\r\n").unwrap();
     assert_eq!(asking.join().unwrap().unwrap().response.status, 308);
-    let asked = String::from_utf8(asked).unwrap().to_ascii_lowercase();
     assert!(asked.contains("content-length: 0\r\n") && asked.contains("content-range: bytes */100\r\n"), "{asked}");
 }

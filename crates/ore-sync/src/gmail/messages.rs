@@ -26,6 +26,9 @@ const DEPTH: usize = 6;
 /// How many messages a page of a listing holds: the most Gmail gives at once, for what a page of any
 /// size takes of the quota.
 pub(super) const LISTING: &str = "500";
+/// What is asked of a listing read for its ids. How many messages it reckons there are is never read:
+/// it is in every answer, and Google answers nothing at all that has none of what was asked for.
+const IDS: &str = "messages/id,nextPageToken,resultSizeEstimate";
 /// How many messages asked for at once and all failed on are Gmail failing, and not the messages.
 const MANY: usize = 5;
 
@@ -74,6 +77,11 @@ pub(super) fn list(api: &Api, pairs: &[(&str, &str)]) -> Result<Listing, ServerE
         .ok_or_else(|| ServerError::Garbled("Gmail has no list of messages.".to_owned()))
 }
 
+/// The page of messages Gmail lists for the query `pairs`, each by its id alone.
+pub(super) fn list_ids(api: &Api, pairs: &[(&str, &str)]) -> Result<Listing, ServerError> {
+    list(api, &[pairs, &[("fields", IDS)]].concat())
+}
+
 /// The id of every message Gmail has under `label`, newest first, Spam and Trash included.
 pub(super) fn under(api: &Api, label: &str) -> Result<Vec<String>, ServerError> {
     every(api, &[("labelIds", label)])
@@ -120,7 +128,7 @@ fn every(api: &Api, picks: &[(&str, &str)]) -> Result<Vec<String>, ServerError> 
         let mut pairs = vec![("includeSpamTrash", "true"), ("maxResults", LISTING)];
         pairs.extend(picks);
         pairs.extend(page_token.as_deref().map(|token| ("pageToken", token)));
-        let listing = list(api, &pairs)?;
+        let listing = list_ids(api, &pairs)?;
         ids.extend(listing.messages.into_iter().map(|listed| listed.id));
         page_token = listing.next_page_token;
         if page_token.is_none() {

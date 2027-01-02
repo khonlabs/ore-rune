@@ -91,7 +91,8 @@ fn a_survey_lists_every_page_and_reads_no_message() {
     let survey = testing::account(&gmail).session().survey(&SyncState::default()).unwrap().unwrap();
     assert!(put.iter().all(|message| survey.standings[message].flags.is_empty()), "the second page's too");
     let asked = gmail.asked();
-    assert!(asked.iter().all(|request| request.url.contains("/labels") || request.url.contains("/messages?")));
+    let names_alone = |url: &str| url.contains("/messages?") && url.contains("&fields=messages%2Fid%2C");
+    assert!(asked.iter().all(|request| request.url.contains("/labels") || names_alone(&request.url)));
     // The labels, two pages of all the mail, two each of the Inbox and Unread, and one of the chats
     // and of each of the other places, flags and categories, which hold none.
     assert_eq!(asked.len(), 1 + 2 + 2 * 2 + 1 + 5 + 1 + 4);

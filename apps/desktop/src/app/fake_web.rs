@@ -15,7 +15,12 @@ pub(crate) struct FakeWeb {
 impl FakeWeb {
     /// A web with `bytes` at `url` and nothing else.
     pub(crate) fn with(url: &str, bytes: &[u8]) -> Self {
-        Self { pages: HashMap::from([(url.to_owned(), bytes.to_vec())]), ..Self::default() }
+        Self::holding([(url.to_owned(), bytes.to_vec())])
+    }
+
+    /// A web with `pages`, each at its address, and nothing else.
+    pub(crate) fn holding(pages: impl IntoIterator<Item = (String, Vec<u8>)>) -> Self {
+        Self { pages: pages.into_iter().collect(), ..Self::default() }
     }
 
     /// Every address asked for, in order of address.
