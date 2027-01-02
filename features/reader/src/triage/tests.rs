@@ -82,9 +82,7 @@ fn apple_mails_chords_run_their_commands_with_or_without_single_keys() {
 fn a_command_reads_for_the_chosen_messages_as_the_toolbar_names_it() {
     let (mut rt, open) = open_first(Scope::Mailbox(fixture::PERSONAL_INBOX));
     let offered = |rt: &Runtime<Host>, command| {
-        let store = &rt.state.store;
-        let chosen: Vec<&Message> = rt.state.selection.messages().filter_map(|id| store.message(id)).collect();
-        let offer = offer(store, &rt.state.keymap, command, &chosen, &whole_rows(&rt.state, &chosen));
+        let offer = crate::chosen::offer(&rt.state, command);
         (offer.title, offer.enabled)
     };
     assert_eq!(offered(&rt, Command::Junk), ("Move to Junk", true));

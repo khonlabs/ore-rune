@@ -8,7 +8,7 @@ use ore_ui::keys::{Binding, Keymap, Offer, Press};
 use rune::Tx;
 
 use crate::triage::{self, Command};
-use crate::{ReaderHost, answer, conversation, summary, transcript, translation};
+use crate::{ReaderHost, answer, chosen, conversation, summary, transcript, translation};
 
 /// What the reader does from a key or from the menu bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,10 +81,8 @@ pub fn act<H: ReaderHost>(host: &mut H, act: Act, tx: &mut Tx) -> bool {
 pub fn offers<H: ReaderHost>(host: &H) -> [Vec<Offer<Act>>; 4] {
     let store = host.store();
     let keymap = host.keyboard().keymap;
-    let chosen = crate::chosen(host);
-    let rows = crate::whole_rows(host, &chosen);
     let run = |command| {
-        let offer = triage::offer(store, keymap, command, &chosen, &rows);
+        let offer = chosen::offer(host, command);
         Offer { command: Act::Run(offer.command), title: offer.title, keys: offer.keys, enabled: offer.enabled }
     };
     let answerable = answer::answerable(host).is_some();

@@ -19,6 +19,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 use std::ops::Deref;
+use std::sync::Arc;
 
 use crate::MessageId;
 
@@ -41,8 +42,9 @@ pub enum Selection {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Several {
     /// Two or more, when chosen by pointer or ⇧ (one left by ⌘ is open on its own); one or more,
-    /// when checked ([`Event::Check`], [`Event::Pick`]) or when the list changed under them.
-    messages: BTreeSet<MessageId>,
+    /// when checked ([`Event::Check`], [`Event::Pick`]) or when the list changed under them. They may
+    /// be all the mail there is, so they are shared, and known at a glance for the same.
+    messages: Arc<BTreeSet<MessageId>>,
     /// Where a run starts: the row last chosen on its own or with ⌘, whether it is still chosen
     /// or ⌘ took it out.
     anchor: MessageId,
@@ -212,7 +214,7 @@ impl Selection {
     /// Every chosen message, in no particular order.
     pub fn messages(&self) -> impl Iterator<Item = MessageId> + '_ {
         let several = match self {
-            Self::Several(several) => Some(&several.messages),
+            Self::Several(several) => Some(&*several.messages),
             Self::None | Self::Closed(_) | Self::One(_) => None,
         };
         self.open().into_iter().chain(several.into_iter().flatten().copied())
@@ -300,11 +302,9 @@ impl Selection {
             Self::None => Self::None,
             Self::Closed(message) => Self::Closed(now(*message)),
             Self::One(message) => Self::One(now(*message)),
-            Self::Several(Several { messages, anchor, focus }) => Self::Several(Several {
-                messages: messages.iter().copied().map(&now).collect(),
-                anchor: now(*anchor),
-                focus: now(*focus),
-            }),
+            Self::Several(Several { messages, anchor, focus }) => {
+                several(messages.iter().copied().map(&now).collect(), now(*anchor), now(*focus))
+            }
         }
     }
 
@@ -328,7 +328,10 @@ pub fn step(selection: &mut Selection, event: Event, rows: &Rows) -> Effect {
             Selection::None | Selection::Closed(_) | Selection::Several(_) => Effect::Left,
         }
     };
-    *selection = next;
+    // The same kept as it is: what was worked out of it still holds.
+    if next != *selection {
+        *selection = next;
+    }
     effect
 }
 
@@ -415,7 +418,7 @@ fn toggled(selection: &Selection, message: MessageId) -> Selection {
         Selection::One(open) if *open == message => Selection::Closed(message),
         Selection::One(open) => settle(BTreeSet::from([*open, message]), message, message),
         Selection::Several(several) => {
-            let mut messages = several.messages.clone();
+            let mut messages = BTreeSet::clone(&several.messages);
             if !messages.remove(&message) {
                 messages.insert(message);
             }
@@ -427,7 +430,7 @@ fn toggled(selection: &Selection, message: MessageId) -> Selection {
 /// `row` checked, or unchecked if it was: see [`Event::Check`].
 fn checking(selection: &Selection, row: MessageId) -> Selection {
     let Selection::Several(several) = selection else { return checked(BTreeSet::from([row]), row, row) };
-    let mut messages = several.messages.clone();
+    let mut messages = BTreeSet::clone(&several.messages);
     if !messages.remove(&row) {
         messages.insert(row);
     }
@@ -437,7 +440,7 @@ fn checking(selection: &Selection, row: MessageId) -> Selection {
 /// What checked `messages` come to, the keyboard on `focus`: several, even one, with none open;
 /// none checked leaves the place at `focus`.
 fn checked(messages: BTreeSet<MessageId>, anchor: MessageId, focus: MessageId) -> Selection {
-    if messages.is_empty() { Selection::Closed(focus) } else { Selection::Several(Several { messages, anchor, focus }) }
+    if messages.is_empty() { Selection::Closed(focus) } else { several(messages, anchor, focus) }
 }
 
 /// The run from the anchor to `to` in place of the one drawn from it before.
@@ -445,7 +448,7 @@ fn extended(selection: &Selection, to: MessageId, rows: &[MessageId]) -> Selecti
     let (mut messages, anchor, focus) = match selection {
         Selection::None | Selection::Closed(_) => return Selection::One(to),
         Selection::One(open) => (BTreeSet::from([*open]), *open, *open),
-        Selection::Several(several) => (several.messages.clone(), several.anchor, several.focus),
+        Selection::Several(several) => (BTreeSet::clone(&several.messages), several.anchor, several.focus),
     };
     let Some(drawn) = run(rows, anchor, to) else { return Selection::One(to) };
     for message in run(rows, anchor, focus).unwrap_or(&[anchor]) {
@@ -457,8 +460,8 @@ fn extended(selection: &Selection, to: MessageId, rows: &[MessageId]) -> Selecti
 
 /// The row a step of `by` reaches; see [`Event::Step`]. `None` for an empty list.
 fn stepped(selection: &Selection, by: isize, rows: &Rows) -> Option<MessageId> {
-    let positions = selection.messages().chain(selection.closed()).filter_map(|m| position(rows, m));
-    let from = if by < 0 { positions.min() } else { positions.max() };
+    let is_from = |row: &MessageId| selection.contains(*row) || selection.closed() == Some(*row);
+    let from = if by < 0 { rows.iter().position(is_from) } else { rows.iter().rposition(is_from) };
     let last = rows.len().checked_sub(1)?;
     let reached = from.map(|i| on(i, by, rows.len())).or_else(|| rows.past_gap(by));
     Some(rows[reached.unwrap_or(if by < 0 { last } else { 0 })])
@@ -480,8 +483,12 @@ fn settle(messages: BTreeSet<MessageId>, anchor: MessageId, focus: MessageId) ->
     match messages.len() {
         0 => Selection::None,
         1 => messages.first().map_or(Selection::None, |only| Selection::One(*only)),
-        _ => Selection::Several(Several { messages, anchor, focus }),
+        _ => several(messages, anchor, focus),
     }
+}
+
+fn several(messages: BTreeSet<MessageId>, anchor: MessageId, focus: MessageId) -> Selection {
+    Selection::Several(Several { messages: Arc::new(messages), anchor, focus })
 }
 
 /// The rows from `from` to `to`, both included, in either order; `None` unless both are listed.

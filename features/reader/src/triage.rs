@@ -4,13 +4,14 @@
 //! [`ReaderHost::apply_to_rows`]; one message's own menu, to [`ReaderHost::apply`] ([`Extent`]).
 
 use ore_core::{Action, Discarded, MailIntent, MailStore, Mailbox, MailboxId, MailboxRole, Message, MessageId};
-use ore_ui::keys::{Binding, Keyboard, Keymap, Keys, Offer, Reads, Shortcut, on_mac};
+use ore_ui::keys::{Binding, Keyboard, Keymap, Keys, Reads, Shortcut, on_mac};
 use ore_ui::widgets::{self, Answer, Confirm};
 use ore_ui::{Scheme, format, icons, space};
 use rune::{Chord, ChordKey, ChordMod, El, Icon, Tx, icon, row};
 use rune_kit::{ButtonVariant, Kit, Menu, MenuItem};
 
-use crate::{Asking, ReaderHost, chosen, labeling, newest_first, snoozing, whole_rows};
+use crate::chosen::{chosen, newest_first, whole_rows};
+use crate::{Asking, ReaderHost, labeling, snoozing};
 
 /// What the person can do with the chosen messages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,17 +150,25 @@ pub(crate) fn shortcuts(keymap: &Keymap) -> Vec<Shortcut> {
     KEYS.iter().map(|binding| keymap.shortcut(binding, binding.command.title(), Reads::Mail)).collect()
 }
 
-/// `command` as a menu offers it for `messages`, the chosen ones, in any order, whose rows show
-/// `rows` whole: what it reads for them, as the toolbar names it (Not Junk for mail all in Junk,
-/// Delete Forever… for mail all in Trash, Unflag once all rows are flagged), its keys, and whether it
-/// would do anything to them.
-pub(crate) fn offer(
+/// Every command: those with keys, and Delete Forever.
+pub(crate) fn commands() -> impl Iterator<Item = Command> {
+    KEYS.iter().map(|binding| binding.command).chain([Command::DeleteForever])
+}
+
+/// The keys that run `command` by `keymap`.
+pub(crate) fn keys(command: Command, keymap: &Keymap) -> Keys {
+    binding(command).map_or(Keys::NONE, |binding| keymap.keys(binding))
+}
+
+/// What `command` reads for `messages`, the chosen ones, in any order, whose rows show `rows` whole, as
+/// the toolbar names it (Not Junk for mail all in Junk, Delete Forever… for mail all in Trash, Unflag
+/// once all rows are flagged), and whether it would do anything to them.
+pub(crate) fn reads(
     store: &MailStore,
-    keymap: &Keymap,
     command: Command,
     messages: &[&Message],
     rows: &[Vec<&Message>],
-) -> Offer<Command> {
+) -> (&'static str, bool) {
     let lie = || discarded(store, messages);
     let title = match command {
         Command::Junk if lie() == Some(Discarded::Junk) => "Not Junk",
@@ -184,8 +193,7 @@ pub(crate) fn offer(
         Command::DeleteForever => lie().is_some(),
         _ => !messages.is_empty(),
     };
-    let keys = binding(command).map_or(Keys::NONE, |binding| keymap.keys(binding));
-    Offer { command, title, keys, enabled }
+    (title, enabled)
 }
 
 /// Runs `command` on the chosen messages. False when none is chosen, or the command has nothing

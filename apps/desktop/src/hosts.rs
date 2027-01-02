@@ -7,6 +7,7 @@ mod sidebar;
 mod workspace;
 
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use ore_ai::AskId;
 use ore_calendar::busy::BusyQuery;
@@ -24,8 +25,8 @@ use ore_core::selection::Event;
 use ore_core::server_search;
 use ore_core::sync::Status;
 use ore_core::{
-    Account, AccountEdit, AccountId, Action, Address, Answer, Category, Filter, MailIntent, MailStore, MessageId,
-    OutboxId, Prefill, Scope, SearchQuery, Selection, ServerError, Tabs, Unsubscribe,
+    Account, AccountEdit, AccountId, Action, Address, Answer, Category, Filter, Gathering, MailIntent, MailStore,
+    MessageId, OutboxId, Prefill, Scope, SearchQuery, Selection, ServerError, Tabs, Unsubscribe,
 };
 use ore_feature_accounts::{self as accounts, AccountsHost, Attempt, Sheet};
 use ore_feature_calendar::{self as calendar, CalendarChoice, CalendarChoices, CalendarHalf, CalendarHost, Kind};
@@ -466,12 +467,8 @@ impl ReaderHost for App {
         self.choices.inbox_tabs
     }
 
-    fn stood_for(&self, chosen: &[MessageId]) -> Vec<MessageId> {
-        message_list::stood_for(self, chosen.iter().copied())
-    }
-
-    fn whole_rows(&self, chosen: &[MessageId]) -> Vec<Vec<MessageId>> {
-        message_list::whole_rows(self, chosen.iter().copied())
+    fn rows(&self) -> Rc<Gathering> {
+        message_list::rows(self)
     }
 
     fn text_scale(&self) -> TextScale {
