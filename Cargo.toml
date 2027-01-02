@@ -77,7 +77,7 @@ ore-feature-workspace = { path = "features/workspace" }
 # Its default features also bring what no part of Ore uses (video and sound, PDF pages, the browser), and
 # its tools for looking at an app (`devtools`), which only those who work on Ore want: ore-desktop's
 # `tools` feature, on unless a release leaves it out (wiki/tooling/size.md).
-rune = { git = "https://github.com/anomalyco/rune", rev = "a0fe85fd88fafac697e5b502072a240e8b04ac69", default-features = false, features = [
+rune = { git = "https://github.com/anomalyco/rune", rev = "53466eb6c434d60e5f7652070f986e70c6ac40de", default-features = false, features = [
   "aat",
   "accessibility",
   "animated",
@@ -109,11 +109,11 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "a0fe85fd88fafac697e5b
   "x11",
 ] }
 # Windows' registry, for what Ore registers beside its installer's entries (crates/ore-update).
-rune-core = { git = "https://github.com/anomalyco/rune", rev = "a0fe85fd88fafac697e5b502072a240e8b04ac69" }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "a0fe85fd88fafac697e5b502072a240e8b04ac69", default-features = false }
-rune-notify = { git = "https://github.com/anomalyco/rune", rev = "a0fe85fd88fafac697e5b502072a240e8b04ac69" }
+rune-core = { git = "https://github.com/anomalyco/rune", rev = "53466eb6c434d60e5f7652070f986e70c6ac40de" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "53466eb6c434d60e5f7652070f986e70c6ac40de", default-features = false }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "53466eb6c434d60e5f7652070f986e70c6ac40de" }
 # Rune's self-updater: signed feed, verified download, swap and relaunch (crates/ore-update).
-rune-update = { git = "https://github.com/anomalyco/rune", rev = "a0fe85fd88fafac697e5b502072a240e8b04ac69" }
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "53466eb6c434d60e5f7652070f986e70c6ac40de" }
 
 # Shared external crates.
 # What rustls encrypts with, for what Ore seals itself (crates/ore-seal): one library of it ships.

@@ -12,7 +12,8 @@ sources:
 2. เปลี่ยน rev ทุกบรรทัดใน root `Cargo.toml` และใน `README.md` + toolchain ใน `rust-toolchain.toml` ให้ตรงกับ Rune
 3. เทียบ `[features]` ของ `crates/rune/Cargo.toml` กับรายการ feature ใน root `Cargo.toml`: Ore ไม่เอา default ทั้งชุด จึงต้องเพิ่ม feature ใหม่ที่
    ใช้เอง และไม่มีอะไรเตือนถ้าขาด นอกจากของที่หายไป (ขาด `dx12-backend` แล้ว Ore บน Windows วาดด้วย CPU แทนการ์ดจอ ทั้งที่ build ผ่าน)
-4. `cargo check` ต้องไม่มี `Patch ... was not used` → `scripts/arch-check.sh`
+4. `cargo check` ต้องไม่มี `Patch ... was not used` → `scripts/arch-check.sh` → `scripts/release/notices.sh` ของทั้งสามระบบ: `about.toml` ถือ checksum ของส่วนที่ยกมาจาก `LICENSE` และ
+   `THIRD_PARTY_NOTICES.md` ของ Rune เปลี่ยนเมื่อไร release ล้มทั้งที่เทสต์ผ่าน
 5. รันเทสต์ทั้ง workspace ใน debug: `debug_assert!` ของ Rune จับ bug ที่ release ผ่านไปเงียบ ๆ, motion gate (`shell/motion_tests.rs`) จับการเคลื่อนไหวที่
    เปลี่ยนไป และมือสุ่ม (`shell/wandering_tests.rs`) กดทุกอย่างที่คนกดได้ขณะที่ของเดิมยังเคลื่อนอยู่. แถวใน `ALLOW` ที่ชี้ชื่อ element ของ rune-kit ต้องตามชื่อใหม่
 6. ปล่อยมือสุ่มให้นานขึ้น (ราวสามนาที): `ORE_RUNS=10 cargo test -p ore-desktop the_window_holds`
@@ -22,7 +23,7 @@ sources:
 
 ## ตัวที่ใช้อยู่
 
-`a0fe85fd8` (`dev`, 2026-12-30). สิ่งที่ Ore ต้องอยู่กับมัน:
+`53466eb6c` (`dev`, 2027-01-02). สิ่งที่ Ore ต้องอยู่กับมัน:
 
 - **⌘Z บน Mac ไม่ถึง Ore** เมื่อ field ที่พิมพ์อยู่ไม่มีอะไรให้เอาคืน ([ไฟล์ที่เอาออกจากเมล](../writing/files.md))
 - **`Select` ที่ปิดแล้วทิ้ง keyboard ไว้บนปุ่มของมัน** แม้ผู้ใช้กำลังพิมพ์อยู่ในช่องอื่นตอนที่คลิกเปิด ([#12956](https://github.com/anomalyco/rune/pull/12956) ย้าย keyboard ไปที่ตัวเลือกปัจจุบันทันทีที่เปิด).
@@ -35,12 +36,12 @@ sources:
 - **สิ่งที่กำลังจางหายใน `memo` เคยค้างบนจอ** เมื่อที่ที่ถือมันถูกถอดออกในทันที แถวของ list จึงไม่อยู่ใน `memo`. Rune แก้แล้ว ([#13337](https://github.com/anomalyco/rune/pull/13337)):
   ลองใส่แถวใน `memo` แล้ว `what_a_row_loses_goes_with_its_list`, มือสุ่ม และ motion gate ผ่าน. ยังไม่ได้ใส่จริง ถ้าจะใส่ ทุกอย่างที่แถวแสดงและที่ปุ่มของมันถือไว้ต้องอยู่ใน hash ([ความเร็ว](speed.md))
 
-เทียบกับ `9041fe224` ที่ใช้ก่อนหน้า:
+เทียบกับ `a0fe85fd8` ที่ใช้ก่อนหน้า:
 
-- **ภาพ** — 152 scene ทั้งสว่างและมืด ทุก element อยู่ที่เดิม ต่างกันสองอย่าง: เมนูที่มีทั้งคีย์ลัดและเมนูย่อยแคบลงราว 25 ถึง 32 pt เพราะคีย์ลัดชิดขอบขวา ([#13565](https://github.com/anomalyco/rune/pull/13565))
-  และบน Linux กับ Windows ตัวอักษร Inter เตี้ยลงเล็กน้อย เป็นรูปที่ออกแบบไว้ ไม่ถูก hint ยืดแล้ว ([#13544](https://github.com/anomalyco/rune/pull/13544))
-- **ความเร็ว** — เท่าเดิม: วัด `scale` ทั้งสามชุดสลับกันสามรอบบน Linux ค่าที่ต่างเกินช่วงของตัวเดิมทุกรอบต่างกันไม่เกินราว 1 ms (เปิด mailbox อื่น 10.4 → 11.4 ms,
-  เลื่อน list 4.5 → 4.4 ms, พิมพ์หนึ่งตัวในคำตอบ 5.3 → 5.5 ms)
-- **คำเตือน `paint keep (scroll) … would have copied what differs: instances, atlas pages`** — ใหม่ พบสองครั้งในมือสุ่มสิบเท่า ทั้งคู่ตอน list กำลังเลื่อนไปหาฉบับที่สั่งเปิด. การตรวจนี้มีใน debug build
-  เท่านั้น: มันบอกว่า release จะใช้ตัวอักษรของ frame ก่อนที่เลื่อนมา แทนที่จะวาดใหม่. จำนวนตัวอักษรและกรอบตรงกัน จึงน่าจะต่างแค่ความคมระดับเศษ pixel ระหว่างที่ยังเลื่อน (อนุมานจากสิ่งที่
-  Rune ตรวจ ยังไม่ได้เทียบเป็นภาพ). คำเตือนแบบ `inherited state` มีเท่ากันในตัวเดิม
+- **ภาพ** — 161 scene ทั้งสว่างและมืด ทุก element อยู่ที่เดิม และไม่มี pixel ไหนต่างเกิน 1 ใน 255 (นอกจากเส้นเวลาปัจจุบันของปฏิทิน ซึ่งขยับตามนาที). การเคลื่อนไหวที่เล่นด้วย `--script`
+  (เลือกและเลื่อนเมล, composer เปิด, เลื่อนและเปลี่ยนเดือน, ปิด Settings) ต่างกันไม่เกิน 2 ใน 255 ทุก frame
+- **ลิงก์บน Linux** — Rune ถาม portal `OpenURI` ก่อน `xdg-open` และรู้ว่าเปิดไม่สำเร็จ ([#13807](https://github.com/anomalyco/rune/pull/13807)). `Tx::open_url_then` จึงตอบว่าเปิดไม่ได้จริง
+  ซึ่งรวมถึงเมื่อผู้ใช้กดยกเลิกหน้าต่างเลือก browser
+- **คำเตือน `paint keep (scroll) … would have copied what differs: instances, atlas pages`** — ไม่มีผลที่ตาเห็น. มีใน debug build เท่านั้น และพบบ่อยขึ้น (ตัวเดิมพบเฉพาะในมือสุ่มสิบเท่า ตัวนี้มาทุกครั้งใน
+  `the_keyboard_reaches_every_event_found_built_or_not`). มันบอกว่า release ใช้ตัวอักษรที่เก็บไว้คนละที่ใน atlas กับที่การวาดใหม่จะใช้ ไม่ใช่ตัวอักษรคนละรูป: เทียบหน้าต่างที่ copy
+  (`Runtime::set_paint_keep_copies`) กับที่วาดใหม่ทุก frame ทีละ pixel ต่างกันไม่เกิน 1 ใน 255 ทั้งที่ 1x และ 2x และไม่ต่างเลยเมื่อต่อ `CpuPainter` ไว้. คำเตือนชนิดอื่นยังต้องดู
