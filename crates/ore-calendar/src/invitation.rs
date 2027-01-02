@@ -3,6 +3,7 @@
 //! REPLY written to send back by mail, for calendars that take answers that way.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use jiff::civil::{Date, DateTime, Time};
 use jiff::tz::TimeZone;
@@ -107,7 +108,7 @@ impl Invitation {
             .filter(|other| !other.is_empty() && *other != uid_as_written)
             .collect();
         let organizer = event.property("ORGANIZER").and_then(|organizer| {
-            Some(Person { email: Some(address(organizer)?), name: common_name(organizer), is_self: false })
+            Some(Person { email: Some(address(organizer)?.into()), name: common_name(organizer), is_self: false })
         });
         let organizer_email = organizer.as_ref().and_then(|organizer| organizer.email.as_deref());
         let attendees = event
@@ -237,10 +238,10 @@ fn address(property: &Property) -> Option<String> {
 
 /// The name a person property gives, without the single quotes Outlook wraps an address in when it
 /// knows no name for it.
-fn common_name(property: &Property) -> Option<String> {
+fn common_name(property: &Property) -> Option<Arc<str>> {
     let name = property.param_value("CN")?.trim();
     let name = name.strip_prefix('\'').and_then(|inner| inner.strip_suffix('\'')).unwrap_or(name);
-    (!name.is_empty()).then(|| name.to_owned())
+    (!name.is_empty()).then(|| name.into())
 }
 
 fn read_attendee(property: &Property, organizer: Option<&str>) -> Option<Attendee> {
@@ -280,18 +281,18 @@ fn moment_of(event: &Component, name: &str) -> Option<Moment> {
 
 /// The IANA zone a zone id names: by itself, or at the end of a globally unique one
 /// (`/freeassociation.sourceforge.net/America/New_York`).
-fn named_zone(id: &str) -> Option<(TimeZone, String)> {
+fn named_zone(id: &str) -> Option<(TimeZone, Arc<str>)> {
     let id = id.trim();
     let mut names = vec![id];
     if id.starts_with('/') {
         // No name has more than three parts: America/Argentina/Buenos_Aires.
         names.extend(id.rmatch_indices('/').take(3).map(|(slash, _)| &id[slash + 1..]));
     }
-    names.iter().rev().find_map(|name| Some((zone_named(name)?, (*name).to_owned())))
+    names.iter().rev().find_map(|name| Some((zone_named(name)?, Arc::from(*name))))
 }
 
 /// The zone Windows calls `id`.
-fn windows_zone(id: &str) -> Option<(TimeZone, String)> {
+fn windows_zone(id: &str) -> Option<(TimeZone, Arc<str>)> {
     named_zone(windows::iana_name(id.trim())?)
 }
 
@@ -300,7 +301,7 @@ fn windows_zone(id: &str) -> Option<(TimeZone, String)> {
 struct Zones<'a> {
     defined: HashMap<String, &'a Component>,
     /// Where times without a zone are, and its IANA name when the invitation says it.
-    here: (TimeZone, Option<String>),
+    here: (TimeZone, Option<Arc<str>>),
 }
 
 /// A moment placed: a whole day, or an instant in the zone it was written in.
@@ -310,7 +311,7 @@ enum Placed {
         at: Timestamp,
         zone: TimeZone,
         /// The zone's IANA name; None for UTC, a zone the invitation defined, or the reader's own.
-        name: Option<String>,
+        name: Option<Arc<str>>,
     },
 }
 
@@ -328,7 +329,7 @@ impl<'a> Zones<'a> {
 
     /// The zone `id` stands for around `at`, a time on its clocks, and its IANA name when it has
     /// one: an id neither known nor defined leaves the time as if it named none.
-    fn zone(&self, id: Option<&str>, at: DateTime) -> (TimeZone, Option<String>) {
+    fn zone(&self, id: Option<&str>, at: DateTime) -> (TimeZone, Option<Arc<str>>) {
         let known = || {
             let id = id?.trim();
             let definition = self.defined.get(id);

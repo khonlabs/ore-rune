@@ -30,18 +30,18 @@ fn occurrence(event: Event) -> Occurrence {
 #[test]
 fn an_alert_is_named_by_its_occurrence_and_found_again_by_that_name() {
     let ids = [
-        EventId { calendar: WORK, event: "standup".to_owned(), instance: None },
-        EventId { calendar: WORK, event: "weekly".to_owned(), instance: Some(InstanceStart::Day(date(2026, 12, 8))) },
+        EventId { calendar: WORK, event: "standup".into(), instance: None },
+        EventId { calendar: WORK, event: "weekly".into(), instance: Some(InstanceStart::Day(date(2026, 12, 8))) },
         EventId {
             calendar: WORK,
-            event: "abc.def_ghi".to_owned(),
+            event: "abc.def_ghi".into(),
             instance: Some(InstanceStart::At(at("2026-12-08T09:00:00Z"))),
         },
     ];
     for id in ids {
         assert_eq!(alert_of(&name(&id)), Some(id.clone()), "{}", name(&id));
     }
-    assert_eq!(name(&EventId { calendar: WORK, event: "standup".to_owned(), instance: None }), "event.4.-.standup");
+    assert_eq!(name(&EventId { calendar: WORK, event: "standup".into(), instance: None }), "event.4.-.standup");
     for other in ["mail.12", "summary.3", "event.x.-.standup", "event.4.someday.standup", "event.4"] {
         assert_eq!(alert_of(other), None, "{other}");
     }
@@ -92,8 +92,10 @@ fn an_alert_gives_the_title_when_and_how_soon_and_where_and_offers_snooze() {
 fn an_alert_of_an_event_with_a_video_call_offers_to_join_it() {
     let video =
         EntryPoint { kind: EntryKind::Video, uri: "https://meet.example.com/abc".to_owned(), label: None, code: None };
-    let call =
-        Event { conference: Some(Conference { entry_points: vec![video], ..Conference::default() }), ..standup() };
+    let call = Event {
+        conference: Some(Box::new(Conference { entry_points: vec![video], ..Conference::default() })),
+        ..standup()
+    };
     let posted = notification(&occurrence(call), at("2026-12-07T09:50:00Z"), &TimeZone::UTC);
     let expected = Notification::new("event.4.-.standup", "Stand-up")
         .body("10:00 – 10:30 · In 10 minutes")

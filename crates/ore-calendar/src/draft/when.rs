@@ -117,7 +117,7 @@ impl Draft {
     pub fn other_zone(&self, zone: &TimeZone) -> Option<&str> {
         let EventTime::Timed { start, zone: Some(name), .. } = &self.event.time else { return None };
         let own = zone_named(name)?;
-        (own.to_offset(*start) != zone.to_offset(*start)).then_some(name.as_str())
+        (own.to_offset(*start) != zone.to_offset(*start)).then_some(&**name)
     }
 
     /// The day the event, or its series, starts on, on the clock it counts on (its own, else

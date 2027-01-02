@@ -49,7 +49,7 @@ fn fourteenth() -> InstanceStart {
 }
 
 fn id(calendar: CalendarId, event: &str, instance: Option<InstanceStart>) -> EventId {
-    EventId { calendar, event: event.to_owned(), instance }
+    EventId { calendar, event: event.into(), instance }
 }
 
 /// An account's calendars as its sync and the person leave them: its colours and settings, a
@@ -75,7 +75,7 @@ fn synced() -> CalendarStore {
     store.apply_calendar_list(ACCOUNT, list);
 
     let mut moved = standup().instance_row(fourteenth(), &TimeZone::UTC);
-    moved.remote = "standup_20261214T090000Z".to_owned();
+    moved.remote = "standup_20261214T090000Z".into();
     moved.time = hour(WORK, "", "2026-12-14T10:00:00Z").time;
     let events = vec![standup(), moved, hour(WORK, "review", "2026-12-09T13:00:00Z")];
     let listing = Some(Listing::Read { token: "events-1".to_owned() });
@@ -198,7 +198,7 @@ fn later_changes_replace_and_remove_what_was_saved() {
 
     let loaded = load(&mut db);
     assert_eq!(loaded, kept(&[first, then]));
-    assert!(loaded.events.iter().all(|event| event.remote != "review"));
+    assert!(loaded.events.iter().all(|event| event.remote != "review".into()));
     assert_eq!(loaded.requests.len(), 2);
 }
 

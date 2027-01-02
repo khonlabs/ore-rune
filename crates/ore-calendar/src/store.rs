@@ -28,6 +28,7 @@ mod apply;
 mod families;
 mod journal;
 mod listing;
+mod names;
 mod overlay;
 mod requests;
 mod series;
@@ -43,6 +44,7 @@ pub use requests::Call;
 
 use families::Families;
 use journal::Journal;
+use names::Names;
 
 /// What the store keeps of an account beside its calendars.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -84,8 +86,7 @@ pub struct CalendarStore {
     rows: Families,
     /// The same rows, those of the calendars hidden among them, in order of time.
     timeline: Timeline,
-    /// The rows shown under each UID: every copy of one event, across calendars.
-    uids: HashMap<String, BTreeSet<EventId>>,
+    names: Names,
     requests: BTreeMap<RequestId, Request>,
     /// For each calendar being read again whole, the rows listed again so far.
     relisted: HashMap<CalendarId, HashSet<EventId>>,
@@ -93,6 +94,7 @@ pub struct CalendarStore {
     next_request: u64,
     journal: Journal,
     revision: u64,
+    calendars_revision: u64,
 }
 
 impl CalendarStore {
@@ -104,6 +106,13 @@ impl CalendarStore {
     /// until it does.
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Moves on with every change to the calendars themselves, what their accounts are kept with among
+    /// them, but not with one to their events: until it does, an event that is as it was shows as it
+    /// did.
+    pub fn calendars_revision(&self) -> u64 {
+        self.calendars_revision
     }
 
     pub fn account(&self, account: AccountId) -> Option<&CalendarAccount> {
@@ -135,7 +144,7 @@ impl CalendarStore {
         }
         if self.accounts.remove(&account).is_some() {
             self.journal.accounts.insert(account);
-            self.revision += 1;
+            self.show_calendars_anew();
         }
     }
 
@@ -193,6 +202,12 @@ impl CalendarStore {
         self.rows.get(id).filter(|row| self.calendars.contains_key(&row.calendar))
     }
 
+    /// Every row shown but those cancelled, family by family, while their calendars show in the list.
+    fn shown_rows(&self) -> impl Iterator<Item = &Arc<Event>> {
+        let is_listed = |row: &&Arc<Event>| self.calendars.contains_key(&row.calendar);
+        self.rows.rows().filter(|row| row.status != Status::Cancelled).filter(is_listed)
+    }
+
     /// The occurrence `id` names: a single event, or an instance of a series, whether it has a row
     /// of its own or its series makes it; none for an instance deleted on its own, or one its
     /// series doesn't make, as one cut short before it.
@@ -242,8 +257,7 @@ impl CalendarStore {
     /// Meets everyone the person's events are with, on any calendar: each event's organizer and
     /// guests, never the person themselves nor a room. An event cancelled is with no one.
     pub fn meet_guests(&self, people: &mut People) {
-        let listed = |row: &&Arc<Event>| self.calendars.contains_key(&row.calendar);
-        for event in self.rows.rows().filter(listed).filter(|row| row.status != Status::Cancelled) {
+        for event in self.shown_rows() {
             if let Some(organizer) = event.organizer.as_ref().filter(|organizer| !organizer.is_self)
                 && let Some(email) = &organizer.email
             {
@@ -256,9 +270,10 @@ impl CalendarStore {
     }
 
     /// Every copy shown of the event with this UID, on any calendar: how an invitation in mail
-    /// finds the event it is about.
-    pub fn copies(&self, uid: &str) -> Vec<Arc<Event>> {
-        self.uids.get(uid).into_iter().flatten().filter_map(|id| self.row(id).cloned()).collect()
+    /// finds the event it is about. Looked for among them all, as only an invitation shown asks, once
+    /// each time the calendars change.
+    pub fn copies<'a>(&'a self, uid: &'a str) -> impl Iterator<Item = &'a Arc<Event>> {
+        self.shown_rows().filter(move |row| row.uid.as_deref() == Some(uid))
     }
 
     /// The zone a series counts its instances in: its own, else its calendar's, else UTC.
@@ -278,7 +293,15 @@ impl CalendarStore {
         }
         let is_shown_anew = before.is_shown_unlike(kept);
         self.journal.accounts.insert(account);
-        self.revision += u64::from(is_shown_anew);
+        if is_shown_anew {
+            self.show_calendars_anew();
+        }
+    }
+
+    /// The calendars changed, and with them how their events show.
+    fn show_calendars_anew(&mut self) {
+        self.calendars_revision += 1;
+        self.revision += 1;
     }
 
     /// Shows the families `changed` again: their services' copies with every change on its way
@@ -292,17 +315,11 @@ impl CalendarStore {
         for whole in &families {
             let family = self.rows.take_family(whole);
             self.timeline.remove(&family);
-            for row in family {
-                self.forget_uid(&row);
-            }
         }
         for whole in &families {
             let family: Vec<Arc<Event>> = shown.family(whole).cloned().collect();
             self.timeline.insert(&family, |event| zone_among(&self.calendars, event));
             for row in family {
-                if let Some(uid) = row.uid.as_ref().filter(|_| row.status != Status::Cancelled) {
-                    self.uids.entry(uid.clone()).or_default().insert(row.id());
-                }
                 self.rows.insert(row);
             }
         }
@@ -373,17 +390,7 @@ impl CalendarStore {
                 self.timeline.insert(&family, |event| zone_among(&self.calendars, event));
             }
         }
-        self.revision += 1;
-    }
-
-    fn forget_uid(&mut self, row: &Event) {
-        let Some(uid) = &row.uid else { return };
-        if let Some(ids) = self.uids.get_mut(uid) {
-            ids.remove(&row.id());
-            if ids.is_empty() {
-                self.uids.remove(uid);
-            }
-        }
+        self.show_calendars_anew();
     }
 
     /// Takes calendar `id` out with its events and the changes on their way to it.
@@ -412,6 +419,7 @@ impl CalendarStore {
         self.journal.calendars.insert(id);
         self.rebuild(changed);
         self.rebuild_calendar(id);
+        self.names.forget_unsaid();
     }
 }
 

@@ -20,7 +20,7 @@ use crate::CalendarHost;
 use crate::actions::Actions;
 use crate::drawn::Drawn;
 use crate::pen::Pen;
-use crate::shown::Place;
+use crate::place::Place;
 use crate::when;
 
 use sections::Details;

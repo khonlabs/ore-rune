@@ -3,7 +3,7 @@ use rune::{GesturePhase, Runtime, WheelEvent};
 
 use super::*;
 use crate::header::{go_to_today, show_day, turn_page};
-use crate::tests::{Host, element, host, notch, settle, window};
+use crate::tests::{Host, element, host, notch, painted, settle, window};
 use crate::{Browsing, Kind, Weeks};
 
 /// A frame, as a screen that shows sixty a second draws them.
@@ -145,6 +145,53 @@ fn a_trackpad_moves_the_rows_with_the_fingers_and_they_rest_on_a_whole_one() {
     let ats = play(&mut rt, 90);
     assert!(goes_on(&ats, 0.36), "{ats:?}");
     assert_eq!(ats[89].fract(), 0.0);
+}
+
+#[test]
+fn rows_built_already_scroll_as_they_are_drawn() {
+    for kind in [Kind::Month, Kind::Year] {
+        let mut rt = window(host(Kind::Week));
+        rt.update(|host, _| _ = host.half.browsing_mut().show(kind));
+        settle(&mut rt);
+        rt.wheel_event(pan(2.0));
+        rt.frame(FRAME);
+        let before = painted(&rt);
+        for _ in 0..5 {
+            rt.wheel_event(pan(2.0));
+            rt.frame(FRAME);
+        }
+        assert_eq!(painted(&rt), before, "the {kind:?} was drawn again only to move");
+    }
+}
+
+#[test]
+fn a_page_of_the_same_name_follows_the_rows_without_being_built_again() {
+    for (kind, key) in [(Kind::Month, "week-2026-12-07"), (Kind::Year, "year-row-2026-05")] {
+        let mut rt = window(host(Kind::Week));
+        rt.update(|host, _| _ = host.half.browsing_mut().show(kind));
+        settle(&mut rt);
+        let row = element(&rt, key).rect[3];
+        let (opened, _) = page(&rt);
+        // Rune builds the window again all the same where it was still for a while, and says what in
+        // it was not as it had been.
+        for _ in 0..8 {
+            rt.wheel_event(pan(row / 2.0));
+            rt.frame(0.3);
+        }
+        assert_ne!(page(&rt).0, opened);
+        assert_eq!(rt.live_only_warnings(), [""; 0]);
+        rt.check_live_only(false);
+        for _ in 0..8 {
+            rt.wheel_event(pan(-row / 2.0));
+            rt.frame(FRAME);
+        }
+        settle(&mut rt);
+        let (before, was_at) = (rt.stats.rebuilds, rt.state.half.browsing().page().scrolled());
+        rt.wheel_event(pan(0.6 * row));
+        rt.frame(FRAME);
+        assert_eq!((page(&rt).0, rt.stats.rebuilds), (opened, before), "the {kind:?}");
+        assert!(rt.state.half.browsing().page().scrolled() > was_at, "the {kind:?} is a row on");
+    }
 }
 
 #[test]

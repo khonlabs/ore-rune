@@ -62,7 +62,7 @@ impl<H> Pen<'_, H> {
         let kit = &self.scheme.kit;
         let edge = if look.has_edge() { EDGE } else { 0.0 };
         let room = [width - edge - 2.0 * space::XS, height - 2.0 * GAP];
-        let mut shape = col()
+        let shape = col()
             .h_full()
             .pl(edge + space::XS)
             .pr(space::XS)
@@ -72,10 +72,7 @@ impl<H> Pen<'_, H> {
             .label(label(occurrence, look, self.zone))
             .role("button")
             .children(block_words(occurrence, look, room, self.zone, kit, title_key(key)));
-        if edge > 0.0 {
-            shape = shape.child(el().pin(Some(0.0), Some(0.0), None, Some(0.0)).w(edge).fill(look.mark()));
-        }
-        look.paint(shape, kit.c.bg_base)
+        look.paint(shape, kit.c.bg_base, edge)
     }
 
     /// An event drawn across days, as tall as a bar: its title and, for one at a time of day, its
@@ -105,7 +102,7 @@ impl<H> Pen<'_, H> {
         if continues.after {
             shape = shape.child(icon(&icons::NEXT, 10.0).color(muted));
         }
-        look.paint(shape, kit.c.bg_base)
+        look.paint(shape, kit.c.bg_base, 0.0)
     }
 
     /// An event of a single day in the month, `width` points wide and as tall as a bar: a dot of its
@@ -158,11 +155,16 @@ fn block_words(
     let start = || when::start(&occurrence.time, zone);
     if height < 2.0 * LINE {
         // One line: the title, and its start beside it where there's room for both.
-        let mut line = row().key(first_key).w_full().gap(space::XS).child(title_text(look, title, ink, 1).shrink());
-        if width >= TIME_BESIDE_TITLE {
-            line = line.child(text(start()).font(detail).color(muted).truncate());
-        }
-        return vec![line];
+        let title = title_text(look, title, ink, 1);
+        let line = match width >= TIME_BESIDE_TITLE {
+            true => row()
+                .w_full()
+                .gap(space::XS)
+                .child(title.shrink())
+                .child(text(start()).font(detail).color(muted).truncate()),
+            false => title,
+        };
+        return vec![line.key(first_key)];
     }
     // Whole lines only: the title and the time first, then the place, then more of the title.
     let room = (height / LINE).floor() as usize;
@@ -171,7 +173,8 @@ fn block_words(
     } else {
         (width >= START).then(start)
     };
-    let location = if look.readable && room > 2 && time.is_some() { occurrence.event.location.trim() } else { "" };
+    let location =
+        if look.may.see_details && room > 2 && time.is_some() { occurrence.event.location.trim() } else { "" };
     let details = if location.is_empty() { 1 } else { 2 };
     let title_lines = if narrow { 1 } else { room.saturating_sub(details).clamp(1, 3) };
     let place_lines = if narrow { 1 } else { room.saturating_sub(title_lines + 1).clamp(1, 2) };

@@ -45,7 +45,7 @@ fn meeting(remote: &str, start: &str) -> Event {
 }
 
 fn id(remote: &str) -> EventId {
-    EventId { calendar: WORK, event: remote.to_owned(), instance: None }
+    EventId { calendar: WORK, event: remote.into(), instance: None }
 }
 
 fn list(calendars: &mut CalendarStore, shown: bool) {
@@ -385,7 +385,7 @@ fn alerting() -> (Runtime<App>, Receiver<()>, MemoryNotifier, EventId) {
     let video =
         EntryPoint { kind: EntryKind::Video, uri: "https://meet.example.com/abc".to_owned(), label: None, code: None };
     let call = Event {
-        conference: Some(Conference { entry_points: vec![video], ..Conference::default() }),
+        conference: Some(Box::new(Conference { entry_points: vec![video], ..Conference::default() })),
         ..meeting("Stand-up", "2026-12-09T10:00:00Z")
     };
     put(&mut app.calendars, vec![call], Vec::new());

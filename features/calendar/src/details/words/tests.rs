@@ -25,7 +25,7 @@ fn an_event_names_its_own_zone_only_when_its_clock_reads_differently() {
 #[test]
 fn a_call_is_joined_by_its_service_name_and_shown_as_an_address_bar_shows_it() {
     assert_eq!(join(&Conference::new_google_meet("r")), "Join with Google Meet");
-    assert_eq!(join(&Conference { solution_name: Some("  ".to_owned()), ..Conference::default() }), "Join Video Call");
+    assert_eq!(join(&Conference { solution_name: Some("  ".into()), ..Conference::default() }), "Join Video Call");
 
     let link = Href::parse("https://meet.google.com/abc-defg-hij/").unwrap();
     assert_eq!(call_address(&link), "meet.google.com/abc-defg-hij");

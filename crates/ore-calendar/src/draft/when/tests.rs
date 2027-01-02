@@ -52,7 +52,7 @@ fn moving_the_start_keeps_the_length_and_the_end_never_comes_first() {
     assert_eq!(draft.ends(&zone), datetime(2026, 12, 9, 16, 30, 0, 0));
     draft.set_end(datetime(2026, 12, 9, 13, 0, 0, 0), &zone);
     assert_eq!(draft.ends(&zone), datetime(2026, 12, 10, 13, 0, 0, 0), "the first 13:00 after the start");
-    assert!(matches!(&draft.event().time, EventTime::Timed { zone: Some(name), .. } if name == "Asia/Bangkok"));
+    assert!(matches!(&draft.event().time, EventTime::Timed { zone: Some(name), .. } if &**name == "Asia/Bangkok"));
 
     let mut days = new_draft(EventTime::AllDay { start: date(2026, 12, 8), end: date(2026, 12, 10) });
     days.set_start(datetime(2026, 12, 20, 0, 0, 0, 0), &zone);
@@ -251,7 +251,7 @@ fn other_repeats_are_said_in_words_and_kept_until_another_is_chosen() {
 fn one_instance_of_a_series_repeats_as_its_series_does() {
     let zone = bangkok();
     let start = InstanceStart::At(at("2026-12-15T03:00:00Z"));
-    let instance = Event { series: Series::Instance { series: "review".to_owned(), start }, ..review() };
+    let instance = Event { series: Series::Instance { series: "review".into(), start }, ..review() };
     let mut draft = Draft::of(&occurrence(&instance));
     assert_eq!(draft.repeating(&zone), None);
     draft.set_repeat(Some(Repeat::Daily), &zone);

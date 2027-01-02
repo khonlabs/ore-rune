@@ -75,7 +75,8 @@ impl CalendarStore {
             store.next_calendar = store.next_calendar.max(listed.calendar.id.0);
             store.listed.insert(listed.calendar.id, listed);
         }
-        for event in saved.events.into_iter().filter(|event| store.listed.contains_key(&event.calendar)) {
+        for mut event in saved.events.into_iter().filter(|event| store.listed.contains_key(&event.calendar)) {
+            store.names.share(&mut event);
             store.server.insert(Arc::new(event));
         }
         for request in saved.requests.into_iter().filter(|request| store.listed.contains_key(&request.work.calendar()))

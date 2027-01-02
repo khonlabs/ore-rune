@@ -24,7 +24,7 @@ impl Families {
 
     /// The rows of `calendar`, family by family.
     pub fn rows_of(&self, calendar: CalendarId) -> impl Iterator<Item = &Arc<Event>> {
-        let first = EventId { calendar, event: String::new(), instance: None };
+        let first = EventId { calendar, event: Arc::default(), instance: None };
         self.0.range(first..).take_while(move |(id, _)| id.calendar == calendar).map(|(_, row)| row)
     }
 

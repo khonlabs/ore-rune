@@ -2,6 +2,7 @@ use jiff::civil::{Date, date};
 use jiff::tz::TimeZone;
 use ore_ui::{Contrast, PaneStyle, Theme};
 use rune::Runtime;
+use rune_kit::over;
 
 use super::*;
 use crate::CalendarChoice;
@@ -188,7 +189,8 @@ fn a_page_too_short_for_the_year_scrolls_rather_than_crowd_its_weeks() {
     let (page, december) = (element(&rt, "year").rect, element(&rt, "year-month-2026-12").rect);
     let across = (page[2] / december[2]).round();
     assert!(12.0 / across * december[3] > page[3], "taller than the page: {page:?} {december:?}");
-    assert!(element(&rt, "year-2026-12-07").rect[3] >= SMALLEST_WEEK, "a week no shorter than a line");
+    let [first, second] = ["year-2026-12-07", "year-2026-12-14"].map(|day| element(&rt, day).rect[1]);
+    assert!(second - first >= SMALLEST_WEEK, "a week no shorter than a line");
 }
 
 #[test]
@@ -222,7 +224,7 @@ fn a_days_number_keeps_its_size_while_it_fits_and_shrinks_no_further_than_reads(
     let ui = Theme::ore().scheme(false, Contrast::Standard, PaneStyle::Separate).kit.ty.ui;
     let roomy = YearLayout::new([1200.0, 900.0]);
     assert_eq!((roomy.number(ui).size, roomy.circle()), (ui.size, DAY_NUMBER), "{roomy:?}");
-    assert!(roomy.inset() > 0.0, "the names stand in to the days under them");
+    assert!(roomy.around_circle()[0] > 0.0, "the names stand in to the days under them");
     assert_eq!(YearLayout::new([1000.0, 700.0]).number(ui).size, ui.size, "a window as usual");
     let tight = YearLayout::new([630.0, 690.0]);
     assert!((SMALLEST_NUMBER..ui.size).contains(&tight.number(ui).size), "{tight:?}");
@@ -233,10 +235,23 @@ fn a_days_number_keeps_its_size_while_it_fits_and_shrinks_no_further_than_reads(
 
 /// What day `day`'s circle is filled with.
 fn circle(rt: &Runtime<Host>, day: Date) -> rune::Color {
-    let elements = rt.elements();
-    let key = format!("year-{day}");
-    let cell = elements.iter().position(|element| element.key.as_deref() == Some(key.as_str())).expect("shown");
-    elements.iter().find(|element| element.parent == Some(cell)).expect("its circle").fill
+    element(rt, &format!("year-{day}")).fill
+}
+
+#[test]
+fn a_day_is_pressed_and_shows_it_is_from_anywhere_in_its_room_not_from_its_circle_alone() {
+    let mut rt = window(host(Kind::Year));
+    let [friday, saturday] = ["year-2026-12-11", "year-2026-12-12"].map(|day| element(&rt, day).rect);
+    let [x, y, width, height] = friday;
+    let beside = ((x + width + saturday[0]) / 2.0 - 1.0, y + height / 2.0);
+    assert!(beside.0 > x + width, "past the circle");
+    rt.pointer_move(beside.0, beside.1);
+    settle(&mut rt);
+    assert!(element(&rt, "year-2026-12-11").effective_fill.is_some_and(|fill| fill.a > 0.0));
+    rt.pointer_down(beside.0, beside.1);
+    rt.pointer_up(beside.0, beside.1);
+    settle(&mut rt);
+    assert_eq!(rt.state.half.browsing().aside(), &Aside::Day(date(2026, 12, 11)));
 }
 
 #[test]

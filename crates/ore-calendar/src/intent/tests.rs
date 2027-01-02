@@ -62,11 +62,11 @@ fn a_copy_invites_the_guests_anew_with_a_call_of_its_own_where_its_calendar_make
     let event = Event {
         title: "Review".to_owned(),
         location: "Room 4".to_owned(),
-        uid: Some("u-1".to_owned()),
-        etag: Some("7".to_owned()),
+        uid: Some("u-1".into()),
+        etag: Some("7".into()),
         organizer: Some(Person { is_self: true, ..Person::default() }),
         attendees: vec![me.clone(), guest],
-        conference: Some(Conference::new_google_meet("old")),
+        conference: Some(Box::new(Conference::new_google_meet("old"))),
         attachments: vec![plan],
         ..mondays("FREQ=WEEKLY")
     };
@@ -185,7 +185,7 @@ fn a_new_event_is_the_persons_own_reminded_as_its_calendar_reminds() {
     let time = EventTime::day(date(2026, 12, 9));
     let primary = Calendar { primary: true, ..calendar(false) };
     let event = new_event(&primary, time.clone(), &mut counter());
-    let me = Person { email: Some("me@example.com".to_owned()), name: None, is_self: true };
+    let me = Person { email: Some("me@example.com".into()), name: None, is_self: true };
     assert_eq!((event.organizer.as_ref(), event.creator.as_ref()), (Some(&me), Some(&me)));
     assert!(event.is_organizer() && event.reminders == Reminders::CalendarDefault);
     assert_eq!((event.calendar, &event.time, event.remote.len()), (CalendarId(1), &time, 26));

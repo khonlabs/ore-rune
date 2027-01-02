@@ -64,7 +64,7 @@ fn all_day(remote: &str, first: jiff::civil::Date) -> Event {
 
 fn invitation(response: Response) -> Event {
     Event {
-        organizer: Some(Person { email: Some("ploy@example.com".to_owned()), ..Person::default() }),
+        organizer: Some(Person { email: Some("ploy@example.com".into()), ..Person::default() }),
         attendees: vec![Attendee { is_self: true, response, ..Attendee::new("me@example.com") }],
         ..meeting("invite", "2026-12-07T11:00:00Z")
     }
@@ -75,7 +75,7 @@ fn day() -> Window {
 }
 
 fn found(due: &[DueReminder]) -> Vec<(&str, u32, Timestamp)> {
-    due.iter().map(|d| (d.occurrence.event.remote.as_str(), d.minutes, d.at)).collect()
+    due.iter().map(|d| (&*d.occurrence.event.remote, d.minutes, d.at)).collect()
 }
 
 #[test]
@@ -177,7 +177,7 @@ fn the_store_finds_reminders_going_off_weeks_before_their_events() {
 
 #[test]
 fn an_occurrence_stops_alerting_once_declined_deleted_or_its_calendar_hidden() {
-    let id = |remote: &str| EventId { calendar: WORK, event: remote.to_owned(), instance: None };
+    let id = |remote: &str| EventId { calendar: WORK, event: remote.into(), instance: None };
     let store =
         store_with(vec![work(true)], vec![meeting("standup", "2026-12-07T10:00:00Z"), invitation(Response::Declined)]);
     assert!(store.alerting(&id("standup"), &TimeZone::UTC).is_some());
@@ -224,7 +224,7 @@ fn a_meeting_on_two_calendars_alerts_once_by_the_reminders_of_each_copy_that_cal
         ..meeting("invite", "2026-12-07T11:00:00Z")
     };
     let copies = |response: Response| -> Vec<Event> {
-        let uid = Some("invite@example.com".to_owned());
+        let uid = Some(Arc::from("invite@example.com"));
         vec![Event { uid: uid.clone(), ..made.clone() }, Event { uid, ..invitation(response) }]
     };
     let store = store_with(vec![work(true), team.clone()], copies(Response::Accepted));

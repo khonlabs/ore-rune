@@ -11,7 +11,7 @@ fn at(text: &str) -> Timestamp {
 }
 
 fn id(calendar: u64, event: &str, instance: Option<InstanceStart>) -> EventId {
-    EventId { calendar: CalendarId(calendar), event: event.to_owned(), instance }
+    EventId { calendar: CalendarId(calendar), event: event.into(), instance }
 }
 
 fn asked(stage: &mut Stage, now: Timestamp) {

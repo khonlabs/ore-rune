@@ -77,7 +77,7 @@ pub(super) fn event_id_of(value: &Value) -> Result<EventId, Error> {
     let fields = Fields::of(value, "calendar event id")?;
     Ok(EventId {
         calendar: CalendarId(fields.number("calendar")?),
-        event: fields.text("event")?,
+        event: fields.shared_text("event")?,
         instance: instance_of(&fields.text("instance")?)?,
     })
 }

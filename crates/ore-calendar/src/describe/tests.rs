@@ -100,7 +100,7 @@ fn an_event_says_how_it_repeats_or_that_it_is_part_of_a_series() {
         event.series = Series::Recurring(Recurrence { lines });
         assert_eq!(repeats(&event, &zone).as_deref(), Some(CUSTOM), "no one rule says it: {more}");
     }
-    event.series = Series::Instance { series: "standup".to_owned(), start: InstanceStart::At(start) };
+    event.series = Series::Instance { series: "standup".into(), start: InstanceStart::At(start) };
     assert_eq!(repeats(&event, &zone).as_deref(), Some("Part of a series"));
 }
 

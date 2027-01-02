@@ -18,7 +18,7 @@ use crate::{Kind, chips, when};
 /// organizes it.
 fn planning() -> Event {
     let guest = |email: &str, name: &str, response: Response| Attendee {
-        name: Some(name.to_owned()),
+        name: Some(name.into()),
         response,
         ..Attendee::new(email)
     };
@@ -41,18 +41,14 @@ fn planning() -> Event {
     };
     Event {
         location: "Siam Paragon, Bangkok".to_owned(),
-        organizer: Some(Person {
-            email: Some("ploy@ore.example".to_owned()),
-            name: Some("Ploy".to_owned()),
-            is_self: false,
-        }),
+        organizer: Some(Person { email: Some("ploy@ore.example".into()), name: Some("Ploy".into()), is_self: false }),
         attendees: vec![
             Attendee { organizer: true, ..guest("ploy@ore.example", "Ploy", Response::Accepted) },
             Attendee { is_self: true, ..guest("nok@ore.example", "Nok", Response::NeedsAction) },
             Attendee { optional: true, ..guest("mika@ore.example", "Mika", Response::Tentative) },
             Attendee { resource: true, ..guest("room@ore.example", "Room 5", Response::Accepted) },
         ],
-        conference: Some(conference),
+        conference: Some(Box::new(conference)),
         details: concat!(
             "<p>Agenda in <a href=\"https://docs.example.com/plan\">the plan</a>.</p>",
             "<p>Sign in at <a href=\"https://evil.example/login\">docs.example.com/login</a></p>"
@@ -69,13 +65,13 @@ fn planning() -> Event {
             Reminder { method: ReminderMethod::Email, minutes: 10 },
             Reminder::popup(60),
         ]),
-        link: Some("https://calendar.google.com/event?eid=planning".to_owned()),
+        link: Some("https://calendar.google.com/event?eid=planning".into()),
         ..meeting(OWN, "Planning", "2026-12-09T11:00:00Z", "2026-12-09T12:00:00Z")
     }
 }
 
 fn id(calendar: CalendarId, remote: &str) -> EventId {
-    EventId { calendar, event: remote.to_owned(), instance: None }
+    EventId { calendar, event: remote.into(), instance: None }
 }
 
 /// The calendar in `kind`, Planning among its events.
@@ -150,8 +146,8 @@ fn the_details_say_how_to_join_where_it_is_who_comes_and_when_reminders_come() {
 #[test]
 fn a_long_guest_list_unfolds_to_everyone_and_folds_again() {
     let mut host = host(Kind::Week);
-    let guests =
-        (1..=12).map(|n| Attendee { name: Some(format!("Guest {n}")), ..Attendee::new(format!("g{n}@x.example")) });
+    let guests = (1..=12)
+        .map(|n| Attendee { name: Some(format!("Guest {n}").into()), ..Attendee::new(format!("g{n}@x.example")) });
     let event = Event { attendees: guests.collect(), ..planning() };
     host.store.apply_events(EventPage { calendar: OWN, events: vec![event], removed: Vec::new(), listing: None });
     let mut rt = window(host);
@@ -262,7 +258,8 @@ fn a_place_that_gives_an_address_and_more_shows_both_and_its_address_is_a_link()
 fn an_address_longer_than_a_line_goes_on_under_itself_wherever_the_details_write_one() {
     let address = format!("https://docs.example.com/{}", "document".repeat(20));
     // The organizer of an event of a shared calendar is the calendar itself.
-    let calendar = Person { email: Some(format!("{}@group.example", "c0de".repeat(32))), name: None, is_self: false };
+    let calendar =
+        Person { email: Some(format!("{}@group.example", "c0de".repeat(32)).into()), name: None, is_self: false };
     let planning =
         Event { location: format!("Room 5 {address}"), details: address, organizer: Some(calendar), ..planning() };
     let mut host = host(Kind::Week);
@@ -375,7 +372,7 @@ fn an_event_on_a_calendar_showing_only_free_and_busy_times_says_no_more() {
     let mut host = host(Kind::Week);
     let mut busy = planning();
     busy.calendar = HOLIDAYS;
-    busy.remote = "Busy".to_owned();
+    busy.remote = "Busy".into();
     let calendars = host.store.calendars().into_iter().cloned();
     let calendars = calendars
         .map(|calendar| match calendar.id {

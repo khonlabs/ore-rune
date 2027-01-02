@@ -119,7 +119,7 @@ fn the_offsite_and_holidays_take_whole_days() {
         week.iter().filter(|(calendar, _)| calendar == HOLIDAYS).map(|(_, o)| o.event.title.as_str()).collect();
     assert_eq!(holidays, ["Constitution Day"]);
     let held = around(&account(), NOW.parse().unwrap(), &bangkok());
-    let songkran = held.iter().find(|(_, event)| event.remote == "holiday-20270413").unwrap();
+    let songkran = held.iter().find(|(_, event)| &*event.remote == "holiday-20270413").unwrap();
     assert_eq!(songkran.1.time.window(&bangkok()).duration().as_hours(), 72, "three days");
 }
 

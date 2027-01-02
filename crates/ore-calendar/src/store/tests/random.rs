@@ -82,10 +82,10 @@ impl Service {
         let id = row.id();
         let remote = match row.series.instance_start() {
             Some(start) => format!("{}_{start}", id.event),
-            None => row.remote.clone(),
+            None => row.remote.to_string(),
         };
         let updated = Timestamp::from_second(version).ok();
-        let row = Event { remote, etag: Some(version.to_string()), updated, ..row };
+        let row = Event { remote: remote.into(), etag: Some(version.to_string().into()), updated, ..row };
         self.rows.insert(id.clone(), row.clone());
         self.told.push(Told::Row(id));
         row
@@ -302,7 +302,7 @@ impl World {
             let Window { start, end } = shown.time.window(&self.zone);
             let [start, end] = [start, end].map(|at| self.zone.to_datetime(at));
             let days = if shown.time.is_all_day() { "all day " } else { "" };
-            let mut guests: Vec<&str> = event.attendees.iter().map(|guest| guest.email.as_str()).collect();
+            let mut guests: Vec<&str> = event.attendees.iter().map(|guest| &*guest.email).collect();
             guests.sort_unstable();
             let (title, location, availability) = (&event.title, &event.location, event.availability);
             format!("{} “{title}” “{location}” {days}{start} {end} {availability:?} {guests:?}", event.calendar.0)

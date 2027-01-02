@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use jiff::civil::date;
 
 use super::*;
@@ -32,7 +34,7 @@ fn the_guests_asked_about_are_everyone_but_the_person_and_rooms_over_the_day_sho
     let mut event = review();
     event.attendees.push(Attendee { resource: true, ..Attendee::new("room-4@resource.example") });
     let draft = Draft::of(&occurrence(&event));
-    let asked: Vec<&str> = draft.guests_to_ask().map(|guest| guest.email.as_str()).collect();
+    let asked: Vec<&str> = draft.guests_to_ask().map(|guest| &*guest.email).collect();
     assert_eq!(asked, ["nok@ore.example"]);
     assert_eq!(
         draft.busy_query(date(2026, 12, 8), &bangkok()),
@@ -46,7 +48,7 @@ fn the_guests_asked_about_are_everyone_but_the_person_and_rooms_over_the_day_sho
 
 #[test]
 fn the_persons_own_time_comes_from_each_accounts_primary_calendar_but_the_event_edited() {
-    let uid = Some("review@ore.example".to_owned());
+    let uid = Some(Arc::from("review@ore.example"));
     let edited = Event { uid: uid.clone(), ..review() };
     let copy = Event { uid, ..event(OFFICE, "review-copy", tuesday((10, 0), (11, 0))) };
     let standup = event(PLOY, "standup", tuesday((9, 0), (9, 30)));

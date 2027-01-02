@@ -14,7 +14,7 @@ fn at(text: &str) -> Timestamp {
 }
 
 fn timed(start: &str, end: &str) -> EventTime {
-    EventTime::Timed { start: at(start), end: at(end), zone: Some("Asia/Tokyo".to_owned()), end_zone: None }
+    EventTime::Timed { start: at(start), end: at(end), zone: Some("Asia/Tokyo".into()), end_zone: None }
 }
 
 #[test]

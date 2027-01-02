@@ -7,7 +7,7 @@ use super::*;
 use crate::tests::{Host, OWN, TEAM, all_day, at, click, element, host, meeting, settle, shown, shows, texts, window};
 
 fn event(calendar: CalendarId, remote: &str) -> EventId {
-    EventId { calendar, event: remote.to_owned(), instance: None }
+    EventId { calendar, event: remote.into(), instance: None }
 }
 
 fn listed(id: &EventId, day: Date) -> String {
@@ -77,7 +77,7 @@ fn a_day_stands_beside_its_events_and_stays_beside_them_as_they_scroll_by() {
 fn a_day_is_as_tall_as_it_is_said_to_be() {
     let talk = Event {
         location: "Hall".to_owned(),
-        conference: Some(call()),
+        conference: Some(Box::new(call())),
         ..meeting(TEAM, "Talk", "2026-12-09T09:00:00Z", "2026-12-09T09:30:00Z")
     };
     let rt = window(with(vec![talk, meeting(TEAM, "Later", "2026-12-09T18:00:00Z", "2026-12-09T18:30:00Z")]));
@@ -164,7 +164,7 @@ fn a_secondary_press_opens_an_events_menu() {
 #[test]
 fn an_events_call_is_joined_from_its_line_without_opening_it() {
     let meeting = meeting(TEAM, "Call", "2026-12-09T18:00:00Z", "2026-12-09T18:30:00Z");
-    let mut rt = window(with(vec![Event { conference: Some(call()), ..meeting }]));
+    let mut rt = window(with(vec![Event { conference: Some(Box::new(call())), ..meeting }]));
     click(&mut rt, "join");
     assert_eq!(rt.state.opened, Vec::from_iter(call().video_link()));
     assert_eq!(rt.state.half.browsing().picked(), None);

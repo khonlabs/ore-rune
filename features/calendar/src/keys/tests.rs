@@ -177,7 +177,7 @@ fn zooming_keeps_the_time_in_the_middle_of_the_hours_there() {
 #[test]
 fn the_keys_leave_the_event_picked_alone_while_a_search_covers_the_page() {
     let mut rt = window(host(Kind::Week));
-    let standup = EventId { calendar: OWN, event: "Standup".to_owned(), instance: None };
+    let standup = EventId { calendar: OWN, event: "Standup".into(), instance: None };
     rt.update(|host, _| {
         host.half.browsing_mut().pick(Some(standup.clone()));
         host.half.search_for("offsite");
@@ -350,7 +350,7 @@ fn the_window_is_left_the_keys_the_calendar_has_no_use_for() {
 #[test]
 fn open_event_shows_the_details_of_the_event_picked_again_and_escape_lets_go_of_it() {
     let mut rt = window(host(Kind::Week));
-    let standup = EventId { calendar: OWN, event: "Standup".to_owned(), instance: None };
+    let standup = EventId { calendar: OWN, event: "Standup".into(), instance: None };
     assert!(!press(&mut rt, Key::Command('o'), command()), "nothing is picked");
     rt.update(|host, _| host.half.browsing_mut().pick(Some(standup.clone())));
     let open = |rt: &Runtime<Host>| offers(&rt.state).into_iter().find(|offer| offer.command == Command::OpenEvent);
@@ -376,7 +376,7 @@ fn the_event_menu_offers_what_may_be_done_with_the_event_picked() {
     };
     assert!(enabled(&rt).is_empty(), "nothing is picked");
 
-    let review = EventId { calendar: OWN, event: "Design review".to_owned(), instance: None };
+    let review = EventId { calendar: OWN, event: "Design review".into(), instance: None };
     rt.update(|host, _| host.half.browsing_mut().pick(Some(review.clone())));
     assert_eq!(enabled(&rt), ["Accept", "Maybe", "Decline", "Delete Event"], "no call, no guests but the person");
     assert!(!press(&mut rt, Key::Command('j'), Mods { shift: true, cmd: true, ..Mods::default() }), "no call");
@@ -394,7 +394,7 @@ fn delete_and_backspace_delete_the_event_picked() {
         ("Late call", Key::Delete, Mods::default()),
         ("Design review", Key::Backspace, command()),
     ] {
-        let id = EventId { calendar: OWN, event: remote.to_owned(), instance: None };
+        let id = EventId { calendar: OWN, event: remote.into(), instance: None };
         rt.update(|host, _| host.half.browsing_mut().pick(Some(id.clone())));
         assert!(press(&mut rt, key, mods), "{remote}");
         assert!(rt.state.store.occurrence(&id).is_none(), "{remote} is gone");
@@ -430,7 +430,7 @@ fn c_or_command_n_opens_a_new_event_and_command_s_adds_it() {
 fn command_e_edits_the_event_picked_and_command_d_copies_it() {
     let mut rt = window(host(Kind::Week));
     assert!(!press(&mut rt, Key::Command('e'), command()), "nothing is picked");
-    let standup = EventId { calendar: OWN, event: "Standup".to_owned(), instance: None };
+    let standup = EventId { calendar: OWN, event: "Standup".into(), instance: None };
     rt.update(|host, _| host.half.browsing_mut().pick(Some(standup.clone())));
     assert_eq!(offered(&rt, Command::Edit), ("Edit Event", true));
     assert!(press(&mut rt, Key::Command('e'), command()));
@@ -448,7 +448,7 @@ fn command_e_edits_the_event_picked_and_command_d_copies_it() {
 #[test]
 fn while_the_editor_is_open_what_would_change_the_event_behind_it_waits() {
     let mut rt = window(host(Kind::Week));
-    let review = EventId { calendar: OWN, event: "Design review".to_owned(), instance: None };
+    let review = EventId { calendar: OWN, event: "Design review".into(), instance: None };
     rt.update(|host, _| host.half.browsing_mut().pick(Some(review.clone())));
     assert!(type_key(&mut rt, 'c'));
     for command in [Command::OpenEvent, Command::Accept, Command::Maybe, Command::Decline, Command::Delete] {
@@ -475,7 +475,7 @@ fn utc(start: &str, end: &str) -> EventTime {
 fn option_and_an_arrow_move_the_event_picked_a_quarter_hour_or_a_day() {
     let mut rt = window(host(Kind::Week));
     assert!(!press(&mut rt, Key::Down, option()), "nothing is picked");
-    let standup = EventId { calendar: OWN, event: "Standup".to_owned(), instance: None };
+    let standup = EventId { calendar: OWN, event: "Standup".into(), instance: None };
     rt.update(|host, _| host.half.browsing_mut().pick(Some(standup.clone())));
     assert_eq!(offered(&rt, Command::Nudge(Nudge::Later)), ("Move 15 Minutes Later", true));
     assert!(press(&mut rt, Key::Down, option()));
@@ -487,14 +487,14 @@ fn option_and_an_arrow_move_the_event_picked_a_quarter_hour_or_a_day() {
     assert_eq!(time_of(&rt, &standup), utc("2026-12-08T09:00:00Z", "2026-12-08T09:15:00Z"), "back where it was");
     assert_eq!(rt.state.half.browsing().picked(), Some(&standup), "still picked");
 
-    let offsite = EventId { calendar: TEAM, event: "Offsite".to_owned(), instance: None };
+    let offsite = EventId { calendar: TEAM, event: "Offsite".into(), instance: None };
     rt.update(|host, _| host.half.browsing_mut().pick(Some(offsite.clone())));
     assert_eq!(offered(&rt, Command::Nudge(Nudge::Earlier)), ("Move 15 Minutes Earlier", false), "whole days");
     assert!(!press(&mut rt, Key::Up, option()));
     assert!(press(&mut rt, Key::Right, option()));
     assert_eq!(time_of(&rt, &offsite), EventTime::AllDay { start: date(2026, 12, 11), end: date(2026, 12, 13) });
 
-    let review = EventId { calendar: OWN, event: "Design review".to_owned(), instance: None };
+    let review = EventId { calendar: OWN, event: "Design review".into(), instance: None };
     rt.update(|host, _| host.half.browsing_mut().pick(Some(review.clone())));
     let nudges = [Nudge::Earlier, Nudge::Later, Nudge::DayBefore, Nudge::DayAfter];
     assert!(nudges.iter().all(|&nudge| !offered(&rt, Command::Nudge(nudge)).1), "Ploy decides when it is");
@@ -505,7 +505,7 @@ fn option_and_an_arrow_move_the_event_picked_a_quarter_hour_or_a_day() {
 #[test]
 fn hiding_the_calendar_of_the_event_picked_lets_go_of_it_and_the_keys_leave_it_alone() {
     let mut rt = window(host(Kind::Week));
-    let offsite = EventId { calendar: TEAM, event: "Offsite".to_owned(), instance: None };
+    let offsite = EventId { calendar: TEAM, event: "Offsite".into(), instance: None };
     rt.update(|host, _| host.half.browsing_mut().open(offsite.clone()));
     settle(&mut rt);
     crate::tests::click(&mut rt, &crate::sidebar::calendar_key(TEAM));
@@ -514,7 +514,7 @@ fn hiding_the_calendar_of_the_event_picked_lets_go_of_it_and_the_keys_leave_it_a
     assert!(!press(&mut rt, Key::Backspace, Mods::default()), "nor to delete");
     assert_eq!(time_of(&rt, &offsite), EventTime::AllDay { start: date(2026, 12, 10), end: date(2026, 12, 12) });
 
-    let standup = EventId { calendar: OWN, event: "Standup".to_owned(), instance: None };
+    let standup = EventId { calendar: OWN, event: "Standup".into(), instance: None };
     rt.update(|host, _| host.half.browsing_mut().pick(Some(standup.clone())));
     crate::tests::click(&mut rt, &crate::sidebar::calendar_key(TEAM));
     assert_eq!(rt.state.half.browsing().picked(), Some(&standup), "another calendar's showing leaves it be");
@@ -523,7 +523,7 @@ fn hiding_the_calendar_of_the_event_picked_lets_go_of_it_and_the_keys_leave_it_a
 #[test]
 fn a_nudge_waits_while_the_editor_is_open() {
     let mut rt = window(host(Kind::Week));
-    let standup = EventId { calendar: OWN, event: "Standup".to_owned(), instance: None };
+    let standup = EventId { calendar: OWN, event: "Standup".into(), instance: None };
     rt.update(|host, _| host.half.browsing_mut().pick(Some(standup.clone())));
     assert!(type_key(&mut rt, 'c'));
     assert!(!offered(&rt, Command::Nudge(Nudge::Later)).1);
@@ -532,7 +532,7 @@ fn a_nudge_waits_while_the_editor_is_open() {
 }
 
 fn picked(rt: &Runtime<Host>) -> Option<String> {
-    rt.state.half.browsing().picked().map(|id| id.event.clone())
+    rt.state.half.browsing().picked().map(|id| id.event.to_string())
 }
 
 fn shift_tab() -> (Key, Mods) {
@@ -559,7 +559,7 @@ fn the_arrows_and_tab_pick_the_events_the_page_draws_in_turn_and_return_opens_on
     assert!(press(&mut rt, key, mods));
     assert_eq!(picked(&rt).as_deref(), Some("Offsite"));
     assert!(press(&mut rt, Key::Enter, Mods::default()), "Return opens it");
-    assert_eq!(rt.state.half.browsing().details().map(|id| id.event.as_str()), Some("Offsite"));
+    assert_eq!(rt.state.half.browsing().details().map(|id| &*id.event), Some("Offsite"));
     assert!(press(&mut rt, Key::Up, Mods::default()));
     let details = rt.state.half.browsing().details().map(|id| id.event.clone());
     assert_eq!(details.as_deref(), Some("Design review"), "the details go along, as a press on another shows its");
@@ -574,7 +574,7 @@ fn picking_from_the_keyboard_scrolls_the_event_into_view() {
     let mut host = host(Kind::Week);
     host.choices.hour_height = host.choices.hour_height.taller().and_then(HourHeight::taller).unwrap();
     let mut rt = window(host);
-    let late = EventId { calendar: OWN, event: "Late call".to_owned(), instance: None };
+    let late = EventId { calendar: OWN, event: "Late call".into(), instance: None };
     let hours = element(&rt, "hours").rect;
     let seen = |rt: &Runtime<Host>| {
         let [_, top, _, height] = element(rt, &when::event_key_on(&late, date(2026, 12, 11))).rect;
@@ -628,7 +628,7 @@ fn the_keyboard_passes_over_what_a_month_folds_away_until_its_day_is_listed() {
         order
     };
     let folded = |rt: &Runtime<Host>, remote: &str| {
-        let id = EventId { calendar: OWN, event: remote.to_owned(), instance: None };
+        let id = EventId { calendar: OWN, event: remote.into(), instance: None };
         !shown(rt, &when::event_key_on(&id, date(2026, 12, 8)))
     };
     let order = tabbed(&mut rt);

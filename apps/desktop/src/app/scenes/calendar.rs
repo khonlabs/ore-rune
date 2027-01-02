@@ -23,7 +23,7 @@ pub(super) fn scene_details_in(s: &mut App, view: CalendarView, event: &str) {
     scene_calendar(s, view);
     let owner = demo::account();
     let Some(own) = s.calendars.calendar_named(owner.id, &owner.email) else { return };
-    let id = EventId { calendar: own.id, event: event.to_owned(), instance: None };
+    let id = EventId { calendar: own.id, event: event.into(), instance: None };
     let Some(occurrence) = s.calendars.occurrence(&id) else { return };
     let zone = format::zone();
     let day = occurrence.time.window(&zone).start.to_zoned(zone).date();

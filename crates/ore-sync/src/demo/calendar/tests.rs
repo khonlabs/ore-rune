@@ -139,7 +139,7 @@ fn an_event_made_here_reaches_the_service_with_its_call_and_comes_back_as_its_co
     let time = EventTime::timed(at("2026-12-10T07:00:00Z"), at("2026-12-10T08:00:00Z"), None);
     let mut event = new_event(&calendar, time, &mut || 5);
     event.title = "Planning".to_owned();
-    event.conference = Some(Conference::new_google_meet("call-1"));
+    event.conference = Some(Box::new(Conference::new_google_meet("call-1")));
     let id = event.id();
     store.apply(CalendarIntent::Create { event: Box::new(event), notify: false }, now(), || 7).unwrap();
 
@@ -147,7 +147,7 @@ fn an_event_made_here_reaches_the_service_with_its_call_and_comes_back_as_its_co
     let kept = service.event(MINE, &id.event).expect("on the service");
     let call = kept.conference.clone().unwrap();
     assert_eq!(call.status, Some(ConferenceStatus::Made));
-    assert_eq!(call, meet("call-1"), "the same call for every ask under its request id");
+    assert_eq!(call, Box::new(meet("call-1")), "the same call for every ask under its request id");
     let here = store.event(&id).unwrap();
     assert_eq!((here.etag.clone(), here.conference.clone()), (kept.etag, Some(call)), "the service's copy");
 }
@@ -314,7 +314,7 @@ fn an_instance_its_series_no_longer_makes_goes_by_its_own_id() {
     let work =
         Work::Update { target: whole.clone(), changes: EventChanges { time: Some(later), ..EventChanges::default() } };
     let answer = elsewhere.perform(&call(work, &store)).unwrap();
-    let gone = EventId { event: "standup_20261214T023000Z".to_owned(), ..whole };
+    let gone = EventId { event: "standup_20261214T023000Z".into(), ..whole };
     assert_eq!(answer.removed, [gone]);
     assert!(service.event(TEAM, "standup_20261214T023000Z").is_none());
     assert!(pass(&mut syncing, &mut store, &service, now() + HOLD + FULL_PASS_EVERY).is_empty());

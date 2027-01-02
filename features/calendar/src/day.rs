@@ -3,7 +3,7 @@
 
 use jiff::civil::Date;
 use ore_ui::{Scheme, space};
-use rune::{Color, El, row, text};
+use rune::{Align, Color, El, text};
 
 /// The height of a day's number, and the side of today's circle.
 pub(crate) const DAY_NUMBER: f32 = 24.0;
@@ -27,12 +27,14 @@ pub(crate) fn month_day_number(day: Date, today: bool, in_month: bool, scheme: &
 fn numbered(words: String, today: bool, ink: Color, scheme: &Scheme) -> El {
     let k = &scheme.kit;
     let (font, color) = if today { (k.ty.ui_medium, k.c.white) } else { (k.ty.ui, ink) };
-    let circle = row()
+    let number = text(words)
+        .font(font)
+        .color(color)
+        .align(Align::Center)
+        .align_y(Align::Center)
         .h(DAY_NUMBER)
         .min_w(DAY_NUMBER)
         .px(space::XS)
-        .center()
-        .radius(DAY_NUMBER / 2.0)
-        .child(text(words).font(font).color(color));
-    if today { circle.fill(scheme.signal) } else { circle }
+        .radius(DAY_NUMBER / 2.0);
+    if today { number.fill(scheme.signal) } else { number }
 }

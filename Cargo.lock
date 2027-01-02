@@ -1624,6 +1624,7 @@ dependencies = [
 name = "ore-calendar"
 version = "0.1.16"
 dependencies = [
+ "foldhash",
  "jiff",
  "jiff-tzdb",
  "ore-core",

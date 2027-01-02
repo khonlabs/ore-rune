@@ -6,7 +6,8 @@ sources:
 # Event (`ore-calendar`)
 
 เกี่ยวข้อง: [การซ้ำของ event](recurrence.md), [iCalendar และคำเชิญ](icalendar.md), [แก้ปฏิทิน](changing-events.md),
-[Event ที่กำลังเขียน](drafts.md), [หน้าของปฏิทิน](views.md), [ค้นปฏิทิน](finding-and-settings.md), [แจ้งเตือนก่อน event](alerts.md)
+[Event ที่กำลังเขียน](drafts.md), [หน้าของปฏิทิน](views.md), [ค้นปฏิทิน](finding-and-settings.md), [แจ้งเตือนก่อน event](alerts.md),
+[ความเร็วของปฏิทิน](speed.md)
 
 domain ของปฏิทินเป็น crate ของตัวเอง แยกจากเมล เพราะข้อมูลและกฎคนละเรื่องกัน. ไม่มี UI, disk, network หรือนาฬิกา: เวลา "ตอนนี้"
 เป็น argument เสมอ feature จึงใช้ได้ตรง ๆ เหมือน `ore-core`. disk ของปฏิทินอยู่ใน `ore-store`
@@ -17,6 +18,8 @@ domain ของปฏิทินเป็น crate ของตัวเอง
 - `CalendarId` เป็นเลขที่ store ให้. id ที่ service ใช้อยู่ใน `Calendar.remote`
 - `EventId` คือปฏิทิน + id ของ event เดี่ยวหรือของ series + `instance` ซึ่งเป็นที่ที่ series วาง instance นั้นไว้ (`InstanceStart`: วันสำหรับ event
   ทั้งวัน, instant สำหรับ event ที่มีเวลา). instance จึงมี id เดิมเสมอ ไม่ว่า series เป็นคนสร้างหรือมันถูกแก้แยกจนมีแถวของตัวเอง
+- **ข้อความที่คนเขียนเป็น `String` ชื่อที่ใช้แยก เรียก หรือไปหา event เป็น `Arc<str>`** (id, UID, zone, email, ลิงก์). store เก็บชื่อที่ซ้ำกันครั้งเดียว
+  (`store/names.rs`): event หลายพันรายการของปฏิทินหนึ่งพูดถึง zone และคนกลุ่มเดิม การ copy event จึงไม่ copy ชื่อของมันด้วย
 - event ที่สร้างใน Ore ได้ id จาก `new_event_id` ก่อน service ตอบ: ส่งคำขอสร้างซ้ำได้โดยไม่เกิด event สองอัน
 
 ## เวลาและ zone

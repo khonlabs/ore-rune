@@ -4,15 +4,15 @@ use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime, col};
 
 use super::*;
 use crate::tests::{Host, click, host, settle, shown, today};
-use crate::{Kind, heading};
+use crate::{Kind, toolbar};
 
-/// The page's title over the calendar's page, and the month it lays over them.
+/// The bar over the calendar's page, its title among it, and the month it lays over them.
 fn view(host: &Host, _: &mut Cx<Host>) -> El {
     let scheme = host.theme.scheme(host.dark, Contrast::Standard, PaneStyle::Separate);
     let mut layer = Vec::new();
-    let title = heading(host, scheme, &mut layer);
+    let toolbar = toolbar(host, scheme, &mut layer);
     let page = crate::view(host, scheme, &mut layer);
-    rune_kit::root(col().w_full().h_full().child(title).child(page), layer)
+    rune_kit::root(col().w_full().h_full().child(toolbar).child(page), layer)
 }
 
 fn window(host: Host) -> Runtime<Host> {

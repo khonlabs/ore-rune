@@ -15,7 +15,7 @@ use crate::tests::{
 use crate::{Kind, actions};
 
 fn id(calendar: CalendarId, remote: &str) -> EventId {
-    EventId { calendar, event: remote.to_owned(), instance: None }
+    EventId { calendar, event: remote.into(), instance: None }
 }
 
 pub(super) fn key(name: &str) -> String {
@@ -289,7 +289,7 @@ fn guests_typed_and_not_yet_added_join_as_it_saves() {
     let window = Window::days(today(), today(), &TimeZone::UTC);
     let planning = rt.state.store.occurrences(window, &TimeZone::UTC);
     let planning = planning.iter().find(|occurrence| occurrence.event.title == "Planning").unwrap();
-    assert!(planning.event.attendees.iter().any(|guest| guest.email == "mika@ore.example"));
+    assert!(planning.event.attendees.iter().any(|guest| guest.email == "mika@ore.example".into()));
 }
 
 #[test]
@@ -304,7 +304,7 @@ fn lines_pasted_into_a_field_of_one_line_keep_their_words_apart() {
     press(&mut rt, Key::Enter);
     let event = draft(&rt).unwrap().event();
     assert_eq!((event.title.as_str(), event.location.as_str()), ("Quarterly review ทีมผลิตภัณฑ์", "Siam Paragon Bangkok"));
-    let guests: Vec<&str> = event.guests().map(|guest| guest.email.as_str()).collect();
+    let guests: Vec<&str> = event.guests().map(|guest| &*guest.email).collect();
     assert_eq!(guests, ["ann@ore.example", "bo@ore.example", "cy@ore.example"]);
 }
 
@@ -345,7 +345,7 @@ fn a_guest_typed_alone_is_a_change_that_saves() {
     click(&mut rt, &key("save"));
     click(&mut rt, "calendar-asking-send");
     assert!(!shown(&rt, KEY));
-    assert!(event(&rt, &standup).attendees.iter().any(|guest| guest.email == "mika@ore.example"));
+    assert!(event(&rt, &standup).attendees.iter().any(|guest| guest.email == "mika@ore.example".into()));
 }
 
 #[test]
@@ -452,7 +452,7 @@ fn a_copy_opens_to_add_beside_the_original() {
     assert!(copy.is_new());
     assert_eq!((copy.event().title.as_str(), copy.event().calendar), ("Standup", OWN));
     assert_eq!(copy.event().time, event(&rt, &standup).time, "at the same time");
-    assert_ne!(copy.event().remote, "Standup", "an event of its own");
+    assert_ne!(&*copy.event().remote, "Standup", "an event of its own");
 }
 
 #[test]
@@ -645,7 +645,8 @@ fn editor(remote: &str, new: bool) -> Box<Editor> {
             removed: Vec::new(),
             listing: None,
         });
-        let occurrence = store.occurrences(window, &TimeZone::UTC).into_iter().find(|each| each.event.remote == remote);
+        let occurrence =
+            store.occurrences(window, &TimeZone::UTC).into_iter().find(|each| each.event.remote == remote.into());
         Draft::of(&occurrence.unwrap())
     };
     Box::new(Editor::new(draft, Form::Beside, &TimeZone::UTC))
@@ -714,7 +715,7 @@ fn a_saved_event_closes_and_late_answers_change_nothing() {
 fn only_a_change_to_its_own_event_closes_it() {
     let editor = editor("a", false);
     let own = editor.draft.occurrence().unwrap().clone();
-    let other = EventId { event: "b".to_owned(), ..own.clone() };
+    let other = EventId { event: "b".into(), ..own.clone() };
     let delete = |occurrence: &EventId| CalendarIntent::Delete {
         occurrence: occurrence.clone(),
         scope: ore_calendar::intent::Scope::AllEvents,

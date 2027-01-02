@@ -2,13 +2,17 @@
 //! which the month folds away, or any day's, which the year draws none of. Its heading shows the
 //! day on its own, and a press on an event shows it there, picked. Escape closes it.
 
+use ore_calendar::event::EventId;
+use ore_calendar::layout::days_of;
 use ore_ui::{Scheme, icons, space, widgets};
 use rune::{El, ScrollSpec, Tx, col, row, text};
 
 use crate::details::Hang;
+use crate::drawn::Drawn;
 use crate::header::{reveal, show_on};
 use crate::pen::Pen;
-use crate::{Aside, CalendarHost, Kind, listing, when};
+use crate::place::Place;
+use crate::{Aside, CalendarHalf, CalendarHost, Kind, listing, when};
 
 /// How wide the list is.
 const WIDTH: f32 = 40.0 * space::GRID;
@@ -43,10 +47,8 @@ pub(crate) fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> Option<El> {
     let pen = Pen::new(host, scheme);
     for occurrence in events {
         let id = occurrence.id();
-        let key = format!("aside-{}", when::event_key(&id));
-        half.drew(&id, &key, Hang::Beside);
-        let listed = listing::event(&pen, occurrence, day);
-        list = list.child(listed.key(key).on_press(move |host: &mut H| reveal(host, id.clone(), day)));
+        let listed = listing::event(&pen, occurrence, day).key(event_key(&id));
+        list = list.child(listed.on_press(move |host: &mut H| reveal(host, id.clone(), day)));
     }
     Some(
         col()
@@ -61,6 +63,20 @@ pub(crate) fn view<H: CalendarHost>(host: &H, scheme: &Scheme) -> Option<El> {
             .child(top)
             .child(list),
     )
+}
+
+/// The key of event `id` in the list.
+fn event_key(id: &EventId) -> String {
+    format!("aside-{}", when::event_key(id))
+}
+
+/// Where the list beside the page shows event `id` of `drawn`, the page's: None where it doesn't, or
+/// the editor lies there in its place.
+pub(crate) fn place(half: &CalendarHalf, drawn: &Drawn, id: &EventId) -> Option<Place> {
+    let Aside::Day(day) = half.browsing().aside() else { return None };
+    let (first, last) = days_of(&drawn.find(id)?.time, half.zone());
+    let listed = !half.editor.is_beside() && (first..=last).contains(day);
+    listed.then(|| Place::new(event_key(id), Hang::Beside))
 }
 
 #[cfg(test)]

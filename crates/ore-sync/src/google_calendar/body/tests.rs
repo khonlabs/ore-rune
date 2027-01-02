@@ -25,18 +25,18 @@ fn an_event_to_make_is_written_whole() {
     let mut event = review();
     event.details = "<b>Agenda</b>".to_owned();
     event.status = Status::Tentative;
-    event.color = Some("11".to_owned());
+    event.color = Some("11".into());
     event.availability = Availability::Free;
     event.visibility = Visibility::Private;
     event.series = Series::Recurring(Recurrence { lines: vec!["RRULE:FREQ=WEEKLY;BYDAY=MO".to_owned()] });
     event.attendees = vec![
-        Attendee { name: Some("Ploy".to_owned()), ..Attendee::new("ploy@example.com") },
+        Attendee { name: Some("Ploy".into()), ..Attendee::new("ploy@example.com") },
         Attendee { optional: true, ..Attendee::new("anan@example.com") },
     ];
     event.reminders =
         Reminders::Own(vec![Reminder::popup(10), Reminder { method: ReminderMethod::Email, minutes: 60 }]);
-    event.conference = Some(Conference::new_google_meet("req-1"));
-    event.uid = Some("from-elsewhere@example.com".to_owned());
+    event.conference = Some(Box::new(Conference::new_google_meet("req-1")));
+    event.uid = Some("from-elsewhere@example.com".into());
     assert_eq!(
         super::event(&event),
         json!({
@@ -79,12 +79,12 @@ fn whole_days_are_written_as_dates() {
 #[test]
 fn a_call_from_elsewhere_isnt_asked_for_again() {
     let mut event = review();
-    event.conference = Some(Conference {
-        solution_type: Some(Conference::GOOGLE_MEET.to_owned()),
+    event.conference = Some(Box::new(Conference {
+        solution_type: Some(Conference::GOOGLE_MEET.into()),
         status: Some(ConferenceStatus::Made),
         request_id: Some("theirs".to_owned()),
         ..Conference::default()
-    });
+    }));
     assert!(super::event(&event).get("conferenceData").is_none());
 }
 

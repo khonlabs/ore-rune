@@ -104,7 +104,7 @@ fn a_choice_lays_the_calendar_out_again_and_it_opens_so_next_time_where_it_was_l
 #[test]
 fn a_change_the_calendars_cant_make_says_why() {
     let (mut rt, woken, own) = with_calendars();
-    let gone = EventId { calendar: own, event: "gone".to_owned(), instance: None };
+    let gone = EventId { calendar: own, event: "gone".into(), instance: None };
     rt.update(|app, _| {
         app.change_calendars(CalendarIntent::Delete { occurrence: gone, scope: Scope::ThisEvent, notify: false });
     });
@@ -121,7 +121,7 @@ fn said(rt: &Runtime<App>) -> Vec<String> {
 #[test]
 fn a_change_to_the_calendars_is_said_and_taken_back_by_its_undo_or_command_z() {
     let (mut rt, woken, own) = with_calendars();
-    let review = EventId { calendar: own, event: "review".to_owned(), instance: None };
+    let review = EventId { calendar: own, event: "review".into(), instance: None };
     let delete = || CalendarIntent::Delete { occurrence: review.clone(), scope: Scope::AllEvents, notify: false };
     rt.update(|app, _| {
         app.change_calendars(delete());
@@ -150,7 +150,7 @@ fn each_change_says_what_it_did_and_an_answer_shows_for_itself() {
     let (mut rt, woken, own) = with_calendars();
     let team = rt.state.calendars.calendars().into_iter().find(|c| c.account == demo::ACCOUNT && c.title() == "Team");
     let team = team.expect("the demo account's team calendar").id;
-    let review = EventId { calendar: own, event: "review".to_owned(), instance: None };
+    let review = EventId { calendar: own, event: "review".into(), instance: None };
     rt.update(|app, _| {
         let changes = EventChanges::default();
         app.change_calendars(CalendarIntent::Move { occurrence: review, seen: None, to: team, changes, notify: false });
@@ -158,7 +158,7 @@ fn each_change_says_what_it_did_and_an_answer_shows_for_itself() {
     settle(&mut rt, &woken);
     assert_eq!(said(&rt), ["Event moved to Team"]);
 
-    let planning = EventId { calendar: own, event: "planning".to_owned(), instance: None };
+    let planning = EventId { calendar: own, event: "planning".into(), instance: None };
     rt.update(|app, _| {
         app.change_calendars(CalendarIntent::Respond { target: planning, response: Response::Accepted, comment: None });
     });
@@ -169,7 +169,7 @@ fn each_change_says_what_it_did_and_an_answer_shows_for_itself() {
 #[test]
 fn an_invitation_declined_is_let_go_once_the_person_hides_those() {
     let (mut rt, woken, own) = with_calendars();
-    let planning = EventId { calendar: own, event: "planning".to_owned(), instance: None };
+    let planning = EventId { calendar: own, event: "planning".into(), instance: None };
     rt.update(|app, _| {
         let declined =
             CalendarIntent::Respond { target: planning.clone(), response: Response::Declined, comment: None };
@@ -187,7 +187,7 @@ fn an_invitation_declined_is_let_go_once_the_person_hides_those() {
 #[test]
 fn removing_an_account_lets_go_of_its_calendars_changes() {
     let (mut rt, woken, own) = with_calendars();
-    let review = EventId { calendar: own, event: "review".to_owned(), instance: None };
+    let review = EventId { calendar: own, event: "review".into(), instance: None };
     rt.update(|app, _| {
         app.change_calendars(CalendarIntent::Delete { occurrence: review, scope: Scope::AllEvents, notify: false });
     });
@@ -337,7 +337,7 @@ fn the_toolbars_plus_adds_an_event_in_a_sentence_taken_back_like_any_change() {
 fn keys_pressed_in_the_editor_leave_the_event_behind_it_alone() {
     let (mut rt, woken, own) = with_calendars();
     switch_to(&mut rt, &woken, Half::Calendar);
-    let review = EventId { calendar: own, event: "review".to_owned(), instance: None };
+    let review = EventId { calendar: own, event: "review".into(), instance: None };
     rt.update(|app, _| app.calendar.half.browsing_mut().pick(Some(review.clone())));
     press(&mut rt, Key::Command('e'), command());
     settle(&mut rt, &woken);

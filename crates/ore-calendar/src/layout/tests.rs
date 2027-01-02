@@ -19,7 +19,7 @@ fn at(text: &str) -> Timestamp {
 }
 
 fn id(name: &str) -> EventId {
-    EventId { calendar: CalendarId(1), event: name.to_owned(), instance: None }
+    EventId { calendar: CalendarId(1), event: name.into(), instance: None }
 }
 
 fn occurrence(name: &str, time: EventTime) -> Occurrence {

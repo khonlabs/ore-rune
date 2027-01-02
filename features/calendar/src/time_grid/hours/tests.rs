@@ -7,7 +7,9 @@ use rune::{Key, KeyEvent, Mods, PhysicalInput, Runtime};
 
 use super::*;
 use crate::Kind;
-use crate::tests::{Host, OWN, at, carry, click, element, host, let_go, meeting, settle, shown, time_of, window};
+use crate::tests::{
+    Host, OWN, at, carry, click, element, host, let_go, meeting, painted, settle, shown, time_of, window,
+};
 
 /// How far down the hours are scrolled, in hours: how far up their days moved with them.
 fn top_hour(rt: &Runtime<Host>) -> f32 {
@@ -79,15 +81,22 @@ fn scrolling_the_hours_draws_nothing_again() {
     let mut rt = window(host(Kind::Week));
     // Debug builds draw again now and then, to check that nothing would have changed.
     rt.check_live_only(false);
-    let [x, y, w, h] = element(&rt, "hours").rect;
-    let (before, drawn) = (top_hour(&rt), rt.present_view_commits());
-    for _ in 0..10 {
-        rt.wheel(x + w / 2.0, y + h / 2.0, -20.0);
+    let [x, y, _, h] = element(&rt, "hours").rect;
+    let built = rt.present_view_commits();
+    // Over the ruler, where nothing shows that the pointer is on it.
+    let scroll = |rt: &mut Runtime<Host>| {
+        rt.wheel(x + 1.0, y + h / 2.0, 2.0);
         rt.frame(1.0 / 60.0);
+    };
+    // The scroll bar comes in as a scroll starts.
+    (0..5).for_each(|_| scroll(&mut rt));
+    let drawn = painted(&rt);
+    for _ in 0..5 {
+        let before = top_hour(&rt);
+        scroll(&mut rt);
+        assert!(top_hour(&rt) < before, "scrolled back");
     }
-    settle(&mut rt);
-    assert!(top_hour(&rt) > before, "scrolled on");
-    assert_eq!(rt.present_view_commits(), drawn);
+    assert_eq!([rt.present_view_commits(), painted(&rt)], [built, drawn]);
 }
 
 #[test]
@@ -98,7 +107,7 @@ fn overlapping_events_share_the_day_less_the_room_kept_to_press_it() {
 }
 
 fn id(calendar: CalendarId, remote: &str) -> EventId {
-    EventId { calendar, event: remote.to_owned(), instance: None }
+    EventId { calendar, event: remote.into(), instance: None }
 }
 
 /// Where the event drawn as `id` on `day` is, in the window: its first line's middle.

@@ -10,7 +10,7 @@ use ore_calendar::layout::days_of;
 use ore_calendar::time::EventTime;
 use ore_core::sync::Status;
 use ore_ui::{Scheme, icons, space, widgets};
-use rune::{El, TextStyle, Tx, col, icon, row, text};
+use rune::{El, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Menu, MenuItem, SegmentedControl};
 
 use crate::keys::{Command, QUICK_EVENT, REFRESH, stepping};
@@ -21,10 +21,14 @@ use crate::{Aside, Browsing, CalendarHost, Kind, go_to, month, quick_event, sche
 pub(crate) const NEW_EVENT_BUTTON: &str = "calendar-new-event";
 /// The key of the button that refreshes the calendars.
 pub(crate) const REFRESH_BUTTON: &str = "calendar-refresh";
-/// The key of the heading: how wide it stands says how much of the title shows.
+/// The keys of the bar over the page, of its heading, of the arrows with Today between them, and of
+/// the views, as tabs or as the menu they fold into.
+const TOOLBAR: &str = "calendar-toolbar";
 const HEADING: &str = "calendar-heading";
-/// The key of the views, as tabs or as the menu they fold into.
+const MOVING: &str = "calendar-moving";
 const VIEWS: &str = "calendar-views";
+/// Between each of the bar's parts and the next.
+const GAP: f32 = space::SM;
 /// Between the heading's lines and its edges.
 const HEADING_INSET: f32 = space::SM;
 /// How far short of what the title needs the room for it may fall, as layout rounds, and still
@@ -33,10 +37,29 @@ const ROUNDING: f32 = 0.5;
 /// How large the chevron of the View menu's button is drawn.
 const CHEVRON: f32 = 12.0;
 
+/// The bar over the calendar: what the page shows, which opens Go to Date…, and the + that adds an
+/// event in a sentence; then, at its other end, the way to the pages around it and the views. What
+/// they open hangs in `layer`.
+pub fn toolbar<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> El {
+    let k = &scheme.kit;
+    let browsing = host.calendar_half().browsing();
+    row()
+        .key(TOOLBAR)
+        .w_full()
+        .min_w(0.0)
+        .gap(GAP)
+        .center_y()
+        .child(heading(host, scheme, layer))
+        .child(new_event_button(host, scheme, layer))
+        .child(el().grow(1.0))
+        .child(moving::<H>(browsing, k).key(MOVING))
+        .child(views(host, scheme, layer))
+}
+
 /// The + that adds an event in a sentence, as Apple Calendar's does: Quick Event's field hangs
 /// under it, laid in `layer` ([`quick_event`]). It stands beside the page's title; its tooltip
 /// names its key. Off while there is no calendar to add an event to.
-pub fn new_event_button<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> El {
+pub(crate) fn new_event_button<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> El {
     let title = Command::QuickEvent.title();
     let mut button = widgets::quiet_button(&icons::ADD, title)
         .disabled(host.calendars().default_calendar().is_none())
@@ -77,8 +100,8 @@ fn reading<H: CalendarHost>(host: &H) -> bool {
 /// What the page shows, as its title says ("December 2026", "Nov – Dec 2026"), and what more there
 /// is to say of it under that ("Week 50", "Wednesday · Today"). Pressing it opens Go to Date…, the
 /// month hanging under it laid in `layer`. It is what gives way when the toolbar is short of room,
-/// the title cut short, once the views have folded into their menu ([`navigation`]).
-pub fn heading<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> El {
+/// the title cut short, once the views have folded into their menu ([`views`]).
+fn heading<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> El {
     let k = &scheme.kit;
     let browsing = host.calendar_half().browsing();
     let (title, subtitle) = heading_lines(browsing);
@@ -123,13 +146,10 @@ fn heading_width(k: &Kit, browsing: &Browsing) -> f32 {
     widest + 2.0 * HEADING_INSET
 }
 
-/// ‹ Today › to move through the pages, on the quiet track the views beside it stand on so the two
-/// read as one row, and the views: tabs, each as wide as its name, while the title has room
-/// beside them to read whole; else, and while it is open, one menu naming the view that shows, as
-/// in a narrow window.
-/// `spare` is what the toolbar the header stands in has to spare, beyond what it holds; the open
+/// The views: tabs, each as wide as its name, while the title has room beside them to read whole;
+/// else, and while it is open, one menu naming the view that shows, as in a narrow window. The open
 /// menu is laid in `layer`.
-pub fn navigation<H: CalendarHost>(host: &H, scheme: &Scheme, spare: f32, layer: &mut Vec<El>) -> El {
+fn views<H: CalendarHost>(host: &H, scheme: &Scheme, layer: &mut Vec<El>) -> El {
     let k = &scheme.kit;
     let browsing = host.calendar_half().browsing();
     let titles = Kind::ALL.map(Kind::title);
@@ -137,12 +157,11 @@ pub fn navigation<H: CalendarHost>(host: &H, scheme: &Scheme, spare: f32, layer:
     // The menu stays while it is open, however the window grows: never gone from under the
     // person, and always there to close.
     let folded = host.calendar_half().view_menu;
-    let views = match Views::fitting(shared_room(spare), heading_width(k, browsing), tabs) {
+    match Views::fitting(shared_room(), heading_width(k, browsing), tabs) {
         _ if folded => view_menu(host, k, layer),
         Views::Tabs => view_tabs::<H>(browsing, &titles, tabs, k),
         Views::Menu => view_menu(host, k, layer),
-    };
-    row().key("calendar-navigation").gap(space::SM).center_y().child(moving::<H>(browsing, k)).child(views)
+    }
 }
 
 /// How the views stand in the header.
@@ -157,7 +176,7 @@ enum Views {
 impl Views {
     /// Tabs while the title reads whole beside them: `room` is what the title and the views share
     /// ([`shared_room`]), `title` what the title needs to read whole and `tabs` how wide the tabs
-    /// stand. Tabs until the header is first laid out.
+    /// stand. Tabs until the toolbar is first laid out.
     fn fitting(room: Option<f32>, title: f32, tabs: f32) -> Views {
         match room {
             Some(room) if room - tabs < title - ROUNDING => Views::Menu,
@@ -166,20 +185,20 @@ impl Views {
     }
 }
 
-/// What the title and the views had together as the header was last laid out, what the toolbar
-/// had to spare (`spare`) included: theirs to share however the views stand, as the title gives
-/// way where the views don't. None before the header is first laid out.
-fn shared_room(spare: f32) -> Option<f32> {
-    let (heading, views) = (rune::memo::layout_with(HEADING, width), rune::memo::layout_with(VIEWS, width));
-    Some(heading? + spare + views?)
+/// What the title and the views have together: the toolbar, but for the buttons in it and the gaps
+/// between its parts. Told by what stays as wide from page to page, never by the title itself: a
+/// view that read how wide that stands would be built and laid out twice each time another title
+/// shows. None before the toolbar is first laid out.
+fn shared_room() -> Option<f32> {
+    // All asked for before any is used: the first layout gives only the widths asked for before it, and
+    // the views must stand as they will from the first frame on.
+    let widths = [TOOLBAR, NEW_EVENT_BUTTON, MOVING].map(|key| rune::memo::layout_with(key, |rect| rect[2]));
+    let [toolbar, new_event, moving] = widths;
+    Some(toolbar? - new_event? - moving? - 4.0 * GAP)
 }
 
-/// How wide a laid-out rect is.
-fn width(rect: [f32; 4]) -> f32 {
-    rect[2]
-}
-
-/// ‹ Today › on its track, each as tall as the track.
+/// ‹ Today › to move through the pages, each as tall as their track: the quiet one the views beside
+/// them stand on, so the two read as one row.
 fn moving<H: CalendarHost>(browsing: &Browsing, k: &Kit) -> El {
     let arrow = |glyph, label, step: i32| {
         widgets::quiet_button(glyph, stepping(browsing.page(), step))
@@ -274,12 +293,18 @@ pub(crate) fn turn_page<H: CalendarHost>(host: &mut H, go: impl FnOnce(&mut Brow
 /// Follows the person scrolling the month or the year ([`Browsing::scroll_to`]). An event picked, or
 /// one being placed in the quick editor, that is scrolled out of sight is let go of, as one is with
 /// the page it is on: no key reaches what isn't seen. One carried goes on with the pointer.
-pub(crate) fn scroll_page<H: CalendarHost>(host: &mut H, top: Date, middle: Date) {
+/// - Returns: whether the window shows anything else for it than the same rows elsewhere: another
+///   month or year is the page's, or an event is in hand, which goes by the days in sight.
+pub(crate) fn scroll_page<H: CalendarHost>(host: &mut H, top: Date, middle: Date) -> bool {
     let half = host.calendar_half_mut();
-    let before = half.browsing().page().first();
-    half.browsing_mut().scroll_to(top, middle);
+    let browsing = half.browsing_mut();
+    let named = |browsing: &Browsing| [browsing.anchor(), browsing.month()];
+    let (before, was_named) = (browsing.page().first(), named(browsing));
+    browsing.scroll_to(top, middle);
+    let in_hand = browsing.picked().is_some() || half.editor.quick_event().is_some() || half.dragging.is_carrying();
+    let shows_else = in_hand || named(half.browsing()) != was_named;
     if half.browsing().kind() != Kind::Month {
-        return;
+        return shows_else;
     }
     let on = before.until(half.browsing().page().first()).map_or(0, |span| span.get_days());
     half.dragging.scrolled(on);
@@ -303,6 +328,7 @@ pub(crate) fn scroll_page<H: CalendarHost>(host: &mut H, top: Date, middle: Date
     if loses_placed {
         half.editor.close_quick();
     }
+    shows_else
 }
 
 /// Goes to `day` in the view shown, and brings it into sight where the page is scrolled away from

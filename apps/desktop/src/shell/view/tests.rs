@@ -190,7 +190,7 @@ fn the_calendar_header_folds_its_views_into_a_menu_before_it_cuts_the_title_shor
     assert!(rt.presented("calendar-view-button").is_some(), "the views folded into one menu");
     assert_eq!(rect(&rt, "calendar-title")[2], whole, "the title whole still");
     let [x, _, w, _] = rect(&rt, "calendar-heading");
-    assert!(x + w <= rect(&rt, "calendar-navigation")[0], "the heading clear of the arrows");
+    assert!(x + w <= rect(&rt, "calendar-moving")[0], "the heading clear of the arrows");
 
     click(&mut rt, &woken, "calendar-view-button");
     assert!(rt.state.calendar.half.is_asking(), "the menu open");

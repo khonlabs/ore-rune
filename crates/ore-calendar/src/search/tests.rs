@@ -67,7 +67,7 @@ fn words_are_found_from_where_they_start_in_the_title_place_details_and_people()
             ..event("c", "Planning", "2026-12-10T09:00:00Z")
         },
         Event {
-            attendees: vec![Attendee { name: Some("Ploy Chan".to_owned()), ..Attendee::new("ploy@example.com") }],
+            attendees: vec![Attendee { name: Some("Ploy Chan".into()), ..Attendee::new("ploy@example.com") }],
             ..event("d", "One to one", "2026-12-11T09:00:00Z")
         },
     ];
@@ -82,8 +82,7 @@ fn words_are_found_from_where_they_start_in_the_title_place_details_and_people()
 
 #[test]
 fn operators_narrow_where_words_are_looked_for() {
-    let organizer =
-        Person { name: Some("Ploy".to_owned()), email: Some("ploy@example.com".to_owned()), is_self: false };
+    let organizer = Person { name: Some("Ploy".into()), email: Some("ploy@example.com".into()), is_self: false };
     let events = [
         Event { organizer: Some(organizer), ..event("a", "Sprint review", "2026-12-08T09:00:00Z") },
         Event {
@@ -211,13 +210,13 @@ fn an_instance_changed_on_its_own_is_found_as_itself_and_stands_for_its_time() {
     let series = weekly("w", "Weekly standup", "2026-11-02T09:00:00Z", 20);
     let next = InstanceStart::At(at("2026-12-14T09:00:00Z"));
     let moved = Event {
-        series: Series::Instance { series: "w".to_owned(), start: next },
+        series: Series::Instance { series: "w".into(), start: next },
         ..event("w_moved", "Weekly standup", "2026-12-15T15:00:00Z")
     };
     let after = InstanceStart::At(at("2026-12-21T09:00:00Z"));
     let cancelled = Event {
         status: Status::Cancelled,
-        series: Series::Instance { series: "w".to_owned(), start: after },
+        series: Series::Instance { series: "w".into(), start: after },
         ..event("w_gone", "Weekly standup", "2026-12-21T09:00:00Z")
     };
     let found = find(&[series, moved, cancelled], "standup");
@@ -239,7 +238,7 @@ fn cancelled_events_are_not_found() {
 fn copies_of_one_event_on_two_calendars_are_found_once() {
     let copy = |calendar| Event {
         calendar,
-        uid: Some("u-1@example.com".to_owned()),
+        uid: Some("u-1@example.com".into()),
         ..event("a", "Kickoff", "2026-12-08T09:00:00Z")
     };
     let found = find(&[copy(HOME), copy(WORK)], "kickoff");

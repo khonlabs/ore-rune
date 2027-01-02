@@ -25,7 +25,7 @@ use rune::{Chord, ChordKey, ChordMod, Tx};
 
 use crate::actions::{self, Actions};
 use crate::header::{go_to_today, show, turn_page};
-use crate::shown::Place;
+use crate::place::Place;
 use crate::{CalendarHost, HourHeight, Kind, Page, clipboard, editor, go_to, quick_event, time_grid};
 
 /// What the calendar does from a key or from the menu bar.

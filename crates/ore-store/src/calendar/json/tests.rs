@@ -35,9 +35,9 @@ fn through_column<T>(value: &Value, read: impl Fn(&Value) -> Result<T, Error>) -
 fn everything() -> Event {
     Event {
         calendar: CalendarId(3),
-        remote: "abc123".to_owned(),
-        uid: Some("abc123@google.com".to_owned()),
-        etag: Some("\"3378\"".to_owned()),
+        remote: "abc123".into(),
+        uid: Some("abc123@google.com".into()),
+        etag: Some("\"3378\"".into()),
         status: Status::Tentative,
         series: Series::Recurring(Recurrence {
             lines: vec!["RRULE:FREQ=WEEKLY;BYDAY=MO".to_owned(), "EXDATE;TZID=Asia/Bangkok:20261214T090000".to_owned()],
@@ -45,14 +45,14 @@ fn everything() -> Event {
         time: EventTime::Timed {
             start: at("2026-12-07T02:00:00Z"),
             end: at("2026-12-07T03:30:00Z"),
-            zone: Some("Asia/Bangkok".to_owned()),
-            end_zone: Some("Europe/London".to_owned()),
+            zone: Some("Asia/Bangkok".into()),
+            end_zone: Some("Europe/London".into()),
         },
         end_unspecified: true,
         title: "Planning ✨ “quarterly”\n".to_owned(),
         details: "<b>Agenda</b>\\n".to_owned(),
         location: "Room 4".to_owned(),
-        color: Some("5".to_owned()),
+        color: Some("5".into()),
         availability: Availability::Free,
         visibility: Visibility::Confidential,
         kind: Kind::OutOfOffice(KindDetails {
@@ -60,16 +60,12 @@ fn everything() -> Event {
             decline_message: Some("Away until Monday".to_owned()),
             chat_status: Some(ChatStatus::DoNotDisturb),
         }),
-        organizer: Some(Person {
-            email: Some("lead@example.com".to_owned()),
-            name: Some("Lead".to_owned()),
-            is_self: false,
-        }),
-        creator: Some(Person { email: Some(String::new()), name: None, is_self: true }),
+        organizer: Some(Person { email: Some("lead@example.com".into()), name: Some("Lead".into()), is_self: false }),
+        creator: Some(Person { email: Some(String::new().into()), name: None, is_self: true }),
         attendees: vec![
             Attendee {
-                email: "ann@example.com".to_owned(),
-                name: Some("Ann".to_owned()),
+                email: "ann@example.com".into(),
+                name: Some("Ann".into()),
                 response: Response::Tentative,
                 optional: true,
                 resource: false,
@@ -85,10 +81,10 @@ fn everything() -> Event {
         private_copy: true,
         locked: true,
         reminders: Reminders::Own(vec![Reminder { method: ReminderMethod::Email, minutes: 0 }, Reminder::popup(10)]),
-        conference: Some(Conference {
-            solution_name: Some("Google Meet".to_owned()),
-            solution_type: Some("hangoutsMeet".to_owned()),
-            icon: Some("https://example.com/meet.png".to_owned()),
+        conference: Some(Box::new(Conference {
+            solution_name: Some("Google Meet".into()),
+            solution_type: Some("hangoutsMeet".into()),
+            icon: Some("https://example.com/meet.png".into()),
             conference_id: Some("abc-defg-hij".to_owned()),
             status: Some(ConferenceStatus::Made),
             entry_points: vec![
@@ -107,14 +103,14 @@ fn everything() -> Event {
             ],
             notes: Some("Join early".to_owned()),
             request_id: Some("req-1".to_owned()),
-        }),
+        })),
         attachments: vec![Attachment {
             title: "Plan.pdf".to_owned(),
             link: "https://drive.google.com/file/d/1".to_owned(),
             mime_type: Some("application/pdf".to_owned()),
             icon: None,
         }],
-        link: Some("https://calendar.google.com/event?eid=1".to_owned()),
+        link: Some("https://calendar.google.com/event?eid=1".into()),
         updated: Some(at("2026-12-01T08:30:15.123456789Z")),
     }
 }
@@ -164,8 +160,8 @@ fn each_kind_series_and_reminders_of_an_event_read_back() {
     }
     let serieses = [
         Series::Recurring(Recurrence { lines: Vec::new() }),
-        Series::Instance { series: "abc".to_owned(), start: InstanceStart::Day(date(2026, 12, 14)) },
-        Series::Instance { series: "abc".to_owned(), start: InstanceStart::At(at("2026-12-14T02:00:00Z")) },
+        Series::Instance { series: "abc".into(), start: InstanceStart::Day(date(2026, 12, 14)) },
+        Series::Instance { series: "abc".into(), start: InstanceStart::At(at("2026-12-14T02:00:00Z")) },
     ];
     for series in serieses {
         let written = Event { series, ..day_event() };
@@ -176,7 +172,7 @@ fn each_kind_series_and_reminders_of_an_event_read_back() {
 }
 
 fn target() -> EventId {
-    EventId { calendar: CalendarId(3), event: "abc".to_owned(), instance: Some(InstanceStart::Day(date(2026, 12, 14))) }
+    EventId { calendar: CalendarId(3), event: "abc".into(), instance: Some(InstanceStart::Day(date(2026, 12, 14))) }
 }
 
 /// An edit naming every field, each at a value that could pass for none.
@@ -204,7 +200,7 @@ fn every_change() -> EventChanges {
 #[test]
 fn every_change_on_its_way_reads_back_as_written() {
     let others = EventChanges {
-        color: Some(ColorChange::Palette("7".to_owned())),
+        color: Some(ColorChange::Palette("7".into())),
         conference: Some(ConferenceChange::AddGoogleMeet { request_id: "req-2".to_owned() }),
         guests: Some(GuestChanges::default()),
         recurrence: Some(RecurrenceChange::Repeats(Recurrence { lines: vec!["RRULE:FREQ=DAILY".to_owned()] })),

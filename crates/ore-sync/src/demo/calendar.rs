@@ -278,7 +278,7 @@ impl Service {
 
     /// The row of its own that the instance of `series` at `start` has on `calendar`, if any.
     fn instance(&self, calendar: &str, series: &str, start: InstanceStart) -> Option<&Event> {
-        let instance = Series::Instance { series: series.to_owned(), start };
+        let instance = Series::Instance { series: series.into(), start };
         self.events_on(calendar).find(|event| event.series == instance)
     }
 
@@ -312,23 +312,23 @@ impl Service {
         if let Series::Instance { series, start } = &event.series
             && event.remote.is_empty()
         {
-            event.remote = format!("{series}_{}", start.key());
+            event.remote = format!("{series}_{}", start.key()).into();
         }
-        event.etag = Some(self.version.to_string());
+        event.etag = Some(self.version.to_string().into());
         event.updated = Some((self.clock)());
         if let Some(conference) = &mut event.conference
             && conference.status == Some(ConferenceStatus::Pending)
         {
-            *conference = meet(conference.request_id.as_deref().unwrap_or(&event.remote));
+            **conference = meet(conference.request_id.as_deref().unwrap_or(&event.remote));
         }
         let kept = Kept { version: self.version, row: Row::Live(event.clone()) };
-        self.events.entry(calendar.to_owned()).or_default().insert(event.remote.clone(), kept);
+        self.events.entry(calendar.to_owned()).or_default().insert(event.remote.to_string(), kept);
         event
     }
 
     /// Deletes the event `id` from `calendar`, and the instances of its own a series takes with it.
     fn delete(&mut self, calendar: &str, id: &str) {
-        let whole = EventId { calendar: CalendarId::default(), event: id.to_owned(), instance: None };
+        let whole = EventId { calendar: CalendarId::default(), event: id.into(), instance: None };
         for row in self.family(calendar, &whole) {
             self.let_go(calendar, &row.remote);
         }
@@ -521,7 +521,7 @@ fn gone(calendar: CalendarId, row: &Event) -> EventId {
 /// and address.
 fn searched_text(event: &Event) -> String {
     let organizer = event.organizer.iter().flat_map(|person| [person.name.as_deref(), person.email.as_deref()]);
-    let guests = event.attendees.iter().flat_map(|guest| [guest.name.as_deref(), Some(guest.email.as_str())]);
+    let guests = event.attendees.iter().flat_map(|guest| [guest.name.as_deref(), Some(&*guest.email)]);
     [Some(event.title.as_str()), Some(event.location.as_str()), Some(event.details.as_str())]
         .into_iter()
         .chain(organizer)
@@ -548,8 +548,8 @@ fn meet(request: &str) -> Conference {
     let line = 100 + hashed((request, "line")) % 100;
     let pin = hashed((request, "pin")) % 1_000_000_000;
     Conference {
-        solution_name: Some("Google Meet".to_owned()),
-        solution_type: Some(Conference::GOOGLE_MEET.to_owned()),
+        solution_name: Some("Google Meet".into()),
+        solution_type: Some(Conference::GOOGLE_MEET.into()),
         icon: None,
         conference_id: Some(code.clone()),
         status: Some(ConferenceStatus::Made),

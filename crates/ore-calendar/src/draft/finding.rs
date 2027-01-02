@@ -29,7 +29,7 @@ impl Draft {
     /// Asking when the guests to ask are busy on `day`, read in `zone`.
     pub fn busy_query(&self, day: Date, zone: &TimeZone) -> BusyQuery {
         BusyQuery {
-            people: self.guests_to_ask().map(|guest| guest.email.clone()).collect(),
+            people: self.guests_to_ask().map(|guest| guest.email.to_string()).collect(),
             window: Window::days(day, day, zone),
         }
     }

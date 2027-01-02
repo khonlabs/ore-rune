@@ -9,13 +9,13 @@ use ore_calendar::layout::{MonthRow, days_of, is_spanning, span_items};
 use ore_calendar::occurrence::Occurrence;
 use ore_calendar::time::EventTime;
 use ore_ui::space;
-use rune::{El, row, text};
+use rune::{El, el, row, text};
 
 use crate::chips::{BAR, GAP, LANE, across, lifted};
 use crate::details::Hang;
 use crate::look::Look;
 use crate::pen::Pen;
-use crate::shown::Place;
+use crate::place::Place;
 use crate::{CalendarHost, when};
 
 /// Where `layout`, over the row of `days`, draws each of its events, those it draws in pieces once for
@@ -24,7 +24,7 @@ pub(crate) fn places<'a>(layout: &'a MonthRow, days: &'a [Date]) -> impl Iterato
     let place = |occurrence: &Occurrence, column: usize, hang| {
         let id = occurrence.id();
         let key = when::event_key_on(&id, days[column]);
-        (id, Place::new(&key, hang))
+        (id, Place::new(key, hang))
     };
     let bars = layout.bars.iter().map(move |bar| place(bar.occurrence, bar.first, Hang::Under));
     bars.chain(layout.chips.iter().map(move |line| place(line.occurrence, line.column, Hang::Beside)))
@@ -38,7 +38,7 @@ pub(crate) fn ghost_place(name: &str, days: &[Date], time: &EventTime, zone: &Ti
         true => (days.iter().any(|day| (first..=last).contains(day)), Hang::Under),
         false => (days.contains(&first), Hang::Beside),
     };
-    lands.then(|| Place::new(&ghost_key(name), hang))
+    lands.then(|| Place::new(ghost_key(name), hang))
 }
 
 /// The key of the ghost lifted over the row named `name`.
@@ -65,9 +65,9 @@ pub(crate) struct Lanes<'a, H> {
 }
 
 impl<H: CalendarHost> Lanes<'_, H> {
-    /// `row` with the events of `layout` in its lanes, and over them `ghost`, what a drag would land,
-    /// where it lands among its days.
-    pub(crate) fn draw(&self, mut row: El, layout: &MonthRow, ghost: Option<&Occurrence>) -> El {
+    /// The events of `layout` in their lanes, over the whole of the row.
+    pub(crate) fn events(&self, layout: &MonthRow) -> El {
+        let mut row = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
         for bar in &layout.bars {
             let look = self.pen.look(bar.occurrence);
             let chip = self.pen.bar(bar.occurrence, &look, bar.continues);
@@ -81,7 +81,7 @@ impl<H: CalendarHost> Lanes<'_, H> {
         for (&column, &hidden) in &layout.hidden {
             row = row.child(self.at(self.more(self.days[column], hidden), [column; 2], layout.more_row));
         }
-        row.children(ghost.and_then(|ghost| self.ghost(ghost, layout)))
+        row
     }
 
     /// `chip`, drawn for `occurrence`, in lane `lane` over its columns `on`, first and last.
@@ -90,9 +90,9 @@ impl<H: CalendarHost> Lanes<'_, H> {
         self.at(self.pen.drawn(chip, occurrence, look).key(key), on, lane)
     }
 
-    /// `ghost` over the first lane free on its days, else over what counts those left out; None when
-    /// it lands on none of them.
-    fn ghost(&self, ghost: &Occurrence, layout: &MonthRow) -> Option<El> {
+    /// `ghost`, what a drag would land, over the first lane free on its days in the `layout` of the
+    /// row's events, else over what counts those left out; None when it lands on none of them.
+    pub(crate) fn ghost<'l>(&self, ghost: &Occurrence, layout: impl FnOnce() -> MonthRow<'l>) -> Option<El> {
         let look = self.pen.ghost_look(ghost);
         let (shape, on) = match span_items([ghost], self.days, self.pen.zone).pop() {
             Some(span) => (self.pen.bar(ghost, &look, span.continues), [span.first, span.last]),
@@ -103,6 +103,7 @@ impl<H: CalendarHost> Lanes<'_, H> {
                 (self.pen.line(ghost, &look, width), [column; 2])
             }
         };
+        let layout = layout();
         let lane = layout.free_row(on[0], on[1], self.count, &ghost.id()).unwrap_or(layout.more_row);
         Some(self.at(lifted(shape, &self.pen.scheme.kit).key(ghost_key(&self.name)), on, lane))
     }

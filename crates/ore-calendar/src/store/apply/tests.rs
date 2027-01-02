@@ -51,7 +51,7 @@ fn mondays() -> Event {
 fn invitation() -> Event {
     Event {
         attendees: vec![Attendee { is_self: true, ..Attendee::new("team@example.com") }],
-        organizer: Some(Person { email: Some("ploy@example.com".to_owned()), ..Person::default() }),
+        organizer: Some(Person { email: Some("ploy@example.com".into()), ..Person::default() }),
         ..meeting(TEAM, "offsite")
     }
 }
@@ -73,7 +73,7 @@ fn store() -> CalendarStore {
 }
 
 fn id(calendar: CalendarId, event: &str) -> EventId {
-    EventId { calendar, event: event.to_owned(), instance: None }
+    EventId { calendar, event: event.into(), instance: None }
 }
 
 fn planning_on(day: &str) -> EventId {
@@ -385,7 +385,7 @@ fn an_edit_says_which_id_its_occurrence_has_then() {
     let tuesday = Some(Some(instance(id(WORK, "planning"), "2026-12-15T11:00:00Z")));
     assert_eq!(edit(&second, Scope::AllEvents, moved()), tuesday);
     let following = edit(&second, Scope::ThisAndFollowing, moved()).flatten().unwrap();
-    assert_ne!(following.event, "planning");
+    assert_ne!(&*following.event, "planning");
     assert_eq!(following.instance, Some(InstanceStart::At(at("2026-12-15T11:00:00Z"))));
     let once = Some(Some(id(WORK, "planning")));
     assert_eq!(edit(&second, Scope::AllEvents, repeats(RecurrenceChange::Once)), once);
@@ -405,11 +405,10 @@ fn an_edit_says_which_id_its_occurrence_has_then() {
 fn a_series_that_keeps_its_days_is_left_as_it_is_when_one_of_them_is_dropped_on_another() {
     let mut store = store();
     let weekdays: Rule = "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR".parse().unwrap();
-    let standup =
-        Event { remote: "standup".to_owned(), series: Series::Recurring(Recurrence::of(&weekdays)), ..mondays() };
+    let standup = Event { remote: "standup".into(), series: Series::Recurring(Recurrence::of(&weekdays)), ..mondays() };
     let page = EventPage { calendar: WORK, events: vec![standup], removed: Vec::new(), listing: None };
     store.apply_events(page);
-    let friday = EventId { event: "standup".to_owned(), ..planning_on("2026-12-11") };
+    let friday = EventId { event: "standup".into(), ..planning_on("2026-12-11") };
     let saturday = EventTime::timed(at("2026-12-12T09:00:00Z"), at("2026-12-12T10:00:00Z"), Some("UTC"));
     let changes = EventChanges { time: Some(saturday), ..EventChanges::default() };
     for scope in [Scope::ThisAndFollowing, Scope::AllEvents] {
@@ -442,7 +441,7 @@ fn an_edit_to_this_and_the_following_events_carries_the_series_on_as_a_new_one()
     let titles: Vec<String> = shown(&store).into_iter().map(|(title, _)| title).collect();
     assert_eq!(titles, ["Planning", "review", "Planning", "Roadmap", "Roadmap"]);
     let Work::Split { following: Some(following), .. } = &waiting(&store)[0] else { panic!("{:?}", waiting(&store)) };
-    assert_ne!(following.remote, "planning");
+    assert_ne!(&*following.remote, "planning");
     assert_eq!(store.undo(&change, now()), Ok(()), "taken back unsent");
     send_all(&mut store);
     let first = apply(&mut store, intent(planning_on("2026-12-07"), "Roadmap")).unwrap();
@@ -674,15 +673,15 @@ fn whole_days_of_a_kind_that_cant_be_all_day_go_from_midnight_to_midnight() {
     };
     assert_eq!(made(away.clone()).time, midnights("2026-12-06T17:00:00Z", "2026-12-08T17:00:00Z"));
     let at_home = Kind::WorkingLocation(WorkPlace::Home);
-    let week = Event { remote: "week".to_owned(), kind: at_home.clone(), time: days(7, 12), ..away.clone() };
+    let week = Event { remote: "week".into(), kind: at_home.clone(), time: days(7, 12), ..away.clone() };
     assert_eq!(made(week).time, midnights("2026-12-06T17:00:00Z", "2026-12-11T17:00:00Z"));
-    let day = Event { remote: "day".to_owned(), kind: at_home, time: days(7, 8), ..away.clone() };
+    let day = Event { remote: "day".into(), kind: at_home, time: days(7, 8), ..away.clone() };
     assert_eq!(made(day).time, days(7, 8), "a place for a day is said of the day");
     let until = |until: &str| {
         let rule: Rule = format!("FREQ=WEEKLY;UNTIL={until}").parse().unwrap();
         Series::Recurring(Recurrence::of(&rule))
     };
-    let focus = Event { remote: "focus".to_owned(), series: until("20261221"), time: days(7, 8), ..away };
+    let focus = Event { remote: "focus".into(), series: until("20261221"), time: days(7, 8), ..away };
     assert_eq!(made(focus).series, until("20261221T165959Z"), "it ends as its kind of time is written");
 }
 

@@ -14,7 +14,7 @@ use ore_calendar::occurrence::Occurrence;
 use ore_calendar::time::EventTime;
 use ore_ui::widgets::empty_state_with_actions;
 use ore_ui::{Scheme, space, surface};
-use rune::{El, GrowthSpec, Tx, col, el, row, text};
+use rune::{El, GrowthSpec, Tx, col, el, memo, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
 use crate::day::day_number;
@@ -23,7 +23,7 @@ use crate::drawn::Drawn;
 use crate::header::{move_page, show_on};
 use crate::keys::stepping;
 use crate::pen::{Pen, presses};
-use crate::shown::Place;
+use crate::place::Place;
 use crate::{CalendarHost, Kind, Page, listing, month_and_year, when};
 
 /// How wide a day's number and weekday stand beside its events.
@@ -140,11 +140,18 @@ impl Day {
         events + nothing + now + 2.0 * space::SM
     }
 
-    /// Its number and weekday beside its events, a line over them all from the day before.
+    /// The day, kept drawn until what it is drawn by changes.
     fn draw<H: CalendarHost>(&self, host: &H, scheme: &Scheme) -> El {
-        let k = &scheme.kit;
         let pen = Pen::new(host, scheme);
-        let mut events: Vec<El> = self.events.iter().map(|event| self.event(&pen, event)).collect();
+        let today = self.date == pen.half.browsing().today();
+        let drawn_by = (pen.draws(&self.events), today, self.started);
+        memo(day_key(self.date), drawn_by, || self.lay_out(&pen, today))
+    }
+
+    /// Its number and weekday beside its events, a line over them all from the day before.
+    fn lay_out<H: CalendarHost>(&self, pen: &Pen<H>, today: bool) -> El {
+        let (scheme, k) = (pen.scheme, &pen.scheme.kit);
+        let mut events: Vec<El> = self.events.iter().map(|event| self.event(pen, event)).collect();
         if let Some(started) = self.started {
             events.insert(started, now_line(scheme));
         }
@@ -152,7 +159,6 @@ impl Day {
             let nothing = text("No events").font(k.ty.ui).color(k.c.text_muted);
             events.push(row().key("nothing").h(listing::line_height(k)).px(space::SM).center_y().child(nothing));
         }
-        let today = self.date == host.calendar_half().browsing().today();
         row()
             .max_w(DAY)
             .mx(space::SM)

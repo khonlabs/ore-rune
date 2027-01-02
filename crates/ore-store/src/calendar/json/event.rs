@@ -38,7 +38,7 @@ pub(in crate::calendar) fn event(event: &Event) -> Value {
         .flag("private_copy", event.private_copy)
         .flag("locked", event.locked)
         .put("reminders", reminders(&event.reminders))
-        .some("conference", event.conference.as_ref().map(conference))
+        .some("conference", event.conference.as_deref().map(conference))
         .list("attachments", &event.attachments, attachment)
         .some_text("link", event.link.as_deref())
         .some("updated", event.updated.map(moment))
@@ -49,9 +49,9 @@ pub(in crate::calendar) fn event_of(value: &Value) -> Result<Event, Error> {
     let fields = Fields::of(value, "calendar event")?;
     Ok(Event {
         calendar: CalendarId(fields.number("calendar")?),
-        remote: fields.text("remote")?,
-        uid: fields.some_text("uid")?,
-        etag: fields.some_text("etag")?,
+        remote: fields.shared_text("remote")?,
+        uid: fields.some_shared_text("uid")?,
+        etag: fields.some_shared_text("etag")?,
         status: fields.tag("status")?,
         series: fields.some("series", series_of)?.unwrap_or(Series::Single),
         time: fields.required("time", time_of)?,
@@ -59,7 +59,7 @@ pub(in crate::calendar) fn event_of(value: &Value) -> Result<Event, Error> {
         title: fields.text("title")?,
         details: fields.text("details")?,
         location: fields.text("location")?,
-        color: fields.some_text("color")?,
+        color: fields.some_shared_text("color")?,
         availability: fields.tag("availability")?,
         visibility: fields.tag("visibility")?,
         kind: fields.required("kind", kind_of)?,
@@ -71,9 +71,9 @@ pub(in crate::calendar) fn event_of(value: &Value) -> Result<Event, Error> {
         private_copy: fields.flag("private_copy")?,
         locked: fields.flag("locked")?,
         reminders: fields.required("reminders", reminders_of)?,
-        conference: fields.some("conference", conference_of)?,
+        conference: fields.some("conference", conference_of)?.map(Box::new),
         attachments: fields.list("attachments", attachment_of)?,
-        link: fields.some_text("link")?,
+        link: fields.some_shared_text("link")?,
         updated: fields.some("updated", moment_of)?,
     })
 }
@@ -96,7 +96,7 @@ fn series_of(value: &Value) -> Result<Series, Error> {
         "instance" => {
             let start = instance_of(&fields.text("start")?)?;
             let start = start.ok_or_else(|| Error::Corrupt("an instance of a series without its start".to_owned()))?;
-            Ok(Series::Instance { series: fields.text("series")?, start })
+            Ok(Series::Instance { series: fields.shared_text("series")?, start })
         }
         kind => Err(fields.unknown(kind)),
     }
@@ -125,8 +125,8 @@ pub(super) fn time_of(value: &Value) -> Result<EventTime, Error> {
         "timed" => Ok(EventTime::Timed {
             start: fields.required("start", moment_of)?,
             end: fields.required("end", moment_of)?,
-            zone: fields.some_text("zone")?,
-            end_zone: fields.some_text("end_zone")?,
+            zone: fields.some_shared_text("zone")?,
+            end_zone: fields.some_shared_text("end_zone")?,
         }),
         kind => Err(fields.unknown(kind)),
     }
@@ -201,7 +201,11 @@ fn person(person: &Person) -> Value {
 
 fn person_of(value: &Value) -> Result<Person, Error> {
     let fields = Fields::of(value, "person")?;
-    Ok(Person { email: fields.some_text("email")?, name: fields.some_text("name")?, is_self: fields.flag("is_self")? })
+    Ok(Person {
+        email: fields.some_shared_text("email")?,
+        name: fields.some_shared_text("name")?,
+        is_self: fields.flag("is_self")?,
+    })
 }
 
 pub(super) fn attendee(attendee: &Attendee) -> Value {
@@ -221,8 +225,8 @@ pub(super) fn attendee(attendee: &Attendee) -> Value {
 pub(super) fn attendee_of(value: &Value) -> Result<Attendee, Error> {
     let fields = Fields::of(value, "guest")?;
     Ok(Attendee {
-        email: fields.text("email")?,
-        name: fields.some_text("name")?,
+        email: fields.shared_text("email")?,
+        name: fields.some_shared_text("name")?,
         response: fields.tag("response")?,
         optional: fields.flag("optional")?,
         resource: fields.flag("resource")?,
@@ -292,9 +296,9 @@ fn conference(conference: &Conference) -> Value {
 fn conference_of(value: &Value) -> Result<Conference, Error> {
     let fields = Fields::of(value, "video call")?;
     Ok(Conference {
-        solution_name: fields.some_text("solution_name")?,
-        solution_type: fields.some_text("solution_type")?,
-        icon: fields.some_text("icon")?,
+        solution_name: fields.some_shared_text("solution_name")?,
+        solution_type: fields.some_shared_text("solution_type")?,
+        icon: fields.some_shared_text("icon")?,
         conference_id: fields.some_text("conference_id")?,
         status: fields.some_tag("status")?,
         entry_points: fields.list("entry_points", entry_point_of)?,

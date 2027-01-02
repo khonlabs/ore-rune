@@ -15,9 +15,9 @@ use jiff::tz::TimeZone;
 use ore_calendar::event::EventId;
 use ore_calendar::layout::{Slot, days_of, drawn_minutes, grid_items, grid_minutes, place_in_grid};
 use ore_calendar::occurrence::Occurrence;
-use ore_calendar::time::instant;
+use ore_calendar::time::{EventTime, instant};
 use ore_ui::{Scheme, space};
-use rune::{Cursor, DragAutoScroll, El, ScrollPos, ScrollSource, ScrollSpec, Tx, col, el, row, text};
+use rune::{Cursor, DragAutoScroll, El, ScrollPos, ScrollSource, ScrollSpec, Tx, col, el, memo, row, text};
 
 use super::GUTTER;
 use crate::chips::{self, GAP};
@@ -25,7 +25,8 @@ use crate::details::Hang;
 use crate::dragging::{self, Edge, Grip, Spot};
 use crate::drawn::Drawn;
 use crate::pen::{Pen, presses};
-use crate::{CalendarChoice, CalendarHost, HourHeight, Kind, actions, keep, when};
+use crate::place::Place;
+use crate::{CalendarChoice, CalendarHalf, CalendarHost, HourHeight, Kind, WorkingHours, actions, keep, when};
 
 /// The scroll viewport's key, which the hours are scrolled by.
 const HOURS: &str = "hours";
@@ -51,11 +52,13 @@ pub(super) fn view<H: CalendarHost>(host: &H, drawn: &Drawn, second: Option<&Tim
     let half = host.calendar_half();
     let hour = host.calendar_choices().hour_height.points();
     let seen = half.seen.clone();
-    let mut ruled = row().w_full().h(24.0 * hour);
-    if let Some(second) = second {
-        ruled = ruled.child(ruler(hour, scheme, |h| there(h, half.browsing().page().first(), half.zone(), second)));
-    }
-    let ruled = ruled.child(ruler(hour, scheme, when::hour)).child(days(host, drawn, hour, scheme));
+    let second = second.map(|second| {
+        let (day, zone) = (half.browsing().page().first(), half.zone());
+        let drawn_by = (hour.to_bits(), scheme, day, zone.iana_name(), second.iana_name());
+        memo("second-ruler", drawn_by, || ruler(hour, scheme, |h| there(h, day, zone, second)))
+    });
+    let ruler = memo("ruler", (hour.to_bits(), scheme), || ruler(hour, scheme, when::hour));
+    let ruled = row().w_full().h(24.0 * hour).children(second).child(ruler).child(days(host, drawn, hour, scheme));
     let revealed = details_block(host, drawn);
     // What is carried to the hours' edge scrolls them on; a press there doesn't.
     let scrolls_on = DragAutoScroll::default().on_pointer_drag(half.dragging.is_carrying());
@@ -131,10 +134,34 @@ fn opening_hour<H: CalendarHost>(host: &H) -> f32 {
 fn details_block<H: CalendarHost>(host: &H, drawn: &Drawn) -> Option<String> {
     let half = host.calendar_half();
     let id = half.browsing().details()?;
-    let occurrence = drawn.find(id)?;
-    let mut days = half.browsing().page().days().iter();
-    let day = days.find(|&&day| grid_minutes(&occurrence.time, day, half.zone()).is_some())?;
-    Some(when::event_key_on(id, *day))
+    Some(when::event_key_on(id, first_day(half, &drawn.find(id)?.time)?))
+}
+
+/// The first of the page's days whose hours draw an event at `time`.
+fn first_day(half: &CalendarHalf, time: &EventTime) -> Option<Date> {
+    let days = half.browsing().page().days();
+    days.iter().copied().find(|&day| grid_minutes(time, day, half.zone()).is_some())
+}
+
+/// Where the hours draw event `id`, at `time`, first. A day's block is about as wide as the page:
+/// what hangs from it hangs under its first line.
+pub(super) fn place(half: &CalendarHalf, id: &EventId, time: &EventTime) -> Option<Place> {
+    let key = when::event_key_on(id, first_day(half, time)?);
+    Some(match half.browsing().kind() {
+        Kind::Day => Place::new(chips::title_key(&key), Hang::Under),
+        _ => Place::new(key, Hang::Beside),
+    })
+}
+
+/// Where the hours lift the ghost of an event at `time` first.
+pub(super) fn ghost_place(half: &CalendarHalf, time: &EventTime) -> Option<Place> {
+    let hang = if half.browsing().kind() == Kind::Day { Hang::Under } else { Hang::Beside };
+    Some(Place::new(ghost_key(first_day(half, time)?), hang))
+}
+
+/// The key of the ghost lifted over `day`'s hours.
+fn ghost_key(day: Date) -> String {
+    format!("lifted-{day}")
 }
 
 /// An hour of the grid as the clock in `zone` reads it on `day`: on the hour there, or at the
@@ -153,12 +180,8 @@ fn ruler(hour: f32, scheme: &Scheme, label: impl Fn(u8) -> String) -> El {
     let mut side = el().w(GUTTER).h_full().a11y_hidden();
     for h in 1..24u8 {
         let top = f32::from(h) * hour - style.line_height / 2.0;
-        side = side.child(
-            row()
-                .pin(Some(0.0), Some(top), Some(space::SM), None)
-                .justify_end()
-                .child(text(label(h)).font(style).color(k.c.text_muted)),
-        );
+        let label = text(label(h)).font(style).color(k.c.text_muted);
+        side = side.child(label.pin(None, Some(top), Some(space::SM), None));
     }
     side
 }
@@ -187,10 +210,11 @@ fn days<H: CalendarHost>(host: &H, drawn: &Drawn, hour: f32, scheme: &Scheme) ->
         },
     );
     for (place, day) in page.days().iter().enumerate() {
-        let last = place + 1 == page.days().len();
-        columns = columns.child(day_column(&grid, *day, drawn.of_day(place), last));
+        columns = columns.child(day_column(&grid, drawn, place, *day));
     }
-    let mut area = el().key("days").grow(1.0).min_w(0.0).h_full().child(lines(host, hour, scheme)).child(columns);
+    let working = host.calendar_choices().working_hours;
+    let lines = memo("hour-lines", (hour.to_bits(), working, scheme), || lines(working, hour, scheme));
+    let mut area = el().key("days").grow(1.0).min_w(0.0).h_full().child(lines).child(columns);
     if let Some(line) = now_line(host, hour, scheme) {
         area = area.child(line);
     }
@@ -199,9 +223,8 @@ fn days<H: CalendarHost>(host: &H, drawn: &Drawn, hour: f32, scheme: &Scheme) ->
 
 /// A line at every hour, fainter ones at the half hours, and the hours outside the working day
 /// shaded.
-fn lines<H: CalendarHost>(host: &H, hour: f32, scheme: &Scheme) -> El {
+fn lines(working: WorkingHours, hour: f32, scheme: &Scheme) -> El {
     let c = &scheme.kit.c;
-    let working = host.calendar_choices().working_hours;
     let half_hour = c.border_muted.alpha(c.border_muted.a * HALF_HOUR_LINE);
     let mut lines = col().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).a11y_hidden();
     for h in 0..24u8 {
@@ -218,68 +241,73 @@ fn lines<H: CalendarHost>(host: &H, hour: f32, scheme: &Scheme) -> El {
     lines
 }
 
-/// One day's column: its timed events, placed side by side where they overlap, and the event a drag
-/// would land on it, or the quick editor's. A press on an empty hour lets go of the event picked
-/// and places a new one there, and a drag draws one, while there is a calendar to put it on.
-fn day_column<'a, H: CalendarHost>(
-    grid: &Grid<'a, H>,
-    day: Date,
-    occurrences: impl Iterator<Item = &'a Occurrence>,
-    last: bool,
-) -> El {
+/// The column of `day`, the one at `place` on the page: its timed events, and the event a drag would
+/// land on it, or the quick editor's. A press on an empty hour lets go of the event picked and places
+/// a new one there, and a drag draws one, while there is a calendar to put it on.
+fn day_column<H: CalendarHost>(grid: &Grid<H>, drawn: &Drawn, place: usize, day: Date) -> El {
     let Grid { ref pen, hour, .. } = *grid;
-    let kit = &pen.scheme.kit;
+    let c = &pen.scheme.kit.c;
+    let last = place + 1 == pen.half.browsing().page().days().len();
     let mut column = el()
         .key(format!("hours-{day}"))
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .border_sides([0.0, if last { 0.5 } else { 0.0 }, 0.0, 0.5], kit.c.border_muted);
+        .border_sides([0.0, if last { 0.5 } else { 0.0 }, 0.0, 0.5], c.border_muted);
     column = match pen.store.default_calendar() {
         Some(_) => dragging::draggable(column, move |_: &H, drag| {
             Grip::Empty(Spot::Hour { day, minute: (drag.y / hour * 60.0).floor() as i32 })
         }),
         None => column.on_press(|host: &mut H| host.calendar_half_mut().browsing_mut().pick(None)),
     };
-    // A day's block is about as wide as the page: what hangs from it hangs under it.
-    let alone = pen.half.browsing().kind() == Kind::Day;
-    let mut events = el().pin(Some(0.0), Some(0.0), Some(TRAILING_ROOM), Some(0.0));
-    let mut held = None;
-    for (occurrence, slot) in place_in_grid(grid_items(occurrences, day, pen.zone), least_minutes(hour)) {
-        let id = occurrence.id();
+    let slots = || place_in_grid(grid_items(drawn.of_day(place), day, pen.zone), least_minutes(hour));
+    let drawn_by = (pen.draws(drawn.of_day(place)), day, hour.to_bits(), grid.day_width.to_bits());
+    let events = memo(format!("day-{place}-events"), drawn_by, || {
+        over_column().children(slots().into_iter().map(|(occurrence, slot)| grid.event(occurrence, slot, day)))
+    });
+    let ghost = grid.ghost.as_ref().and_then(|ghost| {
+        let minutes = grid_minutes(&ghost.time, day, pen.zone)?;
+        let held = pen.half.dragging.held();
+        let held = held.and_then(|id| slots().into_iter().find(|(occurrence, _)| occurrence.is(id)));
+        let slot = ghost_slot(drawn_minutes(minutes, least_minutes(hour)), held.map(|(_, slot)| slot));
+        Some(over_column().child(grid.ghost(ghost, slot, ghost_key(day))))
+    });
+    column.child(events).children(ghost)
+}
+
+/// Over a day's column, but for what is left free to press the hours behind its events.
+fn over_column() -> El {
+    el().pin(Some(0.0), Some(0.0), Some(TRAILING_ROOM), Some(0.0))
+}
+
+impl<H: CalendarHost> Grid<'_, H> {
+    /// `occurrence` in its `slot` of `day`, in the person's hands: one they may move by its edges too,
+    /// where it starts and where it ends.
+    fn event(&self, occurrence: &Occurrence, slot: Slot, day: Date) -> El {
+        let (pen, id) = (&self.pen, occurrence.id());
         let look = pen.look(occurrence);
-        let size @ [width, height] = block_size(&slot, hour, grid.day_width);
+        let size @ [width, height] = block_size(&slot, self.hour, self.day_width);
         let key = when::event_key_on(&id, day);
         let mut block = pen.block(occurrence, &look, size, &key);
         if width < chips::NARROW {
             block = block.help(format!("{}\n{}", look.title, when::start_and_end(&occurrence.time, pen.zone)));
         }
-        match alone {
-            true => pen.half.drew(&id, &chips::title_key(&key), Hang::Under),
-            false => pen.half.drew(&id, &key, Hang::Beside),
-        }
         block = pen.drawn(block, occurrence, &look);
-        if actions::may_move(occurrence, pen.store) {
+        if actions::moves(&look.may) {
             let (first, last) = days_of(&occurrence.time, pen.zone);
             block = block
                 .children((first == day).then(|| edge::<H>(Edge::Start, height, &id, &key)).flatten())
                 .children((last == day).then(|| edge::<H>(Edge::End, height, &id, &key)).flatten());
         }
-        if pen.half.dragging.holds(&id) {
-            held = Some(slot);
-        }
-        events = events.child(placed(block, slot, hour).key(key));
+        placed(block, slot, self.hour).key(key)
     }
-    if let Some(ghost) = &grid.ghost
-        && let Some(minutes) = grid_minutes(&ghost.time, day, pen.zone)
-    {
-        let slot = ghost_slot(drawn_minutes(minutes, least_minutes(hour)), held);
-        let key = format!("lifted-{day}");
-        let block = pen.block(ghost, &pen.ghost_look(ghost), block_size(&slot, hour, grid.day_width), &key);
-        pen.half.drew_ghost(&key, if alone { Hang::Under } else { Hang::Beside });
-        events = events.child(placed(chips::lifted(block, kit), slot, hour).key(key));
+
+    /// `ghost` lifted over its `slot` of a day, keyed `key`.
+    fn ghost(&self, ghost: &Occurrence, slot: Slot, key: String) -> El {
+        let size = block_size(&slot, self.hour, self.day_width);
+        let block = self.pen.block(ghost, &self.pen.ghost_look(ghost), size, &key);
+        placed(chips::lifted(block, &self.pen.scheme.kit), slot, self.hour).key(key)
     }
-    column.child(events)
 }
 
 /// Where the ghost of what a drag carries goes in a day, over `minutes` of it: in the place of the

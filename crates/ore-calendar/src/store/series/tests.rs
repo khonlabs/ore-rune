@@ -45,7 +45,7 @@ fn mondays() -> Event {
 fn own_row(day: &str, how: impl FnOnce(Event) -> Event) -> Event {
     let start = InstanceStart::At(at(&format!("{day}T09:00:00Z")));
     let row = mondays().instance_row(start, &TimeZone::UTC);
-    how(Event { remote: format!("planning_{start}"), ..row })
+    how(Event { remote: format!("planning_{start}").into(), ..row })
 }
 
 /// The Mondays of `planning` but for three: the 14th is called otherwise, the 21st is an hour late,
@@ -66,7 +66,7 @@ fn store() -> CalendarStore {
 
 fn planning_on(day: &str) -> EventId {
     let instance = Some(InstanceStart::At(at(&format!("{day}T09:00:00Z"))));
-    EventId { calendar: WORK, event: "planning".to_owned(), instance }
+    EventId { calendar: WORK, event: "planning".into(), instance }
 }
 
 fn change(store: &mut CalendarStore, day: &str, scope: Scope, changes: EventChanges) -> Change {
@@ -189,10 +189,10 @@ fn an_instance_made_longer_on_its_own_stays_so_though_its_series_moves_over_the_
     // The first of November, an hour longer than the days around it.
     let row = trip.instance_row(InstanceStart::Day(date(2026, 11, 1)), &TimeZone::UTC);
     let weekend = EventTime::AllDay { start: date(2026, 11, 1), end: date(2026, 11, 3) };
-    let own = Event { remote: "trip_20261101".to_owned(), time: weekend.clone(), ..row };
+    let own = Event { remote: "trip_20261101".into(), time: weekend.clone(), ..row };
     store.apply_events(EventPage { calendar: WORK, events: vec![trip, own], removed: Vec::new(), listing: None });
     let occurrence =
-        EventId { calendar: WORK, event: "trip".to_owned(), instance: Some(InstanceStart::Day(date(2026, 10, 25))) };
+        EventId { calendar: WORK, event: "trip".into(), instance: Some(InstanceStart::Day(date(2026, 10, 25))) };
     let changes = EventChanges { time: Some(EventTime::day(date(2026, 10, 26))), ..EventChanges::default() };
     let mondays = CalendarIntent::Update { occurrence, seen: None, scope: Scope::AllEvents, changes, notify: false };
     store.apply(mondays, now(), || 0).unwrap();
@@ -216,7 +216,7 @@ fn the_occurrence_moved_isnt_replaced_by_one_that_goes_to_the_same_day() {
     let monthly = Series::Recurring(Recurrence::of(&"FREQ=MONTHLY;BYMONTHDAY=1".parse().unwrap()));
     let series = Event { series: monthly, time: hour("2026-12-01T09:00:00Z"), ..mondays() };
     let first = series.instance_row(series.time.instance_start(), &TimeZone::UTC);
-    let first = Event { title: "Review".to_owned(), remote: "first".to_owned(), ..first };
+    let first = Event { title: "Review".to_owned(), remote: "first".into(), ..first };
     let mut store = CalendarStore::new();
     let work = Calendar { access: AccessRole::Owner, ..Calendar::new(CalendarId(0), ACCOUNT, "work", "Work") };
     store.apply_calendar_list(ACCOUNT, CalendarList { calendars: vec![work], complete: true, ..Default::default() });
@@ -379,7 +379,7 @@ fn this_and_the_following_events_go_though_another_device_moved_the_series_meanw
         store.apply(deletion, now(), || 0).unwrap();
         let moved = Event { time: hour(first), ..mondays() };
         let on_the_day = InstanceStart::At(at(&format!("2026-12-14T{}", &first[11..])));
-        let own = Event { remote: "own".to_owned(), ..moved.instance_row(on_the_day, &TimeZone::UTC) };
+        let own = Event { remote: "own".into(), ..moved.instance_row(on_the_day, &TimeZone::UTC) };
         let gone = |day: &str| EventId { instance: None, event: own_row(day, |row| row).remote, ..planning_on(day) };
         let removed = ["2026-12-14", "2026-12-21", "2026-12-28"].map(gone).to_vec();
         store.apply_events(EventPage { removed, ..read_all(vec![moved, own.clone()]) });

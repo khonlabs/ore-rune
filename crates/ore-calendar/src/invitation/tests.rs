@@ -67,7 +67,7 @@ fn a_google_invitation_reads_into_its_event() {
     let guests: Vec<(&str, Response, bool, bool, bool, u32)> = invitation
         .attendees
         .iter()
-        .map(|a| (a.email.as_str(), a.response, a.optional, a.resource, a.organizer, a.additional_guests))
+        .map(|a| (&*a.email, a.response, a.optional, a.resource, a.organizer, a.additional_guests))
         .collect();
     assert_eq!(
         guests,
@@ -183,8 +183,8 @@ fn a_flight_lands_in_the_zone_its_end_is_written_in() {
     let expected = EventTime::Timed {
         start: at("2026-12-07T02:00:00Z"),
         end: at("2026-12-07T08:00:00Z"),
-        zone: Some("Asia/Bangkok".to_owned()),
-        end_zone: Some("Asia/Tokyo".to_owned()),
+        zone: Some("Asia/Bangkok".into()),
+        end_zone: Some("Asia/Tokyo".into()),
     };
     assert_eq!(time, expected);
 }
@@ -238,7 +238,8 @@ fn an_answer_is_written_as_a_reply_its_organizer_reads_back() {
     assert_eq!(read_back.uid, invitation.uid, "a reply is matched to its event by its UID");
     let EventTime::Timed { start, end, .. } = read_back.time else { panic!("a time of day") };
     assert_eq!((start, end), (at("2026-12-07T02:00:00Z"), at("2026-12-07T03:00:00Z")), "the time answered");
-    let answered = Attendee { name: guest.name.clone(), response: Response::Tentative, ..Attendee::new(&guest.email) };
+    let answered =
+        Attendee { name: guest.name.clone(), response: Response::Tentative, ..Attendee::new(guest.email.clone()) };
     assert_eq!(read_back.attendees, [answered], "only the answer: the guest's role is the organizer's to say");
     assert!(invitation.reply(&guest, Response::NeedsAction, None, now).is_none(), "no answer is no reply");
 }
@@ -334,7 +335,7 @@ fn a_file_of_several_events_counts_the_others_but_not_a_series_changed_instances
 fn an_answer_keeps_a_quoted_name_and_leaves_out_an_end_that_is_no_later_than_the_start() {
     let text = with_event("DTSTART:20261214T020000Z\r\nORGANIZER;CN=^'Boss^':mailto:ploy@example.com\r\n");
     let invitation = Invitation::read(&text, &bangkok()).unwrap();
-    let guest = Attendee { name: Some("Nok \"NK\" Chaiyo".to_owned()), ..Attendee::new("nok@example.com") };
+    let guest = Attendee { name: Some("Nok \"NK\" Chaiyo".into()), ..Attendee::new("nok@example.com") };
     let reply = invitation.reply(&guest, Response::Accepted, None, at("2026-12-06T10:30:00Z")).unwrap();
     let event = &parse(&reply).unwrap().components[0];
     assert_eq!(event.property("ORGANIZER").unwrap().param_value("CN"), Some("\"Boss\""));

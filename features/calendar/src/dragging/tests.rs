@@ -183,7 +183,7 @@ fn an_events_start_follows_the_pointer_down_its_day_and_a_copy_moves_as_the_even
     let mut dragging = pressed(Grip::Copy(id()));
     assert_eq!(step(&mut dragging, travel(1, 15.0)), Some(Effect::Lifted));
     assert_eq!(lands(&dragging), timed("2026-12-09T09:15:00Z", "2026-12-09T09:30:00Z"));
-    assert!(!dragging.holds(&id()), "the event stays where it is");
+    assert!(dragging.held().is_none(), "the event stays where it is");
     assert_eq!(step(&mut dragging, RELEASE), dropped(Grip::Copy(id()), 1, 15.0));
 }
 
@@ -193,13 +193,13 @@ fn the_ghost_is_where_letting_go_would_land_the_event_and_the_original_is_held()
     let drawn = week(&store);
     let ghost_of = |dragging: &Dragging| dragging.ghost(&drawn, &store, &TimeZone::UTC);
     let moving = carrying(Grip::Event(id()), 1, 30.0);
-    assert!(moving.holds(&id()));
+    assert!(moving.held() == Some(&id()));
     assert_eq!(ghost_of(&moving).unwrap().id(), id(), "the event itself");
     assert_eq!(lands(&moving), timed("2026-12-09T09:30:00Z", "2026-12-09T09:45:00Z"));
     assert_eq!(lands(&carrying(Grip::Event(id()), 0, 0.0)), Some(standup(&store).time), "where it is");
 
     let longer = carrying(Grip::Edge(id(), Edge::End), 0, 45.0);
-    assert!(longer.holds(&id()));
+    assert!(longer.held() == Some(&id()));
     assert_eq!(lands(&longer), timed("2026-12-08T09:00:00Z", "2026-12-08T10:00:00Z"));
     let earlier = carrying(Grip::Edge(id(), Edge::Start), 0, -30.0);
     assert_eq!(lands(&earlier), timed("2026-12-08T08:30:00Z", "2026-12-08T09:15:00Z"));
@@ -215,9 +215,9 @@ fn the_ghost_is_where_letting_go_would_land_the_event_and_the_original_is_held()
     assert_eq!(Some(new.time), timed("2026-12-08T09:00:00Z", "2026-12-08T10:30:00Z"));
     assert_eq!(new.event.calendar, crate::tests::OWN, "on the calendar new events go on");
     assert_eq!(new.event.title, "", "untitled until it is named");
-    assert!(!drawing.holds(&id()));
+    assert!(drawing.held().is_none());
 
-    let gone = EventId { calendar: crate::tests::OWN, event: "gone".to_owned(), instance: None };
+    let gone = EventId { calendar: crate::tests::OWN, event: "gone".into(), instance: None };
     assert_eq!(ghost_of(&carrying(Grip::Event(gone), 1, 0.0)), None, "an event no longer on the page");
     assert_eq!(ghost_of(&pressed(Grip::Event(id()))), None);
 }

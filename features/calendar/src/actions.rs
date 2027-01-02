@@ -60,7 +60,7 @@ impl Actions {
         let calendar = store.calendar(event.calendar)?;
         let may = Permissions::of(event, calendar);
         let readable = may.see_details;
-        let call = event.conference.as_ref().and_then(Conference::video_link);
+        let call = event.conference.as_deref().and_then(Conference::video_link);
         let has_guests = event.guests().next().is_some();
         let email = (readable && has_guests).then(|| Prefill {
             to: event.guests().map(address).collect(),
@@ -261,7 +261,7 @@ fn ask<H: CalendarHost>(host: &mut H, start: Option<asking::Event>) -> bool {
 
 /// A guest as an address to write to.
 pub(crate) fn address(person: &Attendee) -> Address {
-    Address::new(person.name.clone().unwrap_or_default(), person.email.clone())
+    Address::new(person.name.as_deref().unwrap_or_default(), &*person.email)
 }
 
 #[cfg(test)]

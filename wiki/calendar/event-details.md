@@ -1,7 +1,7 @@
 ---
 sources:
   - features/calendar/src/details.rs
-  - features/calendar/src/shown.rs
+  - features/calendar/src/place.rs
   - features/calendar/src/actions.rs
   - features/calendar/src/asking.rs
   - features/calendar/src/event_menu.rs
@@ -24,17 +24,16 @@ screen reader และการเปลี่ยนทุกอย่างผ
 รายละเอียดอยู่ใน popover ที่ไม่มี scrim หน้าข้างใต้จึงยังรับการกด: กด event อื่นเปิดของอันนั้นแทน กดที่ว่างปิดรายละเอียดและปล่อย event.
 Escape ปิดรายละเอียดโดย event ยังเลือกอยู่ อีกทีจึงปล่อย
 
-### ห้อยจากไหน (`shown`)
+### ห้อยจากไหน (`place`)
 
-- ระหว่างวาด `Pen::drawn` บอก `CalendarHalf::drew` ว่า event ไหนอยู่ที่ key ไหน. `Shown` จำที่แรกของแต่ละ event บนหน้าที่วาดล่าสุด
-  รายละเอียดห้อยจากที่นั้น และคีย์บอร์ดเลือกได้เฉพาะ event เหล่านี้. Schedule และ Month สร้างเฉพาะแถวใกล้ที่เห็น จึงตอบเองว่า event อยู่ที่ key ไหน
-  (`schedule::place`, `month::place`); ทุกที่ถามผ่าน `CalendarHalf::place`
+- แต่ละ view ตอบเองว่าวาด event ไว้ที่ key ไหนเป็นที่แรก คิดจาก layout เดียวกับที่มันวาด (`time_grid::place`, `month::place`,
+  `schedule::place`, `aside::place`) ไม่ใช่จำจากสิ่งที่วาดไปแล้ว: ส่วนของหน้าที่ไม่เปลี่ยน[ไม่ถูกวาดซ้ำ](speed.md) และแถวที่อยู่ไกลยังไม่ถูกสร้าง.
+  ทุกที่ถามผ่าน `CalendarHalf::place`; คีย์บอร์ดเลือกได้เฉพาะ event ที่มีคำตอบ
 - event ที่หน้าไม่ได้วาดจึงไม่มีรายละเอียด: อยู่สัปดาห์อื่น, เดือนพับไว้ใน "N more", ปีซึ่งวาดเฉพาะ event ของวันที่ list ข้าง ๆ
 - chip ที่แคบ (block ใน Week, เส้นในเดือน, แถวของ list ข้างหน้า) รายละเอียดอยู่ข้าง ๆ: `Hang::Beside` ทางขวาก่อน. chip ที่กว้าง (แถบ,
   block ใน Day) รายละเอียดอยู่ใต้: `Hang::Under`. block ใน Day กว้างและสูงได้ทั้งหน้า จึงห้อยใต้บรรทัดชื่อของมัน
   (`chips::title_key`). แถวของ Schedule อยู่ข้างเมื่อหน้ากว้างพอทั้งวันและรายละเอียด จึงไล่ดูทีละ event ด้วยคีย์ได้โดยไม่บังอันถัดไป ไม่งั้นอยู่ใต้
-- ghost ของสิ่งที่ลากหรือวางใหม่ก็จำที่ไว้แบบเดียวกัน (`drew_ghost`) quick editor ห้อยจากที่นั้น; Month ตอบเองอีกเช่นกัน
-  (`CalendarHalf::ghost_place`)
+- ghost ของสิ่งที่ลากหรือวางใหม่ก็ตอบแบบเดียวกัน (`CalendarHalf::ghost_place`) quick editor ห้อยจากที่นั้น
 
 ### บอกอะไร (`details/sections.rs`)
 

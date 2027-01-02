@@ -144,7 +144,7 @@ fn with_none_of_the_page_picked_the_keyboard_starts_at_the_first_or_going_back_t
     let drawn = drawn(&store(), &week(), true);
     assert_eq!(step(&drawn, None, 1, &[]).as_deref(), Some("Standup"));
     assert_eq!(step(&drawn, None, -1, &[]).as_deref(), Some("Late call"));
-    let elsewhere = EventId { calendar: TEAM, event: "on-another-page".to_owned(), instance: None };
+    let elsewhere = EventId { calendar: TEAM, event: "on-another-page".into(), instance: None };
     let first = drawn.step_from(Some(&elsewhere), 1, |_| true);
     assert_eq!(first, Some(&id_of(&drawn, "Standup")), "picked off the page");
     let empty = Drawn::new(Vec::new(), &week(), &TimeZone::UTC, true);

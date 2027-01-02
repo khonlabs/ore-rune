@@ -89,7 +89,7 @@ pub(crate) fn tuesday_ten() -> EventTime {
 
 /// Ploy's design review on their own calendar, Nok invited, with notes in markup and a call.
 pub(crate) fn review() -> Event {
-    let me = Person { email: Some(ME.to_owned()), name: None, is_self: true };
+    let me = Person { email: Some(ME.into()), name: None, is_self: true };
     let call = Conference {
         status: Some(ConferenceStatus::Made),
         entry_points: vec![EntryPoint {
@@ -113,14 +113,14 @@ pub(crate) fn review() -> Event {
                 ..Attendee::new("nok@ore.example")
             },
         ],
-        conference: Some(call),
+        conference: Some(Box::new(call)),
         ..Event::new(PLOY, "review", tuesday_ten())
     }
 }
 
 /// Mika's invitation to Ploy, which Ploy can't change.
 pub(crate) fn invitation() -> Event {
-    let mika = Person { email: Some("mika@ore.example".to_owned()), name: None, is_self: false };
+    let mika = Person { email: Some("mika@ore.example".into()), name: None, is_self: false };
     Event {
         title: "Offsite".to_owned(),
         organizer: Some(mika.clone()),
@@ -258,7 +258,7 @@ fn a_new_event_may_go_on_any_writable_calendar_and_becomes_its_owners() {
     draft.set_calendar(store.calendar(OFFICE).unwrap());
     let organizer = draft.event().organizer.as_ref().and_then(|me| me.email.as_deref());
     assert_eq!(organizer, Some("ploy@work.example"));
-    let emails: Vec<&str> = draft.event().attendees.iter().map(|attendee| attendee.email.as_str()).collect();
+    let emails: Vec<&str> = draft.event().attendees.iter().map(|attendee| &*attendee.email).collect();
     assert_eq!(emails, ["ploy@work.example", "nok@ore.example"], "the new calendar's owner organizes");
     assert_eq!(draft.event().conference, None, "a call still to be made goes where none can be made");
 }
@@ -271,7 +271,7 @@ fn a_guest_whose_calendar_a_new_event_goes_on_organizes_it() {
     draft.invite("nok@ore.example, ploy@work.example", &store, &mut random()).unwrap();
     draft.set_calendar(store.calendar(OFFICE).unwrap());
     let guests: Vec<(&str, bool, Response)> =
-        draft.event().attendees.iter().map(|a| (a.email.as_str(), a.is_self, a.response)).collect();
+        draft.event().attendees.iter().map(|a| (&*a.email, a.is_self, a.response)).collect();
     assert_eq!(
         guests,
         [("ploy@work.example", true, Response::Accepted), ("nok@ore.example", false, Response::NeedsAction)]
@@ -290,14 +290,14 @@ fn a_duplicate_is_the_persons_own_new_event_with_its_guests_invited_anew() {
     let draft = Draft::duplicate(&occurrence(&review()), &store, &mut random()).unwrap();
     let copy = draft.event();
     assert!(draft.is_new() && !draft.has_changes());
-    assert_ne!(copy.remote, "review");
+    assert_ne!(&*copy.remote, "review");
     assert_eq!(
         (copy.calendar, &copy.title, &copy.details, &copy.time),
         (PLOY, &review().title, &review().details, &review().time)
     );
     assert_eq!(draft.notes(), "Agenda first");
     let answers: Vec<(&str, Response, bool, bool)> =
-        copy.attendees.iter().map(|a| (a.email.as_str(), a.response, a.organizer, a.comment.is_some())).collect();
+        copy.attendees.iter().map(|a| (&*a.email, a.response, a.organizer, a.comment.is_some())).collect();
     assert_eq!(
         answers,
         [(ME, Response::Accepted, true, false), ("nok@ore.example", Response::NeedsAction, false, false)]
@@ -308,8 +308,7 @@ fn a_duplicate_is_the_persons_own_new_event_with_its_guests_invited_anew() {
     let offsite = Draft::duplicate(&occurrence(&invitation()), &store, &mut random()).unwrap();
     let organizer = offsite.event().organizer.as_ref().and_then(|me| me.email.as_deref());
     assert_eq!(organizer, Some(ME), "the person organizes a copy of an invitation");
-    let organizers: Vec<(&str, bool)> =
-        offsite.event().attendees.iter().map(|a| (a.email.as_str(), a.organizer)).collect();
+    let organizers: Vec<(&str, bool)> = offsite.event().attendees.iter().map(|a| (&*a.email, a.organizer)).collect();
     assert_eq!(organizers, [("mika@ore.example", false), (ME, true)]);
 
     let holiday =
@@ -365,7 +364,7 @@ fn guests_hear_of_invitations_and_of_what_changes_for_them_on_an_event_the_perso
     assert!(new.concerns_guests());
 
     let mut review = Draft::of(&occurrence(&review()));
-    review.set_color(Some("5".to_owned()));
+    review.set_color(Some("5".into()));
     assert!(!review.concerns_guests(), "the person's own colour");
     review.set_location("Room 4".to_owned());
     assert!(review.concerns_guests());

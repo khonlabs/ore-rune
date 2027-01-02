@@ -6,7 +6,7 @@ use super::*;
 use crate::tests::{OWN, TEAM, click, element, host, settle, shown, shows, texts, window};
 
 fn event(calendar: CalendarId, remote: &str) -> EventId {
-    EventId { calendar, event: remote.to_owned(), instance: None }
+    EventId { calendar, event: remote.into(), instance: None }
 }
 
 fn listing(kind: Kind, day: jiff::civil::Date) -> rune::Runtime<crate::tests::Host> {

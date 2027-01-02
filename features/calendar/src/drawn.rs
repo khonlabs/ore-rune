@@ -72,6 +72,11 @@ impl Drawn {
         self.events.iter().find(|occurrence| occurrence.is(id))
     }
 
+    /// The events drawn, each once.
+    pub(crate) fn events(&self) -> &[Occurrence] {
+        &self.events
+    }
+
     /// The events drawn as bars across the days.
     pub(crate) fn spanning(&self) -> impl Iterator<Item = &Occurrence> {
         self.spanning.iter().map(|&event| &self.events[event])

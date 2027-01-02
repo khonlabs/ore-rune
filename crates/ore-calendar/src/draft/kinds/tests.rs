@@ -31,7 +31,7 @@ fn out_of_office_and_focus_time_decline_invitations_and_take_their_usual_titles(
     let zone = bangkok();
     let mut draft = new_draft();
     draft.event.attendees = vec![Attendee::new("nok@ore.example")];
-    draft.event.conference = Some(Conference::new_google_meet("call"));
+    draft.event.conference = Some(Box::new(Conference::new_google_meet("call")));
     draft.set_kind(KindChoice::OutOfOffice, &zone);
     let away = KindDetails {
         auto_decline: AutoDecline::All,

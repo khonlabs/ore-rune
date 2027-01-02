@@ -241,10 +241,9 @@ pub(crate) fn all_day(calendar: CalendarId, remote: &str, first: Date, last: Dat
 
 /// `event` as an invitation from Ploy, which the account answered `response`.
 pub(crate) fn invited(event: Event, response: Response) -> Event {
-    let organizer =
-        Person { email: Some("ploy@ore.example".to_owned()), name: Some("Ploy".to_owned()), is_self: false };
+    let organizer = Person { email: Some("ploy@ore.example".into()), name: Some("Ploy".into()), is_self: false };
     let me = Attendee {
-        email: "nok@ore.example".to_owned(),
+        email: "nok@ore.example".into(),
         name: None,
         response,
         optional: false,
@@ -374,6 +373,11 @@ pub(crate) fn settle(rt: &mut Runtime<Host>) {
     rt.frame(1.0);
 }
 
+/// How many frames so far drew what the window shows again, rather than only moving it or nothing.
+pub(crate) fn painted(rt: &Runtime<Host>) -> u64 {
+    rt.core().fast_path_paint_keep_snapshot().frames_built
+}
+
 pub(crate) fn click(rt: &mut Runtime<Host>, key: &str) {
     assert!(rt.find(key).is_some(), "{key} is shown");
     rt.click(key);
@@ -485,7 +489,7 @@ fn revealing_an_event_ends_the_search_and_keeps_the_view_it_turns_to() {
     let mut rt = window(host(Kind::Month));
     rt.update(|host, _| host.half.search_for("late"));
     settle(&mut rt);
-    let late = EventId { calendar: OWN, event: "Late call".to_owned(), instance: None };
+    let late = EventId { calendar: OWN, event: "Late call".into(), instance: None };
     rt.update(|host, _| reveal_event(host, late.clone()));
     settle(&mut rt);
     let half = &rt.state.half;
@@ -495,7 +499,7 @@ fn revealing_an_event_ends_the_search_and_keeps_the_view_it_turns_to() {
     assert_eq!(half.browsing().details(), Some(&late));
     assert_eq!(rt.state.kept, [Kind::Day], "kept for the next time the calendar opens");
 
-    let gone = EventId { calendar: OWN, event: "Nothing".to_owned(), instance: None };
+    let gone = EventId { calendar: OWN, event: "Nothing".into(), instance: None };
     rt.update(|host, _| reveal_event(host, gone));
     settle(&mut rt);
     assert_eq!(rt.state.half.browsing().details(), Some(&late), "an event gone changes nothing");

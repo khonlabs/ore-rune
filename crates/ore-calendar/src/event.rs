@@ -1,6 +1,13 @@
 //! Events as calendars keep them: a single event, a repeating series, or one instance of a series
 //! changed or cancelled on its own. Shaped after Google Calendar's events, which carry the most of
 //! the calendars Ore talks to; what another calendar lacks stays at its default.
+//!
+//! What a person writes of an event is a `String`; what it is told apart, named or reached by, and
+//! never edited a letter at a time, is an `Arc<str>`: to say it again costs nothing, and the store
+//! keeps once what events by the thousand say alike.
+
+use std::iter;
+use std::sync::Arc;
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -25,7 +32,7 @@ pub use people::{Attendee, GuestPermissions, Person, Response};
 pub struct EventId {
     pub calendar: CalendarId,
     /// The calendar's id for the single event, or for the series an instance belongs to.
-    pub event: String,
+    pub event: Arc<str>,
     /// Where the series puts the instance; None for a single event or a series as a whole.
     pub instance: Option<InstanceStart>,
 }
@@ -39,17 +46,17 @@ impl EventId {
 }
 
 /// An event row.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Event {
     pub calendar: CalendarId,
     /// The calendar's id for it: made here for an event made here, so it can be named before its
     /// calendar has seen it. Empty for an instance changed here that its calendar hasn't named yet.
-    pub remote: String,
+    pub remote: Arc<str>,
     /// RFC 5545 UID, shared by a series and its instances and by every guest's copy: how an
     /// invitation in mail finds it.
-    pub uid: Option<String>,
+    pub uid: Option<Arc<str>>,
     /// The calendar's version of it, for changes made only if nobody changed it meanwhile.
-    pub etag: Option<String>,
+    pub etag: Option<Arc<str>>,
     pub status: Status,
     pub series: Series,
     pub time: EventTime,
@@ -60,7 +67,7 @@ pub struct Event {
     pub details: String,
     pub location: String,
     /// One of the calendar's event colours; None for the calendar's own.
-    pub color: Option<String>,
+    pub color: Option<Arc<str>>,
     pub availability: Availability,
     pub visibility: Visibility,
     pub kind: Kind,
@@ -76,16 +83,16 @@ pub struct Event {
     /// Its calendar allows only some changes (an event made from an email, say).
     pub locked: bool,
     pub reminders: Reminders,
-    pub conference: Option<Conference>,
+    pub conference: Option<Box<Conference>>,
     pub attachments: Vec<Attachment>,
     /// The event in its calendar's own web pages.
-    pub link: Option<String>,
+    pub link: Option<Arc<str>>,
     pub updated: Option<Timestamp>,
 }
 
 impl Event {
     /// A confirmed single event at `time`, with nothing else said about it.
-    pub fn new(calendar: CalendarId, remote: impl Into<String>, time: EventTime) -> Self {
+    pub fn new(calendar: CalendarId, remote: impl Into<Arc<str>>, time: EventTime) -> Self {
         Self {
             calendar,
             remote: remote.into(),
@@ -225,14 +232,31 @@ impl Event {
         }
     }
 
+    /// The names it says that other events say as well: the zones it is written in, its colour, its
+    /// people's names and addresses, and whose call it is on.
+    pub(crate) fn shared_names(&mut self) -> impl Iterator<Item = &mut Arc<str>> {
+        let zones = match &mut self.time {
+            EventTime::Timed { zone, end_zone, .. } => [zone.as_mut(), end_zone.as_mut()],
+            EventTime::AllDay { .. } => [None, None],
+        };
+        let people = [&mut self.organizer, &mut self.creator].into_iter().flatten();
+        let people = people.flat_map(|person| person.email.iter_mut().chain(&mut person.name));
+        let guests = self.attendees.iter_mut().flat_map(|guest| iter::once(&mut guest.email).chain(&mut guest.name));
+        let call = self
+            .conference
+            .iter_mut()
+            .flat_map(|call| [&mut call.solution_name, &mut call.solution_type, &mut call.icon].into_iter().flatten());
+        zones.into_iter().flatten().chain(&mut self.color).chain(people).chain(guests).chain(call)
+    }
+
     /// This row without what its calendar alone says of it: its id for it, and the version it is.
     pub(crate) fn unnamed(self) -> Event {
-        Event { remote: String::new(), etag: None, updated: None, ..self }
+        Event { remote: Arc::default(), etag: None, updated: None, ..self }
     }
 }
 
 /// Whether an event stands alone, repeats, or is one instance of a series.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Series {
     Single,
     /// A repeating series: its recurrence makes its instances, and the event's time is the first
@@ -241,7 +265,7 @@ pub enum Series {
     /// One instance of the series `series` (its calendar's id), changed or cancelled on its own;
     /// `start` is where the series put it.
     Instance {
-        series: String,
+        series: Arc<str>,
         start: InstanceStart,
     },
 }
